@@ -106,11 +106,11 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	var img vzstore.Image
 	_ = vzstore.ReadJSON(filepath.Join(imgDir, vzstore.ImageFile), &img)
 
-	if img.MinCPUs > 0 && uint64(c.Resources.CPUs) < img.MinCPUs {
-		return VM{}, fmt.Errorf("image %s:%s needs at least %d CPUs, config has %d; set resources.cpus", c.Image.Name, orDefault(c.Image.Tag, "latest"), img.MinCPUs, c.Resources.CPUs)
+	if img.MinCPUs > 0 && c.Resources.CPUs >= 0 && uint64(c.Resources.CPUs) < img.MinCPUs {
+		return VM{}, fmt.Errorf("image %s:%s needs at least %d CPUs, config has %d; set resources.cpus", c.Image.Name, orDefault(c.Image.Tag), img.MinCPUs, c.Resources.CPUs)
 	}
 	if img.MinMemory > 0 && uint64(c.Resources.Memory) < img.MinMemory {
-		return VM{}, fmt.Errorf("image %s:%s needs at least %d MiB of memory, config has %d MiB; set resources.memory", c.Image.Name, orDefault(c.Image.Tag, "latest"), (img.MinMemory+1<<20-1)>>20, uint64(c.Resources.Memory)>>20)
+		return VM{}, fmt.Errorf("image %s:%s needs at least %d MiB of memory, config has %d MiB; set resources.memory", c.Image.Name, orDefault(c.Image.Tag), (img.MinMemory+1<<20-1)>>20, uint64(c.Resources.Memory)>>20)
 	}
 
 	dir := v.store.VMDir(id)
@@ -150,7 +150,7 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		ID: id, Name: c.Name,
 		CPUs: uint(max(c.Resources.CPUs, 1)), Memory: uint64(c.Resources.Memory),
 		Width: 1920, Height: 1080, PPI: 144,
-		Image: c.Image.Name + ":" + orDefault(c.Image.Tag, "latest"),
+		Image: c.Image.Name + ":" + orDefault(c.Image.Tag),
 	}
 	for _, m := range c.Mounts {
 		abs, err := filepath.Abs(m.Source)
@@ -169,9 +169,9 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 // maxSockPath is macOS sun_path (104) minus the terminating NUL.
 const maxSockPath = 104
 
-func orDefault(s, d string) string {
+func orDefault(s string) string {
 	if s == "" {
-		return d
+		return "latest"
 	}
 	return s
 }

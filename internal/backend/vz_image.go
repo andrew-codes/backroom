@@ -19,7 +19,7 @@ import (
 // setup in docs/backends/macos.md before it is agent_ready.
 func (v *vz) PullImage(ctx context.Context, ref string, opts PullOptions) error {
 	name, tag, _ := strings.Cut(ref, ":")
-	tag = orDefault(tag, "latest")
+	tag = orDefault(tag)
 	if !vzstore.ValidName(name) || !vzstore.ValidName(tag) {
 		return fmt.Errorf("invalid image reference %q: want name[:tag]", ref)
 	}
