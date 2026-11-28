@@ -33,10 +33,7 @@ jobs:
           python-version: "3.13"
       - name: Install PyYAML
         run: python -m pip install --disable-pip-version-check pyyaml==6.0.2
-      - name: Unit tests
-        run: python -m unittest discover -s runners/tools -v
-      - name: Check workflows
-        run: python runners/tools/check_self_hosted_workflows.py .
+      - run: make runners-policy
 
   windows-image:
     name: windows runner image definition
@@ -83,13 +80,3 @@ jobs:
           $findings = Invoke-ScriptAnalyzer -Path runners/windows -Recurse -Severity Warning, Error
           $findings | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize | Out-String -Width 200
           if ($findings -or $failed) { exit 1 }
-
-  markdown:
-    name: markdown lint
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: markdownlint
-        run: npx --yes markdownlint-cli2@0.24.2 --config runners/.markdownlint.jsonc "runners/**/*.md" "docs/runners/**/*.md"

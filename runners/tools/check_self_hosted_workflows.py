@@ -11,7 +11,9 @@ A job is treated as self-hosted when its `runs-on`:
   * contains the label `self-hosted`, or any label listed in SELF_HOSTED_LABELS
     (the labels backroom registers its own runners with), or
   * uses a `group:` key (runner groups only contain self-hosted or larger runners), or
-  * is a `${{ ... }}` expression, because that cannot be proven hosted.
+  * is a `${{ ... }}` expression, because that cannot be proven hosted. The one
+    exception is `${{ matrix.<key> }}` with literal values in the job's own
+    matrix: each value is checked as if it were written in `runs-on`.
 
 Exit status is 0 when clean, 1 when violations were found, 2 on a usage or
 parse error.
@@ -38,6 +40,25 @@ SAFE_TRIGGERS = frozenset({"push", "workflow_dispatch", "schedule"})
 SELF_HOSTED_LABELS = ("self-hosted", "backroom-windows-hyperv", "backroom-linux-kvm", "backroom-macos-applevz")
 
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
+MATRIX_REFERENCE = re.compile(r"^\$\{\{\s*matrix\.([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}$")
+
+
+def matrix_values(job: dict[Any, Any], key: str) -> list[str] | None:
+    """Return every value `matrix.<key>` can take, or None if it cannot be known statically."""
+    strategy = job.get("strategy")
+    matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+    if not isinstance(matrix, dict):
+        return None
+    values: list[str] = []
+    axis = matrix.get(key)
+    if isinstance(axis, list):
+        values.extend(str(item) for item in axis)
+    elif axis is not None:
+        return None  # an expression such as fromJSON(...) cannot be resolved
+    for entry in matrix.get("include") or []:
+        if isinstance(entry, dict) and key in entry:
+            values.append(str(entry[key]))
+    return values or None
 
 
 def triggers(workflow: dict[Any, Any]) -> set[str]:
@@ -76,8 +97,14 @@ def job_problem(job: Any) -> str | None:
         return "runs-on uses a runner group"
     for label in labels:
         if EXPRESSION.search(label):
-            return f"runs-on is an expression ({label.strip()}), which cannot be proven hosted"
-        if label.strip().lower() in SELF_HOSTED_LABELS:
+            reference = MATRIX_REFERENCE.match(label.strip())
+            resolved = matrix_values(job, reference.group(1)) if reference else None
+            if resolved is None:
+                return f"runs-on is an expression ({label.strip()}), which cannot be proven hosted"
+            for value in resolved:
+                if value.strip().lower() in SELF_HOSTED_LABELS or EXPRESSION.search(value):
+                    return f"runs-on matrix value '{value.strip()}' targets a self-hosted runner"
+        elif label.strip().lower() in SELF_HOSTED_LABELS:
             return f"runs-on targets the self-hosted label '{label.strip()}'"
     return None
 

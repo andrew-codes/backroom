@@ -2,11 +2,13 @@ globs:
   - "*.md"
   - "docs/**/*.md"
   - "agent-docs/**/*.md"
+  - "runners/**/*.md"
 ignores:
   - node_modules
 config:
   MD013: false # line length: prose is one paragraph per line
   MD041: false # front matter supplies the title in docs/
+  MD060: false # table delimiter row style
   MD024:
     siblings_only: true
   MD025:

@@ -96,6 +96,44 @@ class CheckSelfHostedWorkflows(unittest.TestCase):
                 steps: [{run: echo hi}]
         """))
 
+    def test_matrix_of_hosted_labels_on_pull_request_passes(self):
+        self.assertEqual(0, run("""
+            on: pull_request
+            jobs:
+              test:
+                runs-on: ${{ matrix.os }}
+                strategy:
+                  matrix:
+                    os: [ubuntu-latest, macos-latest, windows-latest]
+                steps: [{run: echo hi}]
+        """))
+
+    def test_matrix_containing_self_hosted_label_fails(self):
+        self.assertEqual(1, run("""
+            on: pull_request
+            jobs:
+              test:
+                runs-on: ${{ matrix.os }}
+                strategy:
+                  matrix:
+                    os: [ubuntu-latest]
+                    include:
+                      - os: backroom-windows-hyperv
+                steps: [{run: echo hi}]
+        """))
+
+    def test_matrix_from_json_fails(self):
+        self.assertEqual(1, run("""
+            on: pull_request
+            jobs:
+              test:
+                runs-on: ${{ matrix.os }}
+                strategy:
+                  matrix:
+                    os: ${{ fromJSON(needs.plan.outputs.os) }}
+                steps: [{run: echo hi}]
+        """))
+
     def test_self_hosted_on_workflow_call_fails(self):
         self.assertEqual(1, run("""
             on: [push, workflow_call]

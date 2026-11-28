@@ -20,39 +20,4 @@ Definition of the custom Windows GitHub Actions runner used for Hyper-V backend 
 
 Everything in `scripts/` is copied into the image at `C:\backroom\`.
 
-## Rules for changes
-
-- Never commit an ISO, image, product key, password, token, rendered answer file or JIT config. `.gitignore` here blocks the usual file types, but it is not a substitute for care.
-- Secrets and site values come from `PKR_VAR_*` environment variables or an untracked `*.auto.pkrvars.hcl`. Do not add defaults for them.
-- Keep scripts compatible with Windows PowerShell 5.1, the version on a fresh Windows Server.
-- No runner registration, token or URL is baked into the image.
-- A workflow that uses a self-hosted label may only be triggered by `push`, `workflow_dispatch` or `schedule`. See [docs/runners/security.md](../../docs/runners/security.md).
-- The ephemeral controller and the Linux and macOS runners are later phases, out of scope here.
-
-## Validate without a Proxmox host
-
-Run from the repo root. None of this contacts Proxmox.
-
-```sh
-packer init runners/windows/packer
-packer fmt -check -recursive runners/windows/packer
-PKR_VAR_proxmox_url=https://pve.invalid:8006/api2/json PKR_VAR_proxmox_username='ci@pve!x' \
-PKR_VAR_proxmox_token=x PKR_VAR_proxmox_node=n PKR_VAR_vm_storage_pool=p PKR_VAR_iso_storage_pool=i \
-PKR_VAR_network_bridge=vmbr0 PKR_VAR_windows_iso_file=i:iso/w.iso PKR_VAR_virtio_iso_file=i:iso/v.iso \
-PKR_VAR_windows_image_name=x PKR_VAR_build_password=x PKR_VAR_runner_password=x \
-PKR_VAR_runner_version=0.0.0 PKR_VAR_go_version=0.0.0 PKR_VAR_git_version=0.0.0.windows.1 \
-  packer validate runners/windows/packer
-pwsh -NoProfile -Command "Invoke-ScriptAnalyzer -Path runners/windows -Recurse -Severity Warning,Error"
-python3 -m unittest discover -s runners/tools
-npx --yes markdownlint-cli2@0.24.2 --config runners/.markdownlint.jsonc "runners/**/*.md" "docs/runners/**/*.md"
-```
-
-The same checks run in `.github/workflows/runners.yml`.
-
-## Not verified yet
-
-Phase 0 exists to answer these on real hardware. The repo has not been built against a Proxmox host.
-
-- Whether nested Hyper-V is stable on the AMD EPYC host with PVE 8.3.
-- The `boot_command` key presses for the UEFI "press any key" prompt, and the VirtIO driver paths for your ISO.
-- `run.cmd --jitconfig` against the pinned runner version.
+Change rules and validation steps for agents are in the agent docs (`agent-docs/runners.md`). The runner security rules are in [docs/runners/security.md](../../docs/runners/security.md).

@@ -1,3 +1,8 @@
+---
+title: CI runners
+order: 6
+---
+
 # Custom CI runners
 
 Backroom's backend tests drive real virtual machines, so some of them cannot run on GitHub-hosted runners. This folder documents the custom runners, which are defined and built from this repo.

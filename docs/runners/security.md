@@ -1,3 +1,8 @@
+---
+title: Runner security rules
+order: 2
+---
+
 # Runner security rules
 
 Backroom is a public repository. GitHub says self-hosted runners should almost never be used on public repositories, because anyone who can fork the repo and open a pull request may be able to run code on the runner. We keep the repo public, so these rules are what make self-hosted runners safe enough.
@@ -38,14 +43,13 @@ The `runners` workflow runs `runners/tools/check_self_hosted_workflows.py` on ev
 
 - uses `self-hosted` or one of backroom's own runner labels in `runs-on`
 - uses a runner group in `runs-on`
-- uses a `${{ ... }}` expression in `runs-on`, because that cannot be proven to be a hosted runner
+- uses a `${{ ... }}` expression in `runs-on`, because that cannot be proven to be a hosted runner. The exception is `${{ matrix.<key> }}` with literal values in the job's own matrix, such as the OS matrix in `ci.yml`. Each value is checked as if it were written directly.
 
 If you add a new runner label, add it to `SELF_HOSTED_LABELS` in that script. Run the checks locally with:
 
 ```sh
 python3 -m pip install pyyaml
-python3 -m unittest discover -s runners/tools
-python3 runners/tools/check_self_hosted_workflows.py .
+make runners-policy
 ```
 
 The lint catches a maintainer mistake, such as `runs-on: self-hosted` in a `pull_request` workflow. It does not replace review. Changes to `.github/workflows/` and `runners/` deserve a careful look from a maintainer, and a `CODEOWNERS` entry for those paths is a good follow-up.
