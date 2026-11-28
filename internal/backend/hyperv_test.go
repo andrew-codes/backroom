@@ -37,6 +37,12 @@ func newFakeHyperV() *fakeHyperV {
 		thumb: hyperv.Thumbnail{Width: 2, Height: 1, Data: []byte{0xff, 0xff, 0x00, 0xf8}}}
 }
 
+func (f *fakeHyperV) setFail(op string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail[op] = err
+}
+
 func (f *fakeHyperV) do(op, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -265,7 +271,7 @@ func TestHyperVCreateFailures(t *testing.T) {
 	for _, op := range []string{"disksize", "states", "newdisk", "create"} {
 		t.Run(op, func(t *testing.T) {
 			b, fake := newTestHyperV(t, deadDial)
-			fake.fail[op] = boom
+			fake.setFail(op, boom)
 			if _, err := b.Create(ctx, hvSpec(t, "web")); !errors.Is(err, boom) {
 				t.Fatalf("err = %v", err)
 			}
@@ -389,7 +395,7 @@ func TestHyperVStartFailures(t *testing.T) {
 		if _, err := b.Create(ctx, hvSpec(t, "web")); err != nil {
 			t.Fatal(err)
 		}
-		fake.fail["states"] = errors.New("denied")
+		fake.setFail("states", errors.New("denied"))
 		if err := b.Start(ctx, "web"); err == nil {
 			t.Error("want error")
 		}
@@ -408,7 +414,7 @@ func TestHyperVStartFailures(t *testing.T) {
 		if _, err := b.Create(ctx, hvSpec(t, "web")); err != nil {
 			t.Fatal(err)
 		}
-		fake.fail["start"] = errors.New("no memory")
+		fake.setFail("start", errors.New("no memory"))
 		if err := b.Start(ctx, "web"); err == nil || !strings.Contains(err.Error(), "no memory") {
 			t.Errorf("err = %v", err)
 		}
@@ -535,11 +541,11 @@ func TestHyperVStopAndDeleteErrors(t *testing.T) {
 	if _, err := b.Create(ctx, hvSpec(t, "web")); err != nil {
 		t.Fatal(err)
 	}
-	fake.fail["stop"] = errors.New("busy")
+	fake.setFail("stop", errors.New("busy"))
 	if err := b.Stop(ctx, "web"); err == nil {
 		t.Error("Stop: want error")
 	}
-	fake.fail["remove"] = errors.New("busy")
+	fake.setFail("remove", errors.New("busy"))
 	if err := b.Delete(ctx, "web"); err == nil {
 		t.Error("Delete: want error")
 	}
@@ -557,7 +563,7 @@ func TestHyperVScreenshotErrors(t *testing.T) {
 	if err := b.Start(ctx, "web"); err != nil {
 		t.Fatal(err)
 	}
-	fake.fail["screenshot"] = errors.New("no video")
+	fake.setFail("screenshot", errors.New("no video"))
 	if _, err := b.Screenshot(ctx, "web"); err == nil || !strings.Contains(err.Error(), "no video") {
 		t.Errorf("err = %v", err)
 	}
