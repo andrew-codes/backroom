@@ -108,7 +108,9 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		}
 	}
 	var img vzstore.Image
-	_ = vzstore.ReadJSON(filepath.Join(imgDir, vzstore.ImageFile), &img)
+	if err := vzstore.ReadJSON(filepath.Join(imgDir, vzstore.ImageFile), &img); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return VM{}, fmt.Errorf("read image metadata in %s: %w", imgDir, err)
+	}
 
 	if img.MinCPUs > 0 && c.Resources.CPUs >= 0 && uint64(c.Resources.CPUs) < img.MinCPUs {
 		return VM{}, fmt.Errorf("image %s:%s needs at least %d CPUs, config has %d; set resources.cpus", c.Image.Name, orDefault(c.Image.Tag), img.MinCPUs, c.Resources.CPUs)

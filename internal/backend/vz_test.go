@@ -190,6 +190,32 @@ func TestVZCreateRejectsBelowImageMinimums(t *testing.T) {
 	}
 }
 
+func TestVZCreateRejectsCorruptImageMetadata(t *testing.T) {
+	v, _ := fixture(t, true)
+	img := v.store.ImageDir("macos", "latest")
+	if err := os.WriteFile(filepath.Join(img, vzstore.ImageFile), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := v.Create(context.Background(), spec("bad"))
+	if err == nil || !strings.Contains(err.Error(), "image metadata") {
+		t.Fatalf("want image metadata error, got %v", err)
+	}
+	if _, serr := v.store.LoadSpec("bad"); serr == nil {
+		t.Error("rejected VM must not be left behind")
+	}
+}
+
+func TestVZCreateToleratesMissingImageMetadata(t *testing.T) {
+	v, _ := fixture(t, true)
+	img := v.store.ImageDir("macos", "latest")
+	if err := os.Remove(filepath.Join(img, vzstore.ImageFile)); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if _, err := v.Create(context.Background(), spec("nometa")); err != nil {
+		t.Fatalf("missing image.json must be tolerated: %v", err)
+	}
+}
+
 func TestVZCreateRejectsLongSocketPath(t *testing.T) {
 	v, _ := fixture(t, true)
 	cs := spec(strings.Repeat("n", 63))
