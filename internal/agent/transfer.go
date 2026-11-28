@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -92,11 +91,11 @@ func extractTar(r io.Reader, dst string) error {
 		if err != nil {
 			return err
 		}
-		if slices.Contains(strings.Split(hdr.Name, "/"), "..") {
+		if !filepath.IsLocal(filepath.FromSlash(hdr.Name)) {
 			return fmt.Errorf("unsafe archive entry %q", hdr.Name)
 		}
 		name := path.Clean(hdr.Name)
-		if name == "." || path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
+		if name == "." {
 			return fmt.Errorf("unsafe archive entry %q", hdr.Name)
 		}
 		first, rest, _ := strings.Cut(name, "/")
