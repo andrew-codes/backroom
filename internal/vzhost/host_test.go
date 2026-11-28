@@ -163,7 +163,7 @@ func TestAgentProxy(t *testing.T) {
 	if err := cl.Ping(context.Background()); err != nil {
 		t.Fatalf("ping through proxy: %v", err)
 	}
-	resp, err := cl.Exec(context.Background(), []string{"sh", "-c", "echo hi; exit 4"}, nil, "")
+	resp, err := cl.Exec(context.Background(), []string{"sh", "-c", "echo hi; exit 4"}, nil, "", "")
 	if err != nil || resp.ExitCode != 4 || strings.TrimSpace(string(resp.Stdout)) != "hi" {
 		t.Errorf("exec through proxy: %+v %v", resp, err)
 	}

@@ -164,6 +164,7 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		CPUs: uint(max(c.Resources.CPUs, 1)), Memory: uint64(c.Resources.Memory),
 		Width: 1920, Height: 1080, PPI: 144,
 		Image: c.Image.Name + ":" + orDefault(c.Image.Tag),
+		Exec:  c.ExecDefaults(),
 	}
 	if sp.Mounts, err = vzMounts(c.Mounts); err != nil {
 		return VM{}, err
@@ -399,7 +400,14 @@ func (v *vz) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, 
 	if err := v.running(id); err != nil {
 		return ExecResult{}, err
 	}
-	resp, err := v.agent(id).Exec(ctx, req.Command, req.Env, req.Dir)
+	sp, err := v.store.LoadSpec(id)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	if req, err = applyExecDefaults(sp.Exec, req); err != nil {
+		return ExecResult{}, err
+	}
+	resp, err := v.agent(id).Exec(ctx, req.Command, req.Env, req.Dir, req.User)
 	if err != nil {
 		return ExecResult{}, err
 	}

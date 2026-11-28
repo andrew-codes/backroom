@@ -64,7 +64,7 @@ func TestExec(t *testing.T) {
 	c := serveOn(t)
 	ctx := context.Background()
 
-	r, err := c.Exec(ctx, []string{"sh", "-c", `echo "out $GREETING"; echo err >&2; pwd`}, map[string]string{"GREETING": "hi"}, "/")
+	r, err := c.Exec(ctx, []string{"sh", "-c", `echo "out $GREETING"; echo err >&2; pwd`}, map[string]string{"GREETING": "hi"}, "/", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,15 +72,15 @@ func TestExec(t *testing.T) {
 		t.Errorf("resp = %+v", r)
 	}
 
-	r, err = c.Exec(ctx, []string{"sh", "-c", "exit 7"}, nil, "")
+	r, err = c.Exec(ctx, []string{"sh", "-c", "exit 7"}, nil, "", "")
 	if err != nil || r.ExitCode != 7 {
 		t.Errorf("exit code: %+v, %v", r, err)
 	}
 
-	if _, err = c.Exec(ctx, []string{"/no/such/binary"}, nil, ""); err == nil || !strings.Contains(err.Error(), "guest exec") {
+	if _, err = c.Exec(ctx, []string{"/no/such/binary"}, nil, "", ""); err == nil || !strings.Contains(err.Error(), "guest exec") {
 		t.Errorf("missing binary err = %v", err)
 	}
-	if _, err = c.Exec(ctx, nil, nil, ""); err == nil {
+	if _, err = c.Exec(ctx, nil, nil, "", ""); err == nil {
 		t.Error("empty command must fail")
 	}
 }
@@ -90,7 +90,7 @@ func TestExecLargeOutput(t *testing.T) {
 		t.Skip("needs a POSIX shell")
 	}
 	c := serveOn(t)
-	r, err := c.Exec(context.Background(), []string{"sh", "-c", "head -c 3000000 /dev/zero | tr '\\0' x"}, nil, "")
+	r, err := c.Exec(context.Background(), []string{"sh", "-c", "head -c 3000000 /dev/zero | tr '\\0' x"}, nil, "", "")
 	if err != nil || len(r.Stdout) != 3000000 {
 		t.Fatalf("len=%d err=%v", len(r.Stdout), err)
 	}
@@ -104,7 +104,7 @@ func TestExecCancel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	if _, err := c.Exec(ctx, []string{"sleep", "10"}, nil, ""); err == nil {
+	if _, err := c.Exec(ctx, []string{"sleep", "10"}, nil, "", ""); err == nil {
 		t.Fatal("want an error")
 	}
 	if time.Since(start) > 5*time.Second {

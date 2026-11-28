@@ -65,10 +65,10 @@ Resolves the image named in the definition from the local store (it fails with `
 ### exec
 
 ```sh
-backroom exec [--env KEY=VALUE]... [--dir /path] <name> -- <command> [args...]
+backroom exec [--env KEY=VALUE]... [--dir /path] [--user name] <name> -- <command> [args...]
 ```
 
-Runs the command in the guest and waits. Stdout and stderr are passed through. With `--output json`, stdout is `{"exit_code": 0, "stdout": "...", "stderr": "..."}`. There is no stdin and no TTY.
+Runs the command in the guest and waits. Stdout and stderr are passed through. With `--output json`, stdout is `{"exit_code": 0, "stdout": "...", "stderr": "..."}`. There is no stdin and no TTY. The definition's `env`, `secrets`, `workdir` and `user` are applied first; `--env`, `--dir` and `--user` override them (see [secrets](../concepts/config-versus-image.md#secrets)). Windows guests run commands as the agent's own account, so `user` is rejected there.
 
 ### run
 

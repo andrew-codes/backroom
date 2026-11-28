@@ -582,3 +582,32 @@ func TestFormatSize(t *testing.T) {
 		}
 	}
 }
+
+func TestHyperVExecDefaults(t *testing.T) {
+	b, _ := newTestHyperV(t, agentDial)
+	ctx := context.Background()
+	useSecrets(t, map[string]string{"HOST_TOKEN": "s3cret-value"}, nil)
+	sp := hvSpec(t, "web")
+	sp.Config.Env = map[string]string{"MODE": "dev"}
+	sp.Config.Secrets = []config.Secret{{Name: "TOKEN", FromEnv: "HOST_TOKEN"}}
+	sp.Config.Workdir = t.TempDir()
+	if _, err := b.Create(ctx, sp); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := b.Exec(ctx, "web", ExecRequest{Command: []string{"go", "env", "GOOS"}, Env: map[string]string{"MODE": "flag"}})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("Exec = %+v, %v", res, err)
+	}
+	assertNoSecretOnDisk(t, b.vmDir("web"), "s3cret-value")
+	rec, _, err := b.load("web")
+	if err != nil || rec.Exec.Secrets[0].FromEnv != "HOST_TOKEN" || rec.Exec.Workdir != sp.Config.Workdir {
+		t.Errorf("record = %+v, %v", rec, err)
+	}
+	useSecrets(t, nil, nil)
+	if _, err := b.Exec(ctx, "web", ExecRequest{Command: []string{"x"}}); err == nil || !strings.Contains(err.Error(), "HOST_TOKEN is not set") {
+		t.Errorf("missing secret err = %v", err)
+	}
+}

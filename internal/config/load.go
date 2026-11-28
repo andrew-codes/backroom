@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 )
@@ -42,7 +43,13 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
-	return Parse(data)
+	c, err := Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	// Relative secret files are relative to the definition, not the cwd.
+	c.absSecretFiles(filepath.Dir(path))
+	return c, nil
 }
 
 func (c *Config) applyDefaults() {

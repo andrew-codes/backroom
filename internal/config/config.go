@@ -32,6 +32,13 @@ type Config struct {
 	Mounts    []Mount     `yaml:"mounts,omitempty" json:"mounts,omitempty"`
 	Ports     []Port      `yaml:"ports,omitempty" json:"ports,omitempty"`
 	Provision []Provision `yaml:"provision,omitempty" json:"provision,omitempty"`
+	// Secrets are named values read from the host when a command runs. The
+	// file only references where a value lives; it never holds the value.
+	Secrets []Secret `yaml:"secrets,omitempty" json:"secrets,omitempty"`
+	// Env, Workdir and User are the defaults exec applies to every command.
+	Env     map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	Workdir string            `yaml:"workdir,omitempty" json:"workdir,omitempty"`
+	User    string            `yaml:"user,omitempty" json:"user,omitempty"`
 }
 
 // Backend names accepted by Config.Backend.

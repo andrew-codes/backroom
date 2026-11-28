@@ -48,8 +48,11 @@ func (c Client) WaitReady(ctx context.Context, timeout time.Duration) error {
 }
 
 // Exec runs a command in the guest and waits for it to finish.
-func (c Client) Exec(ctx context.Context, command []string, env map[string]string, dir string) (Response, error) {
-	resp, err := c.do(ctx, Request{Op: OpExec, Command: command, Env: env, Dir: dir})
+//
+// env may carry secrets: it travels only on the channel and is never logged or
+// stored. user, when set, is the guest account the command runs as.
+func (c Client) Exec(ctx context.Context, command []string, env map[string]string, dir, user string) (Response, error) {
+	resp, err := c.do(ctx, Request{Op: OpExec, Command: command, Env: env, Dir: dir, User: user})
 	if err != nil {
 		return Response{}, err
 	}

@@ -21,6 +21,9 @@ var (
 	imageNamePattern = regexp.MustCompile(`^[a-z0-9]+([._/-][a-z0-9]+)*$`)
 	tagPattern       = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 	digestPattern    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	envNamePattern   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	userPattern      = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@\\-]*$`)
+	winPathPattern   = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 )
 
 // Validate returns the problems with the reference, each prefixed with the
@@ -121,8 +124,50 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	p = append(p, c.validateExec()...)
+
 	if len(p) > 0 {
 		return &ValidationError{Problems: p}
 	}
 	return nil
+}
+
+// validateExec checks secrets, env, workdir and user.
+func (c *Config) validateExec() []string {
+	var p []string
+	add := func(format string, args ...any) { p = append(p, fmt.Sprintf(format, args...)) }
+
+	for k := range c.Env {
+		if !envNamePattern.MatchString(k) {
+			add("env: %q is not a valid variable name", k)
+		}
+	}
+	names := map[string]bool{}
+	for i, s := range c.Secrets {
+		switch {
+		case !envNamePattern.MatchString(s.Name):
+			add("secrets[%d].name: %q is not a valid variable name", i, s.Name)
+		case names[s.Name]:
+			add("secrets[%d].name: duplicate secret %q", i, s.Name)
+		}
+		names[s.Name] = true
+		if _, ok := c.Env[s.Name]; ok {
+			add("secrets[%d].name: %q is also set in env; a secret must not be written in the file", i, s.Name)
+		}
+		switch {
+		case s.FromEnv == "" && s.FromFile == "":
+			add("secrets[%d]: one of from_env or from_file is required", i)
+		case s.FromEnv != "" && s.FromFile != "":
+			add("secrets[%d]: from_env and from_file are mutually exclusive", i)
+		case s.FromEnv != "" && !envNamePattern.MatchString(s.FromEnv):
+			add("secrets[%d].from_env: %q is not a valid variable name", i, s.FromEnv)
+		}
+	}
+	if w := c.Workdir; w != "" && !strings.HasPrefix(w, "/") && !winPathPattern.MatchString(w) {
+		add("workdir: %q must be an absolute guest path", w)
+	}
+	if c.User != "" && !userPattern.MatchString(c.User) {
+		add("user: %q must be a user name or numeric id", c.User)
+	}
+	return p
 }

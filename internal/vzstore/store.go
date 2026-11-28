@@ -19,6 +19,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/andrew-codes/backroom/internal/config"
+
 	"github.com/andrew-codes/backroom/internal/paths"
 )
 
@@ -105,6 +107,8 @@ type Spec struct {
 	CPUs   uint    `json:"cpus"`
 	Memory uint64  `json:"memory_bytes"`
 	Mounts []Mount `json:"mounts,omitempty"`
+	// Exec holds the definition's exec defaults: secret references, not values.
+	Exec config.ExecDefaults `json:"exec,omitzero"`
 	// Display is the guest framebuffer.
 	Width  int `json:"width"`
 	Height int `json:"height"`

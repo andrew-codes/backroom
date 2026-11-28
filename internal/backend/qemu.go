@@ -63,7 +63,9 @@ type vmRecord struct {
 	CPUs      int           `json:"cpus"`
 	MemoryMiB uint64        `json:"memory_mib"`
 	Ports     []config.Port `json:"ports,omitempty"`
-	State     State         `json:"state"`
+	// Exec holds the definition's exec defaults: secret references, not values.
+	Exec  config.ExecDefaults `json:"exec,omitzero"`
+	State State               `json:"state"`
 }
 
 func (b *qemuBackend) vmDir(id string) string { return filepath.Join(paths.VMs(b.home), id) }
@@ -171,6 +173,7 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		CPUs:      c.Resources.CPUs,
 		MemoryMiB: uint64(c.Resources.Memory / config.MiB),
 		Ports:     c.Ports,
+		Exec:      c.ExecDefaults(),
 		State:     StateCreated,
 	}
 	if err := b.save(dir, rec); err != nil {
@@ -307,14 +310,17 @@ func (b *qemuBackend) Delete(ctx context.Context, id string) error {
 
 // Exec runs a command in the guest through the agent and waits for it.
 func (b *qemuBackend) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
-	_, dir, err := b.load(id)
+	rec, dir, err := b.load(id)
 	if err != nil {
 		return ExecResult{}, err
 	}
 	if _, running := b.livePID(dir); !running {
 		return ExecResult{}, fmt.Errorf("vm %q is not running", id)
 	}
-	resp, err := agent.Client{Socket: filepath.Join(dir, "agent.sock")}.Exec(ctx, req.Command, req.Env, req.Dir)
+	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
+		return ExecResult{}, err
+	}
+	resp, err := agent.Client{Socket: filepath.Join(dir, "agent.sock")}.Exec(ctx, req.Command, req.Env, req.Dir, req.User)
 	if err != nil {
 		return ExecResult{}, err
 	}

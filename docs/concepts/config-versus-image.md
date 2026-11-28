@@ -50,5 +50,15 @@ The config never contains image data, and this repository distributes no images.
 | `mounts` | Host directories shared into the guest (`source`, `target`, `readonly`) | none |
 | `ports` | Host to guest forwards (`host`, `guest`, `protocol` of `tcp` or `udp`) | none |
 | `provision` | Ordered steps run after first boot (`name`, `run`, `env`, `timeout`) | none |
+| `env` | Environment variables `exec` sets in the guest | none |
+| `workdir` | Absolute guest directory `exec` runs in | the agent's own |
+| `user` | Guest user `exec` runs as (Linux and macOS guests) | the agent's own |
+| `secrets` | Named values `exec` reads from the host: `name` plus one of `from_env` or `from_file` | none |
+
+### Secrets
+
+A secret is a reference, never a value. `from_env` names a host environment variable and `from_file` a host file (a relative path is relative to the definition file; one trailing newline is dropped). `backroom exec` reads the value each time it runs and hands it to the guest command as the environment variable `name`. It is not written to the definition, to any file backroom keeps for the VM, to a log or to a command line. A missing variable or file fails `exec` and names it. `secrets[].name` must not also appear in `env`.
+
+Precedence for one `exec`, lowest first: `env`, `secrets`, then `--env`. `--dir` and `--user` replace `workdir` and `user`.
 
 Unknown fields are rejected so typos fail loudly. Run [`backroom config validate`](../cli/index.md) to check a file.

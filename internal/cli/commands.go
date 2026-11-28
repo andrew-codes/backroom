@@ -258,11 +258,11 @@ func newLsCmd(d Deps, opts *options) *cobra.Command {
 
 func newExecCmd(d Deps, opts *options) *cobra.Command {
 	var env []string
-	var dir string
+	var dir, user string
 	cmd := &cobra.Command{
 		Use:   "exec <name> -- <command> [args...]",
 		Short: "Run a command inside a VM",
-		Long:  "Run a command inside a running VM and wait for it. The command's stdout and stderr are passed through and backroom exits with the command's exit code. With --output json, stdout carries {exit_code, stdout, stderr}; the exit code is still propagated.",
+		Long:  "Run a command inside a running VM and wait for it. The definition's env, secrets, workdir and user apply as defaults; --env, --dir and --user override them. Secrets are read from the host each time and never stored. The command's stdout and stderr are passed through and backroom exits with the command's exit code. With --output json, stdout carries {exit_code, stdout, stderr}; the exit code is still propagated.",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
 			// With flag parsing stopped at the VM name, a separating "--" is
@@ -274,7 +274,7 @@ func newExecCmd(d Deps, opts *options) *cobra.Command {
 			if len(command) == 0 {
 				return errors.New("exec: no command given")
 			}
-			req := backend.ExecRequest{Command: command, Dir: dir}
+			req := backend.ExecRequest{Command: command, Dir: dir, User: user}
 			var err error
 			if req.Env, err = parseEnv(env); err != nil {
 				return err
@@ -289,7 +289,8 @@ func newExecCmd(d Deps, opts *options) *cobra.Command {
 	// Flags after the VM name belong to the guest command.
 	cmd.Flags().SetInterspersed(false)
 	cmd.Flags().StringArrayVar(&env, "env", nil, "environment variable for the command, KEY=VALUE (repeatable)")
-	cmd.Flags().StringVar(&dir, "dir", "", "working directory inside the guest")
+	cmd.Flags().StringVar(&dir, "dir", "", "working directory inside the guest (default: workdir from the definition)")
+	cmd.Flags().StringVar(&user, "user", "", "guest user to run the command as (default: user from the definition)")
 	return cmd
 }
 
