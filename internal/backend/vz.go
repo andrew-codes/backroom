@@ -20,7 +20,7 @@ import (
 // everywhere; only Default (vz_darwin.go) selects it. Each running VM is owned
 // by a separate backroom-vzhost process (cgo, Code-Hex/vz) that outlives the
 // CLI and serves a unix control socket in the VM directory; see
-// agent-docs/decisions/0007-macos-vz-driver.md.
+// agent-docs/decisions/0008-macos-vz-driver.md.
 
 // vzSys is the part of the driver that touches the operating system.
 type vzSys interface {

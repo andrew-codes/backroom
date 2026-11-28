@@ -12,17 +12,21 @@ package main
 #include <sys/socket.h>
 #include <sys/vsock.h>
 #include <errno.h>
+#include <fcntl.h>
 
 // accept_vsock returns the new fd, or -errno (read in the same call).
 static int accept_vsock(int lfd) {
 	int c = accept(lfd, NULL, NULL);
-	return c >= 0 ? c : -errno;
+	if (c < 0) return -errno;
+	fcntl(c, F_SETFD, FD_CLOEXEC);
+	return c;
 }
 
 // listen_vsock returns a listening AF_VSOCK socket on port, or -1.
 static int listen_vsock(uint32_t port) {
 	int fd = socket(AF_VSOCK, SOCK_STREAM, 0);
 	if (fd < 0) return -1;
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
 	struct sockaddr_vm sa;
 	memset(&sa, 0, sizeof sa);
 	sa.svm_len = sizeof sa;

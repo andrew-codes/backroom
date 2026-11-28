@@ -108,7 +108,7 @@ Implemented: create, start, stop, delete, exec, status, list, screenshot and inp
 
 ## Requirements elsewhere
 
-Requirements for the macOS backend will be listed when it is implemented. Expect hardware virtualization support on every platform.
+The macOS requirements are in [macOS guests](macos.md). Expect hardware virtualization support on every platform.
 
 ## Building for other platforms
 
