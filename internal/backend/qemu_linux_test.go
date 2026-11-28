@@ -192,3 +192,102 @@ func TestDefaultUsesHome(t *testing.T) {
 		t.Fatalf("Default = %v, %v", b, err)
 	}
 }
+
+// fakeBin installs an executable shell script named name on PATH.
+func fakeBin(t *testing.T, name, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o700); err != nil { //nolint:gosec // test stub
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// testBundle writes a minimal direct-kernel-boot image bundle.
+func testBundle(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	m := `{"schema":1,"arch":"amd64","kernel":"vmlinuz","cmdline":"console=ttyS0"}`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(m), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "vmlinuz"), []byte("k"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestQEMUCreateWritesRecord(t *testing.T) {
+	b := newTestBackend(t)
+	ctx := context.Background()
+	// Stand-in qemu-img: last two args are the disk path and size.
+	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
+	spec := CreateSpec{
+		Config:    config.Config{Name: "vm1", Resources: config.Resources{CPUs: 2, Memory: 512 * config.MiB, Disk: 1 << 30}},
+		ImagePath: testBundle(t),
+	}
+	vm, err := b.Create(ctx, spec)
+	if err != nil || vm.ID != "vm1" {
+		t.Fatalf("Create = %+v, %v", vm, err)
+	}
+	if _, err := os.Stat(filepath.Join(b.vmDir("vm1"), "disk.qcow2")); err != nil {
+		t.Errorf("disk not created: %v", err)
+	}
+	st, err := b.Status(ctx, "vm1")
+	if err != nil || st.State != StateCreated {
+		t.Fatalf("Status = %+v, %v", st, err)
+	}
+	if _, err := b.Create(ctx, spec); !errors.Is(err, ErrExists) {
+		t.Errorf("duplicate Create err = %v, want ErrExists", err)
+	}
+
+	// A failing qemu-img must leave no half-created VM behind.
+	fakeBin(t, "qemu-img", `echo boom >&2; exit 1`)
+	spec.Config.Name = "vm2"
+	if _, err := b.Create(ctx, spec); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Errorf("Create err = %v, want qemu-img output", err)
+	}
+	if _, err := os.Stat(b.vmDir("vm2")); !os.IsNotExist(err) {
+		t.Error("failed Create must clean up the VM directory")
+	}
+}
+
+func TestQEMUStartFailures(t *testing.T) {
+	b := newTestBackend(t)
+	ctx := context.Background()
+	dir := seed(t, b, "boot", StateCreated)
+	rec := &vmRecord{ID: "boot", ImagePath: testBundle(t), CPUs: 1, MemoryMiB: 256, State: StateCreated}
+	if err := b.save(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeBin(t, "qemu-system-x86_64", `echo no-such-device >&2; exit 1`)
+	if err := b.Start(ctx, "boot"); err == nil || !strings.Contains(err.Error(), "no-such-device") {
+		t.Errorf("Start err = %v, want qemu log in error", err)
+	}
+
+	fakeBin(t, "qemu-system-x86_64", `exit 0`) // exits without writing a pidfile
+	if err := b.Start(ctx, "boot"); err == nil || !strings.Contains(err.Error(), "exited right after start") {
+		t.Errorf("Start err = %v", err)
+	}
+
+	// A qemu that stays up but whose guest agent never answers is stopped again.
+	t.Setenv(EnvBootTimeout, "1s")
+	fakeBin(t, "qemu-system-x86_64", `
+while [ $# -gt 0 ]; do
+  if [ "$1" = -pidfile ]; then pf=$2; fi
+  shift
+done
+sh -c 'sleep 30; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
+echo $! > "$pf"
+sleep 0.3 # let the child exec so its cmdline names the vm dir
+`)
+	err := b.Start(ctx, "boot")
+	if err == nil || !strings.Contains(err.Error(), "guest did not become ready") {
+		t.Fatalf("Start err = %v", err)
+	}
+	st, serr := b.Status(ctx, "boot")
+	if serr != nil || st.State != StateStopped {
+		t.Errorf("after failed boot Status = %+v, %v", st, serr)
+	}
+}
