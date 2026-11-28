@@ -128,7 +128,7 @@ func TestImportRejects(t *testing.T) {
 		"no manifest":     {makeTar(t, false, file{name: "vmlinuz", body: "k"}), "base", "manifest", ""},
 		"missing kernel": {makeTar(t, false, file{name: "manifest.json", body: `{"schema":1,"arch":"amd64","kernel":"vmlinuz"}`}),
 			"base", "missing from the bundle", ""},
-		"wrong arch": {makeTar(t, false, file{name: "manifest.json", body: `{"schema":1,"arch":"arm64","kernel":"k"}`}, file{name: "k", body: "k"}),
+		"wrong arch": {makeTar(t, false, file{name: "manifest.json", body: `{"schema":1,"arch":"mips","kernel":"k"}`}, file{name: "k", body: "k"}),
 			"base", "arch", ""},
 	}
 	for name, tc := range tests {
@@ -233,5 +233,38 @@ func TestManifestDiskImage(t *testing.T) {
 	}
 	if _, err := LoadManifest(t.TempDir()); err == nil {
 		t.Error("missing manifest must fail")
+	}
+}
+
+func TestManifestWindowsARM64(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("win.qcow2", "d")
+	write("vars.fd", "v")
+	good := `{"schema":1,"arch":"arm64","os":"windows","disk":"win.qcow2","disk_format":"qcow2","uefi_vars":"vars.fd"}`
+	write(ManifestFile, good)
+	m, err := LoadManifest(dir)
+	if err != nil || m.GuestOS() != OSWindows || m.UEFIVars != "vars.fd" {
+		t.Fatalf("%+v, %v", m, err)
+	}
+	if (&Manifest{}).GuestOS() != OSLinux {
+		t.Error("default guest os must be linux")
+	}
+	for body, want := range map[string]string{
+		`{"schema":1,"arch":"arm64","disk":"win.qcow2","disk_format":"qcow2"}`:                                   "must be arm64",
+		`{"schema":1,"arch":"amd64","os":"windows","disk":"win.qcow2","disk_format":"qcow2"}`:                    "must be arm64",
+		`{"schema":1,"arch":"amd64","os":"beos","disk":"win.qcow2","disk_format":"qcow2"}`:                       "os",
+		`{"schema":1,"arch":"arm64","os":"windows","kernel":"win.qcow2"}`:                                        "kernel is not allowed",
+		`{"schema":1,"arch":"amd64","disk":"win.qcow2","disk_format":"qcow2","uefi_vars":"vars.fd"}`:             "uefi_vars",
+		`{"schema":1,"arch":"arm64","os":"windows","disk":"win.qcow2","disk_format":"qcow2","uefi_vars":"x.fd"}`: "missing from the bundle",
+	} {
+		write(ManifestFile, body)
+		if _, err := LoadManifest(dir); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", body, err, want)
+		}
 	}
 }

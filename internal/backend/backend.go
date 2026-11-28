@@ -1,10 +1,12 @@
 // Package backend defines the interface to a local virtualization platform.
 //
-// Each platform has one driver, selected by GOOS (and build constraints in the
-// driver file names): vz on darwin, hyperv on windows, qemu on linux. The qemu
-// driver implements create, start, stop, delete, exec, status, list and
-// screenshot; every other operation, and the other drivers, are stubs that
-// return ErrNotImplemented until real support lands.
+// Each platform has one default driver, selected by GOOS (and build
+// constraints in the driver file names): vz on darwin, hyperv on windows, qemu
+// on linux. A definition can pick another driver the platform offers with its
+// backend field (qemu on darwin runs Windows guests); Router does the
+// dispatch. The qemu driver implements create, start, stop, delete, exec,
+// status, list and screenshot; every other operation, and the other drivers,
+// are stubs that return ErrNotImplemented until real support lands.
 package backend
 
 import (

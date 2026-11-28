@@ -8,6 +8,10 @@
 // Response carrying the same ID.
 package agent
 
+// PortName is the virtio-serial port name QEMU gives the agent channel of a
+// Windows guest. The guest sees it as \\.\Global\org.backroom.agent.0.
+const PortName = "org.backroom.agent.0"
+
 // Request operations.
 const (
 	OpPing = "ping"
