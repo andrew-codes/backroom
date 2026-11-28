@@ -1,0 +1,13 @@
+# Agent docs index
+
+Audience: coding agents. Humans read `docs/`. Do not duplicate between the two; link by file path from here only.
+
+- [architecture.md](architecture.md) - package responsibilities and invariants
+- [workflows.md](workflows.md) - exact steps for common changes
+- [decisions/](decisions/) - settled choices; do not reopen without the captain
+
+## Rules
+
+- Keep entries terse and imperative. State the command, not the theory.
+- When a decision changes, add a new numbered record that supersedes the old one. Do not edit history.
+- Update `docs/` for user-facing changes and this tree for agent-facing changes in the same commit.

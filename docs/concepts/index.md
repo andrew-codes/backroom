@@ -1,0 +1,20 @@
+---
+title: Concepts
+order: 2
+---
+
+# Concepts
+
+- [Config versus image](config-versus-image.md): the definition lives in your repo, the image does not.
+
+## Ephemeral VMs
+
+A backroom VM is meant to be thrown away. It is created from a base image using a copy-on-write disk, used for a test run, and deleted. Snapshots and clones let you branch from a prepared state cheaply.
+
+## Not stealing focus
+
+VMs run headless against the platform hypervisor. Screenshots and input go to the guest display, not the host's, so the host cursor, keyboard and focus are never taken over.
+
+## Machine-readable by default for agents
+
+Every command accepts `--output json`. Errors are JSON on stderr with a stable `code`. See the [CLI reference](../cli/index.md).

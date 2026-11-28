@@ -1,0 +1,162 @@
+// Package config defines the declarative VM definition file (backroom.yaml).
+//
+// The file describes how a VM is customized. It references a base image by
+// name and tag or digest but never contains or distributes the image itself.
+package config
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// CurrentVersion is the only supported schema version.
+const CurrentVersion = 1
+
+// DefaultFile is the file name searched for when no path is given.
+const DefaultFile = "backroom.yaml"
+
+// Config is the in-memory form of a backroom.yaml file.
+type Config struct {
+	Version   int         `yaml:"version" json:"version"`
+	Name      string      `yaml:"name" json:"name"`
+	Image     ImageRef    `yaml:"image" json:"image"`
+	Resources Resources   `yaml:"resources" json:"resources"`
+	Mounts    []Mount     `yaml:"mounts,omitempty" json:"mounts,omitempty"`
+	Ports     []Port      `yaml:"ports,omitempty" json:"ports,omitempty"`
+	Provision []Provision `yaml:"provision,omitempty" json:"provision,omitempty"`
+}
+
+// ImageRef points at a base image in the local image store. At least one of
+// Tag or Digest is required; Digest pins the image content exactly.
+type ImageRef struct {
+	Name   string `yaml:"name" json:"name"`
+	Tag    string `yaml:"tag,omitempty" json:"tag,omitempty"`
+	Digest string `yaml:"digest,omitempty" json:"digest,omitempty"`
+}
+
+// Resources are the compute resources given to the VM.
+type Resources struct {
+	CPUs   int  `yaml:"cpus" json:"cpus"`
+	Memory Size `yaml:"memory" json:"memory"`
+	Disk   Size `yaml:"disk" json:"disk"`
+}
+
+// Mount shares a host directory into the guest.
+type Mount struct {
+	Source   string `yaml:"source" json:"source"`
+	Target   string `yaml:"target" json:"target"`
+	ReadOnly bool   `yaml:"readonly,omitempty" json:"readonly,omitempty"`
+}
+
+// Port forwards a host port to a guest port.
+type Port struct {
+	Host     int    `yaml:"host" json:"host"`
+	Guest    int    `yaml:"guest" json:"guest"`
+	Protocol string `yaml:"protocol,omitempty" json:"protocol,omitempty"`
+}
+
+// Provision is one step run inside the guest after first boot.
+type Provision struct {
+	Name    string            `yaml:"name" json:"name"`
+	Run     string            `yaml:"run" json:"run"`
+	Env     map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	Timeout Duration          `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+}
+
+// Size is a byte count written as "<integer><MiB|GiB|TiB>", for example "4GiB".
+type Size uint64
+
+const (
+	// MiB is one mebibyte.
+	MiB Size = 1 << 20
+	// GiB is one gibibyte.
+	GiB Size = 1 << 30
+	// TiB is one tebibyte.
+	TiB Size = 1 << 40
+)
+
+var sizePattern = regexp.MustCompile(`^([1-9][0-9]*)(MiB|GiB|TiB)$`)
+
+// ParseSize parses strings such as "512MiB" or "4GiB".
+func ParseSize(s string) (Size, error) {
+	m := sizePattern.FindStringSubmatch(s)
+	if m == nil {
+		return 0, fmt.Errorf("invalid size %q: want <integer>MiB, GiB or TiB", s)
+	}
+	n, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid size %q: %w", s, err)
+	}
+	unit := map[string]Size{"MiB": MiB, "GiB": GiB, "TiB": TiB}[m[2]]
+	if n > (1<<63)/uint64(unit) {
+		return 0, fmt.Errorf("invalid size %q: too large", s)
+	}
+	return Size(n) * unit, nil
+}
+
+// String renders the size using the largest exact unit.
+func (s Size) String() string {
+	switch {
+	case s == 0:
+		return "0MiB"
+	case s%TiB == 0:
+		return fmt.Sprintf("%dTiB", s/TiB)
+	case s%GiB == 0:
+		return fmt.Sprintf("%dGiB", s/GiB)
+	default:
+		return fmt.Sprintf("%dMiB", s/MiB)
+	}
+}
+
+// MarshalJSON renders the size as its string form.
+func (s Size) MarshalJSON() ([]byte, error) { return []byte(strconv.Quote(s.String())), nil }
+
+// MarshalYAML renders the size as its string form.
+func (s Size) MarshalYAML() (any, error) { return s.String(), nil }
+
+// UnmarshalYAML parses the size from a YAML scalar.
+func (s *Size) UnmarshalYAML(n *yaml.Node) error {
+	var raw string
+	if err := n.Decode(&raw); err != nil {
+		return err
+	}
+	v, err := ParseSize(raw)
+	if err != nil {
+		return err
+	}
+	*s = v
+	return nil
+}
+
+// Duration is a time.Duration written as a Go duration string, for example "5m".
+type Duration time.Duration
+
+// String renders the duration in Go syntax.
+func (d Duration) String() string { return time.Duration(d).String() }
+
+// MarshalJSON renders the duration as a string.
+func (d Duration) MarshalJSON() ([]byte, error) { return []byte(strconv.Quote(d.String())), nil }
+
+// MarshalYAML renders the duration as a string.
+func (d Duration) MarshalYAML() (any, error) { return d.String(), nil }
+
+// IsZero reports whether the duration is unset, so omitempty drops it.
+func (d Duration) IsZero() bool { return d == 0 }
+
+// UnmarshalYAML parses the duration from a YAML scalar.
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	var raw string
+	if err := n.Decode(&raw); err != nil {
+		return err
+	}
+	v, err := time.ParseDuration(raw)
+	if err != nil {
+		return fmt.Errorf("invalid duration %q: %w", raw, err)
+	}
+	*d = Duration(v)
+	return nil
+}

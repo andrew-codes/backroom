@@ -1,5 +1,35 @@
 # backroom
 
-Cross-platform CLI to define, create and run ephemeral virtual machines on your local machine, so several agents can test software in parallel without taking over the host's mouse or focus.
+Cross-platform CLI to define, create and run ephemeral virtual machines on your local machine, so several agents can test software in parallel without taking over the host's mouse, keyboard or focus.
 
-Status: project scaffolding in progress.
+backroom ships as a single Go binary with no scripting runtime. It talks directly to the platform's own hypervisor:
+
+| OS      | Backend                        |
+| ------- | ------------------------------ |
+| macOS   | Apple Virtualization (`vz`)    |
+| Windows | Hyper-V (`hyperv`)             |
+| Linux   | QEMU/KVM, controlled over QMP  |
+
+The tool and the VM definition are separate from the VM image. A small `backroom.yaml` lives in your repository and references a base image by name and tag or digest. The image is built or fetched separately into a local store, so you can version the configuration without versioning or distributing the image. This is the same idea as [hobo](https://hobo.gsquared.app/getting-started/), which is macOS only.
+
+## Status
+
+Early scaffold. The CLI, the config format and the backend interface are defined, and every backend is a stub that returns a "not implemented" error. `backroom version` and `backroom config validate` work today.
+
+## Documentation
+
+- [Documentation index](docs/index.md): getting started, concepts, CLI reference, backends and contributing.
+- [Config versus image](docs/concepts/config-versus-image.md): why the definition and the image are kept apart.
+- [AGENTS.md](AGENTS.md): instructions for coding agents working on this repo.
+
+## Quick start
+
+```sh
+make build
+bin/backroom config validate examples/backroom.yaml
+bin/backroom --output json version
+```
+
+## License
+
+[MIT](LICENSE) © 2026 Andrew Smith.

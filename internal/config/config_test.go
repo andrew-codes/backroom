@@ -1,0 +1,193 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+const full = `
+version: 1
+name: web-tests
+image:
+  name: ubuntu-24.04
+  tag: "1.2.0"
+  digest: ` + digest + `
+resources:
+  cpus: 4
+  memory: 8GiB
+  disk: 40GiB
+mounts:
+  - source: .
+    target: /work
+    readonly: true
+ports:
+  - host: 8080
+    guest: 80
+provision:
+  - name: install
+    run: apt-get install -y curl
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    timeout: 5m
+`
+
+func TestParseFull(t *testing.T) {
+	c, err := Parse([]byte(full))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if c.Name != "web-tests" || c.Image.Name != "ubuntu-24.04" || c.Image.Digest != digest {
+		t.Errorf("unexpected core fields: %+v", c)
+	}
+	if c.Resources.CPUs != 4 || c.Resources.Memory != 8*GiB || c.Resources.Disk != 40*GiB {
+		t.Errorf("unexpected resources: %+v", c.Resources)
+	}
+	if !c.Mounts[0].ReadOnly || c.Mounts[0].Target != "/work" {
+		t.Errorf("unexpected mount: %+v", c.Mounts[0])
+	}
+	if c.Ports[0].Protocol != "tcp" {
+		t.Errorf("protocol default not applied: %+v", c.Ports[0])
+	}
+	if time.Duration(c.Provision[0].Timeout) != 5*time.Minute {
+		t.Errorf("timeout = %v", c.Provision[0].Timeout)
+	}
+}
+
+func TestParseDefaults(t *testing.T) {
+	c, err := Parse([]byte("version: 1\nname: a\nimage: {name: base, tag: latest}\n"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if c.Resources.CPUs != DefaultCPUs || c.Resources.Memory != DefaultMemory || c.Resources.Disk != DefaultDisk {
+		t.Errorf("defaults not applied: %+v", c.Resources)
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"empty", "", "file is empty"},
+		{"unknown field", "version: 1\nname: a\nbogus: 1\nimage: {name: b, tag: t}\n", "bogus"},
+		{"bad version", "version: 2\nname: a\nimage: {name: b, tag: t}\n", "version: must be 1"},
+		{"bad name", "version: 1\nname: Bad_Name\nimage: {name: b, tag: t}\n", "name:"},
+		{"no tag or digest", "version: 1\nname: a\nimage: {name: b}\n", "one of tag or digest"},
+		{"bad digest", "version: 1\nname: a\nimage: {name: b, digest: sha256:zz}\n", "image.digest"},
+		{"bad image name", "version: 1\nname: a\nimage: {name: B, tag: t}\n", "image.name"},
+		{"bad tag", "version: 1\nname: a\nimage: {name: b, tag: '-x'}\n", "image.tag"},
+		{"bad size", "version: 1\nname: a\nimage: {name: b, tag: t}\nresources: {memory: 4GB}\n", "invalid size"},
+		{"small memory", "version: 1\nname: a\nimage: {name: b, tag: t}\nresources: {memory: 128MiB}\n", "resources.memory"},
+		{"small disk", "version: 1\nname: a\nimage: {name: b, tag: t}\nresources: {disk: 512MiB}\n", "resources.disk"},
+		{"too many cpus", "version: 1\nname: a\nimage: {name: b, tag: t}\nresources: {cpus: 999}\n", "resources.cpus"},
+		{"relative target", "version: 1\nname: a\nimage: {name: b, tag: t}\nmounts: [{source: ., target: work}]\n", "absolute guest path"},
+		{"missing source", "version: 1\nname: a\nimage: {name: b, tag: t}\nmounts: [{target: /w}]\n", "mounts[0].source"},
+		{"duplicate target", "version: 1\nname: a\nimage: {name: b, tag: t}\nmounts: [{source: a, target: /w}, {source: b, target: /w}]\n", "duplicate target"},
+		{"bad port", "version: 1\nname: a\nimage: {name: b, tag: t}\nports: [{host: 0, guest: 70000}]\n", "ports[0].host"},
+		{"bad protocol", "version: 1\nname: a\nimage: {name: b, tag: t}\nports: [{host: 1, guest: 2, protocol: sctp}]\n", "protocol"},
+		{"duplicate port", "version: 1\nname: a\nimage: {name: b, tag: t}\nports: [{host: 1, guest: 2}, {host: 1, guest: 3}]\n", "forwarded twice"},
+		{"step missing fields", "version: 1\nname: a\nimage: {name: b, tag: t}\nprovision: [{}]\n", "provision[0].name"},
+		{"step missing run", "version: 1\nname: a\nimage: {name: b, tag: t}\nprovision: [{name: x}]\n", "provision[0].run"},
+		{"duplicate step", "version: 1\nname: a\nimage: {name: b, tag: t}\nprovision: [{name: x, run: a}, {name: x, run: b}]\n", "duplicate step"},
+		{"bad duration", "version: 1\nname: a\nimage: {name: b, tag: t}\nprovision: [{name: x, run: a, timeout: soon}]\n", "invalid duration"},
+		{"negative timeout", "version: 1\nname: a\nimage: {name: b, tag: t}\nprovision: [{name: x, run: a, timeout: -1s}]\n", "must not be negative"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Parse([]byte(tt.yaml))
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			var ve *ValidationError
+			if !errors.As(err, &ve) {
+				t.Fatalf("want *ValidationError, got %T", err)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error %q does not contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidateReportsAllProblems(t *testing.T) {
+	err := (&Config{}).Validate()
+	var ve *ValidationError
+	if !errors.As(err, &ve) || len(ve.Problems) < 4 {
+		t.Fatalf("want several problems, got %v", err)
+	}
+}
+
+func TestLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DefaultFile)
+	if err := os.WriteFile(path, []byte(full), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if _, err := Load(filepath.Join(t.TempDir(), "missing.yaml")); err == nil {
+		t.Fatal("expected error for missing file")
+	}
+}
+
+func TestSizeRoundTrip(t *testing.T) {
+	for _, s := range []string{"512MiB", "4GiB", "2TiB", "1536MiB"} {
+		v, err := ParseSize(s)
+		if err != nil {
+			t.Fatalf("ParseSize(%q): %v", s, err)
+		}
+		if v.String() != s {
+			t.Errorf("String() = %q, want %q", v.String(), s)
+		}
+	}
+	for _, s := range []string{"", "0GiB", "4", "4gb", "-1GiB", "99999999999999999999GiB", "9999999999TiB"} {
+		if _, err := ParseSize(s); err == nil {
+			t.Errorf("ParseSize(%q) should fail", s)
+		}
+	}
+	if Size(0).String() != "0MiB" {
+		t.Error("zero size string")
+	}
+}
+
+func TestMarshal(t *testing.T) {
+	c, err := Parse([]byte(full))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"memory":"8GiB"`, `"timeout":"5m0s"`} {
+		if !strings.Contains(string(j), want) {
+			t.Errorf("json %s missing %s", j, want)
+		}
+	}
+	y, err := yaml.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(y); err != nil {
+		t.Errorf("yaml round trip failed: %v\n%s", err, y)
+	}
+	if (Duration(0)).IsZero() != true {
+		t.Error("zero duration IsZero")
+	}
+}
+
+func TestExampleIsValid(t *testing.T) {
+	if _, err := Load(filepath.Join("..", "..", "examples", DefaultFile)); err != nil {
+		t.Fatalf("examples/backroom.yaml: %v", err)
+	}
+}
