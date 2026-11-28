@@ -79,7 +79,7 @@ The example config above also uses `mounts` and `provision`, which the Linux bac
 
 ## What works today
 
-On Linux and Windows: `up`, `down`, `status`, `ls`, `exec`, `screenshot`, `image ls`, `image import`, `version` and `config validate`. `cp` and `image pull` are stubs, and on macOS every VM command is a stub. Stubs exit with code 2 and a "not implemented" error. See the [CLI reference](../cli/index.md).
+On Linux and Windows: `up`, `down`, `status`, `ls`, `exec`, `screenshot`, `image ls`, `image import`, `version` and `config validate`. `cp` and `image pull` are stubs, and on macOS only Windows 11 ARM64 guests on the `qemu` backend work (see [Backends](../backends/index.md)). The default `vz` backend is a stub. Stubs exit with code 2 and a "not implemented" error. See the [CLI reference](../cli/index.md).
 
 ## Next
 
