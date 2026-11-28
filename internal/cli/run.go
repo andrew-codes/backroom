@@ -50,7 +50,7 @@ func newRunCmd(d Deps, opts *options) *cobra.Command {
 		Short: "Run one command in a throwaway VM",
 		Long: "Create a throwaway VM from the definition file, start it, run one command in it and delete the VM again. " +
 			"The VM gets a unique name (<name>-run-<hex>), so it never collides with the VM that `up` manages. " +
-			"The command's stdout and stderr are passed through and backroom exits with the command's exit code. " +
+			"The command's stdout and stderr are passed through once it finishes (not streamed) and backroom exits with the command's exit code. " +
 			"The VM is deleted whether the command succeeds, fails or is interrupted with Ctrl-C or SIGTERM (exit 130). " +
 			"With --keep the VM is left running and its name is printed on stderr.",
 		Args: cobra.MinimumNArgs(1),
