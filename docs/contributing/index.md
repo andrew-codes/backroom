@@ -19,7 +19,7 @@ make lint vet test docs-lint tidy-check
 
 ## Pull requests
 
-Open pull requests against `main`. CI runs lint, static analysis, tests on Linux, macOS and Windows, Markdown lint and cross-compilation. CodeQL runs through GitHub default setup. Coverage is reported to Codecov.
+Open pull requests against `main`. CI runs lint, static analysis, tests on Linux, macOS and Windows, Markdown lint and cross-compilation. CodeQL for Go runs as its own workflow on pull requests, pushes to `main` and weekly. Coverage is reported to Codecov.
 
 ## Docs
 
