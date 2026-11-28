@@ -15,12 +15,12 @@ param(
     [switch]$KeepAdministrator
 )
 
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
 
 Get-NetFirewallRule -DisplayName 'backroom-build-winrm' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-Set-Item -Path WSMan:\localhost\Service\AllowUnencrypted -Value $false -ErrorAction SilentlyContinue
-Set-Item -Path WSMan:\localhost\Service\Auth\Basic -Value $false -ErrorAction SilentlyContinue
-Disable-PSRemoting -Force -ErrorAction SilentlyContinue
+Set-Item -Path WSMan:\localhost\Service\AllowUnencrypted -Value $false
+Set-Item -Path WSMan:\localhost\Service\Auth\Basic -Value $false
+Disable-PSRemoting -Force
 
 if (-not $KeepAdministrator) {
     $bytes = New-Object byte[] 32
@@ -30,4 +30,4 @@ if (-not $KeepAdministrator) {
     Disable-LocalUser -Name 'Administrator'
 }
 
-Unregister-ScheduledTask -TaskName 'backroom-first-boot-lockdown' -Confirm:$false -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName 'backroom-first-boot-lockdown' -Confirm:$false

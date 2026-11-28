@@ -226,7 +226,10 @@ if ($SkipVmTest) {
 $failed = @($script:Results | Where-Object { $_.Status -eq 'FAIL' })
 $warned = @($script:Results | Where-Object { $_.Status -eq 'WARN' })
 Write-Host ''
-if ($failed.Count -eq 0) {
+if ($failed.Count -eq 0 -and $SkipVmTest) {
+    Write-Host ('RESULT: PASS - host checks passed, VM test skipped, nested Hyper-V not proven ({0} warnings)' -f $warned.Count) -ForegroundColor Yellow
+    $exit = 0
+} elseif ($failed.Count -eq 0) {
     Write-Host ('RESULT: PASS - nested Hyper-V works ({0} warnings)' -f $warned.Count) -ForegroundColor Green
     $exit = 0
 } else {
