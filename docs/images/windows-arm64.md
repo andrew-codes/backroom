@@ -37,18 +37,23 @@ If the UEFI firmware is not found (`edk2-aarch64-code.fd` and `edk2-arm-vars.fd`
 
 You need a Windows 11 ARM64 ISO, the [virtio-win ISO](https://fedoraproject.org/wiki/Windows_Virtio_Drivers) (it includes ARM64 drivers) and [Packer](https://developer.hashicorp.com/packer). The flow lives in `images/windows-arm64/`:
 
+Packer is no longer in Homebrew core. Install it from the HashiCorp tap:
+
 ```sh
-brew install packer
+brew tap hashicorp/tap && brew install hashicorp/tap/packer
+```
+
+`images/windows-arm64/build.sh --check` verifies that `qemu-system-aarch64`, `qemu-img`, `swtpm` and `packer` are on `PATH` and prints the exact install command for each one that is missing. Then build:
+
+```sh
 make agent-windows-arm64                      # bin/backroom-agent.exe
-cd images/windows-arm64/packer
-packer init .
 export PKR_VAR_windows_iso_path=$HOME/isos/Win11_ARM64.iso
 export PKR_VAR_windows_iso_checksum=sha256:<sha256 of that ISO>
 export PKR_VAR_virtio_iso_path=$HOME/isos/virtio-win.iso
-export PKR_VAR_agent_binary=$PWD/../../../bin/backroom-agent.exe
+export PKR_VAR_agent_binary=$PWD/bin/backroom-agent.exe
 export PKR_VAR_windows_image_name="Windows 11 Pro"
 export PKR_VAR_build_password="$(openssl rand -base64 24)"
-packer build .
+sh images/windows-arm64/build.sh              # checks the tools, then packer init and build
 ```
 
 Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an answer file rendered in memory (never written to the repository), installs the virtio drivers and the agent, removes the build-only WinRM access, randomizes and disables the build account and shuts down. The result is `output/windows-arm64/windows-arm64.qcow2`.
