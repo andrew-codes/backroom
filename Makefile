@@ -11,7 +11,7 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 # Cross-compile matrix: GOOS/GOARCH pairs.
 TARGETS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-.PHONY: help lint vet vuln test cover build build-all docs-lint tidy-check
+.PHONY: help lint vet vuln test cover build build-all docs-lint tidy-check runners-policy
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -48,3 +48,7 @@ docs-lint: ## Lint Markdown (README, docs, agent docs)
 
 tidy-check: ## Fail if go.mod or go.sum need tidying
 	go mod tidy -diff
+
+runners-policy: ## Fail if a self-hosted job is reachable from fork PRs (needs python3 and pyyaml)
+	python3 -m unittest discover -s runners/tools
+	python3 runners/tools/check_self_hosted_workflows.py .

@@ -20,6 +20,7 @@ The tool and the way you customize a VM are separate from the VM image. Your rep
 - [CLI reference](cli/index.md)
 - [Backends](backends/index.md)
 - [Contributing](contributing/index.md)
+- [CI runners](runners/index.md)
 
 ## License
 
