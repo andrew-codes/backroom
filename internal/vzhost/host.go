@@ -1,0 +1,187 @@
+// Package vzhost is the logic of the per-VM host process: it serves the control
+// socket, forwards exec to the guest agent and runs the stop sequence. The
+// Virtualization framework sits behind the Machine interface (implemented in
+// cmd/backroom-vzhost with cgo), so everything here is unit-tested on any OS.
+package vzhost
+
+import (
+	"io"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/andrew-codes/backroom/internal/vzctl"
+)
+
+// Guest states reported by Machine.State.
+const (
+	StateRunning = "running"
+	StateStopped = "stopped"
+	StateError   = "error"
+)
+
+// Machine is one running guest.
+type Machine interface {
+	// State returns running, stopped, error or a transitional name.
+	State() string
+	// RequestStop asks the guest OS to shut down cleanly. It reports whether
+	// the request could be made.
+	RequestStop() (bool, error)
+	// ForceStop powers the guest off immediately.
+	ForceStop() error
+	// Dial opens a connection to a guest vsock port.
+	Dial(port uint32) (net.Conn, error)
+	// Screenshot renders the guest display to PNG, offscreen.
+	Screenshot() ([]byte, error)
+	// Key presses one key with the given modifier flags.
+	Key(k vzctl.Key, flags uint64) error
+	// Stopped is closed when the guest has stopped or failed.
+	Stopped() <-chan struct{}
+	// Pointer moves (click false) or clicks (click true) at guest pixel x, y.
+	Pointer(click bool, x, y int) error
+}
+
+// Host serves one Machine.
+type Host struct {
+	M Machine
+	// Grace is how long a clean shutdown may take before ForceStop. Poll is
+	// how often the state is checked meanwhile.
+	Grace, Poll time.Duration
+
+	once sync.Once
+	done chan struct{}
+	init sync.Once
+}
+
+func (h *Host) ch() chan struct{} {
+	h.init.Do(func() { h.done = make(chan struct{}) })
+	return h.done
+}
+
+// Done is closed when the guest has stopped.
+func (h *Host) Done() <-chan struct{} { return h.ch() }
+
+// Finish marks the guest as stopped. It is safe to call more than once.
+func (h *Host) Finish() { h.once.Do(func() { close(h.ch()) }) }
+
+// Serve answers requests on l until it is closed.
+func (h *Host) Serve(l net.Listener) {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go h.handle(c)
+	}
+}
+
+func (h *Host) handle(c net.Conn) {
+	defer func() { _ = c.Close() }()
+	var req vzctl.Request
+	if err := vzctl.ReadFrame(c, &req); err != nil {
+		return
+	}
+	_ = vzctl.WriteFrame(c, h.Dispatch(req))
+}
+
+// Dispatch executes one request.
+func (h *Host) Dispatch(req vzctl.Request) vzctl.Response {
+	switch req.Op {
+	case vzctl.OpStatus:
+		return vzctl.Response{OK: true, State: h.M.State()}
+	case vzctl.OpStop:
+		go h.Stop()
+		return vzctl.Response{OK: true}
+	case vzctl.OpScreenshot:
+		png, err := h.M.Screenshot()
+		if err != nil {
+			return vzctl.Response{Error: "screenshot: " + err.Error()}
+		}
+		return vzctl.Response{OK: true, PNG: png}
+	case vzctl.OpInput:
+		return h.input(req)
+	default:
+		return vzctl.Response{Error: "unsupported op " + req.Op}
+	}
+}
+
+// ServeAgent proxies every connection accepted on l to the guest agent's vsock
+// port, so the host side can use internal/agent.Client against a plain unix
+// socket exactly like the Linux driver does. Until the agent is up the guest
+// refuses the connection and the client sees it close, which Client.WaitReady
+// treats as "not ready yet".
+func (h *Host) ServeAgent(l net.Listener) {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go h.proxy(c)
+	}
+}
+
+func (h *Host) proxy(c net.Conn) {
+	defer func() { _ = c.Close() }()
+	g, err := h.M.Dial(vzctl.AgentPort)
+	if err != nil {
+		return
+	}
+	defer func() { _ = g.Close() }()
+	done := make(chan struct{}, 2)
+	pipe := func(dst, src net.Conn) {
+		_, _ = io.Copy(dst, src)
+		done <- struct{}{}
+	}
+	go pipe(g, c)
+	go pipe(c, g)
+	<-done
+}
+
+const typeDelay = 15 * time.Millisecond
+
+func (h *Host) input(req vzctl.Request) vzctl.Response {
+	fail := func(err error) vzctl.Response { return vzctl.Response{Error: err.Error()} }
+	switch req.Kind {
+	case "key":
+		k, flags, err := vzctl.ParseKey(req.Keys)
+		if err != nil {
+			return fail(err)
+		}
+		if err := h.M.Key(k, flags); err != nil {
+			return fail(err)
+		}
+	case "type":
+		for _, r := range req.Keys {
+			k, err := vzctl.KeyForRune(r)
+			if err != nil {
+				return fail(err)
+			}
+			if err := h.M.Key(k, 0); err != nil {
+				return fail(err)
+			}
+			time.Sleep(typeDelay)
+		}
+	case "click", "move":
+		if err := h.M.Pointer(req.Kind == "click", req.X, req.Y); err != nil {
+			return fail(err)
+		}
+	default:
+		return vzctl.Response{Error: "unknown input kind " + req.Kind}
+	}
+	return vzctl.Response{OK: true}
+}
+
+// Stop shuts the guest down cleanly, forcing it off after Grace, then calls Finish.
+func (h *Host) Stop() {
+	defer h.Finish()
+	if ok, _ := h.M.RequestStop(); ok {
+		deadline := time.Now().Add(h.Grace)
+		for time.Now().Before(deadline) {
+			if h.M.State() == StateStopped {
+				return
+			}
+			time.Sleep(h.Poll)
+		}
+	}
+	_ = h.M.ForceStop()
+}

@@ -13,7 +13,7 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 # Cross-compile matrix: GOOS/GOARCH pairs.
 TARGETS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-.PHONY: help lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e
+.PHONY: help lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -34,8 +34,17 @@ cover: ## Run tests with race detector and write coverage.out
 	go test -race -covermode=atomic -coverprofile=$(COVERPROFILE) ./...
 	go tool cover -func=$(COVERPROFILE) | tail -n 1
 
-build: ## Build bin/backroom for the host platform
+HOST_OS_ARCH := $(shell go env GOOS)/$(shell go env GOARCH)
+
+build: ## Build bin/backroom for the host platform (plus the vz helpers on darwin/arm64)
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/backroom ./cmd/backroom
+	@if [ "$(HOST_OS_ARCH)" = darwin/arm64 ]; then $(MAKE) --no-print-directory build-vz; fi
+
+build-vz: ## Build and sign bin/backroom-vzhost and bin/backroom-agent (darwin/arm64, needs Xcode tools)
+	CGO_ENABLED=1 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/backroom-vzhost ./cmd/backroom-vzhost
+	codesign --force --entitlements packaging/vz.entitlements -s - $(BIN_DIR)/backroom-vzhost
+	CGO_ENABLED=1 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/backroom-agent ./cmd/backroom-agent
+	codesign --force -s - $(BIN_DIR)/backroom-agent
 
 build-all: ## Cross-compile all six targets into bin/
 	@set -e; for t in $(TARGETS); do \
@@ -61,3 +70,6 @@ e2e-image: ## Build the minimal Linux guest image for the e2e test (Debian or Ub
 
 e2e: e2e-image ## Boot a real guest and drive it through the CLI (needs QEMU; uses KVM if present)
 	BACKROOM_E2E_IMAGE=$(abspath $(E2E_IMAGE)) go test -count=1 -run E2E -v -covermode=atomic -coverpkg=./internal/... -coverprofile=$(E2E_COVER) ./internal/cli
+
+test-vz-integration: build ## Boot a real macOS guest (darwin/arm64 only; see docs/backends/macos.md)
+	BACKROOM_VZ_INTEGRATION=1 BACKROOM_VZHOST=$(CURDIR)/$(BIN_DIR)/backroom-vzhost go test -count=1 -timeout 30m -run TestVZIntegration -v ./internal/backend

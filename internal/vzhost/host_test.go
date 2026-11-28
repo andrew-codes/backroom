@@ -1,0 +1,232 @@
+package vzhost
+
+import (
+	"context"
+	"errors"
+	"net"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/andrew-codes/backroom/internal/agent"
+	"github.com/andrew-codes/backroom/internal/vzctl"
+)
+
+type fakeMachine struct {
+	mu          sync.Mutex
+	state       string
+	canRequest  bool
+	stopsOnReq  bool
+	forced      bool
+	keys        []vzctl.Key
+	flags       []uint64
+	pointer     [3]int
+	clicked     bool
+	shot        []byte
+	err         error
+	dial        func() (net.Conn, error)
+	requestedAt int
+	stoppedCh   chan struct{}
+	closeOnce   sync.Once
+}
+
+func (f *fakeMachine) State() string { f.mu.Lock(); defer f.mu.Unlock(); return f.state }
+func (f *fakeMachine) RequestStop() (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requestedAt++
+	if f.stopsOnReq {
+		f.markStopped()
+	}
+	return f.canRequest, nil
+}
+func (f *fakeMachine) ForceStop() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forced = true
+	f.markStopped()
+	return f.err
+}
+
+// markStopped must be called with f.mu held.
+func (f *fakeMachine) markStopped() {
+	f.state = StateStopped
+	if f.stoppedCh != nil {
+		f.closeOnce.Do(func() { close(f.stoppedCh) })
+	}
+}
+func (f *fakeMachine) Stopped() <-chan struct{} { return f.stoppedCh }
+func (f *fakeMachine) Dial(uint32) (net.Conn, error) {
+	f.mu.Lock()
+	d := f.dial
+	f.mu.Unlock()
+	return d()
+}
+func (f *fakeMachine) setDial(d func() (net.Conn, error)) {
+	f.mu.Lock()
+	f.dial = d
+	f.mu.Unlock()
+}
+func (f *fakeMachine) Screenshot() ([]byte, error) { return f.shot, f.err }
+func (f *fakeMachine) Key(k vzctl.Key, fl uint64) error {
+	f.keys = append(f.keys, k)
+	f.flags = append(f.flags, fl)
+	return f.err
+}
+func (f *fakeMachine) Pointer(click bool, x, y int) error {
+	f.clicked, f.pointer = click, [3]int{x, y, 1}
+	return f.err
+}
+
+func newHost(m *fakeMachine) *Host {
+	return &Host{M: m, Grace: 200 * time.Millisecond, Poll: 5 * time.Millisecond}
+}
+
+func TestStatusAndUnknownOp(t *testing.T) {
+	h := newHost(&fakeMachine{state: StateRunning})
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpStatus}); !r.OK || r.State != StateRunning {
+		t.Errorf("status: %+v", r)
+	}
+	if r := h.Dispatch(vzctl.Request{Op: "bogus"}); r.OK {
+		t.Error("unknown op should fail")
+	}
+}
+
+func TestScreenshot(t *testing.T) {
+	m := &fakeMachine{shot: []byte("png")}
+	h := newHost(m)
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpScreenshot}); !r.OK || string(r.PNG) != "png" {
+		t.Errorf("%+v", r)
+	}
+	m.err = errors.New("boom")
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpScreenshot}); r.OK || !strings.Contains(r.Error, "boom") {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestInput(t *testing.T) {
+	m := &fakeMachine{}
+	h := newHost(m)
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpInput, Kind: "type", Keys: "Hi!"}); !r.OK || len(m.keys) != 3 || !m.keys[0].Shift {
+		t.Errorf("type: %+v keys=%v", r, m.keys)
+	}
+	m.keys = nil
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpInput, Kind: "key", Keys: "cmd+q"}); !r.OK || len(m.keys) != 1 || m.flags[len(m.flags)-1] != vzctl.ModCommand {
+		t.Errorf("key: %+v", r)
+	}
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpInput, Kind: "click", X: 10, Y: 20}); !r.OK || !m.clicked || m.pointer != [3]int{10, 20, 1} {
+		t.Errorf("click: %+v %v", r, m.pointer)
+	}
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpInput, Kind: "move", X: 1, Y: 2}); !r.OK || m.clicked {
+		t.Errorf("move: %+v", r)
+	}
+	for _, req := range []vzctl.Request{
+		{Op: vzctl.OpInput, Kind: "wiggle"},
+		{Op: vzctl.OpInput, Kind: "key", Keys: "nonsense"},
+		{Op: vzctl.OpInput, Kind: "type", Keys: "é"},
+	} {
+		if r := h.Dispatch(req); r.OK {
+			t.Errorf("%+v should fail", req)
+		}
+	}
+	m.err = errors.New("dead")
+	for _, req := range []vzctl.Request{
+		{Op: vzctl.OpInput, Kind: "key", Keys: "a"},
+		{Op: vzctl.OpInput, Kind: "type", Keys: "a"},
+		{Op: vzctl.OpInput, Kind: "click"},
+	} {
+		if r := h.Dispatch(req); r.OK || r.Error != "dead" {
+			t.Errorf("%+v: %+v", req, r)
+		}
+	}
+}
+
+func TestAgentProxy(t *testing.T) {
+	m := &fakeMachine{}
+	m.setDial(func() (net.Conn, error) {
+		c, s := net.Pipe()
+		go func() { _ = agent.Serve(context.Background(), s); _ = s.Close() }()
+		return c, nil
+	})
+	h := newHost(m)
+	sock := filepath.Join(t.TempDir(), "agent.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("unix sockets unavailable: %v", err)
+	}
+	defer func() { _ = l.Close() }()
+	go h.ServeAgent(l)
+
+	cl := agent.Client{Socket: sock}
+	if err := cl.Ping(context.Background()); err != nil {
+		t.Fatalf("ping through proxy: %v", err)
+	}
+	resp, err := cl.Exec(context.Background(), []string{"sh", "-c", "echo hi; exit 4"}, nil, "")
+	if err != nil || resp.ExitCode != 4 || strings.TrimSpace(string(resp.Stdout)) != "hi" {
+		t.Errorf("exec through proxy: %+v %v", resp, err)
+	}
+
+	// Guest not listening yet: the proxied connection closes and the client errors.
+	m.setDial(func() (net.Conn, error) { return nil, errors.New("no agent") })
+	if err := cl.Ping(context.Background()); err == nil {
+		t.Error("ping must fail while the guest agent is down")
+	}
+}
+
+func TestStopSequences(t *testing.T) {
+	// Clean shutdown within the grace period.
+	m := &fakeMachine{state: StateRunning, canRequest: true, stopsOnReq: true}
+	h := newHost(m)
+	h.Stop()
+	select {
+	case <-h.Done():
+	default:
+		t.Fatal("Done not closed")
+	}
+	if m.forced {
+		t.Error("clean stop must not force")
+	}
+	// Guest ignores the request: forced after Grace.
+	m = &fakeMachine{state: StateRunning, canRequest: true}
+	h = newHost(m)
+	h.Stop()
+	if !m.forced {
+		t.Error("want ForceStop after grace")
+	}
+	// Request not possible: forced immediately. Finish twice is harmless.
+	m = &fakeMachine{state: StateRunning}
+	h = newHost(m)
+	h.Stop()
+	h.Finish()
+	if !m.forced {
+		t.Error("want ForceStop")
+	}
+	m = &fakeMachine{state: StateRunning, err: errors.New("x")}
+	newHost(m).Stop()
+}
+
+func TestStopOpAndServeOverSocket(t *testing.T) {
+	m := &fakeMachine{state: StateRunning, canRequest: true, stopsOnReq: true}
+	h := newHost(m)
+	sock := filepath.Join(t.TempDir(), "c.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("unix sockets unavailable: %v", err)
+	}
+	go h.Serve(l)
+	resp, err := vzctl.Call(sock, vzctl.Request{Op: vzctl.OpStatus})
+	if err != nil || resp.State != StateRunning {
+		t.Fatalf("status over socket: %v %+v", err, resp)
+	}
+	if resp, err = vzctl.Call(sock, vzctl.Request{Op: vzctl.OpStop}); err != nil || !resp.OK {
+		t.Fatalf("stop: %v %+v", err, resp)
+	}
+	select {
+	case <-h.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("host did not finish after stop")
+	}
+	_ = l.Close()
+}

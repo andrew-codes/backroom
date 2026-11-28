@@ -1,0 +1,155 @@
+//go:build darwin && arm64 && cgo
+
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/Code-Hex/vz/v3"
+
+	"github.com/andrew-codes/backroom/internal/vzstore"
+)
+
+// platformFor builds the macOS platform from the files in dir.
+func platformFor(dir string) (*vz.MacPlatformConfiguration, error) {
+	hw, err := vz.NewMacHardwareModelWithDataPath(filepath.Join(dir, vzstore.HWModelFile))
+	if err != nil {
+		return nil, fmt.Errorf("hardware model: %w", err)
+	}
+	if !hw.Supported() {
+		return nil, fmt.Errorf("hardware model is not supported on this host")
+	}
+	mid, err := vz.NewMacMachineIdentifierWithDataPath(filepath.Join(dir, vzstore.MachineIDFile))
+	if err != nil {
+		return nil, fmt.Errorf("machine identifier: %w", err)
+	}
+	aux, err := vz.NewMacAuxiliaryStorage(filepath.Join(dir, vzstore.AuxFile))
+	if err != nil {
+		return nil, fmt.Errorf("auxiliary storage: %w", err)
+	}
+	return vz.NewMacPlatformConfiguration(
+		vz.WithMacHardwareModel(hw),
+		vz.WithMacMachineIdentifier(mid),
+		vz.WithMacAuxiliaryStorage(aux),
+	)
+}
+
+// buildConfig assembles the full machine configuration for the VM in dir.
+func buildConfig(dir string, sp vzstore.Spec) (*vz.VirtualMachineConfiguration, error) {
+	platform, err := platformFor(dir)
+	if err != nil {
+		return nil, err
+	}
+	boot, err := vz.NewMacOSBootLoader()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := vz.NewVirtualMachineConfiguration(boot, sp.CPUs, sp.Memory)
+	if err != nil {
+		return nil, err
+	}
+	cfg.SetPlatformVirtualMachineConfiguration(platform)
+
+	gfx, err := vz.NewMacGraphicsDeviceConfiguration()
+	if err != nil {
+		return nil, err
+	}
+	disp, err := vz.NewMacGraphicsDisplayConfiguration(int64(sp.Width), int64(sp.Height), int64(sp.PPI))
+	if err != nil {
+		return nil, err
+	}
+	gfx.SetDisplays(disp)
+	cfg.SetGraphicsDevicesVirtualMachineConfiguration([]vz.GraphicsDeviceConfiguration{gfx})
+
+	att, err := vz.NewDiskImageStorageDeviceAttachment(filepath.Join(dir, vzstore.DiskFile), false)
+	if err != nil {
+		return nil, err
+	}
+	blk, err := vz.NewVirtioBlockDeviceConfiguration(att)
+	if err != nil {
+		return nil, err
+	}
+	cfg.SetStorageDevicesVirtualMachineConfiguration([]vz.StorageDeviceConfiguration{blk})
+
+	nat, err := vz.NewNATNetworkDeviceAttachment()
+	if err != nil {
+		return nil, err
+	}
+	nic, err := vz.NewVirtioNetworkDeviceConfiguration(nat)
+	if err != nil {
+		return nil, err
+	}
+	cfg.SetNetworkDevicesVirtualMachineConfiguration([]*vz.VirtioNetworkDeviceConfiguration{nic})
+
+	kb, err := vz.NewMacKeyboardConfiguration()
+	if err != nil {
+		return nil, err
+	}
+	cfg.SetKeyboardsVirtualMachineConfiguration([]vz.KeyboardConfiguration{kb})
+	tp, err := vz.NewMacTrackpadConfiguration()
+	if err != nil {
+		return nil, err
+	}
+	cfg.SetPointingDevicesVirtualMachineConfiguration([]vz.PointingDeviceConfiguration{tp})
+
+	ent, err := vz.NewVirtioEntropyDeviceConfiguration()
+	if err != nil {
+		return nil, err
+	}
+	cfg.SetEntropyDevicesVirtualMachineConfiguration([]*vz.VirtioEntropyDeviceConfiguration{ent})
+
+	sock, err := vz.NewVirtioSocketDeviceConfiguration()
+	if err != nil {
+		return nil, err
+	}
+	cfg.SetSocketDevicesVirtualMachineConfiguration([]vz.SocketDeviceConfiguration{sock})
+
+	if len(sp.Mounts) > 0 {
+		fs, err := fsDevice(sp.Mounts)
+		if err != nil {
+			return nil, err
+		}
+		cfg.SetDirectorySharingDevicesVirtualMachineConfiguration([]vz.DirectorySharingDeviceConfiguration{fs})
+	}
+
+	if ok, err := cfg.Validate(); err != nil || !ok {
+		return nil, fmt.Errorf("invalid machine configuration: %w", err)
+	}
+	return cfg, nil
+}
+
+// fsDevice exposes the mounts under the guest's automount tag, each in a
+// directory named after the host directory's base name.
+func fsDevice(mounts []vzstore.Mount) (*vz.VirtioFileSystemDeviceConfiguration, error) {
+	tag, err := vz.MacOSGuestAutomountTag()
+	if err != nil {
+		return nil, err
+	}
+	shares := map[string]*vz.SharedDirectory{}
+	for _, m := range mounts {
+		if _, err := os.Stat(m.Source); err != nil {
+			return nil, fmt.Errorf("mount source: %w", err)
+		}
+		sd, err := vz.NewSharedDirectory(m.Source, m.ReadOnly)
+		if err != nil {
+			return nil, err
+		}
+		name := filepath.Base(m.Source)
+		if _, dup := shares[name]; dup {
+			return nil, fmt.Errorf("two mounts share the directory name %q", name)
+		}
+		shares[name] = sd
+	}
+	share, err := vz.NewMultipleDirectoryShare(shares)
+	if err != nil {
+		return nil, err
+	}
+	dev, err := vz.NewVirtioFileSystemDeviceConfiguration(tag)
+	if err != nil {
+		return nil, err
+	}
+	dev.SetDirectoryShare(share)
+	return dev, nil
+}
