@@ -239,21 +239,16 @@ func mustLook(t *testing.T, name string) string {
 	return p
 }
 
-func TestWindowsMemoryMinimumIsARM64Only(t *testing.T) {
+func TestARM64LinuxNeedsNoWindowsMemoryMinimum(t *testing.T) {
 	b := newTestBackend(t)
 	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
-	fakeBin(t, "qemu-system-x86_64", `exit 0`)
-	dir := t.TempDir()
-	for name, body := range map[string]string{"manifest.json": `{"schema":1,"arch":"amd64","os":"windows","disk":"win.qcow2","disk_format":"qcow2"}`, "win.qcow2": "disk"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_, err := b.Create(context.Background(), CreateSpec{
-		Config:    config.Config{Name: "win-x86", Resources: config.Resources{CPUs: 1, Memory: config.GiB, Disk: config.GiB}},
-		ImagePath: dir,
-	})
-	if err != nil && strings.Contains(err.Error(), "2GiB") {
-		t.Errorf("amd64 windows guest rejected for memory: %v", err)
+	fakeBin(t, "qemu-system-aarch64", `exit 0`)
+	linux := bundle(t, `{"schema":1,"arch":"arm64","os":"linux","kernel":"Image","initrd":"initrd.img"}`,
+		map[string]string{"Image": "K", "initrd.img": "I"})
+	if _, err := b.Create(context.Background(), CreateSpec{
+		Config:    config.Config{Name: "linux-a64", Resources: config.Resources{CPUs: 1, Memory: config.GiB, Disk: config.GiB}},
+		ImagePath: linux,
+	}); err != nil {
+		t.Errorf("arm64 linux guest with 1GiB: %v", err)
 	}
 }
