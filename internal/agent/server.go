@@ -10,8 +10,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 )
+
+// chunkSize caps the output carried by one frame, which also bounds the
+// agent's memory per stream: a frame is sent before the next read.
+const chunkSize = 32 * 1024
 
 // Serve answers requests read from rw until it fails or reaches EOF. It runs
 // inside the guest. Each request is handled concurrently; writes are
@@ -21,14 +26,22 @@ func Serve(ctx context.Context, rw io.ReadWriter) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 
-	write := func(resp Response) {
+	// A streaming command is stopped when the connection ends or the host
+	// cancels it. Waiting for wg comes after the cancel (defers run last in
+	// first out).
+	sctx, cancelAll := context.WithCancel(ctx)
+	defer cancelAll()
+	var streams sync.Map // request ID to context.CancelFunc
+
+	write := func(resp Response) error {
 		data, err := json.Marshal(resp)
 		if err != nil {
-			return
+			return err
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		_, _ = rw.Write(append(data, '\n'))
+		_, err = rw.Write(append(data, '\n'))
+		return err
 	}
 
 	br := bufio.NewReader(rw)
@@ -38,11 +51,30 @@ func Serve(ctx context.Context, rw io.ReadWriter) error {
 			var req Request
 			// Garbage lines (a half-written request, line noise) are dropped.
 			if json.Unmarshal(line, &req) == nil && req.Op != "" {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					write(handle(ctx, req))
-				}()
+				switch req.Op {
+				case OpCancel:
+					if cancel, ok := streams.Load(req.ID); ok {
+						cancel.(context.CancelFunc)()
+					}
+				case OpExecStream:
+					// Registered before the next line is read, so a cancel
+					// that follows always finds it.
+					rctx, cancel := context.WithCancel(sctx)
+					streams.Store(req.ID, cancel)
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						defer streams.Delete(req.ID)
+						defer cancel()
+						runExecStream(rctx, cancel, req, write)
+					}()
+				default:
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						_ = write(handle(ctx, req))
+					}()
+				}
 			}
 		}
 		if err != nil {
@@ -67,7 +99,39 @@ func handle(ctx context.Context, req Request) Response {
 	case OpMount:
 		return failed(req.ID, runMount(req))
 	default:
-		return Response{ID: req.ID, Error: fmt.Sprintf("unknown op %q", req.Op)}
+		return Response{ID: req.ID, Error: fmt.Sprintf("%s %q", errUnknownOpPrefix, req.Op)}
+	}
+}
+
+// command builds the process for an exec request.
+func command(ctx context.Context, req Request) (*exec.Cmd, error) {
+	cmd := exec.CommandContext(ctx, req.Command[0], req.Command[1:]...) //nolint:gosec // running host-supplied commands is the agent's job
+	cmd.Dir = req.Dir
+	userEnv, err := setUser(cmd, req.User)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = append(os.Environ(), userEnv...)
+	for k, v := range req.Env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	return cmd, nil
+}
+
+// exitStatus maps the error of a finished command to the exit code and the
+// error text a Response carries.
+func exitStatus(err error) (code int, msg string) {
+	var exitErr *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, ""
+	case errors.As(err, &exitErr):
+		if code = exitErr.ExitCode(); code < 0 { // killed by a signal
+			code = 255
+		}
+		return code, ""
+	default:
+		return 127, err.Error()
 	}
 }
 
@@ -78,33 +142,16 @@ func runExec(ctx context.Context, req Request) Response {
 		return resp
 	}
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, req.Command[0], req.Command[1:]...) //nolint:gosec // running host-supplied commands is the agent's job
-	cmd.Dir = req.Dir
-	userEnv, err := setUser(cmd, req.User)
+	cmd, err := command(ctx, req)
 	if err != nil {
 		resp.Error = err.Error()
 		resp.ExitCode = 127
 		return resp
 	}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	cmd.Env = append(os.Environ(), userEnv...)
-	for k, v := range req.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
 	err = cmd.Run()
 	resp.Stdout, resp.Stderr = stdout.Bytes(), stderr.Bytes()
-	var exitErr *exec.ExitError
-	switch {
-	case err == nil:
-	case errors.As(err, &exitErr):
-		resp.ExitCode = exitErr.ExitCode()
-		if resp.ExitCode < 0 { // killed by a signal
-			resp.ExitCode = 255
-		}
-	default:
-		resp.Error = err.Error()
-		resp.ExitCode = 127
-	}
+	resp.ExitCode, resp.Error = exitStatus(err)
 	return resp
 }
 
@@ -115,3 +162,57 @@ func failed(id uint64, err error) Response {
 	}
 	return Response{ID: id}
 }
+
+// frameWriter sends everything written to it as output frames of one stream.
+// Write returns once the frames are on the wire, so a host that reads slowly
+// slows the command down instead of growing a buffer. A failed send means the
+// host is gone; it stops the command.
+type frameWriter struct {
+	id     uint64
+	stream string
+	send   func(Response) error
+	stop   context.CancelFunc
+}
+
+func (w frameWriter) Write(p []byte) (int, error) {
+	n := 0
+	for len(p) > 0 {
+		chunk := p
+		if len(chunk) > chunkSize {
+			chunk = chunk[:chunkSize]
+		}
+		if err := w.send(Response{ID: w.id, Stream: w.stream, Data: chunk}); err != nil {
+			w.stop()
+			return n, err
+		}
+		n += len(chunk)
+		p = p[len(chunk):]
+	}
+	return n, nil
+}
+
+// runExecStream runs an OpExecStream request and sends its output as frames,
+// ending with the Done frame. Cancelling ctx stops the command; the output it
+// produced up to then has already been sent.
+func runExecStream(ctx context.Context, stop context.CancelFunc, req Request, send func(Response) error) {
+	final := Response{ID: req.ID, Done: true}
+	if len(req.Command) == 0 {
+		final.Error = "exec: empty command"
+		_ = send(final)
+		return
+	}
+	cmd, err := command(ctx, req)
+	if err != nil {
+		final.Error, final.ExitCode = err.Error(), 127
+		_ = send(final)
+		return
+	}
+	stopOnCancel(cmd)
+	cmd.Stdout = frameWriter{id: req.ID, stream: StreamStdout, send: send, stop: stop}
+	cmd.Stderr = frameWriter{id: req.ID, stream: StreamStderr, send: send, stop: stop}
+	final.ExitCode, final.Error = exitStatus(cmd.Run())
+	_ = send(final)
+}
+
+// isUnknownOp reports whether an agent error says the op is not supported.
+func isUnknownOp(msg string) bool { return strings.HasPrefix(msg, errUnknownOpPrefix) }

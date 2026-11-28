@@ -329,6 +329,11 @@ func TestHyperVLifecycle(t *testing.T) {
 	if _, err := b.Exec(ctx, "web", ExecRequest{}); err == nil {
 		t.Error("empty command should fail")
 	}
+	var streamOut, streamErr strings.Builder
+	code, err := b.ExecStream(ctx, "web", ExecRequest{Command: []string{"go", "env", "GOOS"}}, &streamOut, &streamErr)
+	if err != nil || code != 0 || strings.TrimSpace(streamOut.String()) != runtime.GOOS {
+		t.Errorf("ExecStream = %d %q %q, %v", code, streamOut.String(), streamErr.String(), err)
+	}
 
 	png1, err := b.Screenshot(ctx, "web")
 	if err != nil {
@@ -354,6 +359,9 @@ func TestHyperVLifecycle(t *testing.T) {
 	}
 	if _, err := b.Exec(ctx, "web", ExecRequest{Command: []string{"x"}}); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Errorf("Exec on stopped vm: %v", err)
+	}
+	if _, err := b.ExecStream(ctx, "web", ExecRequest{Command: []string{"x"}}, nil, nil); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("ExecStream on stopped vm: %v", err)
 	}
 	if _, err := b.Screenshot(ctx, "web"); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Errorf("Screenshot on stopped vm: %v", err)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -376,6 +377,21 @@ func (b *qemuBackend) Copy(ctx context.Context, id string, req CopyRequest) erro
 
 func (b *qemuBackend) agentClient(dir string) agent.Client {
 	return agent.Client{Socket: filepath.Join(dir, "agent.sock")}
+}
+
+// ExecStream runs a command in the guest through the agent and streams its output.
+func (b *qemuBackend) ExecStream(ctx context.Context, id string, req ExecRequest, stdout, stderr io.Writer) (int, error) {
+	rec, dir, err := b.load(id)
+	if err != nil {
+		return 0, err
+	}
+	if _, running := b.livePID(dir); !running {
+		return 0, fmt.Errorf("vm %q is not running", id)
+	}
+	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
+		return 0, err
+	}
+	return agent.Client{Socket: filepath.Join(dir, "agent.sock")}.ExecStream(ctx, req.Command, req.Env, req.Dir, req.User, stdout, stderr)
 }
 
 // Status reports the VM's state, checking that a "running" VM still is.

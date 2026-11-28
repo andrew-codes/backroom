@@ -12,6 +12,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"io"
 
 	"github.com/andrew-codes/backroom/internal/config"
 )
@@ -134,6 +135,13 @@ type Backend interface {
 	Stop(ctx context.Context, id string) error
 	Delete(ctx context.Context, id string) error
 	Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error)
+	// ExecStream runs req like Exec but copies the command's output to stdout
+	// and stderr as the guest produces it, and returns its exit code. A nil
+	// writer discards that stream. If ctx ends, the guest command is stopped
+	// where the driver can, the output produced so far is still delivered and
+	// the error is ctx.Err(). A guest agent that predates streaming runs the
+	// command buffered instead.
+	ExecStream(ctx context.Context, id string, req ExecRequest, stdout, stderr io.Writer) (int, error)
 	Copy(ctx context.Context, id string, req CopyRequest) error
 	// Snapshot records the VM's current disk state under name.
 	Snapshot(ctx context.Context, id, name string) (Snapshot, error)

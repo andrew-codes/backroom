@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 
 	"github.com/andrew-codes/backroom/internal/config"
@@ -193,6 +194,15 @@ func (r *Router) Exec(ctx context.Context, id string, req ExecRequest) (ExecResu
 		return ExecResult{}, err
 	}
 	return b.Exec(ctx, id, req)
+}
+
+// ExecStream forwards to the owning driver.
+func (r *Router) ExecStream(ctx context.Context, id string, req ExecRequest, stdout, stderr io.Writer) (int, error) {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	return b.ExecStream(ctx, id, req, stdout, stderr)
 }
 
 // Copy forwards to the owning driver.

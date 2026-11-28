@@ -77,7 +77,11 @@ Exactly one side is `<name>:<path>`, a path inside the named running VM. The oth
 backroom exec [--env KEY=VALUE]... [--dir /path] [--user name] <name> -- <command> [args...]
 ```
 
-Runs the command in the guest and waits. Stdout and stderr are passed through. With `--output json`, stdout is `{"exit_code": 0, "stdout": "...", "stderr": "..."}`. There is no stdin and no TTY. The definition's `env`, `secrets`, `workdir` and `user` are applied first; `--env`, `--dir` and `--user` override them (see [secrets](../concepts/config-versus-image.md#secrets)). Windows guests run commands as the agent's own account, so `user` is rejected there.
+Runs the command in the guest and waits. Stdout and stderr are streamed to backroom's own as the command produces them, so a long build or test run shows progress as it goes. The two streams stay separate, and backroom exits with the command's exit code. The definition's `env`, `secrets`, `workdir` and `user` are applied first; `--env`, `--dir` and `--user` override them (see [secrets](../concepts/config-versus-image.md#secrets)). Windows guests run commands as the agent's own account, so `user` is rejected there.
+
+Ctrl-C (or SIGTERM) stops the command in the guest, keeps everything it printed so far and exits 130. A second Ctrl-C quits backroom at once. With `--output json`, stdout is one document, `{"exit_code": 0, "stdout": "...", "stderr": "..."}`, written when the command ends or is interrupted, so nothing streams in that mode. There is no stdin and no TTY.
+
+A guest image built before streaming existed still works: its agent runs the command buffered, so the output arrives when the command finishes and an interrupt cannot keep it. Rebuild the image to get streaming.
 
 ### run
 
@@ -88,8 +92,8 @@ backroom run [--env KEY=VALUE]... [--dir /path] [--keep] -- <command> [args...]
 Creates a throwaway VM from the definition file, starts it, runs one command and deletes the VM. Use it for one-off work where `up`, `exec` and `down` would be three steps. The image must already be in the store, as for `up`.
 
 - The VM is named `<name>-run-<6 hex>`, so several runs can go in parallel and none collides with the VM `up` manages. Names longer than 52 characters are shortened to fit.
-- The command's stdout and stderr are passed through, once it finishes, and `backroom` exits with its exit code. With `--output json`, stdout is `{"name": "...", "exit_code": 0, "stdout": "...", "stderr": "..."}`.
-- The VM is deleted whether the command succeeds, fails or the run is interrupted with Ctrl-C or SIGTERM. An interrupt exits 130. If the delete itself fails, the error names the VM so you can run `backroom down <name>`.
+- The command's stdout and stderr are streamed as it produces them, as for `exec`, and `backroom` exits with its exit code. With `--output json`, stdout is one `{"name": "...", "exit_code": 0, "stdout": "...", "stderr": "..."}` document written at the end.
+- The VM is deleted whether the command succeeds, fails or the run is interrupted with Ctrl-C or SIGTERM. An interrupt stops the command, keeps the output shown so far and exits 130. If the delete itself fails, the error names the VM so you can run `backroom down <name>`.
 - `--keep` skips the delete and prints the VM name on stderr, for inspecting a failure.
 - Like `exec`, `run` has no stdin and no TTY, and flags after `--` belong to the guest command. It also applies the definition's `env`, `secrets`, `workdir` and `user` the same way; `--env` and `--dir` override them, and there is no `--user`.
 

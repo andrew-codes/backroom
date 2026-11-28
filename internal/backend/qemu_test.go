@@ -71,6 +71,7 @@ func TestQEMUUnknownVM(t *testing.T) {
 		"delete":     func() error { return b.Delete(ctx, "nope") },
 		"exec":       func() error { _, err := b.Exec(ctx, "nope", ExecRequest{}); return err },
 		"copy":       func() error { return b.Copy(ctx, "nope", CopyRequest{}) },
+		"execstream": func() error { _, err := b.ExecStream(ctx, "nope", ExecRequest{}, nil, nil); return err },
 		"screenshot": func() error { _, err := b.Screenshot(ctx, "nope"); return err },
 		"traversal":  func() error { _, err := b.Status(ctx, "../../etc"); return err },
 	} {
@@ -129,6 +130,9 @@ func TestQEMUNotRunningErrors(t *testing.T) {
 	seed(t, b, "idle", StateStopped)
 	if _, err := b.Exec(ctx, "idle", ExecRequest{Command: []string{"true"}}); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Errorf("Exec err = %v", err)
+	}
+	if _, err := b.ExecStream(ctx, "idle", ExecRequest{Command: []string{"true"}}, nil, nil); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("ExecStream err = %v", err)
 	}
 	if _, err := b.Screenshot(ctx, "idle"); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Errorf("Screenshot err = %v", err)

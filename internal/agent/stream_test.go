@@ -1,0 +1,289 @@
+package agent
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func skipWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+}
+
+// syncBuf is a goroutine-safe buffer that notes when the first byte arrived.
+type syncBuf struct {
+	mu    sync.Mutex
+	buf   bytes.Buffer
+	first time.Time
+}
+
+func (b *syncBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.first.IsZero() && len(p) > 0 {
+		b.first = time.Now()
+	}
+	return b.buf.Write(p)
+}
+
+func (b *syncBuf) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestExecStreamKeepsStreamsSeparateAndPassesExitCode(t *testing.T) {
+	skipWindows(t)
+	c := serveOn(t)
+	var out, errb syncBuf
+	code, err := c.ExecStream(context.Background(), []string{"sh", "-c", `echo "out $G"; echo err >&2; pwd; exit 3`}, map[string]string{"G": "hi"}, "/", "", &out, &errb)
+	if err != nil || code != 3 {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if out.String() != "out hi\n/\n" || errb.String() != "err\n" {
+		t.Errorf("stdout=%q stderr=%q", out.String(), errb.String())
+	}
+	// Nil writers discard.
+	if code, err := c.ExecStream(context.Background(), []string{"sh", "-c", "echo x; echo y >&2"}, nil, "", "", nil, nil); err != nil || code != 0 {
+		t.Errorf("nil writers: %d %v", code, err)
+	}
+}
+
+func TestExecStreamDeliversOutputWhileTheCommandRuns(t *testing.T) {
+	skipWindows(t)
+	c := serveOn(t)
+	var out syncBuf
+	start := time.Now()
+	code, err := c.ExecStream(context.Background(), []string{"sh", "-c", "echo first; sleep 1; echo second"}, nil, "", "", &out, nil)
+	end := time.Now()
+	if err != nil || code != 0 || out.String() != "first\nsecond\n" {
+		t.Fatalf("code=%d err=%v out=%q", code, err, out.String())
+	}
+	if lag := out.first.Sub(start); lag > 700*time.Millisecond {
+		t.Errorf("first line took %s; it must not wait for the command to finish", lag)
+	}
+	if end.Sub(out.first) < 800*time.Millisecond {
+		t.Errorf("first output at %s, finished at %s: not live", out.first.Sub(start), end.Sub(start))
+	}
+}
+
+func TestExecStreamLargeOutputAndSlowReader(t *testing.T) {
+	skipWindows(t)
+	c := serveOn(t)
+	var out syncBuf
+	code, err := c.ExecStream(context.Background(), []string{"sh", "-c", "head -c 3000000 /dev/zero | tr '\\0' x"}, nil, "", "", &out, nil)
+	if err != nil || code != 0 || len(out.String()) != 3000000 {
+		t.Fatalf("code=%d err=%v len=%d", code, err, len(out.String()))
+	}
+	// A slow reader holds the command back instead of buffering for it.
+	slow := &slowWriter{delay: 20 * time.Millisecond}
+	if _, err := c.ExecStream(context.Background(), []string{"sh", "-c", "head -c 200000 /dev/zero"}, nil, "", "", slow, nil); err != nil {
+		t.Fatal(err)
+	}
+	if slow.n != 200000 || slow.writes < 2 {
+		t.Errorf("n=%d writes=%d", slow.n, slow.writes)
+	}
+}
+
+type slowWriter struct {
+	delay  time.Duration
+	n      int
+	writes int
+}
+
+func (w *slowWriter) Write(p []byte) (int, error) {
+	time.Sleep(w.delay)
+	w.n += len(p)
+	w.writes++
+	return len(p), nil
+}
+
+func TestExecStreamCancelStopsTheCommandAndKeepsItsOutput(t *testing.T) {
+	skipWindows(t)
+	c := serveOn(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	var out, errb syncBuf
+	go func() {
+		for out.String() == "" || errb.String() == "" {
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+	start := time.Now()
+	// The pipeline's children must die with the shell: sleep holds the pipes.
+	code, err := c.ExecStream(ctx, []string{"sh", "-c", "echo before; echo oops >&2; sleep 30; echo after"}, nil, "", "", &out, &errb)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if code == 0 {
+		t.Errorf("a stopped command must not report success, got %d", code)
+	}
+	if out.String() != "before\n" || errb.String() != "oops\n" {
+		t.Errorf("stdout=%q stderr=%q", out.String(), errb.String())
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Error("cancel did not stop the command")
+	}
+}
+
+func TestExecStreamErrors(t *testing.T) {
+	skipWindows(t)
+	c := serveOn(t)
+	ctx := context.Background()
+	if _, err := c.ExecStream(ctx, nil, nil, "", "", nil, nil); err == nil || !strings.Contains(err.Error(), "empty command") {
+		t.Errorf("empty command err = %v", err)
+	}
+	code, err := c.ExecStream(ctx, []string{"/no/such/binary"}, nil, "", "", nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "guest exec") || code != 127 {
+		t.Errorf("missing binary: %d %v", code, err)
+	}
+	if _, err := (Client{Dial: func(context.Context) (io.ReadWriteCloser, error) { return nil, errors.New("no pipe") }}).ExecStream(ctx, []string{"true"}, nil, "", "", nil, nil); err == nil || !strings.Contains(err.Error(), "no pipe") {
+		t.Errorf("dial err = %v", err)
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("sink closed") }
+
+func TestExecStreamStopsTheCommandWhenTheSinkFails(t *testing.T) {
+	skipWindows(t)
+	c := serveOn(t)
+	start := time.Now()
+	_, err := c.ExecStream(context.Background(), []string{"sh", "-c", "echo hi; sleep 30"}, nil, "", "", failWriter{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "sink closed") {
+		t.Fatalf("err = %v", err)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Error("slow")
+	}
+}
+
+// oldAgent answers like a guest agent built before streaming: it knows ping and
+// exec only.
+func oldAgent(t *testing.T) Client {
+	t.Helper()
+	return Client{Dial: func(context.Context) (io.ReadWriteCloser, error) {
+		host, guest := net.Pipe()
+		go func() {
+			defer func() { _ = guest.Close() }()
+			br := bufio.NewReader(guest)
+			for {
+				line, err := br.ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				var req Request
+				if json.Unmarshal(line, &req) != nil || req.Op == "" {
+					continue
+				}
+				resp := Response{ID: req.ID}
+				switch req.Op {
+				case OpExec:
+					resp.Stdout, resp.Stderr, resp.ExitCode = []byte("buffered out"), []byte("buffered err"), 4
+				default:
+					resp.Error = `unknown op "` + req.Op + `"`
+				}
+				data, _ := json.Marshal(resp)
+				_, _ = guest.Write(append(data, '\n'))
+			}
+		}()
+		return host, nil
+	}}
+}
+
+func TestExecStreamFallsBackToBufferedExecOnAnOldAgent(t *testing.T) {
+	var out, errb syncBuf
+	code, err := oldAgent(t).ExecStream(context.Background(), []string{"x"}, nil, "", "", &out, &errb)
+	if err != nil || code != 4 || out.String() != "buffered out" || errb.String() != "buffered err" {
+		t.Fatalf("code=%d err=%v out=%q err=%q", code, err, out.String(), errb.String())
+	}
+	// A failing sink still reports its error after the fallback.
+	if _, err := oldAgent(t).ExecStream(context.Background(), []string{"x"}, nil, "", "", failWriter{}, nil); err == nil {
+		t.Error("want the sink error")
+	}
+	if _, err := oldAgent(t).ExecStream(context.Background(), []string{"x"}, nil, "", "", &out, failWriter{}); err == nil {
+		t.Error("want the sink error")
+	}
+}
+
+func TestExecStreamStopsWaitingOnAGuestThatNeverAnswers(t *testing.T) {
+	old := cancelGrace
+	cancelGrace = 100 * time.Millisecond
+	t.Cleanup(func() { cancelGrace = old })
+
+	c := Client{Dial: func(context.Context) (io.ReadWriteCloser, error) {
+		host, guest := net.Pipe()
+		go func() { _, _ = io.Copy(io.Discard, guest) }() // reads, never answers
+		return host, nil
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := c.ExecStream(ctx, []string{"sleep", "30"}, nil, "", "", nil, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v", err)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Error("did not give up")
+	}
+}
+
+func TestServeStopsStreamingCommandsWhenTheConnectionEnds(t *testing.T) {
+	skipWindows(t)
+	client, server := net.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- Serve(context.Background(), server) }()
+
+	data, _ := json.Marshal(Request{ID: 5, Op: OpExecStream, Command: []string{"sleep", "30"}})
+	_, _ = client.Write(append(data, '\n'))
+	time.Sleep(200 * time.Millisecond)
+	_ = client.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Serve returned %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Serve kept the command running after the host hung up")
+	}
+}
+
+func TestServeCancelOfAnUnknownIDIsIgnored(t *testing.T) {
+	client, server := net.Pipe()
+	go func() { _ = Serve(context.Background(), server) }()
+	defer func() { _ = client.Close() }()
+	_, _ = client.Write([]byte("{\"id\":1,\"op\":\"cancel\"}\n{\"id\":2,\"op\":\"ping\"}\n"))
+	line, err := bufio.NewReader(client).ReadBytes('\n')
+	if err != nil || !strings.Contains(string(line), `"id":2`) {
+		t.Fatalf("read %q, %v", line, err)
+	}
+}
+
+func TestFrameWriterSplitsLargeWritesAndStopsOnSendError(t *testing.T) {
+	var frames []Response
+	w := frameWriter{id: 1, stream: StreamStdout, send: func(r Response) error {
+		frames = append(frames, r)
+		return nil
+	}}
+	n, err := w.Write(make([]byte, 2*chunkSize+5))
+	if err != nil || n != 2*chunkSize+5 || len(frames) != 3 || len(frames[2].Data) != 5 {
+		t.Errorf("n=%d err=%v frames=%d", n, err, len(frames))
+	}
+	stopped := false
+	w = frameWriter{id: 1, stream: StreamStderr, stop: func() { stopped = true }, send: func(Response) error { return errors.New("gone") }}
+	if _, err := w.Write([]byte("x")); err == nil || !stopped {
+		t.Errorf("err=%v stopped=%v", err, stopped)
+	}
+}

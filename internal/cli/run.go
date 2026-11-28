@@ -50,8 +50,8 @@ func newRunCmd(d Deps, opts *options) *cobra.Command {
 		Short: "Run one command in a throwaway VM",
 		Long: "Create a throwaway VM from the definition file, start it, run one command in it and delete the VM again. " +
 			"The VM gets a unique name (<name>-run-<hex>), so it never collides with the VM that `up` manages. " +
-			"The command's stdout and stderr are passed through once it finishes (not streamed) and backroom exits with the command's exit code. " +
-			"The VM is deleted whether the command succeeds, fails or is interrupted with Ctrl-C or SIGTERM (exit 130). " +
+			"The command's stdout and stderr are streamed to backroom's own as the command produces them, kept separate, and backroom exits with the command's exit code. " +
+			"The VM is deleted whether the command succeeds, fails or is interrupted with Ctrl-C or SIGTERM (exit 130); an interrupt stops the command and keeps the output shown so far. " +
 			"With --keep the VM is left running and its name is printed on stderr.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -145,61 +145,11 @@ func runSteps(ctx context.Context, d Deps, opts *options, b backend.Backend, c c
 	if err := b.Start(ctx, c.Name); err != nil {
 		return 0, err
 	}
-	// Exec may not return when ctx is cancelled, so race it: the caller
-	// deletes the guest, which unblocks the abandoned call.
-	type result struct {
-		res backend.ExecResult
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		res, err := b.Exec(ctx, c.Name, req)
-		done <- result{res, err}
-	}()
-	select {
-	case <-ctx.Done():
-		return 0, ctx.Err()
-	case r := <-done:
-		if r.err != nil {
-			return 0, r.err
-		}
-		err := writeExecResult(d, opts, map[string]any{"name": c.Name}, r.res)
-		var ee *exitError
-		if errors.As(err, &ee) {
-			return ee.code, nil
-		}
+	code, err := execGuest(ctx, d, opts, b, c.Name, req, map[string]any{"name": c.Name})
+	if err != nil {
 		return 0, err
 	}
-}
-
-// writeExecResult prints an exec result the way `exec` and `run` both do and
-// returns an exitError for a non-zero guest exit code. extra adds keys to the
-// JSON document.
-func writeExecResult(d Deps, opts *options, extra map[string]any, res backend.ExecResult) error {
-	if opts.output == formatJSON {
-		doc := map[string]any{
-			"exit_code": res.ExitCode,
-			"stdout":    string(res.Stdout),
-			"stderr":    string(res.Stderr),
-		}
-		for k, v := range extra {
-			doc[k] = v
-		}
-		if err := writeJSON(d.Out, doc); err != nil {
-			return err
-		}
-	} else {
-		if _, err := d.Out.Write(res.Stdout); err != nil {
-			return err
-		}
-		if _, err := d.Err.Write(res.Stderr); err != nil {
-			return err
-		}
-	}
-	if res.ExitCode != 0 {
-		return &exitError{code: res.ExitCode}
-	}
-	return nil
+	return code, nil
 }
 
 // parseEnv turns KEY=VALUE flags into a map, or nil when there are none.

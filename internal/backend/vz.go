@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -412,6 +413,21 @@ func (v *vz) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, 
 		return ExecResult{}, err
 	}
 	return ExecResult{ExitCode: resp.ExitCode, Stdout: resp.Stdout, Stderr: resp.Stderr}, nil
+}
+
+// ExecStream runs a command in the guest through the guest agent and streams its output.
+func (v *vz) ExecStream(ctx context.Context, id string, req ExecRequest, stdout, stderr io.Writer) (int, error) {
+	if err := v.running(id); err != nil {
+		return 0, err
+	}
+	sp, err := v.store.LoadSpec(id)
+	if err != nil {
+		return 0, err
+	}
+	if req, err = applyExecDefaults(sp.Exec, req); err != nil {
+		return 0, err
+	}
+	return v.agent(id).ExecStream(ctx, req.Command, req.Env, req.Dir, req.User, stdout, stderr)
 }
 
 // Screenshot returns a PNG of the guest display, rendered offscreen.

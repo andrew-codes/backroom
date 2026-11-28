@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -55,17 +56,24 @@ func (f *runFake) Delete(ctx context.Context, id string) error {
 	return f.fakeBackend.Delete(ctx, id)
 }
 
-func (f *runFake) Exec(ctx context.Context, _ string, req backend.ExecRequest) (backend.ExecResult, error) {
+func (f *runFake) ExecStream(ctx context.Context, _ string, req backend.ExecRequest, stdout, stderr io.Writer) (int, error) {
 	f.execReq = req
 	close(f.inExec)
 	if f.block != nil {
+		// Output produced before the interrupt is delivered with it.
+		_, _ = stdout.Write(f.exec.Stdout)
 		select {
 		case <-f.block:
 		case <-ctx.Done():
-			return backend.ExecResult{}, ctx.Err()
+			return 0, ctx.Err()
 		}
 	}
-	return f.exec, f.execErr
+	if f.execErr != nil {
+		return 0, f.execErr
+	}
+	_, _ = stdout.Write(f.exec.Stdout)
+	_, _ = stderr.Write(f.exec.Stderr)
+	return f.exec.ExitCode, nil
 }
 
 func fixedSuffix(t *testing.T) {

@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"io"
 )
 
 // stub is a Backend whose every operation returns ErrNotImplemented. The
@@ -28,6 +29,9 @@ func (s stub) Stop(context.Context, string) error   { return s.notImplemented("s
 func (s stub) Delete(context.Context, string) error { return s.notImplemented("delete") }
 func (s stub) Exec(context.Context, string, ExecRequest) (ExecResult, error) {
 	return ExecResult{}, s.notImplemented("exec")
+}
+func (s stub) ExecStream(context.Context, string, ExecRequest, io.Writer, io.Writer) (int, error) {
+	return 0, s.notImplemented("exec")
 }
 func (s stub) Copy(context.Context, string, CopyRequest) error { return s.notImplemented("copy") }
 func (s stub) Snapshot(context.Context, string, string) (Snapshot, error) {

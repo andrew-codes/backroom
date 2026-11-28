@@ -3,6 +3,8 @@ package backend
 import (
 	"context"
 	"errors"
+	"io"
+	"strings"
 	"testing"
 
 	"github.com/andrew-codes/backroom/internal/config"
@@ -60,6 +62,10 @@ func (f *fake) Delete(_ context.Context, id string) error {
 func (f *fake) Exec(context.Context, string, ExecRequest) (ExecResult, error) {
 	return ExecResult{Stdout: []byte(f.name)}, nil
 }
+func (f *fake) ExecStream(_ context.Context, _ string, _ ExecRequest, stdout, _ io.Writer) (int, error) {
+	_, _ = stdout.Write([]byte(f.name))
+	return 0, nil
+}
 func (f *fake) Copy(context.Context, string, CopyRequest) error { return nil }
 func (f *fake) Snapshot(context.Context, string, string) (Snapshot, error) {
 	return Snapshot{ID: f.name}, nil
@@ -116,6 +122,13 @@ func TestRouterForwardsToOwner(t *testing.T) {
 	}
 	if res, err := r.Exec(ctx, "mac", ExecRequest{}); err != nil || string(res.Stdout) != "vz" {
 		t.Errorf("Exec = %+v, %v", res, err)
+	}
+	var streamed strings.Builder
+	if code, err := r.ExecStream(ctx, "win", ExecRequest{}, &streamed, nil); err != nil || code != 0 || streamed.String() != "qemu" {
+		t.Errorf("ExecStream = %d %q, %v", code, streamed.String(), err)
+	}
+	if _, err := r.ExecStream(ctx, "ghost", ExecRequest{}, nil, nil); !errors.Is(err, ErrNotFound) {
+		t.Errorf("ExecStream unknown vm: %v", err)
 	}
 	if png, err := r.Screenshot(ctx, "win"); err != nil || string(png) != "qemu" {
 		t.Errorf("Screenshot = %q, %v", png, err)

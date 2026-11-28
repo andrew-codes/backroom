@@ -300,6 +300,11 @@ func TestVZLifecycle(t *testing.T) {
 	if _, err := v.Exec(ctx, "t1", ExecRequest{}); err == nil {
 		t.Error("empty exec should fail")
 	}
+	var streamOut, streamErr strings.Builder
+	code, err := v.ExecStream(ctx, "t1", ExecRequest{Command: []string{"sh", "-c", "echo $X; echo oops >&2; exit 3"}, Env: map[string]string{"X": "val"}}, &streamOut, &streamErr)
+	if err != nil || code != 3 || streamOut.String() != "val\n" || streamErr.String() != "oops\n" {
+		t.Fatalf("exec stream: %d %q %q %v", code, streamOut.String(), streamErr.String(), err)
+	}
 	if png, err := v.Screenshot(ctx, "t1"); err != nil || !strings.HasPrefix(string(png), "\x89PNG") {
 		t.Errorf("screenshot: %q %v", png, err)
 	}
@@ -324,6 +329,9 @@ func TestVZLifecycle(t *testing.T) {
 	}
 	if _, err := v.Exec(ctx, "t1", ExecRequest{Command: []string{"true"}}); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Errorf("exec on stopped: %v", err)
+	}
+	if _, err := v.ExecStream(ctx, "t1", ExecRequest{Command: []string{"true"}}, nil, nil); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("exec stream on stopped: %v", err)
 	}
 	if err := v.Delete(ctx, "t1"); err != nil {
 		t.Fatal(err)

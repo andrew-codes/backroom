@@ -321,6 +321,21 @@ func (b *hypervBackend) Exec(ctx context.Context, id string, req ExecRequest) (E
 	return ExecResult{ExitCode: resp.ExitCode, Stdout: resp.Stdout, Stderr: resp.Stderr}, nil
 }
 
+// ExecStream runs a command in the guest through the agent and streams its output.
+func (b *hypervBackend) ExecStream(ctx context.Context, id string, req ExecRequest, stdout, stderr io.Writer) (int, error) {
+	if err := b.requireRunning(ctx, id); err != nil {
+		return 0, err
+	}
+	rec, _, err := b.load(id)
+	if err != nil {
+		return 0, err
+	}
+	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
+		return 0, err
+	}
+	return b.agentClient(id).ExecStream(ctx, req.Command, req.Env, req.Dir, req.User, stdout, stderr)
+}
+
 // Status reports the VM's state, checking that a "running" VM still is.
 func (b *hypervBackend) Status(ctx context.Context, id string) (Status, error) {
 	rec, dir, err := b.load(id)
