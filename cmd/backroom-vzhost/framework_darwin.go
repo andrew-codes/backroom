@@ -4,7 +4,7 @@ package main
 
 /*
 #cgo darwin CFLAGS: -mmacosx-version-min=13 -x objective-c -fobjc-arc
-#cgo darwin LDFLAGS: -framework Cocoa -framework Virtualization
+#cgo darwin LDFLAGS: -framework Cocoa -framework Virtualization -framework IOSurface
 #include "screen_darwin.h"
 */
 import "C"
@@ -106,6 +106,11 @@ func (framework) Boot(dir string, sp vzstore.Spec) (vzhost.Machine, error) {
 	}
 	m := &machine{vm: vm, spec: sp, stopped: make(chan struct{})}
 	go m.watch()
+	if sp.Linux() {
+		// Show the display in the offscreen view from the start, so the first
+		// screenshot sees the console instead of waiting for it to change.
+		go C.bk_attach(vmPointer(vm), C.int(sp.Width), C.int(sp.Height))
+	}
 	return m, nil
 }
 

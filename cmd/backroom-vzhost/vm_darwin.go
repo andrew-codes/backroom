@@ -5,11 +5,11 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/Code-Hex/vz/v3"
 
+	"github.com/andrew-codes/backroom/internal/vzhost"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
@@ -39,6 +39,9 @@ func platformFor(dir string) (*vz.MacPlatformConfiguration, error) {
 
 // buildConfig assembles the full machine configuration for the VM in dir.
 func buildConfig(dir string, sp vzstore.Spec) (*vz.VirtualMachineConfiguration, error) {
+	if sp.Linux() {
+		return buildLinuxConfig(dir, sp)
+	}
 	platform, err := platformFor(dir)
 	if err != nil {
 		return nil, err
@@ -132,18 +135,20 @@ func fsDevice(mounts []vzstore.Mount) (*vz.VirtioFileSystemDeviceConfiguration, 
 	if err != nil {
 		return nil, err
 	}
+	return shareDevice(tag, mounts)
+}
+
+// shareDevice builds a virtio-fs device that serves mounts under tag.
+func shareDevice(tag string, mounts []vzstore.Mount) (*vz.VirtioFileSystemDeviceConfiguration, error) {
+	named, err := vzhost.Shares(mounts)
+	if err != nil {
+		return nil, err
+	}
 	shares := map[string]*vz.SharedDirectory{}
-	for _, m := range mounts {
-		if _, err := os.Stat(m.Source); err != nil {
-			return nil, fmt.Errorf("mount source: %w", err)
-		}
+	for name, m := range named {
 		sd, err := vz.NewSharedDirectory(m.Source, m.ReadOnly)
 		if err != nil {
 			return nil, err
-		}
-		name := filepath.Base(m.Source)
-		if _, dup := shares[name]; dup {
-			return nil, fmt.Errorf("two mounts share the directory name %q", name)
 		}
 		shares[name] = sd
 	}

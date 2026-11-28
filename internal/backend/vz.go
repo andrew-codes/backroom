@@ -13,6 +13,7 @@ import (
 
 	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/vzctl"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
@@ -60,6 +61,9 @@ type vz struct {
 	timeouts vzTimeouts
 	// httpClient downloads restore images; nil means http.DefaultClient.
 	httpClient *http.Client
+	// hasBundle reports whether ref is in the shared image bundle store, where
+	// arm64 Linux guests keep their base image. Nil means no bundle store.
+	hasBundle func(ref config.ImageRef) bool
 }
 
 var (
@@ -69,8 +73,15 @@ var (
 
 func (v *vz) Name() string { return "vz" }
 
-// OwnsImages is true: base images live in the vz store, built from restore images.
-func (v *vz) OwnsImages(config.Config) bool { return true }
+// OwnsImages is true for macOS base images, which live in the vz store (built
+// from restore images). An image that is only in the shared bundle store is a
+// Linux guest's, so the CLI resolves it and passes the bundle directory.
+func (v *vz) OwnsImages(cfg config.Config) bool {
+	if _, err := v.store.Resolve(cfg.Image.Name, cfg.Image.Tag); err == nil {
+		return true
+	}
+	return v.hasBundle == nil || !v.hasBundle(cfg.Image)
+}
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
@@ -104,8 +115,11 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	imgDir := spec.ImagePath
 	if imgDir == "" {
 		if imgDir, err = v.store.Resolve(c.Image.Name, c.Image.Tag); err != nil {
-			return VM{}, err
+			return VM{}, fmt.Errorf("%w (an arm64 Linux image comes from `backroom image import`; see docs/backends/linux-on-macos.md)", err)
 		}
+	}
+	if fileExists(filepath.Join(imgDir, image.ManifestFile)) {
+		return v.createLinux(id, imgDir, c)
 	}
 	var img vzstore.Image
 	if err := vzstore.ReadJSON(filepath.Join(imgDir, vzstore.ImageFile), &img); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -119,19 +133,12 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, fmt.Errorf("image %s:%s needs at least %d MiB of memory, config has %d MiB; set resources.memory", c.Image.Name, orDefault(c.Image.Tag), (img.MinMemory+1<<20-1)>>20, uint64(c.Resources.Memory)>>20)
 	}
 
-	dir := v.store.VMDir(id)
-	if n := len(filepath.Join(dir, vzstore.AgentSockFile)); n >= maxSockPath {
-		return VM{}, fmt.Errorf("socket path %q is %d bytes, over the %d-byte unix socket limit; use a shorter vm name or BACKROOM_HOME", filepath.Join(dir, vzstore.AgentSockFile), n, maxSockPath)
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dir, done, err := v.newVMDir(id)
+	if err != nil {
 		return VM{}, err
 	}
 	ok := false
-	defer func() {
-		if !ok {
-			_ = os.RemoveAll(dir)
-		}
-	}()
+	defer func() { done(ok) }()
 	for _, f := range []string{vzstore.DiskFile, vzstore.AuxFile} {
 		if err := v.sys.Clone(filepath.Join(imgDir, f), filepath.Join(dir, f)); err != nil {
 			return VM{}, fmt.Errorf("clone %s: %w", f, err)
@@ -158,18 +165,45 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		Width: 1920, Height: 1080, PPI: 144,
 		Image: c.Image.Name + ":" + orDefault(c.Image.Tag),
 	}
-	for _, m := range c.Mounts {
-		abs, err := filepath.Abs(m.Source)
-		if err != nil {
-			return VM{}, err
-		}
-		sp.Mounts = append(sp.Mounts, vzstore.Mount{Source: abs, ReadOnly: m.ReadOnly})
+	if sp.Mounts, err = vzMounts(c.Mounts); err != nil {
+		return VM{}, err
 	}
 	if err := vzstore.WriteJSON(filepath.Join(dir, vzstore.SpecFile), sp); err != nil {
 		return VM{}, err
 	}
 	ok = true
 	return VM{ID: id, Name: c.Name}, nil
+}
+
+// vzMounts resolves the definition's mounts to absolute host directories.
+func vzMounts(in []config.Mount) ([]vzstore.Mount, error) {
+	var out []vzstore.Mount
+	for _, m := range in {
+		abs, err := filepath.Abs(m.Source)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, vzstore.Mount{Source: abs, ReadOnly: m.ReadOnly})
+	}
+	return out, nil
+}
+
+// newVMDir creates the directory of VM id after checking that its unix socket
+// paths fit. The returned func finishes the creation: pass false to remove the
+// directory again when Create fails.
+func (v *vz) newVMDir(id string) (string, func(ok bool), error) {
+	dir := v.store.VMDir(id)
+	if n := len(filepath.Join(dir, vzstore.AgentSockFile)); n >= maxSockPath {
+		return "", nil, fmt.Errorf("socket path %q is %d bytes, over the %d-byte unix socket limit; use a shorter vm name or BACKROOM_HOME", filepath.Join(dir, vzstore.AgentSockFile), n, maxSockPath)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", nil, err
+	}
+	return dir, func(ok bool) {
+		if !ok {
+			_ = os.RemoveAll(dir)
+		}
+	}, nil
 }
 
 // maxSockPath is macOS sun_path (104) minus the terminating NUL.
@@ -191,8 +225,10 @@ func (v *vz) Start(ctx context.Context, id string) error {
 	if v.store.PIDAlive(id, v.sys.PIDAlive) {
 		return fmt.Errorf("vm %q is already running", id)
 	}
-	if err := v.store.CheckGuestLimit(id, v.sys.PIDAlive); err != nil {
-		return err
+	if !sp.Linux() {
+		if err := v.store.CheckGuestLimit(id, v.sys.PIDAlive); err != nil {
+			return err
+		}
 	}
 	host, err := v.sys.HostBinary()
 	if err != nil {
@@ -215,13 +251,16 @@ func (v *vz) Start(ctx context.Context, id string) error {
 	if !v.agentExpected(sp) {
 		return nil
 	}
-	if err := v.waitAgent(ctx, id, exited); err != nil {
+	if err := v.waitAgent(ctx, sp, exited); err != nil {
 		return fmt.Errorf("vm %q is running but %w; stop it with `backroom down %s`%s", id, err, id, v.logTail(id))
 	}
 	return nil
 }
 
 func (v *vz) agentExpected(sp vzstore.Spec) bool {
+	if sp.Linux() {
+		return true
+	}
 	name, tag, _ := strings.Cut(sp.Image, ":")
 	var img vzstore.Image
 	if err := vzstore.ReadJSON(filepath.Join(v.store.ImageDir(name, tag), vzstore.ImageFile), &img); err != nil {
@@ -231,14 +270,24 @@ func (v *vz) agentExpected(sp vzstore.Spec) bool {
 }
 
 func (v *vz) logTail(id string) string {
-	b, err := os.ReadFile(filepath.Join(v.store.VMDir(id), vzstore.LogFile)) //nolint:gosec // store path
+	return v.fileTail(id, vzstore.LogFile, "host log")
+}
+
+// consoleTail is the end of a Linux guest's serial console, which shows why a
+// guest that booted never started its agent.
+func (v *vz) consoleTail(id string) string {
+	return v.fileTail(id, vzstore.ConsoleFile, "guest console")
+}
+
+func (v *vz) fileTail(id, name, label string) string {
+	b, err := os.ReadFile(filepath.Join(v.store.VMDir(id), name)) //nolint:gosec // store path
 	if err != nil || len(bytes.TrimSpace(b)) == 0 {
 		return ""
 	}
 	if len(b) > 2000 {
 		b = b[len(b)-2000:]
 	}
-	return "\nhost log:\n" + strings.TrimSpace(string(b))
+	return "\n" + label + ":\n" + strings.TrimSpace(string(b))
 }
 
 func (v *vz) waitHost(ctx context.Context, id string, exited <-chan error) error {
@@ -260,7 +309,8 @@ func (v *vz) waitHost(ctx context.Context, id string, exited <-chan error) error
 	}
 }
 
-func (v *vz) waitAgent(ctx context.Context, id string, exited <-chan error) error {
+func (v *vz) waitAgent(ctx context.Context, sp vzstore.Spec, exited <-chan error) error {
+	id := sp.ID
 	deadline := time.Now().Add(v.timeouts.agentReady)
 	for {
 		pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -277,6 +327,9 @@ func (v *vz) waitAgent(ctx context.Context, id string, exited <-chan error) erro
 		case <-time.After(v.timeouts.agentPoll):
 		}
 		if time.Now().After(deadline) {
+			if sp.Linux() {
+				return errors.New("the guest agent did not answer in time (does the image run `backroom-agent -vsock-port 1024`? see docs/backends/linux-on-macos.md)" + v.consoleTail(id))
+			}
 			return errors.New("the guest agent did not answer in time (is it installed in the image? see docs/backends/macos.md)")
 		}
 	}

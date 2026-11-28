@@ -3,6 +3,7 @@ GOVULNCHECK_VERSION := v1.10.0
 COVERPROFILE        := coverage.out
 BIN_DIR             := bin
 E2E_IMAGE           := $(BIN_DIR)/e2e-image.tar.gz
+LINUX_ARM64_IMAGE   := $(BIN_DIR)/linux-arm64-image.tar.gz
 E2E_COVER           := e2e-coverage.out
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -13,7 +14,7 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 # Cross-compile matrix: GOOS/GOARCH pairs.
 TARGETS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-.PHONY: help agent-windows-arm64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration
+.PHONY: help agent-windows-arm64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image test-vz-linux-integration
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -76,3 +77,10 @@ e2e: e2e-image ## Boot a real guest and drive it through the CLI (needs QEMU; us
 
 test-vz-integration: build ## Boot a real macOS guest (darwin/arm64 only; see docs/backends/macos.md)
 	BACKROOM_VZ_INTEGRATION=1 BACKROOM_VZHOST=$(CURDIR)/$(BIN_DIR)/backroom-vzhost go test -count=1 -timeout 30m -run TestVZIntegration -v ./internal/backend
+
+linux-arm64-image: ## Build the minimal arm64 Linux guest image for the vz driver (needs curl, ar, xz, cpio, Go)
+	@mkdir -p $(BIN_DIR)
+	sh images/linux-arm64/build.sh $(LINUX_ARM64_IMAGE)
+
+test-vz-linux-integration: build linux-arm64-image ## Boot real arm64 Linux guests on vz (darwin/arm64 only; see docs/backends/linux-on-macos.md)
+	BACKROOM_VZ_LINUX_IMAGE=$(abspath $(LINUX_ARM64_IMAGE)) BACKROOM_VZHOST=$(CURDIR)/$(BIN_DIR)/backroom-vzhost go test -count=1 -timeout 20m -run TestVZLinuxIntegration -v ./internal/backend

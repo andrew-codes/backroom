@@ -7,6 +7,8 @@ order: 1
 
 The macOS backend runs macOS guests on Apple silicon with Apple's Virtualization framework. A guest runs headless: no window, no Dock icon, and the host keeps its focus. `up`, `status`, `ls`, `exec`, `screenshot` and `down` work against it.
 
+Linux guests use the same backend; see [Linux guests on a Mac](linux-on-macos.md).
+
 ## Requirements
 
 - A Mac with Apple silicon, macOS 13 or newer, and about 60 GiB free (the base image is a sparse 64 GiB disk; each VM is a copy-on-write clone that costs space only as the guest writes).

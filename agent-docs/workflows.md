@@ -60,3 +60,5 @@ Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh 
 2. `make build` builds and signs the helpers. An unsigned `backroom-vzhost` fails with a missing entitlement error.
 3. `make test-vz-integration` boots a real guest; it needs the base image from `docs/backends/macos.md` and skips otherwise. Never run it in a job reachable from a fork PR.
 4. Screenshot or input changes: take a screenshot of a booted guest and look at it. A black PNG means the guest is still booting.
+5. Linux guests on vz: `make linux-arm64-image` builds the minimal image (`images/linux-arm64/build.sh`) and `make test-vz-linux-integration` boots three guests, execs, takes a screenshot, types into the console and mounts a virtio-fs share, in a private `BACKROOM_HOME`. `scripts/vz/verify-linux.sh` is the same flow for a person. `internal/vzhost/linux.go` and `internal/backend/vz_linuxguest.go` hold the logic; `cmd/backroom-vzhost/linux_darwin.go` only calls the framework.
+6. A black Linux screenshot after the guest booted is not "still booting": check that the guest has `virtio_gpu` and a framebuffer console, and that the frame came through `bk_attach`.

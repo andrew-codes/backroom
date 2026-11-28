@@ -118,6 +118,9 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if err != nil {
 		return VM{}, err
 	}
+	if manifest.Arch == qemu.ArchARM64 && manifest.GuestOS() != image.OSWindows {
+		return VM{}, errors.New("the qemu driver runs arm64 guests only for Windows; an arm64 Linux image needs the vz driver on a Mac (leave backend unset)")
+	}
 	if manifest.Arch == qemu.ArchARM64 && c.Resources.Memory < 2*config.GiB {
 		return VM{}, fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", c.Resources.Memory)
 	}

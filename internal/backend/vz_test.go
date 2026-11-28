@@ -73,13 +73,19 @@ type fakeSys struct {
 	exitEarly bool
 	hang      bool
 	stuck     bool
+	cloneErr  error
 }
 
 func newFakeSys(t *testing.T, agent bool) *fakeSys {
 	return &fakeSys{t: t, alive: map[int]bool{}, next: 1000, agent: agent}
 }
 
-func (f *fakeSys) Clone(src, dst string) error { return copyFile(src, dst) }
+func (f *fakeSys) Clone(src, dst string) error {
+	if f.cloneErr != nil {
+		return f.cloneErr
+	}
+	return copyFile(src, dst)
+}
 func (f *fakeSys) PIDAlive(pid int) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

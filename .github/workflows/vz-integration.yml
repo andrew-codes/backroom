@@ -1,6 +1,6 @@
 name: vz-integration
 
-# Boots real macOS guests on the self-hosted Apple silicon runner. It never runs
+# Boots real macOS and Linux guests on the self-hosted Apple silicon runner. It never runs
 # for pull requests: a self-hosted job must not be reachable from fork PRs
 # (see agent-docs/runners.md and `make runners-policy`). Run it by hand from the
 # Actions tab, or on pushes to main.
@@ -13,6 +13,8 @@ on:
       - "cmd/backroom-agent/**"
       - "internal/backend/vz*"
       - "internal/vz*/**"
+      - "internal/agent/**"
+      - "images/linux-arm64/**"
       - "internal/ipsw/**"
       - "packaging/**"
       - ".github/workflows/vz-integration.yml"
@@ -37,5 +39,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Boot guests, exec, screenshot, tear down
+      - name: Boot macOS guests, exec, screenshot, tear down
         run: make test-vz-integration
+      - name: Boot Linux guests, exec, screenshot, input, tear down
+        run: make test-vz-linux-integration

@@ -9,7 +9,8 @@ backroom talks directly to the hypervisor built into each operating system. Each
 
 | OS | Backend | Name | Status |
 | --- | --- | --- | --- |
-| macOS | Apple Virtualization | `vz` | works: up, down, status, list, exec, screenshot, input; see [macOS guests](macos.md) |
+| macOS | Apple Virtualization | `vz` | works for macOS guests: up, down, status, list, exec, screenshot, input; see [macOS guests](macos.md) |
+| macOS | Apple Virtualization, arm64 Linux guests | `vz` | works: up, down, status, list, exec, screenshot, input; see [Linux guests on a Mac](linux-on-macos.md) |
 | macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 guests only | `qemu` | works: up, down, status, list, exec, screenshot |
 | Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, screenshot |
@@ -106,6 +107,10 @@ While a guest runs, `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get
 ## macOS (Apple Virtualization)
 
 Implemented: create, start, stop, delete, exec, status, list, screenshot and input, headless. At most two macOS guests run at once. The one-time base image setup and the verification steps are in [macOS guests](macos.md).
+
+## macOS (Apple Virtualization, Linux guests)
+
+The same `vz` backend also runs arm64 Linux guests, from an image bundle in the shared image store instead of a restore image, with no one-time setup by hand and no two-guest limit. See [Linux guests on a Mac](linux-on-macos.md).
 
 ## macOS (QEMU, Windows guests)
 
