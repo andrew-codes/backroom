@@ -4,3 +4,4 @@ coverage.out
 .DS_Store
 node_modules/
 e2e-coverage.out
+/.codeql/

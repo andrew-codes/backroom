@@ -14,7 +14,7 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 # Cross-compile matrix: GOOS/GOARCH pairs.
 TARGETS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-.PHONY: help agent-windows-arm64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image test-vz-linux-integration
+.PHONY: help agent-windows-arm64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image test-vz-linux-integration codeql codeql-changed vet-changed lint-changed test-changed
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -84,3 +84,21 @@ linux-arm64-image: ## Build the minimal arm64 Linux guest image for the vz drive
 
 test-vz-linux-integration: build linux-arm64-image ## Boot real arm64 Linux guests on vz (darwin/arm64 only; see docs/backends/linux-on-macos.md)
 	BACKROOM_VZ_LINUX_IMAGE=$(abspath $(LINUX_ARM64_IMAGE)) BACKROOM_VZHOST=$(CURDIR)/$(BIN_DIR)/backroom-vzhost go test -count=1 -timeout 20m -run TestVZLinuxIntegration -v ./internal/backend
+
+codeql: ## Run CodeQL on the whole repo like the CodeQL workflow (needs the codeql CLI; fails on any alert)
+	sh scripts/codeql.sh
+
+# The *-changed targets run on what the branch changed since the default branch
+# (scripts/changed.sh). They do nothing when no Go input changed, so docs-only
+# changes skip them. no-mistakes runs them from .no-mistakes.yaml.
+codeql-changed: ## Run CodeQL, but only fail on alerts in changed files (skips unless Go changed)
+	@if scripts/changed.sh go >/dev/null; then sh scripts/codeql.sh --changed; else echo "codeql-changed: no Go changes, skipping"; fi
+
+vet-changed: ## go vet on changed packages (skips unless Go changed)
+	@pkgs=$$(scripts/changed.sh pkgs); if [ -n "$$pkgs" ]; then echo "go vet $$pkgs"; go vet $$pkgs; else echo "vet-changed: no Go changes, skipping"; fi
+
+lint-changed: ## golangci-lint on changed packages (skips unless Go changed)
+	@pkgs=$$(scripts/changed.sh pkgs); if [ -n "$$pkgs" ]; then echo "golangci-lint run $$pkgs"; golangci-lint run $$pkgs; else echo "lint-changed: no Go changes, skipping"; fi
+
+test-changed: ## Tests with -race for changed packages and the packages that import them (skips unless Go changed)
+	@pkgs=$$(scripts/changed.sh affected); if [ -n "$$pkgs" ]; then echo "go test -race $$pkgs"; go test -race $$pkgs; else echo "test-changed: no Go changes, skipping"; fi

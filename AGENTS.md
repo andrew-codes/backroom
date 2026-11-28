@@ -12,8 +12,9 @@ Go CLI that defines and controls ephemeral local VMs. Module `github.com/andrew-
 - `make build` - `bin/backroom`; `make build-all` cross-compiles six targets
 - `make docs-lint` - markdownlint on `*.md`, `docs/`, `agent-docs/`
 - `make tidy-check` - go.mod and go.sum are tidy
+- `make codeql` - local CodeQL, same suite as CI; run it when Go changed (`agent-docs/local-checks.md`)
 
-Run `make lint vet test docs-lint tidy-check` before declaring work done. CI runs the same targets.
+Run `make lint vet test docs-lint tidy-check` before declaring work done, and `make codeql` before opening a PR that changes Go. CI runs the same targets.
 
 ## Layout
 
