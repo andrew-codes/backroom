@@ -68,6 +68,48 @@ jobs:
           flags: ${{ runner.os }}
           fail_ci_if_error: false
 
+  e2e-linux:
+    name: e2e (linux qemu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Probe KVM
+        # Informational: records whether hosted runners expose hardware virtualization.
+        run: |
+          ls -l /dev/kvm || echo "no /dev/kvm"
+          grep -c -E 'vmx|svm' /proc/cpuinfo || true
+          nproc
+          free -m
+      - name: Let the runner user open /dev/kvm
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            ls -l /dev/kvm
+          fi
+      - name: Install QEMU and image build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils busybox-static cpio
+      - name: Boot a guest and drive it through the CLI
+        run: make e2e
+        env:
+          BACKROOM_E2E_REQUIRE: "1"
+      - name: Upload e2e coverage to Codecov
+        # The e2e run covers the driver paths that unit tests cannot reach.
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: e2e-coverage.out
+          flags: e2e
+          fail_ci_if_error: false
+
   docs-lint:
     name: markdown lint
     runs-on: ubuntu-latest

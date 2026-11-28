@@ -1,0 +1,168 @@
+package agent
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// serveOn starts a guest agent behind a unix socket, the way QEMU exposes the
+// guest's serial port, and returns a client for it.
+func serveOn(t *testing.T) Client {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "bragent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "a.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = conn.Close() }()
+				_ = Serve(context.Background(), conn)
+			}()
+		}
+	}()
+	return Client{Socket: sock}
+}
+
+func TestPingAndWaitReady(t *testing.T) {
+	c := serveOn(t)
+	if err := c.Ping(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.WaitReady(context.Background(), 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	dead := Client{Socket: filepath.Join(t.TempDir(), "none.sock")}
+	if err := dead.WaitReady(context.Background(), 600*time.Millisecond); err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestExec(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	c := serveOn(t)
+	ctx := context.Background()
+
+	r, err := c.Exec(ctx, []string{"sh", "-c", `echo "out $GREETING"; echo err >&2; pwd`}, map[string]string{"GREETING": "hi"}, "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(r.Stdout) != "out hi\n/\n" || string(r.Stderr) != "err\n" || r.ExitCode != 0 {
+		t.Errorf("resp = %+v", r)
+	}
+
+	r, err = c.Exec(ctx, []string{"sh", "-c", "exit 7"}, nil, "")
+	if err != nil || r.ExitCode != 7 {
+		t.Errorf("exit code: %+v, %v", r, err)
+	}
+
+	if _, err = c.Exec(ctx, []string{"/no/such/binary"}, nil, ""); err == nil || !strings.Contains(err.Error(), "guest exec") {
+		t.Errorf("missing binary err = %v", err)
+	}
+	if _, err = c.Exec(ctx, nil, nil, ""); err == nil {
+		t.Error("empty command must fail")
+	}
+}
+
+func TestExecLargeOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	c := serveOn(t)
+	r, err := c.Exec(context.Background(), []string{"sh", "-c", "head -c 3000000 /dev/zero | tr '\\0' x"}, nil, "")
+	if err != nil || len(r.Stdout) != 3000000 {
+		t.Fatalf("len=%d err=%v", len(r.Stdout), err)
+	}
+}
+
+func TestExecCancel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	c := serveOn(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := c.Exec(ctx, []string{"sleep", "10"}, nil, ""); err == nil {
+		t.Fatal("want an error")
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Error("cancel did not unblock Exec")
+	}
+}
+
+func TestServeIgnoresNoiseAndUnknownOps(t *testing.T) {
+	client, server := net.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- Serve(context.Background(), server) }()
+
+	_, _ = client.Write([]byte("garbage\n{\"id\":1}\n{\"id\":2,\"op\":\"nope\"}\n"))
+	buf := make([]byte, 512)
+	n, err := client.Read(buf)
+	if err != nil || !strings.Contains(string(buf[:n]), `"error":"unknown op \"nope\""`) {
+		t.Fatalf("read %q, %v", buf[:n], err)
+	}
+	_ = client.Close()
+	if err := <-done; err != nil {
+		t.Errorf("Serve returned %v on EOF", err)
+	}
+}
+
+func TestClientErrorsWhenGuestHangsUp(t *testing.T) {
+	dir, err := os.MkdirTemp("", "bragent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "a.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close() // never answers
+		}
+	}()
+	if err := (Client{Socket: sock}).Ping(context.Background()); err == nil || !strings.Contains(err.Error(), "guest agent") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestExecEnvAndEmptyOp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	// handle rejects a request with an unknown op without running anything.
+	if r := handle(context.Background(), Request{ID: 9, Op: "reboot"}); r.Error == "" || r.ID != 9 {
+		t.Errorf("resp = %+v", r)
+	}
+	r := runExec(context.Background(), Request{ID: 1, Command: []string{"sh", "-c", "kill -9 $$"}})
+	if r.ExitCode != 255 {
+		t.Errorf("a signalled command must report 255, got %+v", r)
+	}
+}

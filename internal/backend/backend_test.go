@@ -37,6 +37,7 @@ func TestStubReturnsNotImplemented(t *testing.T) {
 		"snapshot":   func() error { _, err := b.Snapshot(ctx, "id", "s"); return err },
 		"clone":      func() error { _, err := b.Clone(ctx, "id", "c"); return err },
 		"status":     func() error { _, err := b.Status(ctx, "id"); return err },
+		"list":       func() error { _, err := b.List(ctx); return err },
 		"screenshot": func() error { _, err := b.Screenshot(ctx, "id"); return err },
 		"input":      func() error { return b.Input(ctx, "id", InputEvent{}) },
 	}
@@ -44,5 +45,11 @@ func TestStubReturnsNotImplemented(t *testing.T) {
 		if err := call(); !errors.Is(err, ErrNotImplemented) {
 			t.Errorf("%s: want ErrNotImplemented, got %v", name, err)
 		}
+	}
+}
+
+func TestNewStubNamesItself(t *testing.T) {
+	if got := NewStub("probe").Name(); got != "probe" {
+		t.Errorf("Name() = %q", got)
 	}
 }

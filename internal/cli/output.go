@@ -8,6 +8,7 @@ import (
 
 	"github.com/andrew-codes/backroom/internal/backend"
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
 )
 
 // Exit codes returned by Execute.
@@ -22,7 +23,16 @@ const (
 	codeError          = "error"
 	codeNotImplemented = "not_implemented"
 	codeInvalidConfig  = "invalid_config"
+	codeNotFound       = "not_found"
+	codeExists         = "exists"
 )
+
+// exitError carries a process exit code that is not a backroom failure, such
+// as the exit status of a command run by exec. Execute returns the code
+// without printing anything.
+type exitError struct{ code int }
+
+func (e *exitError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
 
 // errorBody is the JSON shape written to stderr when --output json is set.
 type errorBody struct {
@@ -39,6 +49,10 @@ func classify(err error) (code string, details []string, exit int) {
 	switch {
 	case errors.Is(err, backend.ErrNotImplemented):
 		return codeNotImplemented, nil, ExitNotImplemented
+	case errors.Is(err, backend.ErrNotFound), errors.Is(err, image.ErrNotFound):
+		return codeNotFound, nil, ExitError
+	case errors.Is(err, backend.ErrExists):
+		return codeExists, nil, ExitError
 	case errors.As(err, &ve):
 		return codeInvalidConfig, ve.Problems, ExitError
 	default:

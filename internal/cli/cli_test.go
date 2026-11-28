@@ -11,14 +11,26 @@ import (
 	"testing"
 
 	"github.com/andrew-codes/backroom/internal/backend"
+	"github.com/andrew-codes/backroom/internal/image"
 )
 
 const validYAML = "version: 1\nname: demo\nimage: {name: base, tag: latest}\n"
 
+// exec runs the CLI against the stub backend and an empty temporary image store.
 func exec(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
+	return execWith(t, Deps{Backend: func() (backend.Backend, error) { return backend.NewStub("test"), nil }}, args...)
+}
+
+func execWith(t *testing.T, d Deps, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
 	var out, errb bytes.Buffer
-	code = run(args, Deps{Out: &out, Err: &errb})
+	d.Out, d.Err = &out, &errb
+	if d.Images == nil {
+		store := image.Store{Root: t.TempDir()}
+		d.Images = func() (image.Store, error) { return store, nil }
+	}
+	code = run(args, d)
 	return code, out.String(), errb.String()
 }
 
@@ -92,15 +104,16 @@ func TestConfigValidateMissingFile(t *testing.T) {
 func TestStubCommandsReturnNotImplemented(t *testing.T) {
 	p := writeConfig(t, validYAML)
 	tests := [][]string{
-		{"image", "ls"},
 		{"image", "pull", "base:latest"},
 		{"--config", p, "up"},
 		{"down", "demo"},
-		{"down"},
+		{"--config", p, "down"},
+		{"status", "demo"},
 		{"ls"},
+		{"list"},
 		{"exec", "demo", "--", "echo", "hi"},
 		{"cp", "a.txt", "demo:/tmp/a.txt"},
-		{"screenshot", "demo"},
+		{"screenshot", "demo", "--file", "x.png"},
 	}
 	for _, args := range tests {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {

@@ -1,8 +1,10 @@
 // Package backend defines the interface to a local virtualization platform.
 //
 // Each platform has one driver, selected by GOOS (and build constraints in the
-// driver file names): vz on darwin, hyperv on windows, qemu on linux. All
-// drivers are stubs that return ErrNotImplemented until real support lands.
+// driver file names): vz on darwin, hyperv on windows, qemu on linux. The qemu
+// driver implements create, start, stop, delete, exec, status, list and
+// screenshot; every other operation, and the other drivers, are stubs that
+// return ErrNotImplemented until real support lands.
 package backend
 
 import (
@@ -14,6 +16,12 @@ import (
 
 // ErrNotImplemented is returned by every stub driver method.
 var ErrNotImplemented = errors.New("not implemented")
+
+// ErrNotFound is returned when a VM id is unknown to the backend.
+var ErrNotFound = errors.New("vm not found")
+
+// ErrExists is returned by Create when a VM with that name already exists.
+var ErrExists = errors.New("vm already exists")
 
 // ErrUnsupportedPlatform is returned by Default on a GOOS with no driver.
 var ErrUnsupportedPlatform = errors.New("no backend for this platform")
@@ -101,6 +109,8 @@ type Backend interface {
 	// Clone creates a new VM from a copy-on-write copy of an existing one.
 	Clone(ctx context.Context, id, name string) (VM, error)
 	Status(ctx context.Context, id string) (Status, error)
+	// List returns every VM the backend knows, sorted by name.
+	List(ctx context.Context) ([]Status, error)
 	// Screenshot returns a PNG of the guest display.
 	Screenshot(ctx context.Context, id string) ([]byte, error)
 	Input(ctx context.Context, id string, ev InputEvent) error

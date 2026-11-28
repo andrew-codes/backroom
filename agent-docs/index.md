@@ -5,7 +5,7 @@ Audience: coding agents. Humans read `docs/`. Do not duplicate between the two; 
 - [architecture.md](architecture.md) - package responsibilities and invariants
 - [workflows.md](workflows.md) - exact steps for common changes
 - [runners.md](runners.md) - custom CI runner definitions under `runners/`, invariants and validation
-- [decisions/](decisions/) - settled choices; do not reopen without the captain
+- [decisions/](decisions/) - settled choices; do not reopen without the captain. Start with 0005 (Linux driver, guest channel) and 0006 (image bundles)
 
 ## Rules
 

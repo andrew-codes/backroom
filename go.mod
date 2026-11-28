@@ -1,6 +1,6 @@
 module github.com/andrew-codes/backroom
 
-go 1.26.0
+go 1.26.11
 
 require (
 	github.com/spf13/cobra v1.10.2

@@ -55,9 +55,31 @@ For machine-readable output, which is what agents should use:
 backroom --output json config validate
 ```
 
+## Get an image
+
+The config only references an image; you bring the image. See [Images](../images/index.md) to build the minimal Linux guest and import it:
+
+```sh
+sh images/minimal/build.sh minimal.tar.gz
+bin/backroom image import minimal.tar.gz ubuntu-24.04:1.2.0
+```
+
+## Run it
+
+On Linux with QEMU installed (see [Backends](../backends/index.md)):
+
+```sh
+backroom up
+backroom exec web-tests -- uname -a
+backroom screenshot web-tests --file shot.png
+backroom down
+```
+
+The example config above also uses `mounts` and `provision`, which the Linux backend does not implement yet. Remove them to run it.
+
 ## What works today
 
-`version` and `config validate` work. Every other command is a stub and exits with code 2 and a "not implemented" error. See the [CLI reference](../cli/index.md).
+On Linux: `up`, `down`, `status`, `ls`, `exec`, `screenshot`, `image ls`, `image import`, `version` and `config validate`. `cp` and `image pull` are stubs, and on macOS and Windows every VM command is a stub. Stubs exit with code 2 and a "not implemented" error. See the [CLI reference](../cli/index.md).
 
 ## Next
 

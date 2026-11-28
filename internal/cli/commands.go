@@ -2,13 +2,18 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"runtime"
+	"strings"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"github.com/andrew-codes/backroom/internal/backend"
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/version"
 )
 
@@ -62,18 +67,66 @@ func newConfigCmd(d Deps, opts *options) *cobra.Command {
 	return cmd
 }
 
-func newImageCmd() *cobra.Command {
+func newImageCmd(d Deps, opts *options) *cobra.Command {
 	cmd := &cobra.Command{Use: "image", Short: "Manage the local image store"}
+	var digest string
+	importCmd := &cobra.Command{
+		Use:   "import <file|url> <name>[:tag]",
+		Short: "Import an image bundle (tar or tar.gz) into the local image store",
+		Long:  "Import an image bundle from a file or an http(s) URL. The bundle's sha256 is verified against --digest when given and becomes its digest in the store. The tag defaults to latest.",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			store, err := d.Images()
+			if err != nil {
+				return err
+			}
+			name, tag := splitImageName(args[1])
+			var e image.Entry
+			if strings.HasPrefix(args[0], "http://") || strings.HasPrefix(args[0], "https://") {
+				e, err = store.ImportURL(cmd.Context(), args[0], name, tag, digest)
+			} else {
+				e, err = store.ImportFile(cmd.Context(), args[0], name, tag, digest)
+			}
+			if err != nil {
+				return err
+			}
+			if opts.output == formatJSON {
+				return writeJSON(d.Out, e)
+			}
+			_, err = fmt.Fprintf(d.Out, "%s:%s %s\n", e.Name, e.Tag, e.Digest)
+			return err
+		},
+	}
+	importCmd.Flags().StringVar(&digest, "digest", "", "expected sha256 digest of the bundle, sha256:<hex>")
 	cmd.AddCommand(
 		&cobra.Command{
 			Use:   "ls",
 			Short: "List images in the local image store",
 			Args:  cobra.NoArgs,
-			RunE:  stub("image ls"),
+			RunE: func(*cobra.Command, []string) error {
+				store, err := d.Images()
+				if err != nil {
+					return err
+				}
+				entries, err := store.List()
+				if err != nil {
+					return err
+				}
+				if opts.output == formatJSON {
+					return writeJSON(d.Out, map[string]any{"images": entries})
+				}
+				tw := tabwriter.NewWriter(d.Out, 0, 0, 2, ' ', 0)
+				_, _ = fmt.Fprintln(tw, "NAME\tTAG\tDIGEST\tSIZE")
+				for _, e := range entries {
+					_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Name, e.Tag, e.Digest, config.Size(e.Size))
+				}
+				return tw.Flush()
+			},
 		},
+		importCmd,
 		&cobra.Command{
 			Use:   "pull <name>[:tag|@digest]",
-			Short: "Fetch an image into the local image store",
+			Short: "Fetch an image from a registry (not implemented; use import)",
 			Args:  cobra.ExactArgs(1),
 			RunE:  stub("image pull"),
 		},
@@ -81,10 +134,19 @@ func newImageCmd() *cobra.Command {
 	return cmd
 }
 
+// splitImageName splits "name:tag" at the last colon that follows the last slash.
+func splitImageName(s string) (name, tag string) {
+	if i := strings.LastIndex(s, ":"); i > strings.LastIndex(s, "/") {
+		return s[:i], s[i+1:]
+	}
+	return s, ""
+}
+
 func newUpCmd(d Deps, opts *options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "up",
 		Short: "Create and start the VM described by the definition file",
+		Long:  "Create the VM from the definition file if it does not exist, start it and wait until the guest agent answers. Safe to repeat: an existing VM is started, a running one is left alone.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := config.Load(opts.config)
@@ -95,43 +157,161 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = b.Create(cmd.Context(), backend.CreateSpec{Config: *c})
-			return err
+			ctx := cmd.Context()
+			if _, err := b.Status(ctx, c.Name); errors.Is(err, backend.ErrNotFound) {
+				store, err := d.Images()
+				if err != nil {
+					return err
+				}
+				path, err := store.Resolve(c.Image)
+				if err != nil {
+					return err
+				}
+				if _, err := b.Create(ctx, backend.CreateSpec{Config: *c, ImagePath: path}); err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			}
+			if err := b.Start(ctx, c.Name); err != nil {
+				return err
+			}
+			st, err := b.Status(ctx, c.Name)
+			if err != nil {
+				return err
+			}
+			return writeStatus(d, opts, st)
 		},
 	}
 }
 
-func newDownCmd(d Deps) *cobra.Command {
+func newDownCmd(d Deps, opts *options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "down [name]",
 		Short: "Stop and delete a VM",
+		Long:  "Stop and delete a VM. The name defaults to the one in the definition file.",
 		Args:  cobra.MaximumNArgs(1),
-		RunE:  withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error { return b.Stop(ctx, firstArg(args)) }),
-	}
-}
-
-func newLsCmd(d Deps) *cobra.Command {
-	return &cobra.Command{
-		Use:   "ls",
-		Short: "List VMs",
-		Args:  cobra.NoArgs,
-		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, _ []string) error {
-			_, err := b.Status(ctx, "")
+		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
+			name, err := vmName(opts, args)
+			if err != nil {
+				return err
+			}
+			if err := b.Delete(ctx, name); err != nil {
+				return err
+			}
+			if opts.output == formatJSON {
+				return writeJSON(d.Out, map[string]any{"name": name, "deleted": true})
+			}
+			_, err = fmt.Fprintf(d.Out, "%s: deleted\n", name)
 			return err
 		}),
 	}
 }
 
-func newExecCmd(d Deps) *cobra.Command {
+func newStatusCmd(d Deps, opts *options) *cobra.Command {
 	return &cobra.Command{
+		Use:   "status [name]",
+		Short: "Show the state of a VM",
+		Long:  "Show the state of a VM. The name defaults to the one in the definition file.",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
+			name, err := vmName(opts, args)
+			if err != nil {
+				return err
+			}
+			st, err := b.Status(ctx, name)
+			if err != nil {
+				return err
+			}
+			return writeStatus(d, opts, st)
+		}),
+	}
+}
+
+func newLsCmd(d Deps, opts *options) *cobra.Command {
+	return &cobra.Command{
+		Use:     "ls",
+		Aliases: []string{"list"},
+		Short:   "List VMs",
+		Args:    cobra.NoArgs,
+		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, _ []string) error {
+			vms, err := b.List(ctx)
+			if err != nil {
+				return err
+			}
+			if opts.output == formatJSON {
+				return writeJSON(d.Out, map[string]any{"vms": vms})
+			}
+			tw := tabwriter.NewWriter(d.Out, 0, 0, 2, ' ', 0)
+			_, _ = fmt.Fprintln(tw, "NAME\tSTATE")
+			for _, v := range vms {
+				_, _ = fmt.Fprintf(tw, "%s\t%s\n", v.VM.Name, v.State)
+			}
+			return tw.Flush()
+		}),
+	}
+}
+
+func newExecCmd(d Deps, opts *options) *cobra.Command {
+	var env []string
+	var dir string
+	cmd := &cobra.Command{
 		Use:   "exec <name> -- <command> [args...]",
 		Short: "Run a command inside a VM",
+		Long:  "Run a command inside a running VM and wait for it. The command's stdout and stderr are passed through and backroom exits with the command's exit code. With --output json, stdout carries {exit_code, stdout, stderr}; the exit code is still propagated.",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
-			_, err := b.Exec(ctx, args[0], backend.ExecRequest{Command: args[1:]})
-			return err
+			// With flag parsing stopped at the VM name, a separating "--" is
+			// still in args.
+			command := args[1:]
+			if command[0] == "--" {
+				command = command[1:]
+			}
+			if len(command) == 0 {
+				return errors.New("exec: no command given")
+			}
+			req := backend.ExecRequest{Command: command, Dir: dir}
+			if len(env) > 0 {
+				req.Env = map[string]string{}
+				for _, kv := range env {
+					k, v, ok := strings.Cut(kv, "=")
+					if !ok || k == "" {
+						return fmt.Errorf("invalid --env %q: want KEY=VALUE", kv)
+					}
+					req.Env[k] = v
+				}
+			}
+			res, err := b.Exec(ctx, args[0], req)
+			if err != nil {
+				return err
+			}
+			if opts.output == formatJSON {
+				if err := writeJSON(d.Out, map[string]any{
+					"exit_code": res.ExitCode,
+					"stdout":    string(res.Stdout),
+					"stderr":    string(res.Stderr),
+				}); err != nil {
+					return err
+				}
+			} else {
+				if _, err := d.Out.Write(res.Stdout); err != nil {
+					return err
+				}
+				if _, err := d.Err.Write(res.Stderr); err != nil {
+					return err
+				}
+			}
+			if res.ExitCode != 0 {
+				return &exitError{code: res.ExitCode}
+			}
+			return nil
 		}),
 	}
+	// Flags after the VM name belong to the guest command.
+	cmd.Flags().SetInterspersed(false)
+	cmd.Flags().StringArrayVar(&env, "env", nil, "environment variable for the command, KEY=VALUE (repeatable)")
+	cmd.Flags().StringVar(&dir, "dir", "", "working directory inside the guest")
+	return cmd
 }
 
 func newCpCmd(d Deps) *cobra.Command {
@@ -145,18 +325,57 @@ func newCpCmd(d Deps) *cobra.Command {
 	}
 }
 
-func newScreenshotCmd(d Deps) *cobra.Command {
+func newScreenshotCmd(d Deps, opts *options) *cobra.Command {
+	var file string
 	cmd := &cobra.Command{
 		Use:   "screenshot <name>",
 		Short: "Capture the VM display as a PNG without touching the host screen",
+		Long:  "Capture the VM display as a PNG. Without --file the PNG bytes go to stdout; --output json requires --file.",
 		Args:  cobra.ExactArgs(1),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
-			_, err := b.Screenshot(ctx, args[0])
+			if file == "" && opts.output == formatJSON {
+				return errors.New("--output json needs --file; PNG bytes cannot go in a JSON document")
+			}
+			png, err := b.Screenshot(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			if file == "" {
+				_, err = d.Out.Write(png)
+				return err
+			}
+			if err := os.WriteFile(file, png, 0o644); err != nil { //nolint:gosec // a screenshot the user asked for
+				return err
+			}
+			if opts.output == formatJSON {
+				return writeJSON(d.Out, map[string]any{"file": file, "bytes": len(png)})
+			}
+			_, err = fmt.Fprintf(d.Out, "wrote %s (%d bytes)\n", file, len(png))
 			return err
 		}),
 	}
-	cmd.Flags().String("file", "", "write the PNG to this path instead of stdout")
+	cmd.Flags().StringVar(&file, "file", "", "write the PNG to this path instead of stdout")
 	return cmd
+}
+
+func writeStatus(d Deps, opts *options, st backend.Status) error {
+	if opts.output == formatJSON {
+		return writeJSON(d.Out, st)
+	}
+	_, err := fmt.Fprintf(d.Out, "%s: %s\n", st.VM.Name, st.State)
+	return err
+}
+
+// vmName returns the VM named on the command line, else the definition file's.
+func vmName(opts *options, args []string) (string, error) {
+	if len(args) > 0 {
+		return args[0], nil
+	}
+	c, err := config.Load(opts.config)
+	if err != nil {
+		return "", err
+	}
+	return c.Name, nil
 }
 
 // stub returns a RunE that reports the command is planned but unimplemented.
@@ -174,11 +393,4 @@ func withBackend(d Deps, fn func(context.Context, backend.Backend, []string) err
 		}
 		return fn(cmd.Context(), b, args)
 	}
-}
-
-func firstArg(args []string) string {
-	if len(args) > 0 {
-		return args[0]
-	}
-	return ""
 }

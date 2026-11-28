@@ -1,0 +1,293 @@
+package backend
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/qemu"
+)
+
+// newTestBackend returns a driver over a short temporary state directory.
+func newTestBackend(t *testing.T) *qemuBackend {
+	t.Helper()
+	home, err := os.MkdirTemp("", "brb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	return newQEMU(home)
+}
+
+// seed writes a VM record as if Create had run.
+func seed(t *testing.T, b *qemuBackend, id string, state State) string {
+	t.Helper()
+	dir := b.vmDir(id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.save(dir, &vmRecord{ID: id, State: state, CPUs: 1, MemoryMiB: 256}); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestQEMUIdentity(t *testing.T) {
+	b := newTestBackend(t)
+	if b.Name() != "qemu" {
+		t.Errorf("Name = %q", b.Name())
+	}
+	// Operations the driver does not implement still report ErrNotImplemented.
+	if err := b.Copy(context.Background(), "x", CopyRequest{}); !errors.Is(err, ErrNotImplemented) {
+		t.Errorf("Copy err = %v", err)
+	}
+	if _, err := b.Snapshot(context.Background(), "x", "s"); !errors.Is(err, ErrNotImplemented) {
+		t.Errorf("Snapshot err = %v", err)
+	}
+}
+
+func TestQEMUUnknownVM(t *testing.T) {
+	b := newTestBackend(t)
+	ctx := context.Background()
+	for name, call := range map[string]func() error{
+		"status":     func() error { _, err := b.Status(ctx, "nope"); return err },
+		"start":      func() error { return b.Start(ctx, "nope") },
+		"stop":       func() error { return b.Stop(ctx, "nope") },
+		"delete":     func() error { return b.Delete(ctx, "nope") },
+		"exec":       func() error { _, err := b.Exec(ctx, "nope", ExecRequest{}); return err },
+		"screenshot": func() error { _, err := b.Screenshot(ctx, "nope"); return err },
+		"traversal":  func() error { _, err := b.Status(ctx, "../../etc"); return err },
+	} {
+		if err := call(); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: err = %v, want ErrNotFound", name, err)
+		}
+	}
+	if vms, err := b.List(ctx); err != nil || len(vms) != 0 {
+		t.Errorf("List = %v, %v", vms, err)
+	}
+}
+
+func TestQEMUCreateRejectsUnimplementedConfig(t *testing.T) {
+	b := newTestBackend(t)
+	for name, c := range map[string]config.Config{
+		"mounts":    {Name: "a", Mounts: []config.Mount{{Source: ".", Target: "/w"}}},
+		"provision": {Name: "a", Provision: []config.Provision{{Name: "x", Run: "true"}}},
+	} {
+		if _, err := b.Create(context.Background(), CreateSpec{Config: c, ImagePath: "/nope"}); !errors.Is(err, ErrNotImplemented) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if _, err := b.Create(context.Background(), CreateSpec{Config: config.Config{Name: "BAD NAME"}}); err == nil {
+		t.Error("an invalid name must be rejected")
+	}
+	if _, err := b.Create(context.Background(), CreateSpec{Config: config.Config{Name: "ok"}}); err == nil {
+		t.Error("a missing image path must be rejected")
+	}
+}
+
+func TestQEMUStatusDetectsDeadProcess(t *testing.T) {
+	b := newTestBackend(t)
+	ctx := context.Background()
+	dir := seed(t, b, "ghost", StateRunning) // recorded running, but no qemu exists
+	if err := os.WriteFile(filepath.Join(dir, "qemu.pid"), []byte("999999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := b.Status(ctx, "ghost")
+	if err != nil || st.State != StateStopped || st.VM.Name != "ghost" {
+		t.Fatalf("Status = %+v, %v", st, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "qemu.pid")); !os.IsNotExist(err) {
+		t.Error("stale pidfile should be cleaned up")
+	}
+	var rec vmRecord
+	data, _ := os.ReadFile(filepath.Join(dir, "vm.json"))
+	if err := json.Unmarshal(data, &rec); err != nil || rec.State != StateStopped {
+		t.Errorf("persisted state = %v (%v)", rec.State, err)
+	}
+
+	seed(t, b, "fresh", StateCreated)
+	vms, err := b.List(ctx)
+	if err != nil || len(vms) != 2 || vms[0].VM.Name != "fresh" || vms[1].VM.Name != "ghost" {
+		t.Fatalf("List = %+v, %v", vms, err)
+	}
+	if vms[0].State != StateCreated {
+		t.Errorf("fresh state = %s", vms[0].State)
+	}
+}
+
+func TestQEMUNotRunningErrors(t *testing.T) {
+	b := newTestBackend(t)
+	ctx := context.Background()
+	seed(t, b, "idle", StateStopped)
+	if _, err := b.Exec(ctx, "idle", ExecRequest{Command: []string{"true"}}); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("Exec err = %v", err)
+	}
+	if _, err := b.Screenshot(ctx, "idle"); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("Screenshot err = %v", err)
+	}
+}
+
+func TestQEMUDeleteRemovesFiles(t *testing.T) {
+	b := newTestBackend(t)
+	dir := seed(t, b, "gone", StateStopped)
+	if err := b.Stop(context.Background(), "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Delete(context.Background(), "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("vm dir still exists: %v", err)
+	}
+}
+
+func TestPIDAliveRejectsOtherProcesses(t *testing.T) {
+	// This test process exists but is not a qemu for the given directory.
+	if pidAlive(os.Getpid(), "/definitely/not/our/vm/dir") {
+		t.Error("an unrelated live pid must not count as the vm")
+	}
+	if pidAlive(999999, "/x") {
+		t.Error("a missing pid must not be alive")
+	}
+}
+
+func TestHelpers(t *testing.T) {
+	if a := detectAccel(); a != qemu.AccelKVM && a != qemu.AccelTCG {
+		t.Errorf("accel = %q", a)
+	}
+	t.Setenv(EnvBootTimeout, "90s")
+	if bootTimeout() != 90*time.Second {
+		t.Errorf("bootTimeout = %v", bootTimeout())
+	}
+	t.Setenv(EnvBootTimeout, "junk")
+	if bootTimeout() != defaultBootTimeout {
+		t.Errorf("bootTimeout fallback = %v", bootTimeout())
+	}
+	p := filepath.Join(t.TempDir(), "log")
+	lines := make([]string, 50)
+	for i := range lines {
+		lines[i] = "line"
+	}
+	lines[49] = "last"
+	_ = os.WriteFile(p, []byte(strings.Join(lines, "\n")), 0o600)
+	got := tail(p)
+	if !strings.HasSuffix(got, "last") || strings.Count(got, "\n") != 19 {
+		t.Errorf("tail = %q", got)
+	}
+	if tail(filepath.Join(t.TempDir(), "missing")) != "" {
+		t.Error("tail of a missing file should be empty")
+	}
+}
+
+func TestDefaultUsesHome(t *testing.T) {
+	t.Setenv("BACKROOM_HOME", t.TempDir())
+	b, err := Default()
+	if err != nil || b.Name() != "qemu" {
+		t.Fatalf("Default = %v, %v", b, err)
+	}
+}
+
+// fakeBin installs an executable shell script named name on PATH.
+func fakeBin(t *testing.T, name, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o700); err != nil { //nolint:gosec // test stub
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// testBundle writes a minimal direct-kernel-boot image bundle.
+func testBundle(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	m := `{"schema":1,"arch":"amd64","kernel":"vmlinuz","cmdline":"console=ttyS0"}`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(m), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "vmlinuz"), []byte("k"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestQEMUCreateWritesRecord(t *testing.T) {
+	b := newTestBackend(t)
+	ctx := context.Background()
+	// Stand-in qemu-img: last two args are the disk path and size.
+	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
+	spec := CreateSpec{
+		Config:    config.Config{Name: "vm1", Resources: config.Resources{CPUs: 2, Memory: 512 * config.MiB, Disk: 1 << 30}},
+		ImagePath: testBundle(t),
+	}
+	vm, err := b.Create(ctx, spec)
+	if err != nil || vm.ID != "vm1" {
+		t.Fatalf("Create = %+v, %v", vm, err)
+	}
+	if _, err := os.Stat(filepath.Join(b.vmDir("vm1"), "disk.qcow2")); err != nil {
+		t.Errorf("disk not created: %v", err)
+	}
+	st, err := b.Status(ctx, "vm1")
+	if err != nil || st.State != StateCreated {
+		t.Fatalf("Status = %+v, %v", st, err)
+	}
+	if _, err := b.Create(ctx, spec); !errors.Is(err, ErrExists) {
+		t.Errorf("duplicate Create err = %v, want ErrExists", err)
+	}
+
+	// A failing qemu-img must leave no half-created VM behind.
+	fakeBin(t, "qemu-img", `echo boom >&2; exit 1`)
+	spec.Config.Name = "vm2"
+	if _, err := b.Create(ctx, spec); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Errorf("Create err = %v, want qemu-img output", err)
+	}
+	if _, err := os.Stat(b.vmDir("vm2")); !os.IsNotExist(err) {
+		t.Error("failed Create must clean up the VM directory")
+	}
+}
+
+func TestQEMUStartFailures(t *testing.T) {
+	b := newTestBackend(t)
+	ctx := context.Background()
+	dir := seed(t, b, "boot", StateCreated)
+	rec := &vmRecord{ID: "boot", ImagePath: testBundle(t), CPUs: 1, MemoryMiB: 256, State: StateCreated}
+	if err := b.save(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeBin(t, "qemu-system-x86_64", `echo no-such-device >&2; exit 1`)
+	if err := b.Start(ctx, "boot"); err == nil || !strings.Contains(err.Error(), "no-such-device") {
+		t.Errorf("Start err = %v, want qemu log in error", err)
+	}
+
+	fakeBin(t, "qemu-system-x86_64", `exit 0`) // exits without writing a pidfile
+	if err := b.Start(ctx, "boot"); err == nil || !strings.Contains(err.Error(), "exited right after start") {
+		t.Errorf("Start err = %v", err)
+	}
+
+	// A qemu that stays up but whose guest agent never answers is stopped again.
+	t.Setenv(EnvBootTimeout, "1s")
+	fakeBin(t, "qemu-system-x86_64", `
+while [ $# -gt 0 ]; do
+  if [ "$1" = -pidfile ]; then pf=$2; fi
+  shift
+done
+sh -c 'sleep 30; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
+echo $! > "$pf"
+sleep 0.3 # let the child exec so its cmdline names the vm dir
+`)
+	err := b.Start(ctx, "boot")
+	if err == nil || !strings.Contains(err.Error(), "guest did not become ready") {
+		t.Fatalf("Start err = %v", err)
+	}
+	st, serr := b.Status(ctx, "boot")
+	if serr != nil || st.State != StateStopped {
+		t.Errorf("after failed boot Status = %+v, %v", st, serr)
+	}
+}
