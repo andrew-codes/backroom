@@ -18,7 +18,7 @@ packer {
 
 locals {
   // Rendered in memory and attached as a throwaway ISO. Never written to the repo.
-  autounattend = templatefile("${path.root}/answer/autounattend.xml.pkrtpl", {
+  autounattend = templatefile(abspath("${path.root}/answer/autounattend.xml.pkrtpl"), {
     image_name        = var.windows_image_name
     virtio_driver_dir = var.virtio_driver_dir
     product_key       = var.windows_product_key
