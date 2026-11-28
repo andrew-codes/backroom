@@ -79,6 +79,8 @@ Notes:
 - `mounts` appear in the guest under `/Volumes/My Shared Files/<directory name>`. `target` is not used on macOS.
 - `disk` larger than the base image grows the virtual disk; grow the guest's APFS container yourself (`diskutil apfs resizeContainer`) if you need the space.
 - `ports` and `provision` are not implemented for macOS guests yet.
+- `resources.cpus` and `resources.memory` must meet the minimums of the restore image; `up` fails with an error naming the key to raise. The default memory is usually too small, so set `resources.memory`.
+- Unix sockets in the VM directory limit the path length to 104 bytes. A long VM name or `BACKROOM_HOME` makes `up` fail; use shorter ones.
 - Guests have a NAT network. Nothing is reachable from outside the host.
 - State lives under `$BACKROOM_HOME/vz` (default `~/Library/Application Support/backroom/vz`): `ipsw/` (restore image cache), `images/<name>/<tag>/` and `vms/<name>/`. Each VM directory has a `host.log`.
 
