@@ -32,3 +32,21 @@ func TestHomeDefault(t *testing.T) {
 		t.Errorf("Home = %q, %v", got, err)
 	}
 }
+
+func TestHomeLinuxFallbackToHomeDir(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("XDG fallback is Linux-only")
+	}
+	home := t.TempDir()
+	t.Setenv(EnvHome, "")
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("HOME", home)
+	got, err := Home()
+	if want := filepath.Join(home, ".local", "share", "backroom"); err != nil || got != want {
+		t.Errorf("Home = %q, %v; want %q", got, err, want)
+	}
+	t.Setenv("HOME", "")
+	if _, err := Home(); err == nil {
+		t.Error("Home with no HOME: want error")
+	}
+}
