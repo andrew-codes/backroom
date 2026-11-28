@@ -1,0 +1,23 @@
+# Windows images and everything that can contain a license, key or secret are
+# never committed or distributed. See docs/runners/windows.md.
+*.iso
+*.img
+*.qcow2
+*.raw
+*.vhd
+*.vhdx
+*.vmdk
+*.wim
+*.esd
+*.vma
+*.vma.*
+*.pkrvars.hcl
+*.auto.pkrvars.hcl
+*.auto.pkrvars.json
+.env
+.env.*
+packer_cache/
+crash.log
+autounattend.xml
+unattend.xml
+probe*.json

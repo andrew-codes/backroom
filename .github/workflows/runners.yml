@@ -1,0 +1,95 @@
+name: runners
+
+# Checks for the custom CI runner definitions under runners/ and the docs that
+# describe them. Everything here runs on GitHub-hosted runners, including for
+# pull requests from forks. Nothing in this workflow targets a self-hosted runner.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - "runners/**"
+      - "docs/runners/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runners-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workflow-policy:
+    name: no self-hosted jobs reachable from fork PRs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install PyYAML
+        run: python -m pip install --disable-pip-version-check pyyaml==6.0.2
+      - name: Unit tests
+        run: python -m unittest discover -s runners/tools -v
+      - name: Check workflows
+        run: python runners/tools/check_self_hosted_workflows.py .
+
+  windows-image:
+    name: windows runner image definition
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
+        with:
+          version: "1.16.3"
+      - name: packer fmt
+        run: packer fmt -check -recursive runners/windows/packer
+      - name: packer validate (dummy values only)
+        env:
+          PKR_VAR_proxmox_url: https://pve.invalid:8006/api2/json
+          PKR_VAR_proxmox_username: ci@pve!validate
+          PKR_VAR_proxmox_token: not-a-real-token
+          PKR_VAR_proxmox_node: node
+          PKR_VAR_vm_storage_pool: pool
+          PKR_VAR_iso_storage_pool: isos
+          PKR_VAR_network_bridge: vmbr0
+          PKR_VAR_windows_iso_file: isos:iso/windows.iso
+          PKR_VAR_virtio_iso_file: isos:iso/virtio-win.iso
+          PKR_VAR_windows_image_name: placeholder
+          PKR_VAR_build_password: not-a-real-password
+          PKR_VAR_runner_password: not-a-real-password
+          PKR_VAR_runner_version: 0.0.0
+          PKR_VAR_go_version: 0.0.0
+          PKR_VAR_git_version: 0.0.0.windows.1
+        run: |
+          packer init runners/windows/packer
+          packer validate runners/windows/packer
+      - name: PowerShell syntax and PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force
+          $failed = $false
+          foreach ($file in Get-ChildItem -Path runners/windows -Recurse -Filter *.ps1) {
+              $errors = $null
+              [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+              if ($errors) { $errors | ForEach-Object { Write-Error "$($file.FullName): $($_.Message)" }; $failed = $true }
+          }
+          $findings = Invoke-ScriptAnalyzer -Path runners/windows -Recurse -Severity Warning, Error
+          $findings | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize | Out-String -Width 200
+          if ($findings -or $failed) { exit 1 }
+
+  markdown:
+    name: markdown lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: markdownlint
+        run: npx --yes markdownlint-cli2@0.24.2 --config runners/.markdownlint.jsonc "runners/**/*.md" "docs/runners/**/*.md"
