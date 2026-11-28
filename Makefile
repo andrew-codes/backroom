@@ -14,7 +14,7 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 # Cross-compile matrix: GOOS/GOARCH pairs.
 TARGETS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-.PHONY: help agent-windows-arm64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image e2e-arm64 test-vz-linux-integration codeql codeql-changed vet-changed lint-changed test-changed
+.PHONY: help agent-windows-arm64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image e2e-arm64 test-vz-linux-integration codeql codeql-changed vet-changed lint-changed test-changed fmt-changed fmt-check-changed
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -96,6 +96,12 @@ codeql: ## Run CodeQL on the whole repo like the CodeQL workflow (needs the code
 # changes skip them. no-mistakes runs them from .no-mistakes.yaml.
 codeql-changed: ## Run CodeQL, but only fail on alerts in changed files (skips unless Go changed)
 	@if scripts/changed.sh go >/dev/null; then sh scripts/codeql.sh --changed; else echo "codeql-changed: no Go changes, skipping"; fi
+
+fmt-changed: ## Rewrite changed Go files with the configured formatters, gofmt and goimports (skips unless Go changed)
+	@files=$$(scripts/changed.sh gofiles); if [ -n "$$files" ]; then echo "golangci-lint fmt $$files"; printf '%s\n' "$$files" | xargs golangci-lint fmt; else echo "fmt-changed: no Go changes, skipping"; fi
+
+fmt-check-changed: ## Fail with a diff if a changed Go file is not formatted, without rewriting (skips unless Go changed)
+	@files=$$(scripts/changed.sh gofiles); if [ -n "$$files" ]; then echo "golangci-lint fmt --diff $$files"; d=$$(printf '%s\n' "$$files" | xargs golangci-lint fmt --diff); if [ -n "$$d" ]; then printf '%s\n' "$$d"; exit 1; fi; else echo "fmt-check-changed: no Go changes, skipping"; fi
 
 vet-changed: ## go vet on changed packages (skips unless Go changed)
 	@pkgs=$$(scripts/changed.sh pkgs); if [ -n "$$pkgs" ]; then echo "go vet $$pkgs"; go vet $$pkgs; else echo "vet-changed: no Go changes, skipping"; fi

@@ -5,6 +5,7 @@ Go CLI that defines and controls ephemeral local VMs. Module `github.com/andrew-
 ## Commands
 
 - `make lint` - golangci-lint (needs `golangci-lint` v2 on PATH)
+- `make fmt-changed` - rewrite only the changed Go files with gofmt and goimports
 - `make vet` - go vet
 - `make vuln` - govulncheck
 - `make test` - tests with `-race`

@@ -4,6 +4,9 @@
 # Full-repo runs stay in CI. Details: agent-docs/local-checks.md.
 
 commands:
+  # gofmt and goimports (via golangci-lint fmt) rewrite the changed Go files,
+  # so formatting is fixed instead of only reported.
+  format: "make fmt-changed"
   # golangci-lint on the changed packages, with .golangci.yml.
   lint: "make lint-changed"
   # go test -race on the changed packages and every package that imports them.

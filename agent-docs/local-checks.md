@@ -20,19 +20,21 @@
 
 | Target | Runs on |
 | --- | --- |
+| `make fmt-changed` | `golangci-lint fmt` on the changed Go files: rewrites them with gofmt and goimports, never touches unchanged files |
+| `make fmt-check-changed` | the same, but prints the diff and fails instead of rewriting |
 | `make lint-changed` | `golangci-lint run` on the changed packages |
 | `make vet-changed` | `go vet` on the changed packages |
 | `make test-changed` | `go test -race` on the changed packages and every package that imports them |
 | `make codeql-changed` | the full CodeQL analysis, but only alerts in changed files fail |
 
-- All four do nothing and exit 0 when no `.go`, `go.mod`, `go.sum` or `.golangci.yml` file changed, so docs-only changes skip them.
+- All of them do nothing and exit 0 when no `.go`, `go.mod`, `go.sum` or `.golangci.yml` file changed, so docs-only changes skip them.
 - A change to `go.mod`, `go.sum` or `.golangci.yml` widens lint, vet and test to `./...`.
 - CodeQL cannot analyze single files. It builds the whole module every time; the filter is on the results.
 - These are for fast local feedback. CI and the full targets above stay authoritative.
 
 ## no-mistakes
 
-`.no-mistakes.yaml` wires the changed-files targets into the pipeline: `commands.lint` is `make lint-changed`, `commands.test` is `make test-changed`, and two gates after lint run `make vet-changed` (static analysis) and `make codeql-changed`.
+`.no-mistakes.yaml` wires the changed-files targets into the pipeline: `commands.format` is `make fmt-changed`, `commands.lint` is `make lint-changed`, `commands.test` is `make test-changed`, and two gates after lint run `make vet-changed` (static analysis) and `make codeql-changed`.
 
 - no-mistakes reads `commands` and `gates` from the default branch, not from the pushed branch. A change to `.no-mistakes.yaml` takes effect after it merges.
 - The checks need `golangci-lint` and, for the CodeQL gate, `codeql` on the PATH of the daemon host.

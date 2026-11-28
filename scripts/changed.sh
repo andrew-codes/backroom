@@ -3,6 +3,7 @@
 #
 #   scripts/changed.sh files   changed files (one per line)
 #   scripts/changed.sh go      "yes" and exit 0 if Go sources or build inputs changed, else exit 1
+#   scripts/changed.sh gofiles changed Go files that still exist (one per line)
 #   scripts/changed.sh pkgs    changed Go packages (./dir), one per line
 #   scripts/changed.sh affected  changed packages plus every package that imports them
 #
@@ -88,6 +89,13 @@ files) printf '%s\n' "$changed" | sed '/^$/d' ;;
 go)
 	if has_go; then echo yes; else exit 1; fi
 	;;
+gofiles)
+	printf '%s\n' "$changed" | while IFS= read -r f; do
+		case $f in
+		*.go) [ -f "$f" ] && echo "$f" ;;
+		esac
+	done
+	;;
 pkgs) pkgs ;;
 affected)
 	list=$(pkgs)
@@ -108,7 +116,7 @@ affected)
 		}' | sort -u
 	;;
 *)
-	echo "usage: $0 files|go|pkgs|affected" >&2
+	echo "usage: $0 files|go|gofiles|pkgs|affected" >&2
 	exit 2
 	;;
 esac
