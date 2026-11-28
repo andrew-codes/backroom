@@ -26,7 +26,7 @@ Everything in `scripts/` is copied into the image at `C:\backroom\`.
 - Secrets and site values come from `PKR_VAR_*` environment variables or an untracked `*.auto.pkrvars.hcl`. Do not add defaults for them.
 - Keep scripts compatible with Windows PowerShell 5.1, the version on a fresh Windows Server.
 - No runner registration, token or URL is baked into the image.
-- A workflow that uses a self-hosted label must never run on `pull_request`. See [docs/runners/security.md](../../docs/runners/security.md).
+- A workflow that uses a self-hosted label may only be triggered by `push`, `workflow_dispatch` or `schedule`. See [docs/runners/security.md](../../docs/runners/security.md).
 - The ephemeral controller and the Linux and macOS runners are later phases, out of scope here.
 
 ## Validate without a Proxmox host

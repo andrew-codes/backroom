@@ -4,10 +4,12 @@ Backroom is a public repository. GitHub says self-hosted runners should almost n
 
 ## The rules
 
-1. **Self-hosted jobs never run on fork pull requests.** Self-hosted jobs run only on:
+1. **Self-hosted jobs never run on fork pull requests.** A workflow that has a self-hosted job may use only these triggers:
    - `push` to protected branches (`main`, release branches)
    - `workflow_dispatch` started by a maintainer
-   - label-gated or maintainer-triggered runs, as long as the code they check out is trusted
+   - `schedule`
+
+   Any other trigger (`pull_request`, `pull_request_target`, `workflow_call`, `workflow_run`, `issue_comment`, `issues`, and so on) can be reached by fork activity. Maintainer-triggered runs use `workflow_dispatch`.
 
    Every fork pull request is handled by GitHub-hosted jobs only.
 2. **Fork approval is required for all outside contributors.** Verify it any time with:
@@ -32,7 +34,7 @@ Backroom is a public repository. GitHub says self-hosted runners should almost n
 
 ## Enforced by CI
 
-The `runners` workflow runs `runners/tools/check_self_hosted_workflows.py` on every pull request. It fails when a workflow that fork code can reach (`pull_request` or `pull_request_target`) has a job that:
+The `runners` workflow runs `runners/tools/check_self_hosted_workflows.py` on every pull request. It fails when a workflow with any trigger other than `push`, `workflow_dispatch` or `schedule` has a job that:
 
 - uses `self-hosted` or one of backroom's own runner labels in `runs-on`
 - uses a runner group in `runs-on`
