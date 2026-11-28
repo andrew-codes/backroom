@@ -129,7 +129,7 @@
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
-          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& (((Get-Volume -FileSystemLabel 'BKANSWER').DriveLetter, ':\bootstrap.ps1') -join '')"</CommandLine>
+          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "&amp; (((Get-Volume -FileSystemLabel 'BKANSWER').DriveLetter, ':\bootstrap.ps1') -join '')"</CommandLine>
           <Description>Install virtio drivers and enable WinRM for the build</Description>
         </SynchronousCommand>
       </FirstLogonCommands>
