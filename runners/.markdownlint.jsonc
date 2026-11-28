@@ -1,0 +1,7 @@
+{
+  // Markdown lint rules for runner docs. Long prose lines are fine.
+  "default": true,
+  "MD013": false,
+  "MD033": false,
+  "MD060": false
+}
