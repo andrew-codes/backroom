@@ -53,7 +53,7 @@ Errors go to stderr. With `--output json` they look like this:
 | `screenshot <name>` | works on Linux | Capture the guest display as a PNG |
 | `cp <src> <dst>` | stub | Copy files between host and VM |
 
-Commands marked stub, and every VM command on macOS and Windows, validate their arguments and then return exit code 2.
+Commands marked stub, and every VM command on macOS, validate their arguments and then return exit code 2.
 
 `name` defaults to the `name` in the definition file for `down` and `status`. VM states are `created`, `running` and `stopped`.
 
