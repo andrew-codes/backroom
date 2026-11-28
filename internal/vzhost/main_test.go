@@ -177,11 +177,11 @@ func TestMainInstallErrors(t *testing.T) {
 		"no flags":    {&fakeFW{}, []string{"install"}, "required"},
 		"bad disk":    {&fakeFW{}, []string{"install", "--ipsw", "x", "--out", base(), "--disk-gib", "0"}, "positive"},
 		"bad flag":    {&fakeFW{}, []string{"install", "--nope"}, "flag"},
-		"load":        {&fakeFW{loadErr: errors.New("corrupt")}, []string{"install", "--ipsw", "x", "--out", base()}, "corrupt"},
-		"unsupported": {&fakeFW{restore: RestoreInfo{Build: "B2"}}, []string{"install", "--ipsw", "x", "--out", base()}, "not supported"},
-		"id":          {&fakeFW{restore: goodRestore(), idErr: errors.New("noid")}, []string{"install", "--ipsw", "x", "--out", base()}, "noid"},
-		"aux":         {&fakeFW{restore: goodRestore(), auxErr: errors.New("noaux")}, []string{"install", "--ipsw", "x", "--out", base()}, "noaux"},
-		"install":     {&fakeFW{restore: goodRestore(), instErr: errors.New("disk full")}, []string{"install", "--ipsw", "x", "--out", base()}, "disk full"},
+		"load":        {&fakeFW{loadErr: errors.New("corrupt")}, []string{"install", "--ipsw", "x", "--out", base(), "--disk-gib", "1"}, "corrupt"},
+		"unsupported": {&fakeFW{restore: RestoreInfo{Build: "B2"}}, []string{"install", "--ipsw", "x", "--out", base(), "--disk-gib", "1"}, "not supported"},
+		"id":          {&fakeFW{restore: goodRestore(), idErr: errors.New("noid")}, []string{"install", "--ipsw", "x", "--out", base(), "--disk-gib", "1"}, "noid"},
+		"aux":         {&fakeFW{restore: goodRestore(), auxErr: errors.New("noaux")}, []string{"install", "--ipsw", "x", "--out", base(), "--disk-gib", "1"}, "noaux"},
+		"install":     {&fakeFW{restore: goodRestore(), instErr: errors.New("disk full")}, []string{"install", "--ipsw", "x", "--out", base(), "--disk-gib", "1"}, "disk full"},
 	}
 	for name, c := range cases {
 		errb.Reset()
