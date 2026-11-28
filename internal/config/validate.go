@@ -1,0 +1,113 @@
+package config
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// ValidationError lists every problem found in a definition.
+type ValidationError struct {
+	Problems []string
+}
+
+// Error joins the problems into one message.
+func (e *ValidationError) Error() string {
+	return "invalid config: " + strings.Join(e.Problems, "; ")
+}
+
+var (
+	vmNamePattern    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	imageNamePattern = regexp.MustCompile(`^[a-z0-9]+([._/-][a-z0-9]+)*$`)
+	tagPattern       = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	digestPattern    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
+
+// Validate checks the definition and returns a *ValidationError listing all
+// problems, or nil when it is valid.
+func (c *Config) Validate() error {
+	var p []string
+	add := func(format string, args ...any) { p = append(p, fmt.Sprintf(format, args...)) }
+
+	if c.Version != CurrentVersion {
+		add("version: must be %d, got %d", CurrentVersion, c.Version)
+	}
+	if !vmNamePattern.MatchString(c.Name) {
+		add("name: %q must be lowercase letters, digits and dashes, 1-63 chars, not starting or ending with a dash", c.Name)
+	}
+
+	switch {
+	case !imageNamePattern.MatchString(c.Image.Name):
+		add("image.name: %q must be lowercase letters, digits and . _ / - separators", c.Image.Name)
+	case c.Image.Tag == "" && c.Image.Digest == "":
+		add("image: one of tag or digest is required")
+	}
+	if c.Image.Tag != "" && !tagPattern.MatchString(c.Image.Tag) {
+		add("image.tag: %q is not a valid tag", c.Image.Tag)
+	}
+	if c.Image.Digest != "" && !digestPattern.MatchString(c.Image.Digest) {
+		add("image.digest: %q must be sha256: followed by 64 hex characters", c.Image.Digest)
+	}
+
+	if c.Resources.CPUs < 1 || c.Resources.CPUs > 256 {
+		add("resources.cpus: must be between 1 and 256, got %d", c.Resources.CPUs)
+	}
+	if c.Resources.Memory < 256*MiB {
+		add("resources.memory: must be at least 256MiB, got %s", c.Resources.Memory)
+	}
+	if c.Resources.Disk < GiB {
+		add("resources.disk: must be at least 1GiB, got %s", c.Resources.Disk)
+	}
+
+	targets := map[string]bool{}
+	for i, m := range c.Mounts {
+		if m.Source == "" {
+			add("mounts[%d].source: required", i)
+		}
+		if !strings.HasPrefix(m.Target, "/") {
+			add("mounts[%d].target: %q must be an absolute guest path", i, m.Target)
+		} else if targets[m.Target] {
+			add("mounts[%d].target: duplicate target %q", i, m.Target)
+		}
+		targets[m.Target] = true
+	}
+
+	seenPorts := map[string]bool{}
+	for i, pt := range c.Ports {
+		if pt.Host < 1 || pt.Host > 65535 {
+			add("ports[%d].host: must be 1-65535, got %d", i, pt.Host)
+		}
+		if pt.Guest < 1 || pt.Guest > 65535 {
+			add("ports[%d].guest: must be 1-65535, got %d", i, pt.Guest)
+		}
+		if pt.Protocol != "tcp" && pt.Protocol != "udp" {
+			add("ports[%d].protocol: must be tcp or udp, got %q", i, pt.Protocol)
+		}
+		key := fmt.Sprintf("%s/%d", pt.Protocol, pt.Host)
+		if seenPorts[key] {
+			add("ports[%d]: host port %s is forwarded twice", i, key)
+		}
+		seenPorts[key] = true
+	}
+
+	steps := map[string]bool{}
+	for i, s := range c.Provision {
+		if strings.TrimSpace(s.Name) == "" {
+			add("provision[%d].name: required", i)
+		} else if steps[s.Name] {
+			add("provision[%d].name: duplicate step name %q", i, s.Name)
+		}
+		steps[s.Name] = true
+		if strings.TrimSpace(s.Run) == "" {
+			add("provision[%d].run: required", i)
+		}
+		if s.Timeout < 0 {
+			add("provision[%d].timeout: must not be negative", i)
+		}
+	}
+
+	if len(p) > 0 {
+		return &ValidationError{Problems: p}
+	}
+	return nil
+}

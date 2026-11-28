@@ -1,0 +1,38 @@
+# backroom - agent instructions
+
+Go CLI that defines and controls ephemeral local VMs. Module `github.com/andrew-codes/backroom`. Backends are stubs.
+
+## Commands
+
+- `make lint` - golangci-lint (needs `golangci-lint` v2 on PATH)
+- `make vet` - go vet
+- `make vuln` - govulncheck
+- `make test` - tests with `-race`
+- `make cover` - tests with coverage, writes `coverage.out`
+- `make build` - `bin/backroom`; `make build-all` cross-compiles six targets
+- `make docs-lint` - markdownlint on `*.md`, `docs/`, `agent-docs/`
+- `make tidy-check` - go.mod and go.sum are tidy
+
+Run `make lint vet test docs-lint tidy-check` before declaring work done. CI runs the same targets.
+
+## Layout
+
+- `cmd/backroom/` - entrypoint only
+- `internal/cli/` - cobra commands, output formatting, exit codes
+- `internal/config/` - `backroom.yaml` types, parsing, validation
+- `internal/backend/` - `Backend` interface and per-OS stub drivers
+- `internal/version/` - ldflags-injected build info
+- `docs/` - human docs (static-site ready). Do not put agent material here.
+- `agent-docs/` - agent-only docs. Do not link these from `docs/`.
+- `examples/` - sample `backroom.yaml`, validated by a test
+
+## Conventions
+
+- Every command supports `--output json|text`; JSON is the stable interface for agents.
+- Unimplemented behavior returns an error wrapping `backend.ErrNotImplemented` (exit code 2).
+- Config and image stay separate. Never add image contents or build steps to the config.
+- Plain dash `-` in prose, never the em dash.
+
+## More
+
+Read `agent-docs/index.md` for invariants, how-tos and decision records.

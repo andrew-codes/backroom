@@ -1,0 +1,107 @@
+// Package backend defines the interface to a local virtualization platform.
+//
+// Each platform has one driver, selected by GOOS (and build constraints in the
+// driver file names): vz on darwin, hyperv on windows, qemu on linux. All
+// drivers are stubs that return ErrNotImplemented until real support lands.
+package backend
+
+import (
+	"context"
+	"errors"
+
+	"github.com/andrew-codes/backroom/internal/config"
+)
+
+// ErrNotImplemented is returned by every stub driver method.
+var ErrNotImplemented = errors.New("not implemented")
+
+// ErrUnsupportedPlatform is returned by Default on a GOOS with no driver.
+var ErrUnsupportedPlatform = errors.New("no backend for this platform")
+
+// VM identifies a virtual machine known to a backend.
+type VM struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// State is the lifecycle state of a VM.
+type State string
+
+// Lifecycle states reported by Status.
+const (
+	StateCreated State = "created"
+	StateRunning State = "running"
+	StateStopped State = "stopped"
+	StateUnknown State = "unknown"
+)
+
+// Status is a point-in-time view of a VM.
+type Status struct {
+	VM    VM     `json:"vm"`
+	State State  `json:"state"`
+	Addr  string `json:"addr,omitempty"`
+}
+
+// CreateSpec is everything a backend needs to create a VM. ImagePath is a
+// resolved path in the local image store; the image is never part of Config.
+type CreateSpec struct {
+	Config    config.Config
+	ImagePath string
+}
+
+// ExecRequest runs a command inside a running VM.
+type ExecRequest struct {
+	Command []string
+	Env     map[string]string
+	Dir     string
+}
+
+// ExecResult is the outcome of ExecRequest.
+type ExecResult struct {
+	ExitCode int    `json:"exit_code"`
+	Stdout   []byte `json:"stdout"`
+	Stderr   []byte `json:"stderr"`
+}
+
+// CopyRequest copies one file or directory between host and guest.
+type CopyRequest struct {
+	HostPath  string
+	GuestPath string
+	ToGuest   bool
+}
+
+// Snapshot is a named point-in-time copy of a VM's disk state.
+type Snapshot struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// InputEvent is synthetic keyboard or pointer input sent to the guest only,
+// never to the host, so the host's focus and cursor are untouched.
+type InputEvent struct {
+	Kind string // "key", "type", "click" or "move"
+	Keys string
+	X, Y int
+}
+
+// Backend drives one virtualization platform. Implementations must be safe
+// to use from a single goroutine; callers serialize access per VM.
+type Backend interface {
+	// Name is the driver name: vz, hyperv or qemu.
+	Name() string
+	// Create defines a VM from spec, using a copy-on-write disk over the image.
+	Create(ctx context.Context, spec CreateSpec) (VM, error)
+	Start(ctx context.Context, id string) error
+	Stop(ctx context.Context, id string) error
+	Delete(ctx context.Context, id string) error
+	Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error)
+	Copy(ctx context.Context, id string, req CopyRequest) error
+	// Snapshot records the VM's current disk state under name.
+	Snapshot(ctx context.Context, id, name string) (Snapshot, error)
+	// Clone creates a new VM from a copy-on-write copy of an existing one.
+	Clone(ctx context.Context, id, name string) (VM, error)
+	Status(ctx context.Context, id string) (Status, error)
+	// Screenshot returns a PNG of the guest display.
+	Screenshot(ctx context.Context, id string) ([]byte, error)
+	Input(ctx context.Context, id string, ev InputEvent) error
+}

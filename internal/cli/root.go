@@ -1,0 +1,82 @@
+// Package cli wires the backroom command line.
+package cli
+
+import (
+	"fmt"
+	"io"
+	"slices"
+
+	"github.com/spf13/cobra"
+
+	"github.com/andrew-codes/backroom/internal/backend"
+	"github.com/andrew-codes/backroom/internal/config"
+)
+
+const (
+	formatText = "text"
+	formatJSON = "json"
+)
+
+// Deps are the collaborators the commands use; tests substitute them.
+type Deps struct {
+	Out, Err io.Writer
+	// Backend returns the platform driver. Nil means backend.Default.
+	Backend func() (backend.Backend, error)
+}
+
+type options struct {
+	output string
+	config string
+}
+
+// Execute runs the CLI with args (without the program name) and returns the
+// process exit code. Errors are rendered to stderr in the chosen format.
+func Execute(args []string, stdout, stderr io.Writer) int {
+	return run(args, Deps{Out: stdout, Err: stderr})
+}
+
+func run(args []string, d Deps) int {
+	if d.Backend == nil {
+		d.Backend = backend.Default
+	}
+	root, opts := newRoot(d)
+	root.SetArgs(args)
+	if err := root.Execute(); err != nil {
+		return writeError(d.Err, opts.output, err)
+	}
+	return ExitOK
+}
+
+func newRoot(d Deps) (*cobra.Command, *options) {
+	opts := &options{}
+	root := &cobra.Command{
+		Use:           "backroom",
+		Short:         "Define and control ephemeral local virtual machines",
+		Long:          "backroom defines and controls ephemeral virtual machines on the local machine so agents can test software in parallel without taking over the host.",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PersistentPreRunE: func(*cobra.Command, []string) error {
+			if !slices.Contains([]string{formatText, formatJSON}, opts.output) {
+				return fmt.Errorf("invalid --output %q: want text or json", opts.output)
+			}
+			return nil
+		},
+	}
+	root.SetOut(d.Out)
+	root.SetErr(d.Err)
+	root.PersistentFlags().StringVarP(&opts.output, "output", "o", formatText, "output format: text or json")
+	root.PersistentFlags().StringVarP(&opts.config, "config", "c", config.DefaultFile, "path to the VM definition file")
+
+	root.AddCommand(
+		newVersionCmd(d, opts),
+		newConfigCmd(d, opts),
+		newImageCmd(),
+		newUpCmd(d, opts),
+		newDownCmd(d),
+		newLsCmd(d),
+		newExecCmd(d),
+		newCpCmd(d),
+		newScreenshotCmd(d),
+	)
+	return root, opts
+}

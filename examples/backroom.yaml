@@ -1,0 +1,23 @@
+# Example VM definition. Commit this file with your project.
+# The image it references lives in the local image store, not in this repo.
+version: 1
+name: web-tests
+image:
+  name: ubuntu-24.04
+  tag: "1.2.0"
+  digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+resources:
+  cpus: 4
+  memory: 8GiB
+  disk: 40GiB
+mounts:
+  - source: .
+    target: /work
+    readonly: true
+ports:
+  - host: 8080
+    guest: 80
+provision:
+  - name: install-tools
+    run: apt-get update && apt-get install -y curl
+    timeout: 10m

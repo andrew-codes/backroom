@@ -1,0 +1,53 @@
+---
+title: Config versus image
+order: 1
+---
+
+# Config versus image
+
+backroom keeps two things apart on purpose.
+
+| | Config (`backroom.yaml`) | Image |
+| --- | --- | --- |
+| What it is | A small text file describing how to run a VM | A bootable disk image |
+| Where it lives | In your project repository | In a local image store on each machine |
+| Versioned with | Your code, in git | Its own tag and digest |
+| Distributed by | `git clone` | `backroom image pull` or a separate build |
+
+## Why
+
+You can change CPU count, mounts, ports and provisioning steps in a normal pull request, review it, and roll it back, without rebuilding or re-uploading a multi-gigabyte image. Two branches can use different configs against the same image. The same config can be pointed at a newer image by changing one line.
+
+This idea comes from [hobo](https://hobo.gsquared.app/getting-started/), which does it for macOS only.
+
+## How the config points at an image
+
+```yaml
+image:
+  name: ubuntu-24.04
+  tag: "1.2.0"
+  digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+```
+
+- `name` is the image name in the local store.
+- `tag` is a human-friendly version label.
+- `digest` pins the exact content. When both are set, the digest wins and the tag is a label.
+- At least one of `tag` or `digest` is required.
+
+The config never contains image data, and this repository distributes no images.
+
+## What the config can customize
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `version` | Schema version, currently `1` | required |
+| `name` | VM name, lowercase letters, digits and dashes | required |
+| `image` | Base image reference | required |
+| `resources.cpus` | Virtual CPUs, 1 to 256 | `2` |
+| `resources.memory` | Memory, such as `4GiB` (min `256MiB`) | `2GiB` |
+| `resources.disk` | Disk size, such as `20GiB` (min `1GiB`) | `20GiB` |
+| `mounts` | Host directories shared into the guest (`source`, `target`, `readonly`) | none |
+| `ports` | Host to guest forwards (`host`, `guest`, `protocol` of `tcp` or `udp`) | none |
+| `provision` | Ordered steps run after first boot (`name`, `run`, `env`, `timeout`) | none |
+
+Unknown fields are rejected so typos fail loudly. Run [`backroom config validate`](../cli/index.md) to check a file.
