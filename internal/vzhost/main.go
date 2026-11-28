@@ -244,6 +244,20 @@ func cmdRun(fw Framework, env Env, args []string) error {
 	return run(fw, env, *dir, *gui)
 }
 
+// LinuxGrace caps how long a Linux guest gets to shut down cleanly. A macOS
+// guest answers the stop request itself; a Linux guest does so only if its init
+// handles the power button, and the images backroom builds do not. VMs are
+// ephemeral, so after this the guest is powered off, like the other drivers.
+const LinuxGrace = 5 * time.Second
+
+// graceFor is the clean-shutdown time allowed for the guest described by sp.
+func graceFor(sp vzstore.Spec, grace time.Duration) time.Duration {
+	if sp.Linux() {
+		return min(grace, LinuxGrace)
+	}
+	return grace
+}
+
 // run boots the VM in dir and serves its control socket until the guest stops.
 func run(fw Framework, env Env, dir string, gui bool, remove ...string) error {
 	var sp vzstore.Spec
@@ -287,7 +301,7 @@ func run(fw Framework, env Env, dir string, gui bool, remove ...string) error {
 		cleanup()
 		return fmt.Errorf("start: %w", err)
 	}
-	h := &Host{M: m, Grace: env.Grace, Poll: env.Poll}
+	h := &Host{M: m, Grace: graceFor(sp, env.Grace), Poll: env.Poll}
 	go h.Serve(l)
 	go h.ServeAgent(al)
 	go func() { <-m.Stopped(); h.Finish() }()

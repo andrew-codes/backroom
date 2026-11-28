@@ -24,10 +24,11 @@ const SchemaVersion = 1
 // bundle directory and must not contain path separators.
 type Manifest struct {
 	Schema int `json:"schema"`
-	// Arch is the guest architecture: "amd64", or "arm64" for Windows guests.
+	// Arch is the guest architecture: "amd64" or "arm64".
 	Arch string `json:"arch"`
 	// OS is the guest operating system: "linux" (the default) or "windows".
-	// An arm64 image must be a Windows image.
+	// A Windows image must be arm64. An arm64 Linux image runs on the macOS
+	// vz driver only; the qemu driver runs amd64 Linux and arm64 Windows.
 	OS string `json:"os,omitempty"`
 	// UEFIVars is an optional UEFI variable store (a 64 MiB pflash image) that
 	// seeds each VM, for images whose boot entries live in NVRAM. When empty,
@@ -84,8 +85,8 @@ func (m *Manifest) validate(dir string) error {
 	if m.OS != "" && m.OS != OSLinux && m.OS != OSWindows {
 		return fmt.Errorf("os %q is not supported (want linux or windows)", m.OS)
 	}
-	if (m.Arch == "arm64") != (m.GuestOS() == OSWindows) {
-		return errors.New("os windows images must be arm64, and arm64 images must be os windows")
+	if m.GuestOS() == OSWindows && m.Arch != "arm64" {
+		return errors.New("os windows images must be arm64")
 	}
 	if m.OS == OSWindows && m.Kernel != "" {
 		return errors.New("a windows image boots from its disk; kernel is not allowed")

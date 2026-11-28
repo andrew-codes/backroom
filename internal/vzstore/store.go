@@ -22,7 +22,14 @@ import (
 	"github.com/andrew-codes/backroom/internal/paths"
 )
 
+// Guest operating systems a VM spec can name. An empty GuestOS means macOS.
+const (
+	GuestMacOS = "macos"
+	GuestLinux = "linux"
+)
+
 // MaxMacGuests is Apple's limit on concurrently running macOS guests per host.
+// Linux guests are not subject to it.
 const MaxMacGuests = 2
 
 // ErrGuestLimit is returned when starting another guest would exceed MaxMacGuests.
@@ -71,7 +78,19 @@ const (
 	AgentSockFile = "agent.sock"
 	PIDFile       = "host.pid"
 	LogFile       = "host.log"
+
+	// Linux guests: the boot files cloned from the image bundle, the UEFI
+	// variable store the host creates for an EFI boot, and the serial console log.
+	KernelFile  = "kernel"
+	InitrdFile  = "initrd"
+	EFIVarsFile = "efi-vars"
+	ConsoleFile = "console.log"
 )
+
+// MountTag is the virtio-fs tag every Linux guest shares host directories
+// under: `mount -t virtiofs backroom <dir>` in the guest. Each mount appears
+// as a subdirectory named after the host directory.
+const MountTag = "backroom"
 
 // Mount shares a host directory into the guest.
 type Mount struct {
@@ -92,7 +111,18 @@ type Spec struct {
 	PPI    int `json:"ppi"`
 	// Image is the base image the VM was cloned from, as "name:tag".
 	Image string `json:"image,omitempty"`
+	// GuestOS is GuestMacOS (also when empty) or GuestLinux.
+	GuestOS string `json:"guest_os,omitempty"`
+	// Kernel, Initrd and Cmdline select a direct Linux boot (VZLinuxBootLoader);
+	// Kernel and Initrd are file names in the VM directory. With no Kernel a
+	// Linux guest boots its disk through UEFI.
+	Kernel  string `json:"kernel,omitempty"`
+	Initrd  string `json:"initrd,omitempty"`
+	Cmdline string `json:"cmdline,omitempty"`
 }
+
+// Linux reports whether the VM is a Linux guest.
+func (s Spec) Linux() bool { return s.GuestOS == GuestLinux }
 
 // Image describes a base image (image.json).
 type Image struct {
@@ -206,21 +236,27 @@ func (s *Store) Running(alive func(pid int) bool) ([]string, error) {
 	return out, nil
 }
 
-// CheckGuestLimit returns ErrGuestLimit if starting VM id would exceed
-// MaxMacGuests. A VM that is already running does not count against itself.
+// CheckGuestLimit returns ErrGuestLimit if starting macOS VM id would exceed
+// MaxMacGuests. A VM that is already running does not count against itself,
+// and running Linux guests do not count at all.
 func (s *Store) CheckGuestLimit(id string, alive func(pid int) bool) error {
 	running, err := s.Running(alive)
 	if err != nil {
 		return err
 	}
 	n := 0
+	var macs []string
 	for _, r := range running {
+		if sp, err := s.LoadSpec(r); err == nil && sp.Linux() {
+			continue
+		}
+		macs = append(macs, r)
 		if r != id {
 			n++
 		}
 	}
 	if n >= MaxMacGuests {
-		return fmt.Errorf("%w (running: %s)", ErrGuestLimit, strings.Join(running, ", "))
+		return fmt.Errorf("%w (running: %s)", ErrGuestLimit, strings.Join(macs, ", "))
 	}
 	return nil
 }

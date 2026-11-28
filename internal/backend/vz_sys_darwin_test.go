@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/paths"
 )
 
 func TestDarwinSysPIDAlive(t *testing.T) {
@@ -131,5 +134,44 @@ func TestDefaultUsesDarwinSys(t *testing.T) {
 	}
 	if list, err := b.List(context.Background()); err != nil || len(list) != 0 {
 		t.Errorf("fresh store list: %v %v", list, err)
+	}
+}
+
+func TestBundleStoreHas(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(paths.EnvHome, home)
+	ref := config.ImageRef{Name: "linux", Tag: "arm64"}
+	if bundleStoreHas(ref) {
+		t.Error("an empty store has no image")
+	}
+	digest := strings.Repeat("ab", 32)
+	images := paths.Images(home)
+	for dir, file := range map[string]string{filepath.Join(images, "refs", "linux"): "arm64"} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), []byte("sha256:"+digest+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if bundleStoreHas(ref) {
+		t.Error("a tag whose bundle is missing is not an image")
+	}
+	if err := os.MkdirAll(filepath.Join(images, "blobs", digest), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !bundleStoreHas(ref) {
+		t.Error("a tagged bundle must be found")
+	}
+}
+
+func TestDefaultWiresBundleStore(t *testing.T) {
+	t.Setenv(paths.EnvHome, t.TempDir())
+	b, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := b.(*vz); !ok || v.hasBundle == nil {
+		t.Errorf("Default must give the driver access to the bundle store: %T", b)
 	}
 }

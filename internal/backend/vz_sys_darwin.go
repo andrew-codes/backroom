@@ -16,6 +16,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
+	"github.com/andrew-codes/backroom/internal/paths"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
@@ -25,7 +28,19 @@ func Default() (Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newVZ(st, darwinSys{}), nil
+	v := newVZ(st, darwinSys{})
+	v.hasBundle = bundleStoreHas
+	return v, nil
+}
+
+// bundleStoreHas reports whether ref is in the shared image bundle store.
+func bundleStoreHas(ref config.ImageRef) bool {
+	home, err := paths.Home()
+	if err != nil {
+		return false
+	}
+	_, err = image.Store{Root: paths.Images(home)}.Resolve(ref)
+	return err == nil
 }
 
 // darwinSys is the real vzSys.

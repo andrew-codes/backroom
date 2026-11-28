@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/andrew-codes/backroom/internal/paths"
@@ -47,6 +48,36 @@ func TestGuestLimit(t *testing.T) {
 	alive2 := func(pid int) bool { return pid == 100 }
 	if err := s.CheckGuestLimit("c", alive2); err != nil {
 		t.Errorf("one live guest: %v", err)
+	}
+}
+
+func TestGuestLimitIgnoresLinuxGuests(t *testing.T) {
+	s := newStore(t)
+	alive := func(int) bool { return true }
+	mkVM(t, s, "mac1", 100)
+	mkVM(t, s, "mac2", 101)
+	for i, id := range []string{"lin1", "lin2", "lin3"} {
+		mkVM(t, s, id, 200+i)
+		if err := WriteJSON(filepath.Join(s.VMDir(id), SpecFile), Spec{ID: id, Name: id, GuestOS: GuestLinux}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := s.CheckGuestLimit("mac3", alive)
+	if !errors.Is(err, ErrGuestLimit) {
+		t.Fatalf("two macOS guests running: want ErrGuestLimit, got %v", err)
+	}
+	if got := err.Error(); !strings.Contains(got, "mac1, mac2") || strings.Contains(got, "lin") {
+		t.Errorf("only macOS guests are listed: %v", got)
+	}
+	// With a macOS slot free, the Linux guests do not stand in the way.
+	if err := s.CheckGuestLimit("mac3", func(pid int) bool { return pid != 101 }); err != nil {
+		t.Errorf("one macOS guest and three Linux guests: %v", err)
+	}
+}
+
+func TestSpecLinux(t *testing.T) {
+	if (Spec{}).Linux() || (Spec{GuestOS: GuestMacOS}).Linux() || !(Spec{GuestOS: GuestLinux}).Linux() {
+		t.Error("only guest_os linux is a Linux guest; empty means macOS")
 	}
 }
 
