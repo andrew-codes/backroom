@@ -296,3 +296,48 @@ func TestExecStreamRejectsAnUnknownUser(t *testing.T) {
 		t.Errorf("code=%d err=%v", code, err)
 	}
 }
+
+// pipeClient returns a Client whose connection is served by handle.
+func pipeClient(handle func(net.Conn)) Client {
+	return Client{Dial: func(context.Context) (io.ReadWriteCloser, error) {
+		c, s := net.Pipe()
+		go handle(s)
+		return c, nil
+	}}
+}
+
+func TestExecStreamReportsAConnectionThatDropsOrIsNoisy(t *testing.T) {
+	ctx := context.Background()
+	// The guest hangs up before sending the request: the write fails.
+	hangup := pipeClient(func(s net.Conn) { _ = s.Close() })
+	if _, err := hangup.ExecStream(ctx, []string{"x"}, nil, "", "", nil, nil); err == nil || !strings.Contains(err.Error(), "guest agent") {
+		t.Errorf("hang up before request: %v", err)
+	}
+	// The guest hangs up after reading the request: the read fails.
+	drop := pipeClient(func(s net.Conn) {
+		br := bufio.NewReader(s)
+		_, _ = br.ReadBytes('\n')
+		_, _ = br.ReadBytes('\n')
+		_ = s.Close()
+	})
+	if _, err := drop.ExecStream(ctx, []string{"x"}, nil, "", "", nil, nil); err == nil || !strings.Contains(err.Error(), "guest agent") {
+		t.Errorf("hang up mid-stream: %v", err)
+	}
+	// Noise and answers for other requests are skipped; a plain error ends the call.
+	noisy := pipeClient(func(s net.Conn) {
+		defer func() { _ = s.Close() }()
+		br := bufio.NewReader(s)
+		_, _ = br.ReadBytes('\n')
+		line, _ := br.ReadBytes('\n')
+		var req Request
+		_ = json.Unmarshal(line, &req)
+		_, _ = s.Write([]byte("not json\n"))
+		other, _ := json.Marshal(Response{ID: req.ID + 1, Done: true})
+		_, _ = s.Write(append(other, '\n'))
+		fail, _ := json.Marshal(Response{ID: req.ID, Error: "boom"})
+		_, _ = s.Write(append(fail, '\n'))
+	})
+	if _, err := noisy.ExecStream(ctx, []string{"x"}, nil, "", "", nil, nil); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Errorf("guest error: %v", err)
+	}
+}
