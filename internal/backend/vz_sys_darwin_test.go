@@ -11,8 +11,16 @@ import (
 
 func TestDarwinSysPIDAlive(t *testing.T) {
 	s := darwinSys{}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BACKROOM_VZHOST", self)
 	if !s.PIDAlive(os.Getpid()) {
 		t.Error("own pid must be alive")
+	}
+	if s.PIDAlive(os.Getppid()) {
+		t.Error("a process that is not the host binary must not count as alive")
 	}
 	if s.PIDAlive(1 << 22) {
 		t.Error("absurd pid must not be alive")

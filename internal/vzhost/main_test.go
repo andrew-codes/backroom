@@ -208,7 +208,11 @@ func TestMainInstallErrors(t *testing.T) {
 
 func vmDir(t *testing.T) string {
 	t.Helper()
-	d := t.TempDir()
+	d, err := os.MkdirTemp("/tmp", "bk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(d) })
 	if err := vzstore.WriteJSON(filepath.Join(d, vzstore.SpecFile), vzstore.Spec{ID: "v", Name: "v", CPUs: 2, Width: 1920, Height: 1080}); err != nil {
 		t.Fatal(err)
 	}

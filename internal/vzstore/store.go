@@ -102,6 +102,8 @@ type Image struct {
 	IPSWURL     string `json:"ipsw_url,omitempty"`
 	Build       string `json:"build,omitempty"`
 	DiskBytes   uint64 `json:"disk_bytes"`
+	MinCPUs     uint64 `json:"min_cpus,omitempty"`
+	MinMemory   uint64 `json:"min_memory,omitempty"`
 	AgentReady  bool   `json:"agent_ready"`
 	Description string `json:"description,omitempty"`
 }

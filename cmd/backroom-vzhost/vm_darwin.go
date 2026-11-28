@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -114,8 +115,12 @@ func buildConfig(dir string, sp vzstore.Spec) (*vz.VirtualMachineConfiguration, 
 		cfg.SetDirectorySharingDevicesVirtualMachineConfiguration([]vz.DirectorySharingDeviceConfiguration{fs})
 	}
 
-	if ok, err := cfg.Validate(); err != nil || !ok {
+	ok, err := cfg.Validate()
+	if err != nil {
 		return nil, fmt.Errorf("invalid machine configuration: %w", err)
+	}
+	if !ok {
+		return nil, errors.New("invalid machine configuration")
 	}
 	return cfg, nil
 }

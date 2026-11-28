@@ -20,7 +20,7 @@ import (
 // everywhere; only Default (vz_darwin.go) selects it. Each running VM is owned
 // by a separate backroom-vzhost process (cgo, Code-Hex/vz) that outlives the
 // CLI and serves a unix control socket in the VM directory; see
-// agent-docs/decisions/0005-macos-vz-architecture.md.
+// agent-docs/decisions/0007-macos-vz-driver.md.
 
 // vzSys is the part of the driver that touches the operating system.
 type vzSys interface {
@@ -106,7 +106,17 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	var img vzstore.Image
 	_ = vzstore.ReadJSON(filepath.Join(imgDir, vzstore.ImageFile), &img)
 
+	if img.MinCPUs > 0 && uint64(c.Resources.CPUs) < img.MinCPUs {
+		return VM{}, fmt.Errorf("image %s:%s needs at least %d CPUs, config has %d; set resources.cpus", c.Image.Name, orDefault(c.Image.Tag, "latest"), img.MinCPUs, c.Resources.CPUs)
+	}
+	if img.MinMemory > 0 && uint64(c.Resources.Memory) < img.MinMemory {
+		return VM{}, fmt.Errorf("image %s:%s needs at least %d MiB of memory, config has %d MiB; set resources.memory", c.Image.Name, orDefault(c.Image.Tag, "latest"), (img.MinMemory+1<<20-1)>>20, uint64(c.Resources.Memory)>>20)
+	}
+
 	dir := v.store.VMDir(id)
+	if n := len(filepath.Join(dir, vzstore.AgentSockFile)); n >= maxSockPath {
+		return VM{}, fmt.Errorf("socket path %q is %d bytes, over the %d-byte unix socket limit; use a shorter vm name or BACKROOM_HOME", filepath.Join(dir, vzstore.AgentSockFile), n, maxSockPath)
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return VM{}, err
 	}
@@ -155,6 +165,9 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	ok = true
 	return VM{ID: id, Name: c.Name}, nil
 }
+
+// maxSockPath is macOS sun_path (104) minus the terminating NUL.
+const maxSockPath = 104
 
 func orDefault(s, d string) string {
 	if s == "" {

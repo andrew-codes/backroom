@@ -160,10 +160,46 @@ func (f *fakeSys) Run(_ context.Context, _ string, args []string, onLine func(st
 	return nil, errors.New("unexpected " + args[0])
 }
 
+func shortDir(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("/tmp", "bk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(d) })
+	return d
+}
+
+func TestVZCreateRejectsBelowImageMinimums(t *testing.T) {
+	v, _ := fixture(t, true)
+	img := v.store.ImageDir("macos", "latest")
+	if err := vzstore.WriteJSON(filepath.Join(img, vzstore.ImageFile), vzstore.Image{DiskBytes: 8, MinCPUs: 4, MinMemory: 8 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := v.Create(context.Background(), spec("small"))
+	if err == nil || !strings.Contains(err.Error(), "at least") {
+		t.Fatalf("want minimum-resources error, got %v", err)
+	}
+	if _, serr := v.store.LoadSpec("small"); serr == nil {
+		t.Error("rejected VM must not be left behind")
+	}
+}
+
+func TestVZCreateRejectsLongSocketPath(t *testing.T) {
+	v, _ := fixture(t, true)
+	cs := spec(strings.Repeat("n", 63))
+	cs.ImagePath = v.store.ImageDir("macos", "latest")
+	v.store.Root = filepath.Join(v.store.Root, strings.Repeat("d", 40))
+	_, err := v.Create(context.Background(), cs)
+	if err == nil || !strings.Contains(err.Error(), "socket path") {
+		t.Fatalf("want socket path error, got %v", err)
+	}
+}
+
 // fixture builds a driver over a temp store with a ready base image.
 func fixture(t *testing.T, agent bool) (*vz, *fakeSys) {
 	t.Helper()
-	st := &vzstore.Store{Root: t.TempDir()}
+	st := &vzstore.Store{Root: shortDir(t)}
 	dir := st.ImageDir("macos", "latest")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -403,7 +439,7 @@ func TestVZContextCancelDuringWait(t *testing.T) {
 
 func TestVZPullImage(t *testing.T) {
 	ctx := context.Background()
-	st := &vzstore.Store{Root: t.TempDir()}
+	st := &vzstore.Store{Root: shortDir(t)}
 	fs := newFakeSys(t, false)
 	v := newVZ(st, fs)
 	var lines []string
@@ -452,7 +488,7 @@ func TestVZPullImage(t *testing.T) {
 func TestVZPullImageDownloadsLatest(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("from apple")) }))
 	defer srv.Close()
-	st := &vzstore.Store{Root: t.TempDir()}
+	st := &vzstore.Store{Root: shortDir(t)}
 	fs := &urlSys{fakeSys: newFakeSys(t, false), url: srv.URL + "/a.ipsw"}
 	v := newVZ(st, fs)
 	v.httpClient = srv.Client()

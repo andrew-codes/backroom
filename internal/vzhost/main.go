@@ -182,7 +182,7 @@ func cmdInstall(fw Framework, env Env, args []string) error {
 	}
 	_, _ = fmt.Fprintf(env.Stderr, "install: done (macOS %s, build %s)\n", info.Version, info.Build)
 	return vzstore.WriteJSON(filepath.Join(*out, vzstore.ImageFile), vzstore.Image{
-		Build: info.Build, IPSWURL: info.URL, DiskBytes: uint64(*diskGiB) << 30, //nolint:gosec // validated positive above
+		Build: info.Build, IPSWURL: info.URL, DiskBytes: uint64(*diskGiB) << 30, MinCPUs: info.MinCPUs, MinMemory: info.MinMem, //nolint:gosec // validated positive above
 	})
 }
 
@@ -228,7 +228,7 @@ func cmdPrepare(fw Framework, env Env, args []string) error {
 		return err
 	}
 	defer func() { _ = os.Remove(specPath) }()
-	return run(fw, env, *image, true)
+	return run(fw, env, *image, true, specPath)
 }
 
 func cmdRun(fw Framework, env Env, args []string) error {
@@ -245,7 +245,7 @@ func cmdRun(fw Framework, env Env, args []string) error {
 }
 
 // run boots the VM in dir and serves its control socket until the guest stops.
-func run(fw Framework, env Env, dir string, gui bool) error {
+func run(fw Framework, env Env, dir string, gui bool, remove ...string) error {
 	var sp vzstore.Spec
 	if err := vzstore.ReadJSON(filepath.Join(dir, vzstore.SpecFile), &sp); err != nil {
 		return err
@@ -274,6 +274,9 @@ func run(fw Framework, env Env, dir string, gui bool) error {
 		_ = os.Remove(sockPath)
 		_ = os.Remove(agentPath)
 		_ = os.Remove(pidPath)
+		for _, p := range remove {
+			_ = os.Remove(p)
+		}
 	}
 	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		cleanup()
