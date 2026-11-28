@@ -198,17 +198,22 @@ func TestMainInstallErrors(t *testing.T) {
 	// Re-running into a directory that already holds a disk must not clobber it.
 	out := base()
 	fw := &fakeFW{restore: goodRestore()}
-	if code := Main(fw, env, []string{"install", "--ipsw", "x", "--out", out}); code != 0 {
+	if code := Main(fw, env, []string{"install", "--ipsw", "x", "--out", out, "--disk-gib", "1"}); code != 0 {
 		t.Fatal("first install failed")
 	}
-	if code := Main(fw, env, []string{"install", "--ipsw", "x", "--out", out}); code != 1 {
+	if code := Main(fw, env, []string{"install", "--ipsw", "x", "--out", out, "--disk-gib", "1"}); code != 1 {
 		t.Error("second install over an existing disk must fail")
 	}
 }
 
 func vmDir(t *testing.T) string {
 	t.Helper()
-	d, err := os.MkdirTemp("/tmp", "bk")
+	// Prefer /tmp: unix socket paths are length-limited. Windows has no /tmp.
+	base := ""
+	if st, err := os.Stat("/tmp"); err == nil && st.IsDir() {
+		base = "/tmp"
+	}
+	d, err := os.MkdirTemp(base, "bk")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -94,9 +94,10 @@ func TestValidName(t *testing.T) {
 }
 
 func TestOpenUsesSharedHome(t *testing.T) {
-	t.Setenv(paths.EnvHome, "/tmp/bk")
+	home := filepath.Join(t.TempDir(), "bk")
+	t.Setenv(paths.EnvHome, home)
 	s, err := Open()
-	if err != nil || s.Root != "/tmp/bk/vz" {
+	if err != nil || s.Root != filepath.Join(home, "vz") {
 		t.Errorf("Open = %+v, %v", s, err)
 	}
 }
