@@ -30,6 +30,14 @@
 4. No KVM needed: without `/dev/kvm` it runs under TCG. To test from macOS, cross-compile the test with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c ./internal/cli` and run it in a Linux container with QEMU; an x86 guest runs under TCG there.
 5. Test failures leave nothing behind: the test sets `BACKROOM_HOME` to a temp dir and runs `down` in cleanup.
 
+## Run the Hyper-V end-to-end test
+
+1. Needs a Windows host with Hyper-V, an elevated shell (or Hyper-V Administrators), and a bundle with a `vhdx` disk and the agent on COM1 (see `docs/backends/index.md`).
+2. `$env:BACKROOM_E2E_HYPERV_IMAGE="<bundle.tar.gz>"; go test -count=1 -tags hyperv_integration -run E2EHyperV -v ./internal/cli`. Set `BACKROOM_E2E_HYPERV_GUEST=windows` for a Windows guest.
+3. The build tag keeps it out of every other run, and it skips without the image. `BACKROOM_E2E_REQUIRE=1` turns skips into failures.
+4. CI runs it from `.github/workflows/hyperv.yml` on the self-hosted `backroom-windows-hyperv` runner, only on push to main and manual dispatch, never on pull requests (`make runners-policy` enforces this). It needs the repo variable `HYPERV_E2E_IMAGE`.
+5. Off Windows, check compilation with `GOOS=windows go vet -tags hyperv_integration ./...`.
+
 ## Change the guest protocol
 
 1. Edit `internal/agent/protocol.go`, then `server.go` (guest) and `client.go` (host) together.

@@ -213,6 +213,11 @@ func TestManifestDiskImage(t *testing.T) {
 	if m, err := LoadManifest(dir); err != nil || m.Disk != "disk.qcow2" {
 		t.Fatalf("%+v, %v", m, err)
 	}
+	write("base.vhdx", "d")
+	write(ManifestFile, `{"schema":1,"arch":"amd64","disk":"base.vhdx","disk_format":"vhdx"}`)
+	if m, err := LoadManifest(dir); err != nil || m.DiskFormat != "vhdx" {
+		t.Fatalf("vhdx: %+v, %v", m, err)
+	}
 	for body, want := range map[string]string{
 		`{"schema":2,"arch":"amd64","kernel":"x"}`:                                         "schema",
 		`{"schema":1,"arch":"amd64"}`:                                                      "kernel or disk",

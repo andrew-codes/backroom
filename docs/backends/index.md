@@ -10,7 +10,7 @@ backroom talks directly to the hypervisor built into each operating system. The 
 | OS | Backend | Name | Status |
 | --- | --- | --- | --- |
 | macOS | Apple Virtualization | `vz` | stub |
-| Windows | Hyper-V | `hyperv` | stub |
+| Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, screenshot |
 
 All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, clone (copy-on-write), status, screenshot and input.
@@ -38,9 +38,73 @@ How it works:
 - `down` powers the guest off immediately, like pulling the plug. VMs are ephemeral, so the guest does not get to flush.
 - Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 2 minutes.
 
+## Windows (Hyper-V)
+
+Implemented today: create, start, stop, delete, exec, status, list and screenshot. Copy, snapshot, clone and input still return "not implemented", as do `mounts`, `provision` and `ports` in the config (the VM is not created if the config uses them).
+
+Requirements:
+
+- Windows 10 or 11 Pro, Enterprise or Education, or Windows Server, with the Hyper-V role or feature enabled. Check from an elevated PowerShell with `Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All`.
+- Run backroom as an Administrator, or as a member of the local Hyper-V Administrators group.
+- Windows PowerShell 5.1 (`powershell.exe`, present on every supported Windows). backroom runs the Hyper-V cmdlets in it. The execution policy does not matter: scripts are passed on the command line and backroom adds `-ExecutionPolicy Bypass` anyway.
+- An x86-64 guest [image](../images/index.md) with a `vhdx` base disk that boots with UEFI and runs the backroom guest agent on COM1.
+
+How it works:
+
+- Each VM is a generation 2 Hyper-V VM named `backroom-<name>`, with static memory, no checkpoints and Secure Boot off (images are not signed for it). It has no console window: nothing appears on your desktop and no focus is taken. Its files live in `<state dir>/vms/<name>/`. The state directory is `$BACKROOM_HOME`, else `%AppData%\backroom`.
+- The guest disk is a differencing VHDX over the image's base disk. Hyper-V cannot grow a differencing disk, so `resources.disk` must not be larger than the base disk, and the guest sees the base disk's size.
+- The guest connects to the `Default Switch` when the host has one (Windows 10 and 11 do, Server does not), else it has no network. Set `BACKROOM_HYPERV_SWITCH` to use another virtual switch.
+- `exec` talks to the backroom guest agent over the guest's COM1, which Hyper-V exposes to the host as the named pipe `\\.\pipe\backroom-<name>`. No guest network is needed, and it works for Windows and Linux guests alike. `up` returns once the agent answers.
+- `screenshot` asks Hyper-V for a frame of the guest's video console (`GetVirtualSystemThumbnailImage`), so it captures the guest display only and never opens `vmconnect`.
+- `down` turns the VM off immediately, like pulling the plug, then removes it from Hyper-V and deletes its files.
+- Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 2 minutes.
+
+### Build a Hyper-V image
+
+An image is a tar.gz with a `manifest.json` and a VHDX. Whatever the guest OS, it must start `backroom-agent` at boot on COM1.
+
+```json
+{ "schema": 1, "arch": "amd64", "disk": "base.vhdx", "disk_format": "vhdx" }
+```
+
+- Windows guest: install a generation 2 Windows VM, then build the agent with `go build -o backroom-agent.exe ./cmd/backroom-agent` and copy it into the guest. In the guest, run `schtasks /create /tn backroom-agent /sc onstart /ru SYSTEM /tr "C:\backroom\backroom-agent.exe"`. It listens on `\\.\COM1` by default. Shut the guest down and take its VHDX.
+- Linux guest: use a UEFI-bootable cloud or server image converted with `qemu-img convert -O vhdx -o subformat=dynamic disk.qcow2 base.vhdx`. Build the agent with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o backroom-agent ./cmd/backroom-agent` and run it from a systemd service (`ExecStart=/usr/local/bin/backroom-agent -dev /dev/ttyS0`).
+- Pack it with `tar -czf win.tar.gz manifest.json base.vhdx` (`tar` ships with Windows), then `backroom image import win.tar.gz win:1`.
+
+These recipes are described, not yet exercised on real hardware by the project's CI. See [verify on a Windows host](#verify-on-a-windows-host).
+
+### Verify on a Windows host
+
+From an elevated PowerShell on a machine with Hyper-V, in a checkout of this repository, with Go installed. `-ExecutionPolicy Bypass` lets a locked-down host run the commands; backroom itself needs no script files.
+
+```powershell
+# 1. Hyper-V is available and you may use it. Prints the VMs, or nothing, never an error.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-VM"
+
+# 2. Unit tests, including the real PowerShell and named pipe tests.
+go test ./internal/hyperv ./internal/backend ./internal/agent
+
+# 3. Build, import an image and drive a guest.
+go build -o backroom.exe ./cmd/backroom
+.\backroom.exe image import .\win.tar.gz win:1
+.\backroom.exe -c backroom.yaml up
+.\backroom.exe -c backroom.yaml status
+.\backroom.exe -c backroom.yaml list
+.\backroom.exe -c backroom.yaml exec <name> -- cmd /c echo hello
+.\backroom.exe -c backroom.yaml screenshot <name> --file screen.png
+.\backroom.exe -c backroom.yaml down
+
+# 4. The same flow as an automated test (needs the image).
+$env:BACKROOM_E2E_HYPERV_IMAGE = "$PWD\win.tar.gz"
+$env:BACKROOM_E2E_HYPERV_GUEST = "windows"
+go test -count=1 -tags hyperv_integration -run E2EHyperV -v ./internal/cli
+```
+
+While a guest runs, `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-VM backroom-*"` shows it. No `vmconnect.exe` window may appear at any point.
+
 ## Requirements elsewhere
 
-Requirements for the other backends will be listed when they are implemented. Expect hardware virtualization support on every platform and the Hyper-V feature on Windows.
+Requirements for the macOS backend will be listed when it is implemented. Expect hardware virtualization support on every platform.
 
 ## Building for other platforms
 

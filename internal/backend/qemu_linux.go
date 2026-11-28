@@ -24,11 +24,6 @@ import (
 	"github.com/andrew-codes/backroom/internal/qemu"
 )
 
-// EnvBootTimeout overrides how long Start waits for the guest agent.
-const EnvBootTimeout = "BACKROOM_BOOT_TIMEOUT"
-
-const defaultBootTimeout = 2 * time.Minute
-
 // maxSocketPath is the shortest sun_path limit among Linux and the BSDs, less
 // the terminating NUL, so a VM directory that fits works everywhere.
 const maxSocketPath = 100
@@ -418,15 +413,6 @@ func detectAccel() string {
 		}
 	}
 	return qemu.AccelTCG
-}
-
-func bootTimeout() time.Duration {
-	if v := os.Getenv(EnvBootTimeout); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
-		}
-	}
-	return defaultBootTimeout
 }
 
 // tail returns the last lines of a log file for error messages.

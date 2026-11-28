@@ -1,0 +1,387 @@
+package backend
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"time"
+
+	"github.com/andrew-codes/backroom/internal/agent"
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/hyperv"
+	"github.com/andrew-codes/backroom/internal/image"
+	"github.com/andrew-codes/backroom/internal/paths"
+)
+
+// EnvHyperVSwitch names the Hyper-V virtual switch guests connect to. Unset,
+// guests use the "Default Switch" when the host has one.
+const EnvHyperVSwitch = "BACKROOM_HYPERV_SWITCH"
+
+// hypervNamePattern is the same DNS-label rule the other drivers use.
+var hypervNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// hypervControl is the slice of Hyper-V the driver needs. hyperv.PowerShell
+// implements it; tests substitute a fake, so the driver logic runs on any OS.
+type hypervControl interface {
+	NewDisk(ctx context.Context, d hyperv.DiskSpec) error
+	DiskSize(ctx context.Context, path string) (uint64, error)
+	CreateVM(ctx context.Context, s hyperv.VMSpec) error
+	StartVM(ctx context.Context, name string) error
+	StopVM(ctx context.Context, name string) error
+	RemoveVM(ctx context.Context, name string) error
+	VMStates(ctx context.Context) (map[string]string, error)
+	Screenshot(ctx context.Context, name string) (hyperv.Thumbnail, error)
+}
+
+var _ hypervControl = hyperv.PowerShell{}
+
+// pipeDialer opens the host end of a guest's COM1 named pipe.
+type pipeDialer func(ctx context.Context, path string) (io.ReadWriteCloser, error)
+
+// hypervBackend runs each VM as a Hyper-V generation 2 VM named
+// "backroom-<name>", with a differencing VHDX over the image's base disk. Its
+// own files live in <home>/vms/<name>/. Operations it does not implement come
+// from the embedded stub.
+type hypervBackend struct {
+	stub
+	home      string
+	vmSwitch  string
+	ctl       hypervControl
+	dial      pipeDialer
+	statePoll time.Duration
+}
+
+func newHyperV(home, vmSwitch string, ctl hypervControl, dial pipeDialer) *hypervBackend {
+	return &hypervBackend{
+		stub: stub{name: "hyperv"}, home: home, vmSwitch: vmSwitch, ctl: ctl, dial: dial,
+		statePoll: 2 * time.Second,
+	}
+}
+
+type hypervRecord struct {
+	ID        string    `json:"id"`
+	Created   time.Time `json:"created"`
+	ImagePath string    `json:"image_path"`
+	CPUs      int       `json:"cpus"`
+	MemoryMiB uint64    `json:"memory_mib"`
+	State     State     `json:"state"`
+}
+
+func (b *hypervBackend) vmDir(id string) string { return filepath.Join(paths.VMs(b.home), id) }
+
+func (b *hypervBackend) load(id string) (*hypervRecord, string, error) {
+	if !hypervNamePattern.MatchString(id) {
+		return nil, "", fmt.Errorf("%w: %q", ErrNotFound, id)
+	}
+	dir := b.vmDir(id)
+	data, err := os.ReadFile(filepath.Join(dir, "vm.json")) //nolint:gosec // id validated above
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "", fmt.Errorf("%w: %q", ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	var rec hypervRecord
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return nil, "", fmt.Errorf("read state of vm %q: %w", id, err)
+	}
+	return &rec, dir, nil
+}
+
+func (b *hypervBackend) save(dir string, rec *hypervRecord) error {
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(dir, "vm.json.tmp")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	// Rename over an existing file is atomic on every OS Go supports.
+	return os.Rename(tmp, filepath.Join(dir, "vm.json"))
+}
+
+// agentClient reaches the guest agent over the VM's COM1 pipe.
+func (b *hypervBackend) agentClient(id string) agent.Client {
+	return agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
+		return b.dial(ctx, hyperv.PipePath(id))
+	}}
+}
+
+// Create defines the VM and its differencing disk. It does not start it.
+func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
+	c := spec.Config
+	switch {
+	case len(c.Mounts) > 0:
+		return VM{}, b.notImplemented("create with mounts")
+	case len(c.Provision) > 0:
+		return VM{}, b.notImplemented("create with provision steps")
+	case len(c.Ports) > 0:
+		return VM{}, b.notImplemented("create with port forwards")
+	case !hypervNamePattern.MatchString(c.Name):
+		return VM{}, fmt.Errorf("invalid vm name %q", c.Name)
+	case spec.ImagePath == "":
+		return VM{}, errors.New("create: no image path")
+	}
+	manifest, err := image.LoadManifest(spec.ImagePath)
+	if err != nil {
+		return VM{}, err
+	}
+	if manifest.Disk == "" || manifest.DiskFormat != "vhdx" {
+		return VM{}, errors.New("hyper-v needs an image with a vhdx disk (disk_format \"vhdx\"); it cannot boot a bare kernel or a qcow2 or raw disk")
+	}
+	base := filepath.Join(spec.ImagePath, manifest.Disk)
+	size, err := b.ctl.DiskSize(ctx, base)
+	if err != nil {
+		return VM{}, fmt.Errorf("read base disk: %w", err)
+	}
+	if uint64(c.Resources.Disk) > size {
+		return VM{}, fmt.Errorf("resources.disk %s is larger than the image's base disk (%d bytes); Hyper-V differencing disks cannot grow, so build a bigger base image or lower the size",
+			formatSize(c.Resources.Disk), size)
+	}
+	states, err := b.ctl.VMStates(ctx)
+	if err != nil {
+		return VM{}, err
+	}
+	if _, taken := states[c.Name]; taken {
+		return VM{}, fmt.Errorf("%w: %q", ErrExists, c.Name)
+	}
+
+	dir := b.vmDir(c.Name)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return VM{}, err
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return VM{}, fmt.Errorf("%w: %q", ErrExists, c.Name)
+		}
+		return VM{}, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+
+	disk := filepath.Join(dir, "disk.vhdx")
+	if err := b.ctl.NewDisk(ctx, hyperv.DiskSpec{Path: disk, Parent: base}); err != nil {
+		return VM{}, fmt.Errorf("create disk: %w", err)
+	}
+	vm := hyperv.VMSpec{
+		Name: c.Name, Dir: filepath.Join(dir, "hv"), DiskPath: disk, CPUs: c.Resources.CPUs,
+		MemoryBytes: uint64(c.Resources.Memory), Switch: b.vmSwitch,
+	}
+	if err := b.ctl.CreateVM(ctx, vm); err != nil {
+		return VM{}, fmt.Errorf("create vm: %w", err)
+	}
+	rec := &hypervRecord{
+		ID: c.Name, Created: time.Now().UTC(), ImagePath: spec.ImagePath,
+		CPUs: c.Resources.CPUs, MemoryMiB: uint64(c.Resources.Memory / config.MiB), State: StateCreated,
+	}
+	if err := b.save(dir, rec); err != nil {
+		_ = b.ctl.RemoveVM(context.WithoutCancel(ctx), c.Name)
+		return VM{}, err
+	}
+	ok = true
+	return VM{ID: c.Name, Name: c.Name}, nil
+}
+
+func formatSize(s config.Size) string {
+	switch {
+	case s%config.GiB == 0:
+		return fmt.Sprintf("%dGiB", s/config.GiB)
+	case s%config.MiB == 0:
+		return fmt.Sprintf("%dMiB", s/config.MiB)
+	}
+	return fmt.Sprintf("%d bytes", uint64(s))
+}
+
+// Start boots the VM and returns once the guest agent answers, so exec works
+// as soon as it returns. It is a no-op for a VM that is already running.
+func (b *hypervBackend) Start(ctx context.Context, id string) error {
+	rec, dir, err := b.load(id)
+	if err != nil {
+		return err
+	}
+	state, err := b.hostState(ctx, id)
+	if err != nil {
+		return err
+	}
+	if state == "Running" {
+		return nil
+	}
+	if state == "" {
+		return fmt.Errorf("vm %q is missing from Hyper-V; delete it with `backroom down` and run `backroom up` again", id)
+	}
+	if err := b.ctl.StartVM(ctx, id); err != nil {
+		return fmt.Errorf("start vm: %w", err)
+	}
+
+	// Stop waiting early if the VM turns itself off (for example a crash).
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		for {
+			select {
+			case <-waitCtx.Done():
+				return
+			case <-time.After(b.statePoll):
+			}
+			if s, err := b.hostState(waitCtx, id); err == nil && s != "Running" && s != "Starting" {
+				cancel()
+				return
+			}
+		}
+	}()
+	if err := b.agentClient(id).WaitReady(waitCtx, bootTimeout()); err != nil {
+		_ = b.Stop(context.WithoutCancel(ctx), id)
+		return fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on COM1; see docs/backends", err)
+	}
+
+	rec.State = StateRunning
+	return b.save(dir, rec)
+}
+
+// hostState is the Hyper-V state of the VM, or "" when Hyper-V has no such VM.
+func (b *hypervBackend) hostState(ctx context.Context, id string) (string, error) {
+	states, err := b.ctl.VMStates(ctx)
+	if err != nil {
+		return "", err
+	}
+	return states[id], nil
+}
+
+// Stop turns the VM off immediately, like pulling the plug; VMs are
+// ephemeral, so the guest gets no chance to flush.
+func (b *hypervBackend) Stop(ctx context.Context, id string) error {
+	rec, dir, err := b.load(id)
+	if err != nil {
+		return err
+	}
+	if err := b.ctl.StopVM(ctx, id); err != nil {
+		return fmt.Errorf("stop vm: %w", err)
+	}
+	if rec.State != StateStopped {
+		rec.State = StateStopped
+		return b.save(dir, rec)
+	}
+	return nil
+}
+
+// Delete removes the VM from Hyper-V and deletes all of its files.
+func (b *hypervBackend) Delete(ctx context.Context, id string) error {
+	if _, _, err := b.load(id); err != nil {
+		return err
+	}
+	if err := b.ctl.RemoveVM(ctx, id); err != nil {
+		return fmt.Errorf("remove vm: %w", err)
+	}
+	return os.RemoveAll(b.vmDir(id))
+}
+
+func (b *hypervBackend) requireRunning(ctx context.Context, id string) error {
+	if _, _, err := b.load(id); err != nil {
+		return err
+	}
+	state, err := b.hostState(ctx, id)
+	if err != nil {
+		return err
+	}
+	if state != "Running" {
+		return fmt.Errorf("vm %q is not running", id)
+	}
+	return nil
+}
+
+// Exec runs a command in the guest through the agent and waits for it.
+func (b *hypervBackend) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
+	if err := b.requireRunning(ctx, id); err != nil {
+		return ExecResult{}, err
+	}
+	resp, err := b.agentClient(id).Exec(ctx, req.Command, req.Env, req.Dir)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	return ExecResult{ExitCode: resp.ExitCode, Stdout: resp.Stdout, Stderr: resp.Stderr}, nil
+}
+
+// Status reports the VM's state, checking that a "running" VM still is.
+func (b *hypervBackend) Status(ctx context.Context, id string) (Status, error) {
+	rec, dir, err := b.load(id)
+	if err != nil {
+		return Status{}, err
+	}
+	state, err := b.hostState(ctx, id)
+	if err != nil {
+		return Status{}, err
+	}
+	return b.reconcile(rec, dir, state)
+}
+
+// reconcile merges the Hyper-V state into the saved record.
+func (b *hypervBackend) reconcile(rec *hypervRecord, dir, hostState string) (Status, error) {
+	if hostState == "Running" {
+		rec.State = StateRunning
+	} else if rec.State == StateRunning {
+		rec.State = StateStopped // the VM went away without a Stop
+		if err := b.save(dir, rec); err != nil {
+			return Status{}, err
+		}
+	}
+	return Status{VM: VM{ID: rec.ID, Name: rec.ID}, State: rec.State}, nil
+}
+
+// List returns every VM, sorted by name, asking Hyper-V once.
+func (b *hypervBackend) List(ctx context.Context) ([]Status, error) {
+	entries, err := os.ReadDir(paths.VMs(b.home))
+	if errors.Is(err, os.ErrNotExist) {
+		return []Status{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	states, err := b.ctl.VMStates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []Status{}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		rec, dir, err := b.load(e.Name())
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		st, err := b.reconcile(rec, dir, states[e.Name()])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].VM.Name < out[j].VM.Name })
+	return out, nil
+}
+
+// Screenshot captures the guest display as PNG from the video console. It
+// never opens a window or touches the host screen.
+func (b *hypervBackend) Screenshot(ctx context.Context, id string) ([]byte, error) {
+	if err := b.requireRunning(ctx, id); err != nil {
+		return nil, err
+	}
+	thumb, err := b.ctl.Screenshot(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("screenshot: %w", err)
+	}
+	return hyperv.ThumbnailToPNG(thumb)
+}

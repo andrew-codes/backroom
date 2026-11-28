@@ -1,0 +1,308 @@
+package hyperv
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+	"unicode/utf16"
+)
+
+// Prefix is put in front of every VM name in Hyper-V, so backroom VMs are easy
+// to tell from the user's own and List never touches the latter.
+const Prefix = "backroom-"
+
+// HostName is the Hyper-V name of the backroom VM called name.
+func HostName(name string) string { return Prefix + name }
+
+// PipePath is the named pipe Hyper-V exposes the guest's COM1 on.
+func PipePath(name string) string { return `\\.\pipe\backroom-` + name }
+
+// Runner executes one PowerShell script and returns its standard output. A
+// non-nil error carries the script's error text.
+type Runner interface {
+	Run(ctx context.Context, script string) ([]byte, error)
+}
+
+// ExecRunner runs scripts with the PowerShell found on PATH. Scripts are sent
+// as -EncodedCommand, so no quoting survives the command line and no script
+// file is written; the execution policy never applies, and Bypass is passed
+// anyway so a locked-down host cannot block it.
+type ExecRunner struct {
+	// Exe overrides the PowerShell binary. The default is powershell.exe
+	// (Windows PowerShell 5.1, where the Hyper-V module lives), else pwsh.
+	Exe string
+}
+
+// Run implements Runner.
+func (r ExecRunner) Run(ctx context.Context, script string) ([]byte, error) {
+	exe := r.Exe
+	if exe == "" {
+		var err error
+		if exe, err = findPowerShell(); err != nil {
+			return nil, err
+		}
+	}
+	cmd := exec.CommandContext(ctx, exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", //nolint:gosec // fixed binary, script is built by this package
+		"-EncodedCommand", encodeCommand(wrap(script)))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, &ScriptError{Message: msg}
+	}
+	return stdout.Bytes(), nil
+}
+
+func findPowerShell() (string, error) {
+	for _, name := range []string{"powershell.exe", "pwsh"} {
+		if p, err := exec.LookPath(name); err == nil {
+			return p, nil
+		}
+	}
+	return "", errors.New("powershell.exe not found on PATH; the Hyper-V driver needs Windows PowerShell")
+}
+
+// ScriptError is a failure reported by a PowerShell script.
+type ScriptError struct{ Message string }
+
+func (e *ScriptError) Error() string {
+	msg := "hyper-v: " + e.Message
+	if isPermission(e.Message) {
+		msg += "\nrun backroom as Administrator or add your user to the Hyper-V Administrators group (then sign out and in)"
+	}
+	return msg
+}
+
+func isPermission(msg string) bool {
+	m := strings.ToLower(msg)
+	return strings.Contains(m, "required permission") || strings.Contains(m, "access is denied") ||
+		strings.Contains(m, "authorization")
+}
+
+// wrap makes a script fail cleanly: errors become one plain line on stderr
+// (without it -EncodedCommand reports them as CLIXML) and a non-zero exit.
+func wrap(script string) string {
+	return "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n" +
+		"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\n" +
+		"try {\n" + script + "\n} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }\n"
+}
+
+// encodeCommand is the base64 of the script as UTF-16LE, which is what
+// powershell -EncodedCommand expects.
+func encodeCommand(script string) string {
+	u := utf16.Encode([]rune(script))
+	b := make([]byte, 0, len(u)*2)
+	for _, c := range u {
+		b = binary.LittleEndian.AppendUint16(b, c)
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// quote returns s as a PowerShell single-quoted string literal. PowerShell
+// treats the typographic single quotes as quote characters too, so each is
+// doubled the same way as the ASCII one.
+func quote(s string) string {
+	var b strings.Builder
+	b.WriteByte('\'')
+	for _, r := range s {
+		b.WriteRune(r)
+		switch r {
+		case '\'', '‘', '’', '‚', '‛':
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('\'')
+	return b.String()
+}
+
+// PowerShell is the Hyper-V control surface, built on the Hyper-V cmdlets.
+type PowerShell struct{ Runner Runner }
+
+// VMSpec is what New-VM needs.
+type VMSpec struct {
+	// Name is the backroom name; the Hyper-V name is HostName(Name).
+	Name string
+	// Dir holds the VM's configuration files.
+	Dir         string
+	DiskPath    string
+	CPUs        int
+	MemoryBytes uint64
+	// Switch is the virtual switch to connect. Empty means the "Default Switch"
+	// when the host has one, else no network.
+	Switch string
+}
+
+// DiskSpec describes one VHDX to create.
+type DiskSpec struct {
+	Path string
+	// Parent makes it a differencing disk over this VHDX. Without a parent a
+	// dynamic disk of SizeBytes is created.
+	Parent    string
+	SizeBytes uint64
+}
+
+// CreateVM defines a generation 2 VM with its COM1 on the named pipe. It
+// removes the half-made VM when a later step fails.
+func (p PowerShell) CreateVM(ctx context.Context, s VMSpec) error {
+	n := quote(HostName(s.Name))
+	script := fmt.Sprintf(`$sw = %s
+if (-not $sw -and (Get-VMSwitch -Name 'Default Switch' -ErrorAction SilentlyContinue)) { $sw = 'Default Switch' }
+$p = @{ Name = %s; Generation = 2; MemoryStartupBytes = [uint64]%d; VHDPath = %s; Path = %s }
+if ($sw) { $p.SwitchName = $sw }
+New-VM @p | Out-Null
+try {
+  Set-VM -Name %s -ProcessorCount %d -StaticMemory -CheckpointType Disabled -AutomaticStopAction TurnOff
+  Set-VMFirmware -VMName %s -EnableSecureBoot Off
+  Set-VMComPort -VMName %s -Number 1 -Path %s
+} catch {
+  Remove-VM -Name %s -Force -ErrorAction SilentlyContinue
+  throw
+}`, quote(s.Switch), n, s.MemoryBytes, quote(s.DiskPath), quote(s.Dir), n, s.CPUs, n, n, quote(PipePath(s.Name)), n)
+	_, err := p.Runner.Run(ctx, script)
+	return err
+}
+
+// NewDisk creates a VHDX, a differencing disk when spec.Parent is set.
+func (p PowerShell) NewDisk(ctx context.Context, d DiskSpec) error {
+	var script string
+	if d.Parent != "" {
+		script = fmt.Sprintf("New-VHD -Path %s -ParentPath %s -Differencing | Out-Null", quote(d.Path), quote(d.Parent))
+	} else {
+		script = fmt.Sprintf("New-VHD -Path %s -SizeBytes ([uint64]%d) -Dynamic | Out-Null", quote(d.Path), d.SizeBytes)
+	}
+	_, err := p.Runner.Run(ctx, script)
+	return err
+}
+
+// DiskSize is the virtual size in bytes of a VHDX.
+func (p PowerShell) DiskSize(ctx context.Context, path string) (uint64, error) {
+	out, err := p.Runner.Run(ctx, fmt.Sprintf("(Get-VHD -Path %s).Size", quote(path)))
+	if err != nil {
+		return 0, err
+	}
+	var n uint64
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(out)), "%d", &n); err != nil {
+		return 0, fmt.Errorf("hyper-v: unexpected disk size output %q", strings.TrimSpace(string(out)))
+	}
+	return n, nil
+}
+
+// StartVM powers the VM on.
+func (p PowerShell) StartVM(ctx context.Context, name string) error {
+	_, err := p.Runner.Run(ctx, fmt.Sprintf("Start-VM -Name %s", quote(HostName(name))))
+	return err
+}
+
+const turnOff = `$v = Get-VM -Name %s -ErrorAction SilentlyContinue
+if ($v -and $v.State -ne 'Off') { Stop-VM -Name %s -TurnOff -Force }
+`
+
+// StopVM turns the VM off immediately, like pulling the plug. It is not an
+// error if the VM is already off or gone.
+func (p PowerShell) StopVM(ctx context.Context, name string) error {
+	n := quote(HostName(name))
+	_, err := p.Runner.Run(ctx, fmt.Sprintf(turnOff, n, n))
+	return err
+}
+
+// RemoveVM turns the VM off and deletes its definition. The disk files stay.
+func (p PowerShell) RemoveVM(ctx context.Context, name string) error {
+	n := quote(HostName(name))
+	script := fmt.Sprintf(turnOff, n, n) + fmt.Sprintf("if ($v) { Remove-VM -Name %s -Force }", n)
+	_, err := p.Runner.Run(ctx, script)
+	return err
+}
+
+// VMStates returns the Hyper-V state ("Running", "Off", ...) of every backroom
+// VM, keyed by backroom name, in one PowerShell run.
+func (p PowerShell) VMStates(ctx context.Context) (map[string]string, error) {
+	out, err := p.Runner.Run(ctx, fmt.Sprintf(`$r = @(Get-VM | Where-Object { $_.Name -like %s } | ForEach-Object { [pscustomobject]@{ name = $_.Name; state = [string]$_.State } })
+ConvertTo-Json -InputObject $r -Compress`, quote(Prefix+"*")))
+	if err != nil {
+		return nil, err
+	}
+	return parseStates(out)
+}
+
+func parseStates(out []byte) (map[string]string, error) {
+	out = bytes.TrimSpace(out)
+	states := map[string]string{}
+	if len(out) == 0 {
+		return states, nil
+	}
+	var rows []struct{ Name, State string }
+	if out[0] == '{' { // a lone object, if PowerShell unrolled the array
+		out = append(append([]byte{'['}, out...), ']')
+	}
+	if err := json.Unmarshal(out, &rows); err != nil {
+		return nil, fmt.Errorf("hyper-v: parse vm list: %w", err)
+	}
+	for _, r := range rows {
+		if n, ok := strings.CutPrefix(r.Name, Prefix); ok {
+			states[n] = r.State
+		}
+	}
+	return states, nil
+}
+
+// Thumbnail is a raw RGB565 frame of the guest display.
+type Thumbnail struct {
+	Width, Height int
+	// Data is Width*Height little-endian RGB565 pixels.
+	Data []byte
+}
+
+// Screenshot reads the guest display through the virtual system management
+// service. It talks to the hypervisor, not to a console window, so nothing
+// opens on the host and no focus moves. The size is the guest's current
+// resolution, or 1024x768 while the guest has none yet.
+func (p PowerShell) Screenshot(ctx context.Context, name string) (Thumbnail, error) {
+	out, err := p.Runner.Run(ctx, fmt.Sprintf(screenshotScript, quote(HostName(name))))
+	if err != nil {
+		return Thumbnail{}, err
+	}
+	var r struct {
+		Width, Height int
+		Data          []byte
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out), &r); err != nil {
+		return Thumbnail{}, fmt.Errorf("hyper-v: parse screenshot: %w", err)
+	}
+	if r.Width <= 0 || r.Height <= 0 || len(r.Data) != r.Width*r.Height*2 {
+		return Thumbnail{}, fmt.Errorf("hyper-v: screenshot is %d bytes for %dx%d pixels", len(r.Data), r.Width, r.Height)
+	}
+	return Thumbnail{Width: r.Width, Height: r.Height, Data: r.Data}, nil
+}
+
+// The thumbnail call wants the virtual system setting data of the VM and a
+// size. Msvm_VideoHead carries the current resolution of the synthetic video.
+// ConvertTo-Json writes byte[] as a number array, so the bytes go out as
+// base64, which encoding/json reads back into a []byte.
+const screenshotScript = `$ns = 'root\virtualization\v2'
+$vm = Get-CimInstance -Namespace $ns -ClassName Msvm_ComputerSystem -Filter ("ElementName='" + (%s) + "'")
+if (-not $vm) { throw 'vm not found' }
+$svc = Get-CimInstance -Namespace $ns -ClassName Msvm_VirtualSystemManagementService
+$sd = Get-CimAssociatedInstance -InputObject $vm -Association Msvm_SettingsDefineState -ResultClassName Msvm_VirtualSystemSettingData | Select-Object -First 1
+$w = 1024; $h = 768
+$ctrl = Get-CimAssociatedInstance -InputObject $vm -ResultClassName Msvm_SyntheticDisplayController | Select-Object -First 1
+if ($ctrl) {
+  $head = Get-CimAssociatedInstance -InputObject $ctrl -ResultClassName Msvm_VideoHead | Select-Object -First 1
+  if ($head -and $head.CurrentHorizontalResolution -gt 0 -and $head.CurrentVerticalResolution -gt 0) {
+    $w = [int]$head.CurrentHorizontalResolution; $h = [int]$head.CurrentVerticalResolution
+  }
+}
+$r = Invoke-CimMethod -InputObject $svc -MethodName GetVirtualSystemThumbnailImage -Arguments @{ TargetSystem = $sd; WidthPixels = [uint16]$w; HeightPixels = [uint16]$h }
+if ($r.ReturnValue -ne 0 -or -not $r.ImageData) { throw ('no image from the video console (return value ' + $r.ReturnValue + '); is the vm running?') }
+ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ Width = $w; Height = $h; Data = [Convert]::ToBase64String([byte[]]$r.ImageData) })`

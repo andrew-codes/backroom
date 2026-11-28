@@ -1,0 +1,337 @@
+package hyperv
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"image/png"
+	"os/exec"
+	"strings"
+	"testing"
+	"unicode/utf16"
+)
+
+// recorder is a Runner that returns canned output and remembers the scripts.
+type recorder struct {
+	out     string
+	err     error
+	scripts []string
+}
+
+func (r *recorder) Run(_ context.Context, script string) ([]byte, error) {
+	r.scripts = append(r.scripts, script)
+	return []byte(r.out), r.err
+}
+
+func TestNames(t *testing.T) {
+	if HostName("web") != "backroom-web" {
+		t.Error(HostName("web"))
+	}
+	if PipePath("web") != `\\.\pipe\backroom-web` {
+		t.Error(PipePath("web"))
+	}
+}
+
+func TestQuote(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":         "'plain'",
+		"it's":          "'it''s'",
+		"C:\\a b\\c":    "'C:\\a b\\c'",
+		"\u2018x\u2019": "'\u2018\u2018x\u2019\u2019'",
+		"$(calc)":       "'$(calc)'",
+		"":              "''",
+	} {
+		if got := quote(in); got != want {
+			t.Errorf("quote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestEncodeCommand(t *testing.T) {
+	raw, err := base64.StdEncoding.DecodeString(encodeCommand("a\u00e9😀"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := make([]uint16, len(raw)/2)
+	for i := range u {
+		u[i] = uint16(raw[2*i]) | uint16(raw[2*i+1])<<8
+	}
+	if got := string(utf16.Decode(u)); got != "a\u00e9😀" {
+		t.Errorf("round trip = %q", got)
+	}
+}
+
+func TestWrapCatchesErrors(t *testing.T) {
+	w := wrap("Get-VM")
+	for _, want := range []string{"$ErrorActionPreference='Stop'", "try {\nGet-VM\n}", "[Console]::Error.WriteLine", "exit 1"} {
+		if !strings.Contains(w, want) {
+			t.Errorf("wrapped script lacks %q:\n%s", want, w)
+		}
+	}
+}
+
+func TestScriptErrorHintsAtPermissions(t *testing.T) {
+	denied := (&ScriptError{Message: "You do not have the required permission to complete this task."}).Error()
+	if !strings.Contains(denied, "Hyper-V Administrators") {
+		t.Errorf("no hint: %s", denied)
+	}
+	other := (&ScriptError{Message: "disk is full"}).Error()
+	if strings.Contains(other, "Administrators") || !strings.Contains(other, "disk is full") {
+		t.Errorf("unexpected: %s", other)
+	}
+}
+
+func TestCreateVMScript(t *testing.T) {
+	r := &recorder{}
+	err := PowerShell{r}.CreateVM(context.Background(), VMSpec{
+		Name: "web", Dir: `C:\b'room\vms\web\hv`, DiskPath: `C:\b'room\vms\web\disk.vhdx`,
+		CPUs: 4, MemoryBytes: 2 << 30, Switch: "Lab",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := r.scripts[0]
+	for _, want := range []string{
+		`$sw = 'Lab'`, `Name = 'backroom-web'`, `Generation = 2`, `MemoryStartupBytes = [uint64]2147483648`,
+		`VHDPath = 'C:\b''room\vms\web\disk.vhdx'`, `Path = 'C:\b''room\vms\web\hv'`,
+		`Set-VM -Name 'backroom-web' -ProcessorCount 4 -StaticMemory -CheckpointType Disabled -AutomaticStopAction TurnOff`,
+		`Set-VMFirmware -VMName 'backroom-web' -EnableSecureBoot Off`,
+		`Set-VMComPort -VMName 'backroom-web' -Number 1 -Path '\\.\pipe\backroom-web'`,
+		`Remove-VM -Name 'backroom-web' -Force`, `'Default Switch'`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("script lacks %q:\n%s", want, s)
+		}
+	}
+	r.err = errors.New("boom")
+	if err := (PowerShell{r}).CreateVM(context.Background(), VMSpec{Name: "web"}); !errors.Is(err, r.err) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestNewDiskScripts(t *testing.T) {
+	r := &recorder{}
+	ps := PowerShell{r}
+	if err := ps.NewDisk(context.Background(), DiskSpec{Path: `C:\d.vhdx`, Parent: `C:\base.vhdx`}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.NewDisk(context.Background(), DiskSpec{Path: `C:\d.vhdx`, SizeBytes: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.scripts[0], `New-VHD -Path 'C:\d.vhdx' -ParentPath 'C:\base.vhdx' -Differencing`) {
+		t.Errorf("differencing script: %s", r.scripts[0])
+	}
+	if !strings.Contains(r.scripts[1], `-SizeBytes ([uint64]1073741824) -Dynamic`) {
+		t.Errorf("dynamic script: %s", r.scripts[1])
+	}
+}
+
+func TestDiskSize(t *testing.T) {
+	r := &recorder{out: "10737418240\r\n"}
+	n, err := PowerShell{r}.DiskSize(context.Background(), `C:\base.vhdx`)
+	if err != nil || n != 10737418240 {
+		t.Errorf("DiskSize = %d, %v", n, err)
+	}
+	if !strings.Contains(r.scripts[0], `(Get-VHD -Path 'C:\base.vhdx').Size`) {
+		t.Errorf("script: %s", r.scripts[0])
+	}
+	r.out = "garbage"
+	if _, err := (PowerShell{r}).DiskSize(context.Background(), "x"); err == nil {
+		t.Error("garbage output should fail")
+	}
+	r.err = errors.New("no file")
+	if _, err := (PowerShell{r}).DiskSize(context.Background(), "x"); err == nil {
+		t.Error("runner error should fail")
+	}
+}
+
+func TestPowerOperations(t *testing.T) {
+	ctx := context.Background()
+	r := &recorder{}
+	ps := PowerShell{r}
+	if err := ps.StartVM(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.StopVM(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.RemoveVM(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{
+		"Start-VM -Name 'backroom-web'",
+		"Stop-VM -Name 'backroom-web' -TurnOff -Force",
+		"Remove-VM -Name 'backroom-web' -Force",
+	} {
+		if !strings.Contains(r.scripts[i], want) {
+			t.Errorf("script %d lacks %q:\n%s", i, want, r.scripts[i])
+		}
+	}
+	if !strings.Contains(r.scripts[1], "-ErrorAction SilentlyContinue") {
+		t.Error("Stop must tolerate a missing VM")
+	}
+}
+
+func TestVMStates(t *testing.T) {
+	ctx := context.Background()
+	r := &recorder{out: `[{"name":"backroom-a","state":"Running"},{"name":"backroom-b","state":"Off"},{"name":"other","state":"Off"}]`}
+	got, err := PowerShell{r}.VMStates(ctx)
+	if err != nil || len(got) != 2 || got["a"] != "Running" || got["b"] != "Off" {
+		t.Errorf("VMStates = %v, %v", got, err)
+	}
+	if !strings.Contains(r.scripts[0], `-like 'backroom-*'`) {
+		t.Errorf("script: %s", r.scripts[0])
+	}
+	for in, n := range map[string]int{"": 0, "[]\r\n": 0, `{"name":"backroom-a","state":"Off"}`: 1} {
+		r.out = in
+		got, err := PowerShell{r}.VMStates(ctx)
+		if err != nil || len(got) != n {
+			t.Errorf("VMStates(%q) = %v, %v", in, got, err)
+		}
+	}
+	r.out = "not json"
+	if _, err := (PowerShell{r}).VMStates(ctx); err == nil {
+		t.Error("bad json should fail")
+	}
+	r.err = errors.New("denied")
+	if _, err := (PowerShell{r}).VMStates(ctx); err == nil {
+		t.Error("runner error should fail")
+	}
+}
+
+func TestScreenshot(t *testing.T) {
+	ctx := context.Background()
+	data := base64.StdEncoding.EncodeToString([]byte{0xff, 0xff, 0x00, 0xf8})
+	r := &recorder{out: `{"Width":2,"Height":1,"Data":"` + data + `"}`}
+	th, err := PowerShell{r}.Screenshot(ctx, "web")
+	if err != nil || th.Width != 2 || th.Height != 1 || len(th.Data) != 4 {
+		t.Fatalf("Screenshot = %+v, %v", th, err)
+	}
+	for _, want := range []string{"GetVirtualSystemThumbnailImage", "Msvm_VideoHead", `('backroom-web')`, "root\\virtualization\\v2"} {
+		if !strings.Contains(r.scripts[0], want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+	for name, out := range map[string]string{
+		"short data": `{"Width":2,"Height":2,"Data":"` + data + `"}`,
+		"no size":    `{"Width":0,"Height":0,"Data":""}`,
+		"not json":   "nope",
+	} {
+		r.out = out
+		if _, err := (PowerShell{r}).Screenshot(ctx, "web"); err == nil {
+			t.Errorf("%s: want error", name)
+		}
+	}
+	r.err = errors.New("no console")
+	if _, err := (PowerShell{r}).Screenshot(ctx, "web"); err == nil {
+		t.Error("runner error should fail")
+	}
+}
+
+func TestThumbnailToPNG(t *testing.T) {
+	// White (0xffff) then pure red (0xf800), little endian.
+	data, err := ThumbnailToPNG(Thumbnail{Width: 2, Height: 1, Data: []byte{0xff, 0xff, 0x00, 0xf8}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, g, b, _ := img.At(0, 0).RGBA(); r != 0xffff || g != 0xffff || b != 0xffff {
+		t.Errorf("pixel 0 = %x %x %x, want white", r, g, b)
+	}
+	if r, g, b, _ := img.At(1, 0).RGBA(); r != 0xffff || g != 0 || b != 0 {
+		t.Errorf("pixel 1 = %x %x %x, want red", r, g, b)
+	}
+}
+
+// powershell finds any PowerShell, so ExecRunner is tested for real wherever
+// one exists (Windows runners have powershell.exe, developers often have pwsh).
+func powershell(t *testing.T) string {
+	t.Helper()
+	exe, err := findPowerShell()
+	if err != nil {
+		t.Skip("no PowerShell on PATH")
+	}
+	return exe
+}
+
+func TestExecRunner(t *testing.T) {
+	exe := powershell(t)
+	ctx := context.Background()
+	out, err := ExecRunner{Exe: exe}.Run(ctx, "Write-Output 'h\u00e9llo'")
+	if err != nil || strings.TrimSpace(string(out)) != "h\u00e9llo" {
+		t.Errorf("Run = %q, %v", out, err)
+	}
+	// The default binary is looked up on PATH.
+	if out, err := (ExecRunner{}).Run(ctx, "Write-Output ok"); err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Errorf("Run with default exe = %q, %v", out, err)
+	}
+	_, err = ExecRunner{Exe: exe}.Run(ctx, "throw 'nope, said the script'")
+	var se *ScriptError
+	if !errors.As(err, &se) || !strings.Contains(se.Message, "nope, said the script") {
+		t.Errorf("script failure err = %v", err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := (ExecRunner{Exe: exe}).Run(cctx, "Start-Sleep 5"); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled err = %v", err)
+	}
+}
+
+func TestExecRunnerBadBinary(t *testing.T) {
+	// A binary that fails without writing to stderr still yields an error.
+	exe, err := exec.LookPath("false")
+	if err != nil {
+		t.Skip("no false binary")
+	}
+	_, err = ExecRunner{Exe: exe}.Run(context.Background(), "x")
+	var se *ScriptError
+	if !errors.As(err, &se) || se.Message == "" {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestFindPowerShellMissing(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := findPowerShell(); err == nil || !strings.Contains(err.Error(), "powershell.exe") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := (ExecRunner{}).Run(context.Background(), "x"); err == nil {
+		t.Error("Run without PowerShell should fail")
+	}
+}
+
+// TestGeneratedScriptsParse feeds every script the package can build through
+// the PowerShell parser, so a typo in a script fails here instead of on a
+// Hyper-V host. It needs a PowerShell but not Hyper-V.
+func TestGeneratedScriptsParse(t *testing.T) {
+	exe := powershell(t)
+	ctx := context.Background()
+	r := &recorder{out: `{"Width":1,"Height":1,"Data":"AAA="}`}
+	ps := PowerShell{r}
+	_ = ps.CreateVM(ctx, VMSpec{Name: "web", Dir: `C:\a'b`, DiskPath: `C:\d.vhdx`, CPUs: 2, MemoryBytes: 1 << 30})
+	_ = ps.CreateVM(ctx, VMSpec{Name: "web", Switch: "Lab"})
+	_ = ps.NewDisk(ctx, DiskSpec{Path: "a", Parent: "b"})
+	_ = ps.NewDisk(ctx, DiskSpec{Path: "a", SizeBytes: 1})
+	_, _ = ps.DiskSize(ctx, "a")
+	_ = ps.StartVM(ctx, "web")
+	_ = ps.StopVM(ctx, "web")
+	_ = ps.RemoveVM(ctx, "web")
+	_, _ = ps.VMStates(ctx)
+	_, _ = ps.Screenshot(ctx, "web")
+	if len(r.scripts) != 10 {
+		t.Fatalf("recorded %d scripts", len(r.scripts))
+	}
+	for i, s := range r.scripts {
+		b64 := base64.StdEncoding.EncodeToString([]byte(wrap(s)))
+		check := `$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('` +
+			b64 + `')), [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }; "errors=" + @($e).Count`
+		out, err := ExecRunner{Exe: exe}.Run(ctx, check)
+		if err != nil || !strings.Contains(string(out), "errors=0") {
+			t.Errorf("script %d does not parse: %v\n%s\n--- script ---\n%s", i, err, out, s)
+		}
+	}
+}
