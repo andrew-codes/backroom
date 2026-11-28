@@ -749,3 +749,32 @@ func TestVZOwnsImagesThroughRouter(t *testing.T) {
 		t.Error("an unknown backend owns nothing")
 	}
 }
+
+func TestVZExecDefaults(t *testing.T) {
+	ctx := context.Background()
+	v, _ := fixture(t, true)
+	useSecrets(t, map[string]string{"HOST_TOKEN": "s3cret-value"}, nil)
+	sp := spec("d1")
+	work := t.TempDir()
+	sp.Config.Env = map[string]string{"MODE": "dev"}
+	sp.Config.Workdir = work
+	sp.Config.Secrets = []config.Secret{{Name: "TOKEN", FromEnv: "HOST_TOKEN"}}
+	if _, err := v.Create(ctx, sp); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Start(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := v.Exec(ctx, "d1", ExecRequest{Command: []string{"sh", "-c", "echo $MODE $TOKEN; pwd"}})
+	if err != nil || !strings.HasPrefix(string(res.Stdout), "dev s3cret-value\n") || !strings.Contains(string(res.Stdout), filepath.Base(work)) {
+		t.Fatalf("exec: %+v %v", res, err)
+	}
+	assertNoSecretOnDisk(t, v.store.VMDir("d1"), "s3cret-value")
+	if st, _ := v.store.LoadSpec("d1"); st.Exec.Secrets[0].FromEnv != "HOST_TOKEN" {
+		t.Errorf("reference not persisted: %+v", st.Exec)
+	}
+	useSecrets(t, nil, nil)
+	if _, err := v.Exec(ctx, "d1", ExecRequest{Command: []string{"true"}}); err == nil || !strings.Contains(err.Error(), "HOST_TOKEN is not set") {
+		t.Errorf("missing secret err = %v", err)
+	}
+}

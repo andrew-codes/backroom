@@ -65,10 +65,10 @@ Resolves the image named in the definition from the local store (it fails with `
 ### exec
 
 ```sh
-backroom exec [--env KEY=VALUE]... [--dir /path] <name> -- <command> [args...]
+backroom exec [--env KEY=VALUE]... [--dir /path] [--user name] <name> -- <command> [args...]
 ```
 
-Runs the command in the guest and waits. Stdout and stderr are passed through. With `--output json`, stdout is `{"exit_code": 0, "stdout": "...", "stderr": "..."}`. There is no stdin and no TTY.
+Runs the command in the guest and waits. Stdout and stderr are passed through. With `--output json`, stdout is `{"exit_code": 0, "stdout": "...", "stderr": "..."}`. There is no stdin and no TTY. The definition's `env`, `secrets`, `workdir` and `user` are applied first; `--env`, `--dir` and `--user` override them (see [secrets](../concepts/config-versus-image.md#secrets)). Windows guests run commands as the agent's own account, so `user` is rejected there.
 
 ### run
 
@@ -82,7 +82,7 @@ Creates a throwaway VM from the definition file, starts it, runs one command and
 - The command's stdout and stderr are passed through, once it finishes, and `backroom` exits with its exit code. With `--output json`, stdout is `{"name": "...", "exit_code": 0, "stdout": "...", "stderr": "..."}`.
 - The VM is deleted whether the command succeeds, fails or the run is interrupted with Ctrl-C or SIGTERM. An interrupt exits 130. If the delete itself fails, the error names the VM so you can run `backroom down <name>`.
 - `--keep` skips the delete and prints the VM name on stderr, for inspecting a failure.
-- Like `exec`, `run` has no stdin and no TTY, and flags after `--` belong to the guest command.
+- Like `exec`, `run` has no stdin and no TTY, and flags after `--` belong to the guest command. It also applies the definition's `env`, `secrets`, `workdir` and `user` the same way; `--env` and `--dir` override them, and there is no `--user`.
 
 ### screenshot
 

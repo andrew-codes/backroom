@@ -25,6 +25,7 @@ type Request struct {
 	Command []string          `json:"command,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
 	Dir     string            `json:"dir,omitempty"`
+	User    string            `json:"user,omitempty"`
 }
 
 // Response is a guest to host message. Error reports a failure to run the

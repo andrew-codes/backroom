@@ -25,6 +25,7 @@ type fakeBackend struct {
 	vms     map[string]backend.State
 	created []backend.CreateSpec
 	exec    backend.ExecResult
+	execReq backend.ExecRequest
 	png     []byte
 }
 
@@ -78,7 +79,8 @@ func (f *fakeBackend) List(context.Context) ([]backend.Status, error) {
 	return out, nil
 }
 
-func (f *fakeBackend) Exec(context.Context, string, backend.ExecRequest) (backend.ExecResult, error) {
+func (f *fakeBackend) Exec(_ context.Context, _ string, req backend.ExecRequest) (backend.ExecResult, error) {
+	f.execReq = req
 	return f.exec, nil
 }
 
@@ -184,6 +186,9 @@ func TestExecPropagatesExitCode(t *testing.T) {
 	f.exec = backend.ExecResult{Stdout: []byte("ok")}
 	if code, out, _ = execWith(t, d, "exec", "--env", "A=1", "--dir", "/tmp", "demo", "--", "true"); code != ExitOK || out != "ok" {
 		t.Fatalf("code=%d out=%q", code, out)
+	}
+	if code, _, _ = execWith(t, d, "exec", "--user", "builder", "--dir", "/w", "demo", "--", "id"); code != ExitOK || f.execReq.User != "builder" || f.execReq.Dir != "/w" {
+		t.Fatalf("user/dir: code=%d req=%+v", code, f.execReq)
 	}
 	if code, _, errText = execWith(t, d, "exec", "--env", "bad", "demo", "--", "true"); code != ExitError || !strings.Contains(errText, "KEY=VALUE") {
 		t.Fatalf("bad env: code=%d err=%q", code, errText)

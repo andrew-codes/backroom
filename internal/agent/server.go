@@ -74,12 +74,18 @@ func runExec(ctx context.Context, req Request) Response {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, req.Command[0], req.Command[1:]...) //nolint:gosec // running host-supplied commands is the agent's job
 	cmd.Dir = req.Dir
+	userEnv, err := setUser(cmd, req.User)
+	if err != nil {
+		resp.Error = err.Error()
+		resp.ExitCode = 127
+		return resp
+	}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	cmd.Env = os.Environ()
+	cmd.Env = append(os.Environ(), userEnv...)
 	for k, v := range req.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	err := cmd.Run()
+	err = cmd.Run()
 	resp.Stdout, resp.Stderr = stdout.Bytes(), stderr.Bytes()
 	var exitErr *exec.ExitError
 	switch {

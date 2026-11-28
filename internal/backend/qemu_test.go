@@ -6,12 +6,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/qemu"
@@ -307,5 +311,62 @@ sleep 0.3 # let the child exec so its cmdline names the vm dir
 	st, serr := b.Status(ctx, "boot")
 	if serr != nil || st.State != StateStopped {
 		t.Errorf("after failed boot Status = %+v, %v", st, serr)
+	}
+}
+
+// TestQEMUExecDefaults runs Exec against a seeded "running" VM whose agent
+// socket is served by the real guest agent.
+func TestQEMUExecDefaults(t *testing.T) {
+	b := newTestBackend(t)
+	ctx := context.Background()
+	useSecrets(t, map[string]string{"HOST_TOKEN": "s3cret-value"}, nil)
+	dir := b.vmDir("run")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	rec := &vmRecord{ID: "run", State: StateRunning, CPUs: 1, MemoryMiB: 256, Exec: config.ExecDefaults{
+		Env: map[string]string{"MODE": "dev"}, Workdir: work,
+		Secrets: []config.Secret{{Name: "TOKEN", FromEnv: "HOST_TOKEN"}},
+	}}
+	if err := b.save(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	// livePID wants a live process whose command line names the VM directory.
+	proc := exec.Command("sh", "-c", "sleep 60; true", dir) // the trailing command stops sh from exec-ing sleep and dropping dir
+	if err := proc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = proc.Process.Kill(); _ = proc.Wait() })
+	if err := os.WriteFile(filepath.Join(dir, "qemu.pid"), []byte(strconv.Itoa(proc.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", filepath.Join(dir, "agent.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer func() { _ = c.Close() }(); _ = agent.Serve(context.Background(), c) }()
+		}
+	}()
+
+	res, err := b.Exec(ctx, "run", ExecRequest{Command: []string{"sh", "-c", "echo $MODE $TOKEN; pwd"}})
+	if err != nil || !strings.HasPrefix(string(res.Stdout), "dev s3cret-value\n") {
+		t.Fatalf("Exec = %+v, %v", res, err)
+	}
+	var onDisk []byte
+	onDisk, _ = os.ReadFile(filepath.Join(dir, "vm.json"))
+	if strings.Contains(string(onDisk), "s3cret-value") || !strings.Contains(string(onDisk), "HOST_TOKEN") {
+		t.Errorf("vm.json = %s", onDisk)
+	}
+	useSecrets(t, nil, nil)
+	if _, err := b.Exec(ctx, "run", ExecRequest{Command: []string{"true"}}); err == nil || !strings.Contains(err.Error(), "HOST_TOKEN is not set") {
+		t.Errorf("missing secret err = %v", err)
 	}
 }

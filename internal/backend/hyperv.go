@@ -70,7 +70,9 @@ type hypervRecord struct {
 	ImagePath string    `json:"image_path"`
 	CPUs      int       `json:"cpus"`
 	MemoryMiB uint64    `json:"memory_mib"`
-	State     State     `json:"state"`
+	// Exec holds the definition's exec defaults: secret references, not values.
+	Exec  config.ExecDefaults `json:"exec,omitzero"`
+	State State               `json:"state"`
 }
 
 func (b *hypervBackend) vmDir(id string) string { return filepath.Join(paths.VMs(b.home), id) }
@@ -183,7 +185,7 @@ func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	}
 	rec := &hypervRecord{
 		ID: c.Name, Created: time.Now().UTC(), ImagePath: spec.ImagePath,
-		CPUs: c.Resources.CPUs, MemoryMiB: uint64(c.Resources.Memory / config.MiB), State: StateCreated,
+		CPUs: c.Resources.CPUs, MemoryMiB: uint64(c.Resources.Memory / config.MiB), Exec: c.ExecDefaults(), State: StateCreated,
 	}
 	if err := b.save(dir, rec); err != nil {
 		_ = b.ctl.RemoveVM(context.WithoutCancel(ctx), c.Name)
@@ -305,7 +307,14 @@ func (b *hypervBackend) Exec(ctx context.Context, id string, req ExecRequest) (E
 	if err := b.requireRunning(ctx, id); err != nil {
 		return ExecResult{}, err
 	}
-	resp, err := b.agentClient(id).Exec(ctx, req.Command, req.Env, req.Dir)
+	rec, _, err := b.load(id)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
+		return ExecResult{}, err
+	}
+	resp, err := b.agentClient(id).Exec(ctx, req.Command, req.Env, req.Dir, req.User)
 	if err != nil {
 		return ExecResult{}, err
 	}

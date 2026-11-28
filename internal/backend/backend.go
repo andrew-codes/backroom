@@ -64,6 +64,8 @@ type ExecRequest struct {
 	Command []string
 	Env     map[string]string
 	Dir     string
+	// User runs the command as this guest user; empty means the agent's own.
+	User string
 }
 
 // ExecResult is the outcome of ExecRequest.

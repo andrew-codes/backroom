@@ -17,6 +17,16 @@ mounts:
 ports:
   - host: 8080
     guest: 80
+env:
+  CI: "true"
+workdir: /work
+user: builder
+secrets:
+  # Only references: values are read from the host each time you run exec.
+  - name: API_TOKEN
+    from_env: HOST_API_TOKEN
+  - name: DEPLOY_KEY
+    from_file: secrets/deploy-key
 provision:
   - name: install-tools
     run: apt-get update && apt-get install -y curl
