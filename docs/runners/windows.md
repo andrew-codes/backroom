@@ -208,7 +208,7 @@ The image holds an unregistered runner. A JIT (just-in-time) config is a single-
          - run: go test ./...
    ```
 
-   Never put this job in a workflow that runs on `pull_request`. CI fails if you do.
+   Never put this job in a workflow with a trigger other than `push`, `workflow_dispatch` or `schedule`. CI fails if you do.
 
 Because a JIT runner takes one job, the long-lived probe VM needs a fresh config for each job, and its state accumulates between jobs. That is acceptable for the Phase 0 probe only. The clone-per-job controller is a later phase.
 
@@ -216,7 +216,7 @@ Because a JIT runner takes one job, the long-lived probe VM needs a fresh config
 
 The full rules are in [security.md](security.md). The short version for this runner:
 
-- Self-hosted jobs run only on `push` to protected branches and maintainer-triggered runs, never on fork pull requests.
+- Self-hosted jobs run only on `push` to protected branches, `workflow_dispatch` and `schedule`, never on fork pull requests.
 - The runner account is not an administrator and holds no secrets.
 - The VM sits on an isolated network with no route to the LAN or the Proxmox API.
 - Images, ISOs, keys, passwords and tokens are never committed or distributed.
