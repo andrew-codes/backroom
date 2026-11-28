@@ -1,0 +1,21 @@
+# no-mistakes pipeline config. Every check runs on what the branch changed since
+# the default branch (scripts/changed.sh), not on the whole repo, and does
+# nothing when no Go input changed, so docs-only changes skip the Go checks.
+# Full-repo runs stay in CI. Details: agent-docs/local-checks.md.
+
+commands:
+  # golangci-lint on the changed packages, with .golangci.yml.
+  lint: "make lint-changed"
+  # go test -race on the changed packages and every package that imports them.
+  test: "make test-changed"
+
+gates:
+  # go vet on the changed packages.
+  - name: static-analysis
+    after: lint
+    command: "make vet-changed"
+  # CodeQL cannot analyze single files. It analyzes the whole module and
+  # only alerts in changed files count. Needs the codeql CLI (brew install --cask codeql).
+  - name: codeql
+    after: lint
+    command: "make codeql-changed"

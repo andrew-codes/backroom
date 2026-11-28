@@ -1,0 +1,39 @@
+# Local checks and no-mistakes
+
+## Before you open a PR
+
+1. `make lint vet test docs-lint tidy-check`.
+2. `make codeql` when you changed Go code or `go.mod`. It must print `no alerts` and exit 0. Fix the alert, do not dismiss it. CI runs the same query suite and fails the PR on a new alert.
+
+## make codeql
+
+- Runs `scripts/codeql.sh`: `codeql database create --language=go` (autobuild, no custom command), then `codeql database analyze` with `codeql/go-queries:codeql-suites/go-code-scanning.qls`. This is what `.github/workflows/codeql.yml` does with `languages: go`, `build-mode: autobuild` and the default suite. Do not change one without the other.
+- Writes the database and `results.sarif` to `.codeql/` (git-ignored). Prints each alert as `file:line: level: [rule] message`. Exits non-zero on any alert.
+- Needs the `codeql` CLI: `brew install --cask codeql`. Without it the script prints that hint and exits 127.
+- The cask has no query packs; the script downloads `codeql/go-queries` on first run (needs network, cached under `~/.codeql`).
+- Apple silicon: the cask's build tracer is x86_64. Install Rosetta once: `softwareupdate --install-rosetta --agree-to-license`.
+- Differences from CI: CI runs on Linux with the action's pinned bundle. A local run analyzes the host OS, so files behind other platforms' build tags (`_windows.go`, `_linux.go` on macOS) are not covered, and a newer local pack can report alerts CI does not yet. CI stays the gate.
+
+## Changed-files checks
+
+`scripts/changed.sh` lists what the branch changed since its merge base with `origin/main` (commits, staged and unstaged edits, untracked files). Override the base with `CHANGED_BASE=<rev>`. With no base it treats everything as changed.
+
+| Target | Runs on |
+| --- | --- |
+| `make lint-changed` | `golangci-lint run` on the changed packages |
+| `make vet-changed` | `go vet` on the changed packages |
+| `make test-changed` | `go test -race` on the changed packages and every package that imports them |
+| `make codeql-changed` | the full CodeQL analysis, but only alerts in changed files fail |
+
+- All four do nothing and exit 0 when no `.go`, `go.mod`, `go.sum` or `.golangci.yml` file changed, so docs-only changes skip them.
+- A change to `go.mod`, `go.sum` or `.golangci.yml` widens lint, vet and test to `./...`.
+- CodeQL cannot analyze single files. It builds the whole module every time; the filter is on the results.
+- These are for fast local feedback. CI and the full targets above stay authoritative.
+
+## no-mistakes
+
+`.no-mistakes.yaml` wires the changed-files targets into the pipeline: `commands.lint` is `make lint-changed`, `commands.test` is `make test-changed`, and two gates after lint run `make vet-changed` (static analysis) and `make codeql-changed`.
+
+- no-mistakes reads `commands` and `gates` from the default branch, not from the pushed branch. A change to `.no-mistakes.yaml` takes effect after it merges.
+- The checks need `golangci-lint` and, for the CodeQL gate, `codeql` on the PATH of the daemon host.
+- Format of the file: `no-mistakes ci-workflow --help` and the repo-config reference in the no-mistakes docs.
