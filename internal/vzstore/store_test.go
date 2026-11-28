@@ -101,3 +101,30 @@ func TestOpenUsesSharedHome(t *testing.T) {
 		t.Errorf("Open = %+v, %v", s, err)
 	}
 }
+
+func TestStoreJSONAndSpecErrors(t *testing.T) {
+	s := newStore(t)
+	if got, want := s.IPSWDir(), filepath.Join(s.Root, "ipsw"); got != want {
+		t.Errorf("IPSWDir = %q want %q", got, want)
+	}
+	if err := WriteJSON(filepath.Join(s.Root, "nodir", "x.json"), 1); err == nil {
+		t.Error("write into a missing directory should fail")
+	}
+	if err := WriteJSON(filepath.Join(s.Root, "bad.json"), make(chan int)); err == nil {
+		t.Error("unmarshalable value should fail")
+	}
+	if err := os.WriteFile(filepath.Join(s.Root, "junk.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]any
+	if err := ReadJSON(filepath.Join(s.Root, "junk.json"), &v); err == nil {
+		t.Error("malformed JSON should fail")
+	}
+	mkVM(t, s, "x", 0)
+	if err := os.WriteFile(filepath.Join(s.VMDir("x"), SpecFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LoadSpec("x"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("corrupt spec must be a distinct error, got %v", err)
+	}
+}

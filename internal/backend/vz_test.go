@@ -71,6 +71,8 @@ type fakeSys struct {
 	failRun   error
 	spawnErr  error
 	exitEarly bool
+	hang      bool
+	stuck     bool
 }
 
 func newFakeSys(t *testing.T, agent bool) *fakeSys {
@@ -97,6 +99,9 @@ func (f *fakeSys) Spawn(_, dir string, _ *os.File) (<-chan error, error) {
 	exited := make(chan error, 1)
 	if f.exitEarly {
 		exited <- errors.New("exit status 1")
+		return exited, nil
+	}
+	if f.hang {
 		return exited, nil
 	}
 	f.mu.Lock()
@@ -127,7 +132,7 @@ func (f *fakeSys) Spawn(_, dir string, _ *os.File) (<-chan error, error) {
 		_ = os.Remove(sock)
 		_ = os.Remove(agentSock)
 		f.mu.Lock()
-		f.alive[pid] = false
+		f.alive[pid] = f.stuck
 		f.mu.Unlock()
 		exited <- nil
 	}()
@@ -528,4 +533,147 @@ func TestVZName(t *testing.T) {
 		t.Errorf("Name = %q", v.Name())
 	}
 	var _ ImagePuller = v
+}
+
+func TestExitErr(t *testing.T) {
+	if got := exitErr("boom", nil).Error(); got != "boom" {
+		t.Errorf("nil cause: %q", got)
+	}
+	cause := errors.New("exit status 1")
+	if err := exitErr("boom", cause); !errors.Is(err, cause) || err.Error() != "boom: exit status 1" {
+		t.Errorf("wrapped cause: %v", err)
+	}
+}
+
+func TestCopyFileErrors(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	if err := copyFile(filepath.Join(dir, "missing"), filepath.Join(dir, "d")); err == nil {
+		t.Error("missing source should fail")
+	}
+	if err := os.WriteFile(src, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "dst")
+	if err := copyFile(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dst); string(b) != "data" { //nolint:gosec // test path
+		t.Errorf("copied %q", b)
+	}
+	if err := copyFile(src, dst); err == nil {
+		t.Error("existing destination must not be overwritten")
+	}
+}
+
+func TestVZLogTail(t *testing.T) {
+	v, _ := fixture(t, true)
+	if _, err := v.Create(context.Background(), spec("l1")); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(v.store.VMDir("l1"), vzstore.LogFile)
+	if got := v.logTail("l1"); got != "" {
+		t.Errorf("no log: %q", got)
+	}
+	if err := os.WriteFile(logPath, []byte("  \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.logTail("l1"); got != "" {
+		t.Errorf("blank log: %q", got)
+	}
+	long := strings.Repeat("x", 3000) + "END\n"
+	if err := os.WriteFile(logPath, []byte(long), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := v.logTail("l1")
+	if !strings.HasPrefix(got, "\nhost log:\n") || !strings.HasSuffix(got, "END") || len(got) > 2100 {
+		t.Errorf("long log tail wrong: len=%d", len(got))
+	}
+}
+
+func TestVZStartHostExitsEarlyIncludesLog(t *testing.T) {
+	ctx := context.Background()
+	v, fs := fixture(t, true)
+	if _, err := v.Create(ctx, spec("e1")); err != nil {
+		t.Fatal(err)
+	}
+	fs.exitEarly = true
+	err := v.Start(ctx, "e1")
+	if err == nil || !strings.Contains(err.Error(), "exited early") || !strings.Contains(err.Error(), "exit status 1") {
+		t.Fatalf("want early exit error, got %v", err)
+	}
+}
+
+func TestVZStartHostNeverAnswers(t *testing.T) {
+	ctx := context.Background()
+	v, fs := fixture(t, true)
+	fs.hang = true
+	v.timeouts.hostStart = 30 * time.Millisecond
+	if _, err := v.Create(ctx, spec("h1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Start(ctx, "h1"); err == nil || !strings.Contains(err.Error(), "timed out waiting for the host process") {
+		t.Fatalf("want host timeout, got %v", err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := v.Start(cctx, "h1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("want canceled, got %v", err)
+	}
+}
+
+// A live pid whose control socket is gone (host wedged) must surface as
+// unknown status and as errors from the socket-backed operations.
+func TestVZLivePidWithoutControlSocket(t *testing.T) {
+	ctx := context.Background()
+	v, fs := fixture(t, true)
+	if _, err := v.Create(ctx, spec("w1")); err != nil {
+		t.Fatal(err)
+	}
+	fs.alive[4242] = true
+	if err := os.WriteFile(filepath.Join(v.store.VMDir("w1"), vzstore.PIDFile), []byte("4242"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := v.Status(ctx, "w1"); st.State != StateUnknown {
+		t.Errorf("state = %s", st.State)
+	}
+	if err := v.Stop(ctx, "w1"); err == nil || !strings.Contains(err.Error(), "stop:") {
+		t.Errorf("stop: %v", err)
+	}
+	if _, err := v.Screenshot(ctx, "w1"); err == nil {
+		t.Error("screenshot should fail without a control socket")
+	}
+	if err := v.Input(ctx, "w1", InputEvent{Kind: "type", Keys: "a"}); err == nil {
+		t.Error("input should fail without a control socket")
+	}
+}
+
+func TestVZStopTimesOutWhenHostStaysAlive(t *testing.T) {
+	ctx := context.Background()
+	v, fs := fixture(t, true)
+	if _, err := v.Create(ctx, spec("s1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Start(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	fs.stuck = true // pid stays alive after the host acknowledges the stop
+	v.timeouts.stop = 30 * time.Millisecond
+	if err := v.Stop(ctx, "s1"); err == nil || !strings.Contains(err.Error(), "timed out waiting for the VM to stop") {
+		t.Fatalf("want stop timeout, got %v", err)
+	}
+}
+
+func TestVZStoppedAfterRunHasLog(t *testing.T) {
+	ctx := context.Background()
+	v, _ := fixture(t, true)
+	if _, err := v.Create(ctx, spec("g1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(v.store.VMDir("g1"), vzstore.LogFile), []byte("ran"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := v.Status(ctx, "g1"); st.State != StateStopped {
+		t.Errorf("state = %s", st.State)
+	}
 }

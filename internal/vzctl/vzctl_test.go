@@ -92,3 +92,23 @@ func TestReadFrameBadJSON(t *testing.T) {
 		t.Fatal("want JSON error")
 	}
 }
+
+func TestCallAndRoundtripErrors(t *testing.T) {
+	if _, err := Call(t.TempDir()+"/none.sock", Request{Op: OpStatus}); err == nil {
+		t.Error("dial of a missing socket should fail")
+	}
+	c, s := net.Pipe()
+	_ = s.Close()
+	if _, err := Roundtrip(c, Request{Op: OpStatus}); err == nil {
+		t.Error("write to a closed peer should fail")
+	}
+	c2, s2 := net.Pipe()
+	go func() {
+		var r Request
+		_ = ReadFrame(s2, &r)
+		_ = s2.Close()
+	}()
+	if _, err := Roundtrip(c2, Request{Op: OpStatus}); err == nil {
+		t.Error("peer that closes before replying should fail")
+	}
+}
