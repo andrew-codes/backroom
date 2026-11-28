@@ -17,6 +17,7 @@ An image is a bundle, distributed as a tar or tar.gz archive with flat files:
 | a kernel | Optional if the manifest names a bootable disk |
 | an initramfs | Optional |
 | a disk | Optional base disk: `qcow2` or `raw` for QEMU, `vhdx` for Hyper-V |
+| a UEFI variable store | Optional, arm64 Windows images only |
 
 ```json
 {
@@ -30,7 +31,7 @@ An image is a bundle, distributed as a tar or tar.gz archive with flat files:
 }
 ```
 
-- `arch` must be `amd64`. Only x86-64 guests are supported today.
+- `arch` is `amd64`, or `arm64` for a Windows 11 ARM64 image. `os` is `linux` (the default) or `windows`; an `arm64` image must be `windows`. See [Windows 11 ARM64 on a Mac](windows-arm64.md).
 - At least one of `kernel` or `disk` is required. With a kernel, QEMU boots it directly. A disk is attached as a copy-on-write overlay, so the base is never modified and each VM gets its own writable copy.
 - File names must not contain path separators.
 - The Hyper-V backend needs `"disk_format": "vhdx"` and ignores the kernel. See [Backends](../backends/index.md#build-a-hyper-v-image).

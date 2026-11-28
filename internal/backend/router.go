@@ -1,0 +1,260 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+
+	"github.com/andrew-codes/backroom/internal/config"
+)
+
+// Factory builds a driver on first use.
+type Factory func() (Backend, error)
+
+// Router fronts several drivers so one guest can use a different backend than
+// another on the same host, for example vz for a macOS guest and qemu for a
+// Windows guest on a Mac. Create picks the driver named by the definition's
+// backend field (or the platform default); every other operation finds the
+// driver that owns the VM by asking each in turn.
+type Router struct {
+	def       string
+	order     []string // default first, then the rest by name
+	factories map[string]Factory
+	built     map[string]Backend
+}
+
+var _ Backend = (*Router)(nil)
+
+// NewRouter returns a Router over the named drivers. def must be a key of
+// factories; it is used when a definition does not choose a backend.
+func NewRouter(def string, factories map[string]Factory) (*Router, error) {
+	if _, ok := factories[def]; !ok {
+		return nil, fmt.Errorf("default backend %q is not registered", def)
+	}
+	order := []string{def}
+	var rest []string
+	for name := range factories {
+		if name != def {
+			rest = append(rest, name)
+		}
+	}
+	sort.Strings(rest)
+	return &Router{def: def, order: append(order, rest...), factories: factories, built: map[string]Backend{}}, nil
+}
+
+// Routed returns a Router over the drivers of this host: the platform default
+// plus any optional driver (macOS offers qemu next to vz). It is what the CLI
+// uses, so a definition's backend field is honoured or rejected everywhere.
+func Routed() (Backend, error) {
+	def, err := Default()
+	if err != nil {
+		return nil, err
+	}
+	extra := optionalDrivers()
+	factories := map[string]Factory{def.Name(): func() (Backend, error) { return def, nil }}
+	for name, f := range extra {
+		if name != def.Name() {
+			factories[name] = f
+		}
+	}
+	return NewRouter(def.Name(), factories)
+}
+
+// Name is "router"; the drivers behind it have their own names.
+func (r *Router) Name() string { return "router" }
+
+func (r *Router) get(name string) (Backend, error) {
+	if b, ok := r.built[name]; ok {
+		return b, nil
+	}
+	f, ok := r.factories[name]
+	if !ok {
+		return nil, fmt.Errorf("backend %q is not available on this platform", name)
+	}
+	b, err := f()
+	if err != nil {
+		return nil, err
+	}
+	r.built[name] = b
+	return b, nil
+}
+
+// owner returns the driver that knows id, probing each by Status.
+//
+//   - A driver that reports the VM wins.
+//   - ErrNotFound from a driver that does implement Status is authoritative,
+//     so it beats ErrNotImplemented from a stub.
+//   - Any other error is returned as is.
+func (r *Router) owner(ctx context.Context, id string) (Backend, error) {
+	var notFound, notImpl error
+	for _, name := range r.order {
+		b, err := r.get(name)
+		if err != nil {
+			return nil, err
+		}
+		_, err = b.Status(ctx, id)
+		switch {
+		case err == nil:
+			return b, nil
+		case errors.Is(err, ErrNotFound):
+			notFound = err
+		case errors.Is(err, ErrNotImplemented):
+			if notImpl == nil {
+				notImpl = err
+			}
+		default:
+			return nil, err
+		}
+	}
+	if notFound != nil {
+		return nil, notFound
+	}
+	return nil, notImpl
+}
+
+// Create builds the VM on the backend named by the definition, else the default.
+func (r *Router) Create(ctx context.Context, spec CreateSpec) (VM, error) {
+	name := spec.Config.Backend
+	if name == "" {
+		name = r.def
+	}
+	b, err := r.get(name)
+	if err != nil {
+		return VM{}, err
+	}
+	return b.Create(ctx, spec)
+}
+
+// OwnsImages reports whether the driver that Create would pick for cfg keeps
+// its own images; see ImageOwner.
+func (r *Router) OwnsImages(cfg config.Config) bool {
+	name := cfg.Backend
+	if name == "" {
+		name = r.def
+	}
+	b, err := r.get(name)
+	if err != nil {
+		return false
+	}
+	o, ok := b.(ImageOwner)
+	return ok && o.OwnsImages(cfg)
+}
+
+// Start forwards to the owning driver.
+func (r *Router) Start(ctx context.Context, id string) error {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return err
+	}
+	return b.Start(ctx, id)
+}
+
+// Stop forwards to the owning driver.
+func (r *Router) Stop(ctx context.Context, id string) error {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return err
+	}
+	return b.Stop(ctx, id)
+}
+
+// Delete forwards to the owning driver.
+func (r *Router) Delete(ctx context.Context, id string) error {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return err
+	}
+	return b.Delete(ctx, id)
+}
+
+// Exec forwards to the owning driver.
+func (r *Router) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	return b.Exec(ctx, id, req)
+}
+
+// Copy forwards to the owning driver.
+func (r *Router) Copy(ctx context.Context, id string, req CopyRequest) error {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return err
+	}
+	return b.Copy(ctx, id, req)
+}
+
+// Snapshot forwards to the owning driver.
+func (r *Router) Snapshot(ctx context.Context, id, name string) (Snapshot, error) {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return b.Snapshot(ctx, id, name)
+}
+
+// Clone forwards to the owning driver.
+func (r *Router) Clone(ctx context.Context, id, name string) (VM, error) {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return VM{}, err
+	}
+	return b.Clone(ctx, id, name)
+}
+
+// Status forwards to the owning driver.
+func (r *Router) Status(ctx context.Context, id string) (Status, error) {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return Status{}, err
+	}
+	return b.Status(ctx, id)
+}
+
+// Screenshot forwards to the owning driver.
+func (r *Router) Screenshot(ctx context.Context, id string) ([]byte, error) {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return b.Screenshot(ctx, id)
+}
+
+// Input forwards to the owning driver.
+func (r *Router) Input(ctx context.Context, id string, ev InputEvent) error {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return err
+	}
+	return b.Input(ctx, id, ev)
+}
+
+// List merges the VMs of every driver that implements it, sorted by name. A
+// driver that returns ErrNotImplemented contributes nothing; if every driver
+// does, List returns ErrNotImplemented.
+func (r *Router) List(ctx context.Context) ([]Status, error) {
+	out := []Status{}
+	implemented := false
+	for _, name := range r.order {
+		b, err := r.get(name)
+		if err != nil {
+			return nil, err
+		}
+		vms, err := b.List(ctx)
+		if errors.Is(err, ErrNotImplemented) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		implemented = true
+		out = append(out, vms...)
+	}
+	if !implemented {
+		return nil, fmt.Errorf("list: %w", ErrNotImplemented)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].VM.Name < out[j].VM.Name })
+	return out, nil
+}

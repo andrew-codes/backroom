@@ -24,8 +24,15 @@ const SchemaVersion = 1
 // bundle directory and must not contain path separators.
 type Manifest struct {
 	Schema int `json:"schema"`
-	// Arch is the guest architecture. Only "amd64" is supported today.
+	// Arch is the guest architecture: "amd64", or "arm64" for Windows guests.
 	Arch string `json:"arch"`
+	// OS is the guest operating system: "linux" (the default) or "windows".
+	// An arm64 image must be a Windows image.
+	OS string `json:"os,omitempty"`
+	// UEFIVars is an optional UEFI variable store (a 64 MiB pflash image) that
+	// seeds each VM, for images whose boot entries live in NVRAM. When empty,
+	// a fresh store from the QEMU installation is used.
+	UEFIVars string `json:"uefi_vars,omitempty"`
 	// Kernel and Initrd enable direct kernel boot. Kernel is optional when
 	// Disk is bootable on its own.
 	Kernel  string `json:"kernel,omitempty"`
@@ -35,6 +42,20 @@ type Manifest struct {
 	// DiskFormat is qcow2 or raw for QEMU and vhdx for Hyper-V.
 	Disk       string `json:"disk,omitempty"`
 	DiskFormat string `json:"disk_format,omitempty"`
+}
+
+// OS names accepted in Manifest.OS.
+const (
+	OSLinux   = "linux"
+	OSWindows = "windows"
+)
+
+// GuestOS returns the guest operating system, defaulting to Linux.
+func (m *Manifest) GuestOS() string {
+	if m.OS == "" {
+		return OSLinux
+	}
+	return m.OS
 }
 
 // LoadManifest reads and validates the manifest in the bundle directory dir.
@@ -57,8 +78,20 @@ func (m *Manifest) validate(dir string) error {
 	if m.Schema != SchemaVersion {
 		return fmt.Errorf("schema must be %d, got %d", SchemaVersion, m.Schema)
 	}
-	if m.Arch != "amd64" {
-		return fmt.Errorf("arch %q is not supported (want amd64)", m.Arch)
+	if m.Arch != "amd64" && m.Arch != "arm64" {
+		return fmt.Errorf("arch %q is not supported (want amd64 or arm64)", m.Arch)
+	}
+	if m.OS != "" && m.OS != OSLinux && m.OS != OSWindows {
+		return fmt.Errorf("os %q is not supported (want linux or windows)", m.OS)
+	}
+	if (m.Arch == "arm64") != (m.GuestOS() == OSWindows) {
+		return errors.New("os windows images must be arm64, and arm64 images must be os windows")
+	}
+	if m.OS == OSWindows && m.Kernel != "" {
+		return errors.New("a windows image boots from its disk; kernel is not allowed")
+	}
+	if m.UEFIVars != "" && m.Arch != "arm64" {
+		return errors.New("uefi_vars is only supported for arm64 images")
 	}
 	if m.Kernel == "" && m.Disk == "" {
 		return errors.New("one of kernel or disk is required")
@@ -69,7 +102,7 @@ func (m *Manifest) validate(dir string) error {
 	if m.Disk != "" && m.DiskFormat != "qcow2" && m.DiskFormat != "raw" && m.DiskFormat != "vhdx" {
 		return fmt.Errorf("disk_format must be qcow2, raw or vhdx, got %q", m.DiskFormat)
 	}
-	for field, name := range map[string]string{"kernel": m.Kernel, "initrd": m.Initrd, "disk": m.Disk} {
+	for field, name := range map[string]string{"kernel": m.Kernel, "initrd": m.Initrd, "disk": m.Disk, "uefi_vars": m.UEFIVars} {
 		if name == "" {
 			continue
 		}

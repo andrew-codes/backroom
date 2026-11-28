@@ -23,7 +23,8 @@ const (
 // Deps are the collaborators the commands use; tests substitute them.
 type Deps struct {
 	Out, Err io.Writer
-	// Backend returns the platform driver. Nil means backend.Default.
+	// Backend returns the driver, or a router over the drivers of this
+	// platform. Nil means backend.Routed.
 	Backend func() (backend.Backend, error)
 	// Images returns the image store. Nil means the store under paths.Home.
 	Images func() (image.Store, error)
@@ -42,7 +43,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 
 func run(args []string, d Deps) int {
 	if d.Backend == nil {
-		d.Backend = backend.Default
+		d.Backend = backend.Routed
 	}
 	if d.Images == nil {
 		d.Images = defaultStore

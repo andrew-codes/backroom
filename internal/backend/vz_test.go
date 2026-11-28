@@ -281,9 +281,6 @@ func TestVZLifecycle(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].State != StateRunning {
 		t.Errorf("list: %+v %v", list, err)
 	}
-	if err := v.Delete(ctx, "t1"); err == nil || !strings.Contains(err.Error(), "running") {
-		t.Errorf("delete while running: %v", err)
-	}
 	if err := v.Stop(ctx, "t1"); err != nil {
 		t.Fatal(err)
 	}
@@ -675,5 +672,48 @@ func TestVZStoppedAfterRunHasLog(t *testing.T) {
 	}
 	if st, _ := v.Status(ctx, "g1"); st.State != StateStopped {
 		t.Errorf("state = %s", st.State)
+	}
+}
+
+func TestVZDeleteStopsARunningVM(t *testing.T) {
+	ctx := context.Background()
+	v, fs := fixture(t, false)
+	if _, err := v.Create(ctx, spec("d1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Start(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Delete(ctx, "d1"); err != nil {
+		t.Fatalf("delete of a running vm: %v", err)
+	}
+	if _, err := v.Status(ctx, "d1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("vm still present: %v", err)
+	}
+	if running, _ := v.store.Running(fs.PIDAlive); len(running) != 0 {
+		t.Errorf("host still running: %v", running)
+	}
+}
+
+func TestVZOwnsImagesThroughRouter(t *testing.T) {
+	v, _ := fixture(t, false)
+	if !v.OwnsImages(config.Config{}) {
+		t.Fatal("vz must own its images")
+	}
+	r, err := NewRouter("vz", map[string]Factory{
+		"vz":   func() (Backend, error) { return v, nil },
+		"qemu": func() (Backend, error) { return stub{name: "qemu"}, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.OwnsImages(config.Config{}) {
+		t.Error("default vz guest: router must report owned images")
+	}
+	if r.OwnsImages(config.Config{Backend: "qemu"}) {
+		t.Error("a qemu guest uses the shared bundle store")
+	}
+	if r.OwnsImages(config.Config{Backend: "nope"}) {
+		t.Error("an unknown backend owns nothing")
 	}
 }

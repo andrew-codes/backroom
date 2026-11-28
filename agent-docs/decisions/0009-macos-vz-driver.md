@@ -1,4 +1,4 @@
-# 0008 - macOS driver on Apple Virtualization
+# 0009 - macOS driver on Apple Virtualization
 
 Status: accepted (captain intent for issues 16, 24 to 27). Refines 0003 and 0005.
 

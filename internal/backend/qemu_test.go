@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package backend
 
 import (
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/qemu"
 )
 
@@ -158,16 +161,31 @@ func TestPIDAliveRejectsOtherProcesses(t *testing.T) {
 }
 
 func TestHelpers(t *testing.T) {
-	if a := detectAccel(); a != qemu.AccelKVM && a != qemu.AccelTCG {
+	if a := detectAccel(qemu.ArchAMD64); a != qemu.AccelKVM && a != qemu.AccelHVF && a != qemu.AccelTCG {
 		t.Errorf("accel = %q", a)
 	}
-	t.Setenv(EnvBootTimeout, "90s")
-	if bootTimeout() != 90*time.Second {
-		t.Errorf("bootTimeout = %v", bootTimeout())
+	if a := detectAccel(""); a != detectAccel(qemu.ArchAMD64) {
+		t.Errorf("empty arch accel = %q", a)
 	}
-	t.Setenv(EnvBootTimeout, "junk")
-	if bootTimeout() != defaultBootTimeout {
-		t.Errorf("bootTimeout fallback = %v", bootTimeout())
+	// A guest of the other architecture can only be emulated.
+	other := qemu.ArchARM64
+	if hostArch() == qemu.ArchARM64 {
+		other = qemu.ArchAMD64
+	}
+	if a := detectAccel(other); a != qemu.AccelTCG {
+		t.Errorf("cross-arch accel = %q, want tcg", a)
+	}
+	win := &image.Manifest{OS: image.OSWindows}
+	t.Setenv(EnvBootTimeout, "90s")
+	if qemuBootTimeout(nil) != 90*time.Second || qemuBootTimeout(win) != 90*time.Second {
+		t.Errorf("override ignored: %v %v", qemuBootTimeout(nil), qemuBootTimeout(win))
+	}
+	t.Setenv(EnvBootTimeout, "")
+	if qemuBootTimeout(nil) != defaultBootTimeout {
+		t.Errorf("default = %v", qemuBootTimeout(nil))
+	}
+	if got := qemuBootTimeout(win); got != defaultWindowsBootTimeout {
+		t.Errorf("windows default = %v", got)
 	}
 	p := filepath.Join(t.TempDir(), "log")
 	lines := make([]string, 50)
@@ -185,11 +203,11 @@ func TestHelpers(t *testing.T) {
 	}
 }
 
-func TestDefaultUsesHome(t *testing.T) {
+func TestNewQEMUDefaultUsesHome(t *testing.T) {
 	t.Setenv("BACKROOM_HOME", t.TempDir())
-	b, err := Default()
+	b, err := newQEMUDefault()
 	if err != nil || b.Name() != "qemu" {
-		t.Fatalf("Default = %v, %v", b, err)
+		t.Fatalf("newQEMUDefault = %v, %v", b, err)
 	}
 }
 

@@ -1,10 +1,12 @@
 // Package backend defines the interface to a local virtualization platform.
 //
-// Each platform has one driver, selected by GOOS (and build constraints in the
-// driver file names): vz on darwin, hyperv on windows, qemu on linux. The qemu
-// driver implements create, start, stop, delete, exec, status, list and
-// screenshot; every other operation, and the other drivers, are stubs that
-// return ErrNotImplemented until real support lands.
+// Each platform has one default driver, selected by GOOS (and build
+// constraints in the driver file names): vz on darwin, hyperv on windows, qemu
+// on linux. A definition can pick another driver the platform offers with its
+// backend field (qemu on darwin runs Windows guests); Router does the
+// dispatch. The qemu driver implements create, start, stop, delete, exec,
+// status, list and screenshot; every other operation, and the other drivers,
+// are stubs that return ErrNotImplemented until real support lands.
 package backend
 
 import (
@@ -108,6 +110,15 @@ type PullOptions struct {
 type ImagePuller interface {
 	// PullImage makes the image "name[:tag]" available in the local store.
 	PullImage(ctx context.Context, ref string, opts PullOptions) error
+}
+
+// ImageOwner is implemented by backends that keep their own base images, so
+// the CLI must not resolve cfg.Image in the shared bundle store for them. The
+// macOS vz driver builds images from Apple restore images (see ImagePuller).
+type ImageOwner interface {
+	// OwnsImages reports whether the driver that would create cfg manages its
+	// own images.
+	OwnsImages(cfg config.Config) bool
 }
 
 // Backend drives one virtualization platform. Implementations must be safe

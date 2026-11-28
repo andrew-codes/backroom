@@ -1,0 +1,465 @@
+//go:build linux || darwin
+
+package backend
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/andrew-codes/backroom/internal/agent"
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
+	"github.com/andrew-codes/backroom/internal/paths"
+	"github.com/andrew-codes/backroom/internal/qemu"
+)
+
+// defaultWindowsBootTimeout is how long Start waits for a Windows guest when
+// BACKROOM_BOOT_TIMEOUT is not set; Windows boots slowly.
+const defaultWindowsBootTimeout = 10 * time.Minute
+
+// maxSocketPath is the shortest sun_path limit among Linux and the BSDs, less
+// the terminating NUL, so a VM directory that fits works everywhere.
+const maxSocketPath = 100
+
+var vmIDPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// newQEMUDefault returns the QEMU driver with state under paths.Home.
+func newQEMUDefault() (Backend, error) {
+	home, err := paths.Home()
+	if err != nil {
+		return nil, err
+	}
+	return newQEMU(home), nil
+}
+
+// qemuBackend runs each VM as a detached qemu-system process and keeps its
+// files in <home>/vms/<name>/. Operations it does not implement come from the
+// embedded stub. amd64 guests use KVM (Linux) or HVF (Intel Mac) when the host
+// matches, else TCG. arm64 guests are Windows 11 on ARM: they use HVF on an
+// Apple silicon Mac, boot UEFI and get a software TPM from swtpm.
+type qemuBackend struct {
+	stub
+	home string
+}
+
+func newQEMU(home string) *qemuBackend { return &qemuBackend{stub: stub{name: "qemu"}, home: home} }
+
+// vmRecord is the persisted definition and last known state of one VM.
+type vmRecord struct {
+	ID        string        `json:"id"`
+	Created   time.Time     `json:"created"`
+	ImagePath string        `json:"image_path"`
+	CPUs      int           `json:"cpus"`
+	MemoryMiB uint64        `json:"memory_mib"`
+	Ports     []config.Port `json:"ports,omitempty"`
+	State     State         `json:"state"`
+}
+
+func (b *qemuBackend) vmDir(id string) string { return filepath.Join(paths.VMs(b.home), id) }
+
+func (b *qemuBackend) load(id string) (*vmRecord, string, error) {
+	if !vmIDPattern.MatchString(id) {
+		return nil, "", fmt.Errorf("%w: %q", ErrNotFound, id)
+	}
+	dir := b.vmDir(id)
+	data, err := os.ReadFile(filepath.Join(dir, "vm.json")) //nolint:gosec // id validated above
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "", fmt.Errorf("%w: %q", ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	var rec vmRecord
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return nil, "", fmt.Errorf("read state of vm %q: %w", id, err)
+	}
+	return &rec, dir, nil
+}
+
+func (b *qemuBackend) save(dir string, rec *vmRecord) error {
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(dir, "vm.json.tmp")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, "vm.json"))
+}
+
+// Create defines the VM and its copy-on-write disk. It does not start it.
+func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
+	c := spec.Config
+	if len(c.Mounts) > 0 {
+		return VM{}, b.notImplemented("create with mounts")
+	}
+	if len(c.Provision) > 0 {
+		return VM{}, b.notImplemented("create with provision steps")
+	}
+	if !vmIDPattern.MatchString(c.Name) {
+		return VM{}, fmt.Errorf("invalid vm name %q", c.Name)
+	}
+	if spec.ImagePath == "" {
+		return VM{}, errors.New("create: no image path")
+	}
+	manifest, err := image.LoadManifest(spec.ImagePath)
+	if err != nil {
+		return VM{}, err
+	}
+	if manifest.Arch == qemu.ArchARM64 && c.Resources.Memory < 2*config.GiB {
+		return VM{}, fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", c.Resources.Memory)
+	}
+	qemuImg, err := exec.LookPath("qemu-img")
+	if err != nil {
+		return VM{}, errors.New("qemu-img not found on PATH; install QEMU (for example the qemu-utils package)")
+	}
+
+	dir := b.vmDir(c.Name)
+	if len(filepath.Join(dir, "agent.sock")) > maxSocketPath {
+		return VM{}, fmt.Errorf("state path %q is too long for unix sockets; set BACKROOM_HOME to a shorter directory", dir)
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return VM{}, err
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return VM{}, fmt.Errorf("%w: %q", ErrExists, c.Name)
+		}
+		return VM{}, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+
+	args := []string{"create", "-f", "qcow2"}
+	if manifest.Disk != "" {
+		args = append(args, "-b", filepath.Join(spec.ImagePath, manifest.Disk), "-F", manifest.DiskFormat)
+	}
+	args = append(args, filepath.Join(dir, "disk.qcow2"), strconv.FormatUint(uint64(c.Resources.Disk), 10))
+	if out, err := exec.CommandContext(ctx, qemuImg, args...).CombinedOutput(); err != nil { //nolint:gosec // fixed binary, validated args
+		return VM{}, fmt.Errorf("create disk: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+
+	if manifest.Arch == qemu.ArchARM64 {
+		if err := b.seedUEFIVars(dir, spec.ImagePath, manifest); err != nil {
+			return VM{}, err
+		}
+	}
+
+	rec := &vmRecord{
+		ID:        c.Name,
+		Created:   time.Now().UTC(),
+		ImagePath: spec.ImagePath,
+		CPUs:      c.Resources.CPUs,
+		MemoryMiB: uint64(c.Resources.Memory / config.MiB),
+		Ports:     c.Ports,
+		State:     StateCreated,
+	}
+	if err := b.save(dir, rec); err != nil {
+		return VM{}, err
+	}
+	ok = true
+	return VM{ID: c.Name, Name: c.Name}, nil
+}
+
+// Start boots the VM and returns once the guest agent answers, so exec works
+// as soon as it returns. It is a no-op for a VM that is already running.
+func (b *qemuBackend) Start(ctx context.Context, id string) error {
+	rec, dir, err := b.load(id)
+	if err != nil {
+		return err
+	}
+	if _, running := b.livePID(dir); running {
+		return nil
+	}
+	manifest, err := image.LoadManifest(rec.ImagePath)
+	if err != nil {
+		return err
+	}
+	binName := qemu.BinaryFor(manifest.Arch)
+	bin, err := exec.LookPath(binName)
+	if err != nil {
+		return fmt.Errorf("%s not found on PATH; install QEMU (for example the qemu package, or qemu-system-x86)", binName)
+	}
+
+	b.cleanRuntimeFiles(dir)
+	m := qemu.Machine{
+		Name:        id,
+		Arch:        manifest.Arch,
+		Accel:       detectAccel(manifest.Arch),
+		CPUs:        rec.CPUs,
+		MemoryMiB:   rec.MemoryMiB,
+		Disk:        filepath.Join(dir, "disk.qcow2"),
+		DiskFormat:  "qcow2",
+		QMPSocket:   filepath.Join(dir, "qmp.sock"),
+		AgentSocket: filepath.Join(dir, "agent.sock"),
+		PIDFile:     filepath.Join(dir, "qemu.pid"),
+		Ports:       rec.Ports,
+	}
+	if manifest.Kernel != "" {
+		m.Kernel = filepath.Join(rec.ImagePath, manifest.Kernel)
+		m.Cmdline = manifest.Cmdline
+		if manifest.Initrd != "" {
+			m.Initrd = filepath.Join(rec.ImagePath, manifest.Initrd)
+		}
+	}
+
+	if manifest.Arch == qemu.ArchARM64 {
+		if err := b.prepareARM64(ctx, dir, bin, &m); err != nil {
+			return err
+		}
+	}
+
+	logPath := filepath.Join(dir, "qemu.log")
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // inside the vm dir
+	if err != nil {
+		b.stopSwtpm(dir)
+		return err
+	}
+	defer func() { _ = logFile.Close() }()
+	cmd := exec.CommandContext(ctx, bin, m.Args()...) //nolint:gosec // fixed binary, args built by qemu.Machine
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	if err := cmd.Run(); err != nil {
+		b.stopSwtpm(dir)
+		return fmt.Errorf("start qemu: %w\n%s", err, tail(logPath))
+	}
+
+	pid, ok := b.livePID(dir)
+	if !ok {
+		b.stopSwtpm(dir)
+		return fmt.Errorf("qemu exited right after start\n%s", tail(logPath))
+	}
+
+	// Stop waiting early if the process dies (for example a guest kernel panic).
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		for waitCtx.Err() == nil {
+			time.Sleep(500 * time.Millisecond)
+			if !pidAlive(pid, dir) {
+				cancel()
+			}
+		}
+	}()
+	client := agent.Client{Socket: filepath.Join(dir, "agent.sock")}
+	if err := client.WaitReady(waitCtx, qemuBootTimeout(manifest)); err != nil {
+		_ = b.Stop(context.WithoutCancel(ctx), id)
+		return fmt.Errorf("guest did not become ready (accel %s): %w\nqemu log %s:\n%s", m.Accel, err, logPath, tail(logPath))
+	}
+
+	rec.State = StateRunning
+	return b.save(dir, rec)
+}
+
+// Stop powers the VM off immediately, like pulling the plug; VMs are
+// ephemeral, so the guest gets no chance to flush.
+func (b *qemuBackend) Stop(ctx context.Context, id string) error {
+	rec, dir, err := b.load(id)
+	if err != nil {
+		return err
+	}
+	if pid, running := b.livePID(dir); running {
+		if q, err := qemu.DialQMP(ctx, filepath.Join(dir, "qmp.sock")); err == nil {
+			_, _ = q.Execute("quit", nil) // the connection drops as qemu exits
+			_ = q.Close()
+		}
+		if !waitGone(pid, dir, 10*time.Second) {
+			killPID(pid)
+			if !waitGone(pid, dir, 5*time.Second) {
+				return fmt.Errorf("vm %q: qemu process %d did not exit", id, pid)
+			}
+		}
+	}
+	b.stopSwtpm(dir)
+	b.cleanRuntimeFiles(dir)
+	if rec.State != StateStopped {
+		rec.State = StateStopped
+		return b.save(dir, rec)
+	}
+	return nil
+}
+
+// Delete stops the VM if needed and removes all of its files.
+func (b *qemuBackend) Delete(ctx context.Context, id string) error {
+	if err := b.Stop(ctx, id); err != nil {
+		return err
+	}
+	return os.RemoveAll(b.vmDir(id))
+}
+
+// Exec runs a command in the guest through the agent and waits for it.
+func (b *qemuBackend) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
+	_, dir, err := b.load(id)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	if _, running := b.livePID(dir); !running {
+		return ExecResult{}, fmt.Errorf("vm %q is not running", id)
+	}
+	resp, err := agent.Client{Socket: filepath.Join(dir, "agent.sock")}.Exec(ctx, req.Command, req.Env, req.Dir)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	return ExecResult{ExitCode: resp.ExitCode, Stdout: resp.Stdout, Stderr: resp.Stderr}, nil
+}
+
+// Status reports the VM's state, checking that a "running" VM still is.
+func (b *qemuBackend) Status(_ context.Context, id string) (Status, error) {
+	rec, dir, err := b.load(id)
+	if err != nil {
+		return Status{}, err
+	}
+	if _, running := b.livePID(dir); running {
+		rec.State = StateRunning
+	} else if rec.State == StateRunning {
+		rec.State = StateStopped // qemu went away without a Stop
+		b.cleanRuntimeFiles(dir)
+		if err := b.save(dir, rec); err != nil {
+			return Status{}, err
+		}
+	}
+	return Status{VM: VM{ID: rec.ID, Name: rec.ID}, State: rec.State}, nil
+}
+
+// List returns every VM, sorted by name.
+func (b *qemuBackend) List(ctx context.Context) ([]Status, error) {
+	entries, err := os.ReadDir(paths.VMs(b.home))
+	if errors.Is(err, os.ErrNotExist) {
+		return []Status{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := []Status{}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		st, err := b.Status(ctx, e.Name())
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].VM.Name < out[j].VM.Name })
+	return out, nil
+}
+
+// Screenshot captures the guest display as PNG through QMP; it never touches
+// the host screen.
+func (b *qemuBackend) Screenshot(ctx context.Context, id string) ([]byte, error) {
+	_, dir, err := b.load(id)
+	if err != nil {
+		return nil, err
+	}
+	if _, running := b.livePID(dir); !running {
+		return nil, fmt.Errorf("vm %q is not running", id)
+	}
+	q, err := qemu.DialQMP(ctx, filepath.Join(dir, "qmp.sock"))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = q.Close() }()
+	ppm := filepath.Join(dir, "screen.ppm")
+	defer func() { _ = os.Remove(ppm) }()
+	if _, err := q.Execute("screendump", map[string]any{"filename": ppm}); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(ppm) //nolint:gosec // inside the vm dir
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return qemu.PPMToPNG(f)
+}
+
+// livePID returns the qemu pid recorded for the VM and whether it is alive.
+func (b *qemuBackend) livePID(dir string) (int, bool) {
+	data, err := os.ReadFile(filepath.Join(dir, "qemu.pid")) //nolint:gosec // inside the vm dir
+	if err != nil {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 1 {
+		return 0, false
+	}
+	return pid, pidAlive(pid, dir)
+}
+
+func waitGone(pid int, dir string, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if !pidAlive(pid, dir) {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return !pidAlive(pid, dir)
+}
+
+func (b *qemuBackend) cleanRuntimeFiles(dir string) {
+	for _, f := range []string{"qmp.sock", "agent.sock", "qemu.pid", "screen.ppm", tpmSocket, swtpmPID} {
+		_ = os.Remove(filepath.Join(dir, f))
+	}
+}
+
+// detectAccel picks the hardware accelerator when the guest architecture
+// matches the host: KVM on an amd64 Linux host with a usable /dev/kvm, HVF on
+// macOS. Everything else falls back to software emulation (TCG).
+func detectAccel(arch string) string {
+	if arch == "" {
+		arch = qemu.ArchAMD64
+	}
+	if hostArch() != arch {
+		return qemu.AccelTCG
+	}
+	return hardwareAccel()
+}
+
+// hostArch is the host CPU architecture in the guest architecture's naming.
+func hostArch() string {
+	if runtime.GOARCH == "arm64" {
+		return qemu.ArchARM64
+	}
+	return qemu.ArchAMD64
+}
+
+// qemuBootTimeout is how long Start waits for the guest agent: the
+// BACKROOM_BOOT_TIMEOUT override if set, else longer for a Windows guest.
+func qemuBootTimeout(m *image.Manifest) time.Duration {
+	if os.Getenv(EnvBootTimeout) == "" && m != nil && m.GuestOS() == image.OSWindows {
+		return defaultWindowsBootTimeout
+	}
+	return bootTimeout()
+}
+
+// tail returns the last lines of a log file for error messages.
+func tail(path string) string {
+	data, err := os.ReadFile(path) //nolint:gosec // inside the vm dir
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) > 20 {
+		lines = lines[len(lines)-20:]
+	}
+	return strings.Join(lines, "\n")
+}

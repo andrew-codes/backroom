@@ -226,3 +226,99 @@ func TestPPMHeaderEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+func TestArgsARM64Windows(t *testing.T) {
+	m := Machine{
+		Name: "win", Arch: ArchARM64, Accel: AccelHVF, CPUs: 4, MemoryMiB: 8192,
+		Disk: "/vm/disk.qcow2", DiskFormat: "qcow2",
+		UEFICode: "/fw/code.fd", UEFIVars: "/vm/vars.fd", TPMSocket: "/vm/tpm.sock",
+		QMPSocket: "/vm/qmp.sock", AgentSocket: "/vm/agent.sock", PIDFile: "/vm/qemu.pid",
+		Ports: []config.Port{{Host: 3389, Guest: 3389, Protocol: "tcp"}},
+	}
+	a := strings.Join(m.Args(), " ")
+	for _, want := range []string{
+		"-machine virt,accel=hvf,gic-version=3,highmem=on", "-cpu host", "-device ramfb", "-display none",
+		"if=pflash,format=raw,unit=0,readonly=on,file=/fw/code.fd", "if=pflash,format=raw,unit=1,file=/vm/vars.fd",
+		"-device virtio-serial-pci", "-device virtserialport,chardev=agent,name=" + AgentPortName,
+		"-chardev socket,id=agent,path=/vm/agent.sock,server=on,wait=off",
+		"-device virtio-blk-pci,drive=disk0,bootindex=0", "-device virtio-net-pci,netdev=net0",
+		"hostfwd=tcp:127.0.0.1:3389-:3389",
+		"-chardev socket,id=chrtpm,path=/vm/tpm.sock", "-tpmdev emulator,id=tpm0,chardev=chrtpm", "-device tpm-tis-device,tpmdev=tpm0",
+		"-daemonize", "-pidfile /vm/qemu.pid",
+	} {
+		if !strings.Contains(a, want) {
+			t.Errorf("args missing %q:\n%s", want, a)
+		}
+	}
+	if strings.Contains(a, " -serial ") || strings.Contains(a, "q35") {
+		t.Errorf("arm64 args must not use the x86 serial agent or machine:\n%s", a)
+	}
+
+	m.Accel, m.TPMSocket, m.Disk = AccelTCG, "", ""
+	a = strings.Join(m.Args(), " ")
+	if !strings.Contains(a, "accel=tcg") || !strings.Contains(a, "-cpu max") || strings.Contains(a, "tpm") || strings.Contains(a, "disk0") {
+		t.Errorf("tcg, no tpm, no disk:\n%s", a)
+	}
+}
+
+func TestBinaryFor(t *testing.T) {
+	if BinaryFor(ArchARM64) != "qemu-system-aarch64" || BinaryFor(ArchAMD64) != Binary || BinaryFor("") != Binary {
+		t.Error("BinaryFor mapping is wrong")
+	}
+}
+
+func TestFindUEFI(t *testing.T) {
+	root := t.TempDir()
+	share := filepath.Join(root, "share", "qemu")
+	bin := filepath.Join(root, "bin")
+	for _, d := range []string{share, bin} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{uefiCodeName, uefiVarsName} {
+		if err := os.WriteFile(filepath.Join(share, f), []byte("fw"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	qbin := filepath.Join(bin, "qemu-system-aarch64")
+	if err := os.WriteFile(qbin, nil, 0o700); err != nil { //nolint:gosec // test stand-in
+		t.Fatal(err)
+	}
+	t.Setenv(EnvUEFICode, "")
+	t.Setenv(EnvUEFIVars, "")
+	code, vars, err := FindUEFI(qbin)
+	if err != nil || filepath.Base(code) != uefiCodeName || filepath.Base(vars) != uefiVarsName {
+		t.Fatalf("FindUEFI = %q %q %v", code, vars, err)
+	}
+
+	custom := filepath.Join(root, "custom.fd")
+	if err := os.WriteFile(custom, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvUEFICode, custom)
+	if code, _, err := FindUEFI(qbin); err != nil || code != custom {
+		t.Errorf("env override: %q %v", code, err)
+	}
+	t.Setenv(EnvUEFICode, filepath.Join(root, "missing.fd"))
+	if _, _, err := FindUEFI(qbin); err == nil || !strings.Contains(err.Error(), "firmware not found") {
+		t.Errorf("a bad override must fail, got %v", err)
+	}
+}
+
+func TestCopyFile(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	if err := os.WriteFile(src, []byte("vars"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CopyFile(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != "vars" {
+		t.Errorf("copy = %q", got)
+	}
+	if err := CopyFile(filepath.Join(dir, "missing"), dst); err == nil {
+		t.Error("copying a missing file must fail")
+	}
+}

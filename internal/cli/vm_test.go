@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/andrew-codes/backroom/internal/backend"
+	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
 )
 
@@ -342,5 +343,38 @@ func TestDefaultStoreUsesHome(t *testing.T) {
 	s, err := defaultStore()
 	if err != nil || s.Root != filepath.Join(home, "images") {
 		t.Fatalf("store = %+v, %v", s, err)
+	}
+}
+
+// ownsImages is a backend that keeps its own images, like macOS vz.
+type ownsImages struct{ *fakeBackend }
+
+func (ownsImages) OwnsImages(config.Config) bool { return true }
+
+func TestUpSkipsTheSharedStoreForBackendsThatOwnImages(t *testing.T) {
+	f := &ownsImages{newFake()}
+	// The shared bundle store is empty: Resolve would fail with not_found.
+	d := Deps{
+		Backend: func() (backend.Backend, error) { return f, nil },
+		Images:  func() (image.Store, error) { return image.Store{Root: t.TempDir()}, nil },
+	}
+	cfg := filepath.Join(t.TempDir(), "backroom.yaml")
+	if err := os.WriteFile(cfg, []byte("version: 1\nname: mac1\nimage: {name: macos, tag: latest}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	d.Out, d.Err = &out, &errb
+	if code := run([]string{"-c", cfg, "up"}, d); code != ExitOK {
+		t.Fatalf("up code %d: %s", code, errb.String())
+	}
+	if len(f.created) != 1 || f.created[0].ImagePath != "" {
+		t.Errorf("want one create with no resolved image path, got %+v", f.created)
+	}
+	// The same definition on a backend that does not own images still needs the store.
+	g := newFake()
+	d.Backend = func() (backend.Backend, error) { return g, nil }
+	errb.Reset()
+	if code := run([]string{"-c", cfg, "up"}, d); code == ExitOK || !strings.Contains(errb.String(), "macos") {
+		t.Errorf("shared-store backend must still fail on a missing image: code %d %q", code, errb.String())
 	}
 }

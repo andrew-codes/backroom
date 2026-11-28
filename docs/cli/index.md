@@ -45,12 +45,12 @@ Errors go to stderr. With `--output json` they look like this:
 | `image ls` | works | List images in the local image store |
 | `image import <file\|url> <name>[:tag]` | works | Verify and add an image bundle to the local store |
 | `image pull <name>[:tag]` | macOS only | Install macOS from Apple's restore image into a base image (`--source`, `--sha256`); registries are not implemented, use `image import` elsewhere. See [macOS guests](../backends/macos.md) |
-| `up` | works on Linux and macOS | Create (if needed), start and wait for the VM from the definition |
-| `down [name]` | works on Linux and macOS | Stop and delete a VM |
-| `status [name]` | works on Linux and macOS | Show the state of a VM |
-| `ls`, `list` | works on Linux and macOS | List VMs |
-| `exec <name> -- <cmd...>` | works on Linux and macOS | Run a command in a VM |
-| `screenshot <name>` | works on Linux and macOS | Capture the guest display as a PNG |
+| `up` | works on Linux | Create (if needed), start and wait for the VM from the definition |
+| `down [name]` | works on Linux | Stop and delete a VM |
+| `status [name]` | works on Linux | Show the state of a VM |
+| `ls`, `list` | works on Linux | List VMs |
+| `exec <name> -- <cmd...>` | works on Linux | Run a command in a VM |
+| `screenshot <name>` | works on Linux | Capture the guest display as a PNG |
 | `cp <src> <dst>` | stub | Copy files between host and VM |
 
 Commands marked stub validate their arguments and then return exit code 2.
@@ -59,7 +59,7 @@ Commands marked stub validate their arguments and then return exit code 2.
 
 ### up
 
-Resolves the image named in the definition from the local store (it fails with `not_found` if it was never imported), creates the VM if it does not exist, starts it and waits until the guest agent answers. It is safe to repeat. A config with `mounts` or `provision` steps returns "not implemented" on Linux for now; on macOS, `mounts` work and `provision` and `ports` do not.
+Resolves the image named in the definition from the local store (it fails with `not_found` if it was never imported), creates the VM if it does not exist, starts it and waits until the guest agent answers. It is safe to repeat. A config with `mounts` or `provision` steps returns "not implemented" on Linux for now.
 
 ### exec
 

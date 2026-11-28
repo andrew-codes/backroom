@@ -154,13 +154,15 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 			}
 			ctx := cmd.Context()
 			if _, err := b.Status(ctx, c.Name); errors.Is(err, backend.ErrNotFound) {
-				store, err := d.Images()
-				if err != nil {
-					return err
-				}
-				path, err := store.Resolve(c.Image)
-				if err != nil {
-					return err
+				path := ""
+				if o, ok := b.(backend.ImageOwner); !ok || !o.OwnsImages(*c) {
+					store, err := d.Images()
+					if err != nil {
+						return err
+					}
+					if path, err = store.Resolve(c.Image); err != nil {
+						return err
+					}
 				}
 				if _, err := b.Create(ctx, backend.CreateSpec{Config: *c, ImagePath: path}); err != nil {
 					return err

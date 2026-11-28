@@ -5,11 +5,12 @@ order: 5
 
 # Backends
 
-backroom talks directly to the hypervisor built into each operating system. The backend is chosen by the OS the binary is built for.
+backroom talks directly to the hypervisor built into each operating system. Each OS has a default backend, and a guest can choose another with the `backend` field of its `backroom.yaml`.
 
 | OS | Backend | Name | Status |
 | --- | --- | --- | --- |
-| macOS | Apple Virtualization | `vz` | works: up, down, status, list, exec, screenshot, input; see [macOS](macos.md) |
+| macOS | Apple Virtualization | `vz` | works: up, down, status, list, exec, screenshot, input; see [macOS guests](macos.md) |
+| macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 guests only | `qemu` | works: up, down, status, list, exec, screenshot |
 | Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, screenshot |
 
@@ -105,6 +106,14 @@ While a guest runs, `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get
 ## macOS (Apple Virtualization)
 
 Implemented: create, start, stop, delete, exec, status, list, screenshot and input, headless. At most two macOS guests run at once. The one-time base image setup and the verification steps are in [macOS guests](macos.md).
+
+## macOS (QEMU, Windows guests)
+
+The QEMU backend also runs on macOS. It is not the default there: pick it per guest with `backend: qemu`. It exists so a Mac can run a Windows 11 ARM64 guest, which Apple Virtualization cannot. It uses the `hvf` accelerator on Apple silicon, UEFI firmware, a software TPM from `swtpm` and a `ramfb` display. The guest agent talks over a virtio-serial port instead of a UART.
+
+Requirements: `brew install qemu swtpm` and a Windows 11 ARM64 image you supply. Setup, image build, registration and the commands to run are in [Windows 11 ARM64 on a Mac](../images/windows-arm64.md).
+
+The default backend is unchanged: a config without `backend` uses `vz` on macOS, `hyperv` on Windows and `qemu` on Linux. `backroom list`, `status`, `exec` and the rest find the backend that owns a VM by name.
 
 ## Requirements elsewhere
 

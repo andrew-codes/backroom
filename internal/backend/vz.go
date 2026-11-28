@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
+	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/vzctl"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
@@ -20,7 +21,7 @@ import (
 // everywhere; only Default (vz_darwin.go) selects it. Each running VM is owned
 // by a separate backroom-vzhost process (cgo, Code-Hex/vz) that outlives the
 // CLI and serves a unix control socket in the VM directory; see
-// agent-docs/decisions/0008-macos-vz-driver.md.
+// agent-docs/decisions/0009-macos-vz-driver.md.
 
 // vzSys is the part of the driver that touches the operating system.
 type vzSys interface {
@@ -67,6 +68,9 @@ var (
 )
 
 func (v *vz) Name() string { return "vz" }
+
+// OwnsImages is true: base images live in the vz store, built from restore images.
+func (v *vz) OwnsImages(config.Config) bool { return true }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
@@ -308,13 +312,13 @@ func (v *vz) Stop(ctx context.Context, id string) error {
 	return nil
 }
 
-// Delete removes a stopped VM and its disk.
-func (v *vz) Delete(_ context.Context, id string) error {
+// Delete stops the VM if it is running, then removes it and its disk.
+func (v *vz) Delete(ctx context.Context, id string) error {
 	if _, err := v.load(id); err != nil {
 		return err
 	}
-	if v.store.PIDAlive(id, v.sys.PIDAlive) {
-		return fmt.Errorf("vm %q is running; stop it first", id)
+	if err := v.Stop(ctx, id); err != nil {
+		return err
 	}
 	return os.RemoveAll(v.store.VMDir(id))
 }
