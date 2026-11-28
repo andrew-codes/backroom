@@ -18,7 +18,7 @@ import (
 // existing directory, else as dst itself.
 
 // packTar writes src, a file or a directory tree, to w as a tar stream. It
-// stores regular files, directories and symlinks; anything else (devices,
+// stores regular files and directories; anything else (symlinks, devices,
 // sockets, pipes) is an error, since it cannot be copied meaningfully.
 func packTar(w io.Writer, src string) error {
 	src = filepath.Clean(src)
@@ -40,17 +40,10 @@ func packTar(w io.Writer, src string) error {
 		if rel != "." {
 			name = top + "/" + filepath.ToSlash(rel)
 		}
-		link := ""
-		switch {
-		case info.Mode()&fs.ModeSymlink != 0:
-			if link, err = os.Readlink(p); err != nil {
-				return err
-			}
-		case info.IsDir(), info.Mode().IsRegular():
-		default:
-			return fmt.Errorf("%s: not a regular file, directory or symlink", p)
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return fmt.Errorf("%s: not a regular file or directory", p)
 		}
-		hdr, err := tar.FileInfoHeader(info, link)
+		hdr, err := tar.FileInfoHeader(info, "")
 		if err != nil {
 			return err
 		}
@@ -62,7 +55,7 @@ func packTar(w io.Writer, src string) error {
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() {
+		if info.IsDir() {
 			return nil
 		}
 		f, err := os.Open(p) //nolint:gosec // copying the file the user named
@@ -81,8 +74,8 @@ func packTar(w io.Writer, src string) error {
 
 // extractTar unpacks a stream made by packTar to dst, following the cp rules
 // above. The stream is untrusted (a guest may send anything), so names that
-// leave the destination, special files, and any path that passes through a
-// symlink already on disk are refused.
+// leave the destination, special files, symlinks, and any path that passes through
+// a symlink already on disk are refused.
 func extractTar(r io.Reader, dst string) error {
 	dst = filepath.Clean(dst)
 	tr := tar.NewReader(r)
@@ -97,6 +90,9 @@ func extractTar(r io.Reader, dst string) error {
 		}
 		if err != nil {
 			return err
+		}
+		if strings.Contains(hdr.Name, "..") {
+			return fmt.Errorf("unsafe archive entry %q", hdr.Name)
 		}
 		name := path.Clean(hdr.Name)
 		if name == "." || path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
@@ -177,12 +173,6 @@ func extractEntry(tr *tar.Reader, hdr *tar.Header, target string) error {
 			return err
 		}
 		return os.Chmod(target, mode)
-	case tar.TypeSymlink:
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // parents of the copied tree
-			return err
-		}
-		_ = os.Remove(target)
-		return os.Symlink(hdr.Linkname, target)
 	default:
 		return fmt.Errorf("unsupported archive entry %q (type %c)", hdr.Name, hdr.Typeflag)
 	}

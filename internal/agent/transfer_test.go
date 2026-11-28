@@ -88,11 +88,6 @@ func TestPutAndGetDirectory(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(tree, "empty"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" {
-		if err := os.Symlink("a.txt", filepath.Join(tree, "link")); err != nil {
-			t.Fatal(err)
-		}
-	}
 
 	dst := filepath.Join(work, "dst")
 	if err := c.Put(ctx, tree, dst); err != nil {
@@ -105,11 +100,6 @@ func TestPutAndGetDirectory(t *testing.T) {
 	}
 	if fi, err := os.Stat(filepath.Join(dst, "empty")); err != nil || !fi.IsDir() {
 		t.Errorf("empty dir: %v", err)
-	}
-	if runtime.GOOS != "windows" {
-		if l, err := os.Readlink(filepath.Join(dst, "link")); err != nil || l != "a.txt" {
-			t.Errorf("symlink = %q, %v", l, err)
-		}
 	}
 
 	back := filepath.Join(work, "back")

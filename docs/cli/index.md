@@ -69,7 +69,7 @@ backroom cp ./build.sh demo:/tmp/build.sh   # host to guest
 backroom cp demo:/var/log ./logs            # guest to host
 ```
 
-Exactly one side is `<name>:<path>`, a path inside the named running VM. The other is a host path. A host path that contains a colon can be written with a leading `./`. Like `cp -r`, the copy goes into the destination when that is an existing directory, else it becomes the destination. Regular files, directories and symlinks are copied with their permission bits; devices, sockets and pipes are an error. Entries in a guest-to-host copy that would land outside the destination are refused. With `--output json` it prints `{name, src, dst, copied}`.
+Exactly one side is `<name>:<path>`, a path inside the named running VM. The other is a host path. A host path that contains a colon can be written with a leading `./`. Like `cp -r`, the copy goes into the destination when that is an existing directory, else it becomes the destination. Regular files and directories are copied with their permission bits; symlinks, devices, sockets and pipes are an error. Entries in a guest-to-host copy that would land outside the destination are refused. With `--output json` it prints `{name, src, dst, copied}`.
 
 ### exec
 
