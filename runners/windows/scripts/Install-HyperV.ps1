@@ -32,5 +32,9 @@ if (-not $result.Success) {
 $sid = [Security.Principal.SecurityIdentifier]'S-1-5-32-578'
 $group = (New-Object Security.Principal.NTAccount(($sid.Translate([Security.Principal.NTAccount])).Value)).Value
 $groupName = $group.Split('\')[-1]
-Add-LocalGroupMember -Group $groupName -Member $RunnerUser -ErrorAction SilentlyContinue
-Write-Output "Added $RunnerUser to '$groupName'."
+try {
+    Add-LocalGroupMember -Group $groupName -Member $RunnerUser
+    Write-Output "Added $RunnerUser to '$groupName'."
+} catch [Microsoft.PowerShell.Commands.MemberExistsException] {
+    Write-Output "$RunnerUser is already in '$groupName'."
+}

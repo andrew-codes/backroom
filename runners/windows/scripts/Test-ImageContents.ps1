@@ -40,6 +40,8 @@ if ($ExpectHyperV) {
     $feature = Get-WindowsFeature -Name Hyper-V
     Assert-That 'Hyper-V role installed' ($feature.InstallState -eq 'Installed') "($($feature.InstallState))"
     Assert-That 'vmms service present' ([bool](Get-Service -Name vmms -ErrorAction SilentlyContinue))
+    $hvGroup = ([Security.Principal.SecurityIdentifier]'S-1-5-32-578').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+    Assert-That 'runner in Hyper-V Administrators' ([bool](Get-LocalGroupMember -Group $hvGroup -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*\$RunnerUser" })) "($hvGroup)"
 }
 
 if ($failures.Count -gt 0) {
