@@ -295,10 +295,10 @@ func extract(archive, dst string) error {
 		default:
 			return fmt.Errorf("image archive entry %q: only regular files are allowed", h.Name)
 		}
-		if !flatName(name) {
+		if !flatName(name) || strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
 			return fmt.Errorf("image archive entry %q: bundles are flat, no subdirectories", h.Name)
 		}
-		out, err := os.OpenFile(filepath.Join(dst, filepath.Base(name)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640) //nolint:gosec // name validated flat
+		out, err := os.OpenFile(filepath.Join(dst, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640) //nolint:gosec // name validated flat
 		if err != nil {
 			return err
 		}
