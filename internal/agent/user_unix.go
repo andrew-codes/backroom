@@ -47,7 +47,7 @@ func setUser(cmd *exec.Cmd, name string) ([]string, error) {
 	}
 	// An unprivileged agent cannot switch accounts, and asking to stay put
 	// would still fail in setgroups, so only switch when the account differs.
-	if uid != uint64(os.Geteuid()) || gid != uint64(os.Getegid()) {
+	if u.Uid != strconv.Itoa(os.Geteuid()) || u.Gid != strconv.Itoa(os.Getegid()) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{
 			Uid: uint32(uid), Gid: uint32(gid), Groups: groups,
 		}}
