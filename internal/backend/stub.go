@@ -11,6 +11,9 @@ type stub struct{ name string }
 
 var _ Backend = stub{}
 
+// NewStub returns a Backend whose every operation returns ErrNotImplemented.
+func NewStub(name string) Backend { return stub{name: name} }
+
 func (s stub) notImplemented(op string) error {
 	return fmt.Errorf("%s backend: %s: %w", s.name, op, ErrNotImplemented)
 }
@@ -36,6 +39,7 @@ func (s stub) Clone(context.Context, string, string) (VM, error) {
 func (s stub) Status(context.Context, string) (Status, error) {
 	return Status{}, s.notImplemented("status")
 }
+func (s stub) List(context.Context) ([]Status, error) { return nil, s.notImplemented("list") }
 func (s stub) Screenshot(context.Context, string) ([]byte, error) {
 	return nil, s.notImplemented("screenshot")
 }

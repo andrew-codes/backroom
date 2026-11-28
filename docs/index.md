@@ -11,13 +11,14 @@ It is a single Go binary and talks directly to the platform hypervisor: Apple Vi
 
 The tool and the way you customize a VM are separate from the VM image. Your repository holds a small `backroom.yaml`. The image is built or fetched on its own.
 
-> **Status:** early scaffold. The CLI shape and config format are defined. Backends are stubs.
+> **Status:** early. The Linux backend runs real VMs. The macOS and Windows backends are stubs.
 
 ## Contents
 
 - [Getting started](getting-started/index.md)
 - [Concepts](concepts/index.md), including [config versus image](concepts/config-versus-image.md)
 - [CLI reference](cli/index.md)
+- [Images](images/index.md)
 - [Backends](backends/index.md)
 - [Contributing](contributing/index.md)
 - [CI runners](runners/index.md)

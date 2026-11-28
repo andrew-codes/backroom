@@ -1,6 +1,6 @@
 ---
 title: CI runners
-order: 6
+order: 7
 ---
 
 # Custom CI runners

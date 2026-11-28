@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/andrew-codes/backroom/internal/backend"
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
+	"github.com/andrew-codes/backroom/internal/paths"
 )
 
 const (
@@ -22,6 +25,8 @@ type Deps struct {
 	Out, Err io.Writer
 	// Backend returns the platform driver. Nil means backend.Default.
 	Backend func() (backend.Backend, error)
+	// Images returns the image store. Nil means the store under paths.Home.
+	Images func() (image.Store, error)
 }
 
 type options struct {
@@ -39,9 +44,16 @@ func run(args []string, d Deps) int {
 	if d.Backend == nil {
 		d.Backend = backend.Default
 	}
+	if d.Images == nil {
+		d.Images = defaultStore
+	}
 	root, opts := newRoot(d)
 	root.SetArgs(args)
 	if err := root.Execute(); err != nil {
+		var ee *exitError
+		if errors.As(err, &ee) {
+			return ee.code
+		}
 		return writeError(d.Err, opts.output, err)
 	}
 	return ExitOK
@@ -70,13 +82,22 @@ func newRoot(d Deps) (*cobra.Command, *options) {
 	root.AddCommand(
 		newVersionCmd(d, opts),
 		newConfigCmd(d, opts),
-		newImageCmd(),
+		newImageCmd(d, opts),
 		newUpCmd(d, opts),
-		newDownCmd(d),
-		newLsCmd(d),
-		newExecCmd(d),
+		newDownCmd(d, opts),
+		newStatusCmd(d, opts),
+		newLsCmd(d, opts),
+		newExecCmd(d, opts),
 		newCpCmd(d),
-		newScreenshotCmd(d),
+		newScreenshotCmd(d, opts),
 	)
 	return root, opts
+}
+
+func defaultStore() (image.Store, error) {
+	home, err := paths.Home()
+	if err != nil {
+		return image.Store{}, err
+	}
+	return image.Store{Root: paths.Images(home)}, nil
 }

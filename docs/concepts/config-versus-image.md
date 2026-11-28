@@ -12,7 +12,7 @@ backroom keeps two things apart on purpose.
 | What it is | A small text file describing how to run a VM | A bootable disk image |
 | Where it lives | In your project repository | In a local image store on each machine |
 | Versioned with | Your code, in git | Its own tag and digest |
-| Distributed by | `git clone` | `backroom image pull` or a separate build |
+| Distributed by | `git clone` | `backroom image import` or a separate build |
 
 ## Why
 

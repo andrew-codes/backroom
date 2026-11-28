@@ -1,0 +1,41 @@
+// Package paths locates backroom's per-user state on disk.
+package paths
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+)
+
+// EnvHome overrides the state directory. Tests and CI use it to stay isolated.
+const EnvHome = "BACKROOM_HOME"
+
+// Home returns the state directory: $BACKROOM_HOME, else the user data
+// directory (XDG_DATA_HOME or ~/.local/share on Linux) plus "backroom".
+func Home() (string, error) {
+	if h := os.Getenv(EnvHome); h != "" {
+		return filepath.Abs(h)
+	}
+	if runtime.GOOS == "linux" {
+		if x := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(x) {
+			return filepath.Join(x, "backroom"), nil
+		}
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(h, ".local", "share", "backroom"), nil
+	}
+	d, err := os.UserConfigDir()
+	if err != nil {
+		return "", errors.New("cannot locate a state directory; set " + EnvHome)
+	}
+	return filepath.Join(d, "backroom"), nil
+}
+
+// Images is the image store root under home.
+func Images(home string) string { return filepath.Join(home, "images") }
+
+// VMs is the directory holding one subdirectory per VM under home.
+func VMs(home string) string { return filepath.Join(home, "vms") }

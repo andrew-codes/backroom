@@ -14,7 +14,7 @@ The tool and the VM definition are separate from the VM image. A small `backroom
 
 ## Status
 
-Early scaffold. The CLI, the config format and the backend interface are defined, and every backend is a stub that returns a "not implemented" error. `backroom version` and `backroom config validate` work today.
+Early. On Linux, backroom runs real VMs: `up`, `status`, `ls`, `exec`, `screenshot` and `down` work against a QEMU guest, using KVM when available. The macOS and Windows backends are still stubs that return a "not implemented" error, as are the commands not listed here. See the [CLI reference](docs/cli/index.md) for what works.
 
 ## Documentation
 

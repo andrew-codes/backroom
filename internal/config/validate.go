@@ -23,6 +23,26 @@ var (
 	digestPattern    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
+// Validate returns the problems with the reference, each prefixed with the
+// image field it concerns. It returns nil when the reference is valid.
+func (r ImageRef) Validate() []string {
+	var p []string
+	add := func(format string, args ...any) { p = append(p, fmt.Sprintf(format, args...)) }
+	switch {
+	case !imageNamePattern.MatchString(r.Name):
+		add("image.name: %q must be lowercase letters, digits and . _ / - separators", r.Name)
+	case r.Tag == "" && r.Digest == "":
+		add("image: one of tag or digest is required")
+	}
+	if r.Tag != "" && !tagPattern.MatchString(r.Tag) {
+		add("image.tag: %q is not a valid tag", r.Tag)
+	}
+	if r.Digest != "" && !digestPattern.MatchString(r.Digest) {
+		add("image.digest: %q must be sha256: followed by 64 hex characters", r.Digest)
+	}
+	return p
+}
+
 // Validate checks the definition and returns a *ValidationError listing all
 // problems, or nil when it is valid.
 func (c *Config) Validate() error {
@@ -36,18 +56,7 @@ func (c *Config) Validate() error {
 		add("name: %q must be lowercase letters, digits and dashes, 1-63 chars, not starting or ending with a dash", c.Name)
 	}
 
-	switch {
-	case !imageNamePattern.MatchString(c.Image.Name):
-		add("image.name: %q must be lowercase letters, digits and . _ / - separators", c.Image.Name)
-	case c.Image.Tag == "" && c.Image.Digest == "":
-		add("image: one of tag or digest is required")
-	}
-	if c.Image.Tag != "" && !tagPattern.MatchString(c.Image.Tag) {
-		add("image.tag: %q is not a valid tag", c.Image.Tag)
-	}
-	if c.Image.Digest != "" && !digestPattern.MatchString(c.Image.Digest) {
-		add("image.digest: %q must be sha256: followed by 64 hex characters", c.Image.Digest)
-	}
+	p = append(p, c.Image.Validate()...)
 
 	if c.Resources.CPUs < 1 || c.Resources.CPUs > 256 {
 		add("resources.cpus: must be between 1 and 256, got %d", c.Resources.CPUs)
