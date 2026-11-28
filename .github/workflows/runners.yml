@@ -64,6 +64,7 @@ jobs:
           PKR_VAR_runner_version: 0.0.0
           PKR_VAR_go_version: 0.0.0
           PKR_VAR_git_version: 0.0.0.windows.1
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
         run: |
           packer init runners/windows/packer
           packer validate runners/windows/packer
