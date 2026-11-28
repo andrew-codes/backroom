@@ -1,8 +1,8 @@
 # Targets here are the single source of truth: CI calls the same ones.
 GOVULNCHECK_VERSION := v1.10.0
 COVERPROFILE        := coverage.out
-E2E_IMAGE           := $(BIN_DIR)/e2e-image.tar.gz
 BIN_DIR             := bin
+E2E_IMAGE           := $(BIN_DIR)/e2e-image.tar.gz
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
