@@ -1,0 +1,13 @@
+# 0008 - macOS driver on Apple Virtualization
+
+Status: accepted (captain intent for issues 16, 24 to 27). Refines 0003 and 0005.
+
+- Binding: `github.com/Code-Hex/vz/v3`, pinned in `go.mod`. cgo and Objective-C, darwin/arm64 only. `internal/backend` and the CLI stay pure Go so `CGO_ENABLED=0` cross-compiles keep working.
+- One detached host process per running guest, `cmd/backroom-vzhost` (cgo, signed with `packaging/vz.entitlements`). This is "a daemon we ship" in the sense of 0003: it exists only while its VM runs, and `backroom up` returns while it keeps going. All logic is in `internal/vzhost` behind the `vzhost.Framework` and `vzhost.Machine` interfaces; the cgo files only call the framework.
+- Control: `<vm>/control.sock` carries `internal/vzctl` frames (status, stop, screenshot, input). `<vm>/agent.sock` is a byte proxy to the guest's vsock port 1024, so the driver uses `internal/agent.Client` exactly like the Linux driver. The guest side is `cmd/backroom-agent` built on darwin with cgo: a vsock listener that calls `agent.Serve` per connection.
+- Headless: the host process uses the "prohibited" activation policy and renders the guest display into an offscreen `VZVirtualMachineView` (never ordered front, positioned off screen), so screenshots and input never touch host focus or the cursor. Input is synthesized `NSEvent`s sent to that view. `vmPointer` reads the `VZVirtualMachine` out of go-vz by reflection; the pinned version and the screenshot test guard it.
+- Images: base images are built from Apple's IPSW, not imported as bundles. `backroom image pull` (via the optional `backend.ImagePuller`) fetches the IPSW into `ipsw/<sha256>.ipsw` (`internal/ipsw`, digest recorded on first download and re-verified on every reuse; Apple publishes no SHA-256, `--sha256` pins one) and installs it headless. Result: `<home>/vz/images/<name>/<tag>/` with `disk.img`, `aux.img`, `hwmodel`, `machine-id`, `image.json`. This is separate from the bundle store of 0006 until a shared format covers it.
+- VMs: `Create` clones `disk.img` and `aux.img` with `clonefile` (APFS copy-on-write) and writes a fresh machine identifier so two clones can run together.
+- Limit: Apple allows two concurrent macOS guests. `vzstore.CheckGuestLimit` counts live host pids and fails `Start` with `ErrGuestLimit` before launching a third.
+- One-time manual step: Setup Assistant needs a person (license, first account), then `scripts/vz/guest-install.sh` installs the agent as a LaunchDaemon. `scripts/vz/prepare-image.sh` drives it. Not automated on purpose: the license acceptance is the user's.
+- Not done: copy, snapshot, clone verbs, ports, provision, mount targets, Rosetta, audio, bridged networking, Intel hosts.

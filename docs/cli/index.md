@@ -44,7 +44,7 @@ Errors go to stderr. With `--output json` they look like this:
 | `config validate [file]` | works | Validate a VM definition |
 | `image ls` | works | List images in the local image store |
 | `image import <file\|url> <name>[:tag]` | works | Verify and add an image bundle to the local store |
-| `image pull <name>[:tag\|@digest]` | stub | Fetch an image from a registry |
+| `image pull <name>[:tag]` | macOS only | Install macOS from Apple's restore image into a base image (`--source`, `--sha256`); registries are not implemented, use `image import` elsewhere. See [macOS guests](../backends/macos.md) |
 | `up` | works on Linux | Create (if needed), start and wait for the VM from the definition |
 | `down [name]` | works on Linux | Stop and delete a VM |
 | `status [name]` | works on Linux | Show the state of a VM |

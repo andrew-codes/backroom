@@ -9,6 +9,8 @@
 - `internal/qemu` - platform-neutral QEMU pieces: QMP client, argv builder, PPM to PNG. No process management.
 - `internal/hyperv` - platform-neutral Hyper-V pieces: PowerShell script builders (`PowerShell`), the `Runner` that executes them, RGB565 to PNG, and `DialPipe` (Windows only). Nothing else may build PowerShell text.
 - `internal/paths` - state directory layout (`$BACKROOM_HOME`).
+- `internal/vzstore`, `internal/vzctl`, `internal/vzhost`, `internal/ipsw` - macOS driver parts, all pure Go and tested everywhere. `vzstore` is the on-disk layout and the two-guest limit, `vzctl` the host control protocol, `vzhost` the host process logic behind `Framework` and `Machine`, `ipsw` the restore image cache. The driver itself is `internal/backend/vz*.go` (portable, behind `vzSys`); only `Default` and the real `darwinSys` are `_darwin.go`.
+- `cmd/backroom-vzhost`, `cmd/backroom-agent` (darwin) - cgo bindings only. Keep logic out of them; they are excluded from coverage.
 - `internal/cli` - the only package that prints. Depends on `config`, `backend`, `image`, `paths`, `version`.
 - `cmd/backroom` - calls `cli.Execute`. Contains no logic.
 
@@ -17,7 +19,7 @@
 - `Config` has no image data. `ImageRef` is `name` plus `tag` and/or `digest`. Resolution to a path happens at run time via `backend.CreateSpec.ImagePath`.
 - `Parse` rejects unknown YAML fields and reports all validation problems at once (`*config.ValidationError`).
 - A driver is chosen only by the file-name suffix `_darwin.go`, `_windows.go`, `_linux.go`. `unsupported.go` covers every other GOOS. Each defines `Default() (Backend, error)`.
-- Drivers embed `stub` for what they do not implement. The Linux `qemu` driver implements create, start, stop, delete, exec, status, list and screenshot; copy, snapshot, clone and input stay stubbed. The Windows `hyperv` driver implements the same set, in `hyperv.go` (portable, driven through the `hypervControl` interface) with only `Default()` in `hyperv_windows.go`. `vz` is all stubs. Stub drivers embed `stub` and return errors wrapping `ErrNotImplemented`. Replace methods one at a time; keep `stub` for the rest.
+- Drivers embed `stub` for what they do not implement. The Linux `qemu` driver implements create, start, stop, delete, exec, status, list and screenshot; copy, snapshot, clone and input stay stubbed. The Windows `hyperv` driver implements the same set, in `hyperv.go` (portable, driven through the `hypervControl` interface) with only `Default()` in `hyperv_windows.go`. `vz` implements create, start, stop, delete, exec, status, list, screenshot and input. Stub drivers embed `stub` and return errors wrapping `ErrNotImplemented`. Replace methods one at a time; keep `stub` for the rest.
 - Guest input (`Input`, `Screenshot`) must never move the host cursor or take host focus. Reject any implementation that does.
 - Errors: text mode prints `error: <msg>` to stderr; JSON mode prints `{"error":{"code","message","details"}}` to stderr. Exit codes: 0 ok, 1 error, 2 not implemented.
 - stdout carries only the command result. Diagnostics go to stderr.

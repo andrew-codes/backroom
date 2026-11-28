@@ -70,3 +70,25 @@ func TestRoundtrip(t *testing.T) {
 		t.Errorf("got %+v", resp)
 	}
 }
+
+func TestCallMissingSocket(t *testing.T) {
+	if _, err := Call(t.TempDir()+"/nope.sock", Request{Op: OpStatus}); err == nil {
+		t.Fatal("want dial error")
+	}
+}
+
+func TestWriteFrameRejectsUnmarshalable(t *testing.T) {
+	if err := WriteFrame(&bytes.Buffer{}, make(chan int)); err == nil {
+		t.Fatal("want marshal error")
+	}
+}
+
+func TestReadFrameBadJSON(t *testing.T) {
+	var buf bytes.Buffer
+	buf.Write([]byte{0, 0, 0, 3})
+	buf.WriteString("{{{")
+	var r Request
+	if err := ReadFrame(&buf, &r); err == nil {
+		t.Fatal("want JSON error")
+	}
+}

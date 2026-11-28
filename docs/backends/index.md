@@ -9,7 +9,7 @@ backroom talks directly to the hypervisor built into each operating system. The 
 
 | OS | Backend | Name | Status |
 | --- | --- | --- | --- |
-| macOS | Apple Virtualization | `vz` | stub |
+| macOS | Apple Virtualization | `vz` | works: up, down, status, list, exec, screenshot, input; see [macOS](macos.md) |
 | Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, screenshot |
 
@@ -101,6 +101,10 @@ go test -count=1 -tags hyperv_integration -run E2EHyperV -v ./internal/cli
 ```
 
 While a guest runs, `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-VM backroom-*"` shows it. No `vmconnect.exe` window may appear at any point.
+
+## macOS (Apple Virtualization)
+
+Implemented: create, start, stop, delete, exec, status, list, screenshot and input, headless. At most two macOS guests run at once. The one-time base image setup and the verification steps are in [macOS guests](macos.md).
 
 ## Requirements elsewhere
 
