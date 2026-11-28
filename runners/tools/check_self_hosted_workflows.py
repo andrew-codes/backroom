@@ -2,8 +2,10 @@
 """Fail if a workflow that fork code can reach runs a job on a self-hosted runner.
 
 Self-hosted runners on a public repository must never run code from a fork.
-`pull_request` and `pull_request_target` workflows are the paths fork code takes,
-so any job in such a workflow that targets a self-hosted runner is an error.
+Only `push`, `workflow_dispatch` and `schedule` are safe triggers. Any other
+trigger (pull_request, pull_request_target, workflow_call, workflow_run,
+issue_comment, ...) can be started or reached by fork activity, so a self-hosted
+job in a workflow with any other trigger is an error.
 
 A job is treated as self-hosted when its `runs-on`:
   * contains the label `self-hosted`, or any label listed in SELF_HOSTED_LABELS
@@ -29,8 +31,8 @@ except ImportError:  # pragma: no cover - exercised only on a bare interpreter
     sys.stderr.write("PyYAML is required: python3 -m pip install pyyaml\n")
     raise SystemExit(2)
 
-# Triggers through which code from a fork can run.
-FORK_REACHABLE_TRIGGERS = ("pull_request", "pull_request_target")
+# Triggers that fork activity cannot start. Every other trigger is treated as fork-reachable.
+SAFE_TRIGGERS = frozenset({"push", "workflow_dispatch", "schedule"})
 
 # Labels that identify backroom's own runners, in addition to `self-hosted`.
 SELF_HOSTED_LABELS = ("self-hosted", "backroom-windows-hyperv", "backroom-linux-kvm", "backroom-macos-applevz")
@@ -88,7 +90,7 @@ def check_file(path: Path) -> list[str]:
     if not isinstance(workflow, dict):
         return []
 
-    reachable = sorted(triggers(workflow).intersection(FORK_REACHABLE_TRIGGERS))
+    reachable = sorted(triggers(workflow) - SAFE_TRIGGERS)
     if not reachable:
         return []
 

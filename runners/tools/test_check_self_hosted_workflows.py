@@ -96,6 +96,71 @@ class CheckSelfHostedWorkflows(unittest.TestCase):
                 steps: [{run: echo hi}]
         """))
 
+    def test_self_hosted_on_workflow_call_fails(self):
+        self.assertEqual(1, run("""
+            on: [push, workflow_call]
+            jobs:
+              hyperv:
+                runs-on: [self-hosted, backroom-windows-hyperv]
+                steps: [{run: echo hi}]
+        """))
+
+    def test_self_hosted_on_workflow_run_fails(self):
+        self.assertEqual(1, run("""
+            on: [push, workflow_run]
+            jobs:
+              hyperv:
+                runs-on: [self-hosted, backroom-windows-hyperv]
+                steps: [{run: echo hi}]
+        """))
+
+    def test_self_hosted_on_issue_comment_fails(self):
+        self.assertEqual(1, run("""
+            on: [push, issue_comment]
+            jobs:
+              hyperv:
+                runs-on: [self-hosted, backroom-windows-hyperv]
+                steps: [{run: echo hi}]
+        """))
+
+    def test_self_hosted_on_pull_request_review_fails(self):
+        self.assertEqual(1, run("""
+            on: [push, pull_request_review]
+            jobs:
+              hyperv:
+                runs-on: [self-hosted, backroom-windows-hyperv]
+                steps: [{run: echo hi}]
+        """))
+
+    def test_self_hosted_on_pull_request_review_comment_fails(self):
+        self.assertEqual(1, run("""
+            on: [push, pull_request_review_comment]
+            jobs:
+              hyperv:
+                runs-on: [self-hosted, backroom-windows-hyperv]
+                steps: [{run: echo hi}]
+        """))
+
+    def test_self_hosted_on_issues_fails(self):
+        self.assertEqual(1, run("""
+            on: [push, issues]
+            jobs:
+              hyperv:
+                runs-on: [self-hosted, backroom-windows-hyperv]
+                steps: [{run: echo hi}]
+        """))
+
+    def test_self_hosted_on_schedule_passes(self):
+        self.assertEqual(0, run("""
+            on:
+              schedule:
+                - cron: "0 0 * * *"
+            jobs:
+              hyperv:
+                runs-on: [self-hosted, backroom-windows-hyperv]
+                steps: [{run: echo hi}]
+        """))
+
     def test_invalid_yaml_is_an_error(self):
         self.assertEqual(2, run("on: [unclosed"))
 
