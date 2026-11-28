@@ -3,10 +3,11 @@
 ## Packages
 
 - `internal/config` - pure; no I/O except `Load`. No dependency on other internal packages.
-- `internal/backend` - the `Backend` interface and one driver per OS. Depends on `config`, plus on `agent`, `image`, `paths` and `qemu` for the Linux driver.
+- `internal/backend` - the `Backend` interface and one driver per OS. Depends on `config`, plus on `agent`, `image`, `paths` and `qemu` for the Linux driver and `agent`, `image`, `paths` and `hyperv` for the Windows driver.
 - `internal/image` - local image store (import, digest check, resolve) and the bundle manifest. Depends on `config` only.
 - `internal/agent` - guest control protocol (JSON lines over a serial port): host `Client`, guest `Serve`, Linux-only tty and PID 1 init. `cmd/backroom-agent` is the guest binary.
 - `internal/qemu` - platform-neutral QEMU pieces: QMP client, argv builder, PPM to PNG. No process management.
+- `internal/hyperv` - platform-neutral Hyper-V pieces: PowerShell script builders (`PowerShell`), the `Runner` that executes them, RGB565 to PNG, and `DialPipe` (Windows only). Nothing else may build PowerShell text.
 - `internal/paths` - state directory layout (`$BACKROOM_HOME`).
 - `internal/cli` - the only package that prints. Depends on `config`, `backend`, `image`, `paths`, `version`.
 - `cmd/backroom` - calls `cli.Execute`. Contains no logic.
@@ -16,7 +17,7 @@
 - `Config` has no image data. `ImageRef` is `name` plus `tag` and/or `digest`. Resolution to a path happens at run time via `backend.CreateSpec.ImagePath`.
 - `Parse` rejects unknown YAML fields and reports all validation problems at once (`*config.ValidationError`).
 - A driver is chosen only by the file-name suffix `_darwin.go`, `_windows.go`, `_linux.go`. `unsupported.go` covers every other GOOS. Each defines `Default() (Backend, error)`.
-- Drivers embed `stub` for what they do not implement. The Linux `qemu` driver implements create, start, stop, delete, exec, status, list and screenshot; copy, snapshot, clone and input stay stubbed. `vz` and `hyperv` are all stubs. Stub drivers embed `stub` and return errors wrapping `ErrNotImplemented`. Replace methods one at a time; keep `stub` for the rest.
+- Drivers embed `stub` for what they do not implement. The Linux `qemu` driver implements create, start, stop, delete, exec, status, list and screenshot; copy, snapshot, clone and input stay stubbed. The Windows `hyperv` driver implements the same set, in `hyperv.go` (portable, driven through the `hypervControl` interface) with only `Default()` in `hyperv_windows.go`. `vz` is all stubs. Stub drivers embed `stub` and return errors wrapping `ErrNotImplemented`. Replace methods one at a time; keep `stub` for the rest.
 - Guest input (`Input`, `Screenshot`) must never move the host cursor or take host focus. Reject any implementation that does.
 - Errors: text mode prints `error: <msg>` to stderr; JSON mode prints `{"error":{"code","message","details"}}` to stderr. Exit codes: 0 ok, 1 error, 2 not implemented.
 - stdout carries only the command result. Diagnostics go to stderr.
@@ -24,6 +25,7 @@
 - Images are bundles (`manifest.json` plus flat files), content-addressed by the sha256 of the archive as imported. `CreateSpec.ImagePath` is the extracted bundle directory. Bundle entries are flat regular files only; keep it that way, it is the path traversal defence.
 - The guest agent is on the guest's first UART (`ttyS0`) exposed by QEMU as `<vm>/agent.sock`. The kernel's console must not use it. Every image must run the agent.
 - A VM is `ID == Name`, validated as a DNS-label. State lives in `<home>/vms/<name>/` (`vm.json`, `disk.qcow2`, sockets, `qemu.pid`, `qemu.log`). Liveness is the pidfile plus a `/proc/<pid>/cmdline` check, never the pidfile alone.
+- Hyper-V: a VM is `backroom-<name>` in Hyper-V (`hyperv.HostName`) and `<home>/vms/<name>/` on disk (`vm.json`, `disk.vhdx`, `hv/`). The guest agent rides on COM1 as the named pipe `\\.\pipe\backroom-<name>` through `agent.Client.Dial`. Only `hyperv.PowerShell` talks to Hyper-V, and every value in a script goes through `quote`. Hyper-V cmdlets are not exercised off Windows; unit tests use a fake `hypervControl` or a recording `Runner`.
 - Unix socket paths are limited to about 100 chars; the driver refuses a state dir that would exceed it.
 
 ## Backend interface

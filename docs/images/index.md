@@ -16,7 +16,7 @@ An image is a bundle, distributed as a tar or tar.gz archive with flat files:
 | `manifest.json` | Required. Describes how to boot the bundle |
 | a kernel | Optional if the manifest names a bootable disk |
 | an initramfs | Optional |
-| a disk | Optional base disk, `qcow2` or `raw` |
+| a disk | Optional base disk: `qcow2` or `raw` for QEMU, `vhdx` for Hyper-V |
 
 ```json
 {
@@ -33,6 +33,7 @@ An image is a bundle, distributed as a tar or tar.gz archive with flat files:
 - `arch` must be `amd64`. Only x86-64 guests are supported today.
 - At least one of `kernel` or `disk` is required. With a kernel, QEMU boots it directly. A disk is attached as a copy-on-write overlay, so the base is never modified and each VM gets its own writable copy.
 - File names must not contain path separators.
+- The Hyper-V backend needs `"disk_format": "vhdx"` and ignores the kernel. See [Backends](../backends/index.md#build-a-hyper-v-image).
 - Every image must run the backroom guest agent, or `up` times out waiting for the guest. The agent is `cmd/backroom-agent`. It serves requests on the guest's first serial port (`/dev/ttyS0`) and can be PID 1 of an initramfs or a service in a full distro.
 
 ## Build the minimal image

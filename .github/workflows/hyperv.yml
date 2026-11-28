@@ -1,0 +1,39 @@
+name: hyperv
+
+# Boots a real guest on the self-hosted Windows runner and drives it through
+# the CLI. Self-hosted jobs must never be reachable from a fork PR, so this
+# workflow only runs on trusted triggers (see docs/runners/security.md).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hyperv-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  e2e-hyperv:
+    name: e2e (windows hyper-v)
+    runs-on: [self-hosted, windows, backroom-windows-hyperv]
+    timeout-minutes: 30
+    env:
+      # A bundle with a vhdx disk and the backroom agent on COM1. Set the repo
+      # variable HYPERV_E2E_IMAGE to its path on the runner. Without it the
+      # test skips, so the job stays green until an image exists.
+      BACKROOM_E2E_HYPERV_IMAGE: ${{ vars.HYPERV_E2E_IMAGE }}
+      BACKROOM_E2E_HYPERV_GUEST: ${{ vars.HYPERV_E2E_GUEST }}
+      BACKROOM_E2E_REQUIRE: ${{ vars.HYPERV_E2E_IMAGE != '' && '1' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Boot a guest and drive it through the CLI
+        run: go test -count=1 -tags hyperv_integration -run E2EHyperV -v ./internal/cli

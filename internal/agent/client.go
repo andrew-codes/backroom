@@ -8,13 +8,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"time"
 )
 
 // Client is the host side of the channel. Socket is the unix socket QEMU
-// exposes for the guest's serial port.
-type Client struct{ Socket string }
+// exposes for the guest's serial port. Dial, when set, replaces the unix
+// socket dial; the Hyper-V driver uses it to reach the guest's COM1 named pipe.
+type Client struct {
+	Socket string
+	Dial   func(ctx context.Context) (io.ReadWriteCloser, error)
+}
 
 // Ping succeeds once the guest agent answers.
 func (c Client) Ping(ctx context.Context) error {
@@ -55,8 +60,7 @@ func (c Client) Exec(ctx context.Context, command []string, env map[string]strin
 }
 
 func (c Client) do(ctx context.Context, req Request) (Response, error) {
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "unix", c.Socket)
+	conn, err := c.dial(ctx)
 	if err != nil {
 		return Response{}, fmt.Errorf("connect to guest agent: %w", err)
 	}
@@ -98,6 +102,14 @@ func (c Client) do(ctx context.Context, req Request) (Response, error) {
 		}
 		// Anything else is noise or the answer to an abandoned request.
 	}
+}
+
+func (c Client) dial(ctx context.Context) (io.ReadWriteCloser, error) {
+	if c.Dial != nil {
+		return c.Dial(ctx)
+	}
+	var d net.Dialer
+	return d.DialContext(ctx, "unix", c.Socket)
 }
 
 func ctxOr(ctx context.Context, err error) error {

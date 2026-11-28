@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -164,5 +166,24 @@ func TestExecEnvAndEmptyOp(t *testing.T) {
 	r := runExec(context.Background(), Request{ID: 1, Command: []string{"sh", "-c", "kill -9 $$"}})
 	if r.ExitCode != 255 {
 		t.Errorf("a signalled command must report 255, got %+v", r)
+	}
+}
+
+func TestClientCustomDial(t *testing.T) {
+	// Dial replaces the unix socket, as the Hyper-V driver does with a named pipe.
+	c := Client{Dial: func(context.Context) (io.ReadWriteCloser, error) {
+		host, guest := net.Pipe()
+		go func() {
+			_ = Serve(context.Background(), guest)
+			_ = guest.Close()
+		}()
+		return host, nil
+	}}
+	if err := c.Ping(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	failing := Client{Dial: func(context.Context) (io.ReadWriteCloser, error) { return nil, errors.New("no pipe") }}
+	if err := failing.Ping(context.Background()); err == nil || !strings.Contains(err.Error(), "no pipe") {
+		t.Errorf("err = %v", err)
 	}
 }

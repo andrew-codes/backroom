@@ -1,0 +1,128 @@
+//go:build windows && hyperv_integration
+
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"image/png"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/andrew-codes/backroom/internal/backend"
+)
+
+// Environment for the Hyper-V end-to-end test.
+const (
+	// envHyperVImage is the path to a bundle with a vhdx disk and the backroom
+	// agent on COM1; see docs/backends.
+	envHyperVImage = "BACKROOM_E2E_HYPERV_IMAGE"
+	// envHyperVGuest is "windows" or "linux" (the default); it picks the commands exec runs.
+	envHyperVGuest = "BACKROOM_E2E_HYPERV_GUEST"
+	// envHyperVRequire turns "cannot run here" skips into failures, for CI.
+	envHyperVRequire = "BACKROOM_E2E_REQUIRE"
+)
+
+// TestE2EHyperVGuestLifecycle drives the real CLI against a real Hyper-V
+// guest: image import, up, status, list, exec, screenshot, down. It needs an
+// elevated session (or Hyper-V Administrators) and skips, or fails when
+// BACKROOM_E2E_REQUIRE is set, if the image or Hyper-V is missing. The build tag
+// keeps it out of ordinary runs; the self-hosted workflow in
+// .github/workflows/hyperv.yml sets it.
+func TestE2EHyperVGuestLifecycle(t *testing.T) {
+	unavailable := func(format string, args ...any) {
+		t.Helper()
+		if os.Getenv(envHyperVRequire) != "" {
+			t.Fatalf(format, args...)
+		}
+		t.Skipf(format, args...)
+	}
+	img := os.Getenv(envHyperVImage)
+	if img == "" {
+		unavailable("%s not set; see docs/backends for how to build a Hyper-V image", envHyperVImage)
+	}
+	if out, err := osexec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+		"Get-VM | Out-Null").CombinedOutput(); err != nil {
+		unavailable("Hyper-V is not usable here (is the role enabled and is this session elevated?): %v: %s", err, out)
+	}
+
+	home, err := os.MkdirTemp("", "brk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BACKROOM_HOME", home)
+	t.Setenv(backend.EnvBootTimeout, "5m")
+	cfg := filepath.Join(home, "backroom.yaml")
+	const name = "e2e-hyperv"
+	yaml := "version: 1\nname: " + name + "\nimage: {name: e2e-hyperv, tag: test}\nresources: {cpus: 2, memory: 2GiB, disk: 1GiB}\n"
+	if err := os.WriteFile(cfg, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		Execute([]string{"-c", cfg, "down"}, &bytes.Buffer{}, &bytes.Buffer{})
+		_ = os.RemoveAll(home)
+	})
+
+	run := func(args ...string) (code int, out, errOut string) {
+		t.Helper()
+		var o, e bytes.Buffer
+		code = Execute(append([]string{"-c", cfg}, args...), &o, &e)
+		t.Logf("backroom %s -> %d\n%s%s", strings.Join(args, " "), code, o.String(), e.String())
+		return code, o.String(), e.String()
+	}
+
+	if code, _, _ := run("image", "import", img, "e2e-hyperv:test"); code != ExitOK {
+		t.Fatal("image import failed")
+	}
+	if code, out, _ := run("-o", "json", "up"); code != ExitOK || !strings.Contains(out, `"running"`) {
+		t.Fatal("up failed")
+	}
+	code, out, _ := run("-o", "json", "status")
+	var st backend.Status
+	if code != ExitOK || json.Unmarshal([]byte(out), &st) != nil || st.State != backend.StateRunning || st.VM.Name != name {
+		t.Fatalf("status: %q", out)
+	}
+	if code, out, _ := run("list"); code != ExitOK || !strings.Contains(out, name) || !strings.Contains(out, "running") {
+		t.Fatalf("list: %q", out)
+	}
+
+	echo := []string{"echo", "hello from the guest"}
+	fail := []string{"sh", "-c", "echo oops >&2; exit 3"}
+	if os.Getenv(envHyperVGuest) == "windows" {
+		echo = []string{"cmd", "/c", "echo hello from the guest"}
+		fail = []string{"cmd", "/c", "echo oops 1>&2 & exit 3"}
+	}
+	if code, out, _ := run(append([]string{"exec", name, "--"}, echo...)...); code != ExitOK || strings.TrimSpace(out) != "hello from the guest" {
+		t.Fatalf("exec echo: code=%d out=%q", code, out)
+	}
+	if code, _, errOut := run(append([]string{"exec", name, "--"}, fail...)...); code != 3 || !strings.Contains(errOut, "oops") {
+		t.Fatalf("exec exit code: code=%d err=%q", code, errOut)
+	}
+
+	shot := filepath.Join(home, "screen.png")
+	if code, _, _ := run("screenshot", name, "--file", shot); code != ExitOK {
+		t.Fatal("screenshot failed")
+	}
+	data, err := os.ReadFile(shot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pic, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("screenshot is not a PNG: %v", err)
+	}
+	if b := pic.Bounds(); b.Dx() < 320 || b.Dy() < 200 {
+		t.Errorf("screenshot is %dx%d", b.Dx(), b.Dy())
+	}
+
+	if code, _, _ := run("down"); code != ExitOK {
+		t.Fatal("down failed")
+	}
+	if out, err := osexec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+		"(Get-VM -Name 'backroom-"+name+"' -ErrorAction SilentlyContinue | Measure-Object).Count").Output(); err != nil || strings.TrimSpace(string(out)) != "0" {
+		t.Errorf("vm still defined in Hyper-V after down: %q, %v", out, err)
+	}
+}

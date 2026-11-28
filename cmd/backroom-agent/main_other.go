@@ -1,6 +1,6 @@
-//go:build !linux
+//go:build !linux && !windows
 
-// Command backroom-agent runs inside a Linux guest; it does nothing elsewhere.
+// Command backroom-agent runs inside a Linux or Windows guest; it does nothing elsewhere.
 package main
 
 import (
@@ -9,6 +9,6 @@ import (
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "backroom-agent only runs on Linux guests")
+	fmt.Fprintln(os.Stderr, "backroom-agent only runs on Linux and Windows guests")
 	os.Exit(1)
 }
