@@ -148,7 +148,7 @@ This is the de-risking step. Do it before any controller work.
 
    | Check | What it proves |
    |---|---|
-   | hypervisor present | The Hyper-V hypervisor is running under Windows |
+   | hypervisor visible to guest | A hypervisor is visible to the guest. This is also true on a plain KVM guest, so it is not proof Hyper-V runs; vmms, Get-VMHost and the test VM are the real proof |
    | Hyper-V feature state | The role is installed |
    | hypervisorlaunchtype | The hypervisor starts at boot |
    | vmms service | The Hyper-V management service is running |

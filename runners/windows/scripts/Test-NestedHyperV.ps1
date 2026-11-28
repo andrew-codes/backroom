@@ -10,7 +10,8 @@ check passed.
 
 Checks, in order:
   1. Windows edition and build
-  2. A hypervisor is present (the Hyper-V root partition, not just a KVM guest)
+  2. A hypervisor is visible to the guest (true on any KVM guest, so not proof Hyper-V runs;
+     vmms, Get-VMHost and the test VM are the real proof)
   3. The Hyper-V role or feature is installed and hypervisorlaunchtype is Auto
   4. The vmms service is running
   5. Get-VMHost answers
@@ -150,9 +151,9 @@ $hypervisorPresent = [bool]$cs.HypervisorPresent
 $proc = Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1
 $cpuEvidence = 'CPU: {0}; model={1}' -f $proc.Name.Trim(), $cs.Model
 if ($hypervisorPresent) {
-    Add-Result -Name 'hypervisor present' -Status PASS -Evidence ("Win32_ComputerSystem.HypervisorPresent = True`n$cpuEvidence")
+    Add-Result -Name 'hypervisor visible to guest' -Status PASS -Evidence ("Win32_ComputerSystem.HypervisorPresent = True`n$cpuEvidence")
 } else {
-    Add-Result -Name 'hypervisor present' -Status FAIL -Evidence ("Win32_ComputerSystem.HypervisorPresent = False. The Hyper-V hypervisor is not running.`n$cpuEvidence")
+    Add-Result -Name 'hypervisor visible to guest' -Status FAIL -Evidence ("Win32_ComputerSystem.HypervisorPresent = False. No hypervisor is visible to the guest; check that nested virtualization is enabled on the Proxmox VM.`n$cpuEvidence")
 }
 
 # 3. Role / feature and boot setting ------------------------------------------
