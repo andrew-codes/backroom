@@ -133,8 +133,8 @@ echo "backroom linux guest, kernel \$(uname -r)" | tee /dev/tty0
 # A shell on the display, so keyboard input has somewhere to go.
 (while :; do sh </dev/tty1 >/dev/tty1 2>&1; sleep 1; done) &
 # The qemu driver puts the agent on a virtio-serial port and says so on the
-# command line. The port shows up a moment after virtio_console loads; find it
-# by its name.
+# command line. virtio_console is built into the kernel, so the port shows up
+# shortly after boot; find it by its name.
 case \$(cat /proc/cmdline) in
 *backroom.agent=virtio-serial*)
 	n=0
