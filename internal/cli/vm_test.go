@@ -27,6 +27,12 @@ type fakeBackend struct {
 	exec    backend.ExecResult
 	execReq backend.ExecRequest
 	png     []byte
+	copied  []copyCall
+}
+
+type copyCall struct {
+	id  string
+	req backend.CopyRequest
 }
 
 func newFake() *fakeBackend {
@@ -82,6 +88,11 @@ func (f *fakeBackend) List(context.Context) ([]backend.Status, error) {
 func (f *fakeBackend) Exec(_ context.Context, _ string, req backend.ExecRequest) (backend.ExecResult, error) {
 	f.execReq = req
 	return f.exec, nil
+}
+
+func (f *fakeBackend) Copy(_ context.Context, id string, req backend.CopyRequest) error {
+	f.copied = append(f.copied, copyCall{id, req})
+	return nil
 }
 
 func (f *fakeBackend) Screenshot(context.Context, string) ([]byte, error) { return f.png, nil }
@@ -192,6 +203,46 @@ func TestExecPropagatesExitCode(t *testing.T) {
 	}
 	if code, _, errText = execWith(t, d, "exec", "--env", "bad", "demo", "--", "true"); code != ExitError || !strings.Contains(errText, "KEY=VALUE") {
 		t.Fatalf("bad env: code=%d err=%q", code, errText)
+	}
+}
+
+func TestCp(t *testing.T) {
+	f := newFake()
+	d := f.deps(t, image.Store{Root: t.TempDir()})
+	for _, tc := range []struct {
+		args []string
+		want copyCall
+	}{
+		{[]string{"a.txt", "demo:/tmp/a.txt"}, copyCall{"demo", backend.CopyRequest{HostPath: "a.txt", GuestPath: "/tmp/a.txt", ToGuest: true}}},
+		{[]string{"demo:/var/log", "./logs"}, copyCall{"demo", backend.CopyRequest{HostPath: "./logs", GuestPath: "/var/log"}}},
+		// A host path with a colon, or a name that is not a VM name, stays a host path.
+		{[]string{"./a:b", "vm-1:rel/dir"}, copyCall{"vm-1", backend.CopyRequest{HostPath: "./a:b", GuestPath: "rel/dir", ToGuest: true}}},
+		{[]string{"Bad_Name:x", "vm2:/y"}, copyCall{"vm2", backend.CopyRequest{HostPath: "Bad_Name:x", GuestPath: "/y", ToGuest: true}}},
+	} {
+		f.copied = nil
+		code, out, errText := execWith(t, d, append([]string{"cp"}, tc.args...)...)
+		if code != ExitOK || len(f.copied) != 1 || f.copied[0] != tc.want || out != tc.args[0]+" -> "+tc.args[1]+"\n" {
+			t.Errorf("%v: code=%d out=%q err=%q copied=%+v", tc.args, code, out, errText, f.copied)
+		}
+	}
+
+	code, out, _ := execWith(t, d, "-o", "json", "cp", "x", "demo:/y")
+	var res struct {
+		Name   string `json:"name"`
+		Copied bool   `json:"copied"`
+	}
+	if code != ExitOK || json.Unmarshal([]byte(out), &res) != nil || res.Name != "demo" || !res.Copied {
+		t.Errorf("json: code=%d out=%q", code, out)
+	}
+
+	for name, args := range map[string][]string{
+		"no vm side":    {"a", "b"},
+		"two vm sides":  {"a:/x", "b:/y"},
+		"empty vm path": {"a", "demo:"},
+	} {
+		if code, _, errText := execWith(t, d, append([]string{"cp"}, args...)...); code != ExitError || !strings.Contains(errText, "cp:") {
+			t.Errorf("%s: code=%d err=%q", name, code, errText)
+		}
 	}
 }
 

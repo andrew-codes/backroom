@@ -187,6 +187,23 @@ func TestMarshal(t *testing.T) {
 	}
 }
 
+func TestDurationJSONRoundTrip(t *testing.T) {
+	data, err := json.Marshal(Provision{Name: "x", Run: "y", Timeout: Duration(90 * time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p Provision
+	if err := json.Unmarshal(data, &p); err != nil || time.Duration(p.Timeout) != 90*time.Second {
+		t.Fatalf("round trip = %+v, %v", p, err)
+	}
+	for _, bad := range []string{`5`, `"soon"`} {
+		var d Duration
+		if err := json.Unmarshal([]byte(bad), &d); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}
+
 func TestExampleIsValid(t *testing.T) {
 	if _, err := Load(filepath.Join("..", "..", "examples", DefaultFile)); err != nil {
 		t.Fatalf("examples/backroom.yaml: %v", err)

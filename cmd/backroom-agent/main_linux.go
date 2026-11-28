@@ -30,7 +30,7 @@ func main() {
 		return
 	}
 	for {
-		f, err := agent.OpenSerial(*dev)
+		f, err := agent.OpenChannel(*dev)
 		if err == nil {
 			if isInit {
 				fmt.Println("backroom guest ready on", *dev)

@@ -60,6 +60,12 @@ func handle(ctx context.Context, req Request) Response {
 		return Response{ID: req.ID}
 	case OpExec:
 		return runExec(ctx, req)
+	case OpPut:
+		return failed(req.ID, runPut(req))
+	case OpGet:
+		return runGet(req)
+	case OpMount:
+		return failed(req.ID, runMount(req))
 	default:
 		return Response{ID: req.ID, Error: fmt.Sprintf("unknown op %q", req.Op)}
 	}
@@ -100,4 +106,12 @@ func runExec(ctx context.Context, req Request) Response {
 		resp.ExitCode = 127
 	}
 	return resp
+}
+
+// failed turns an error into the response of a request.
+func failed(id uint64, err error) Response {
+	if err != nil {
+		return Response{ID: id, Error: err.Error()}
+	}
+	return Response{ID: id}
 }

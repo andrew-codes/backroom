@@ -14,7 +14,7 @@ The tool and the VM definition are separate from the VM image. A small `backroom
 
 ## Status
 
-Early. On Linux, backroom runs real VMs: `up`, `status`, `ls`, `exec`, `run`, `screenshot` and `down` work against a QEMU guest, using KVM when available. The same commands work on Windows against a Hyper-V guest, and on Apple silicon against a macOS or arm64 Linux guest (Apple Virtualization, headless). On macOS, the same commands work against a Windows 11 ARM64 guest on QEMU with `hvf`. Commands not listed here return a "not implemented" error. See the [CLI reference](docs/cli/index.md) for what works.
+Early. On Linux, backroom runs real VMs: `up`, `status`, `ls`, `exec`, `run`, `screenshot` and `down` work against a QEMU guest, using KVM when available. The same commands work on Windows against a Hyper-V guest, and on Apple silicon against a macOS or arm64 Linux guest (Apple Virtualization, headless). On macOS, the same commands work against a Windows 11 ARM64 guest on QEMU with `hvf`. On Linux, `cp`, `mounts`, `ports` and `provision` work too. Commands not listed here return a "not implemented" error. See the [CLI reference](docs/cli/index.md) for what works.
 
 ## Documentation
 

@@ -52,7 +52,7 @@ Errors go to stderr. With `--output json` they look like this:
 | `exec <name> -- <cmd...>` | works on Linux | Run a command in a VM |
 | `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
 | `screenshot <name>` | works on Linux | Capture the guest display as a PNG |
-| `cp <src> <dst>` | stub | Copy files between host and VM |
+| `cp <src> <dst>` | works with the `qemu` backend | Copy files between host and VM |
 
 Commands marked stub validate their arguments and then return exit code 2.
 
@@ -60,7 +60,16 @@ Commands marked stub validate their arguments and then return exit code 2.
 
 ### up
 
-Resolves the image named in the definition from the local store (it fails with `not_found` if it was never imported), creates the VM if it does not exist, starts it and waits until the guest agent answers. It is safe to repeat. A config with `mounts` or `provision` steps returns "not implemented" on Linux for now.
+Resolves the image named in the definition from the local store (it fails with `not_found` if it was never imported), creates the VM if it does not exist, starts it and waits until the guest agent answers. It is safe to repeat. `mounts` are attached and `provision` steps run (once, on the first boot) before `up` returns; a failing step fails `up`. See [Backends](../backends/index.md#linux-qemukvm).
+
+### cp
+
+```sh
+backroom cp ./build.sh demo:/tmp/build.sh   # host to guest
+backroom cp demo:/var/log ./logs            # guest to host
+```
+
+Exactly one side is `<name>:<path>`, a path inside the named running VM. The other is a host path. A host path that contains a colon can be written with a leading `./`. Like `cp -r`, the copy goes into the destination when that is an existing directory, else it becomes the destination. Regular files, directories and symlinks are copied with their permission bits; devices, sockets and pipes are an error. Entries in a guest-to-host copy that would land outside the destination are refused. With `--output json` it prints `{name, src, dst, copied}`.
 
 ### exec
 

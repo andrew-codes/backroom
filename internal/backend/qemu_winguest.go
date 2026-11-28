@@ -41,8 +41,13 @@ func (b *qemuBackend) seedUEFIVars(dir, imagePath string, m *image.Manifest) err
 	return qemu.CopyFile(tmpl, dst)
 }
 
-// prepareARM64 fills in the firmware and TPM fields of m and starts swtpm.
-func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, m *qemu.Machine) error {
+// prepareARM64 fills in the firmware fields of m, for a guest that boots from
+// UEFI, and starts swtpm for a Windows guest. A Linux guest with a kernel boots
+// directly and needs neither.
+func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, manifest *image.Manifest, m *qemu.Machine) error {
+	if manifest.GuestOS() == image.OSLinux && manifest.Kernel != "" {
+		return nil
+	}
 	code, _, err := qemu.FindUEFI(bin)
 	if err != nil {
 		return err
@@ -51,6 +56,9 @@ func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, m *qemu
 	m.UEFIVars = filepath.Join(dir, uefiVarsFile)
 	if !fileExistsAt(m.UEFIVars) {
 		return fmt.Errorf("vm UEFI variable store %s is missing; delete and recreate the vm", m.UEFIVars)
+	}
+	if manifest.GuestOS() != image.OSWindows {
+		return nil
 	}
 	if err := b.startSwtpm(ctx, dir); err != nil {
 		return err

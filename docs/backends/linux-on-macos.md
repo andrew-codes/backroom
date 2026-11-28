@@ -60,6 +60,10 @@ A bundle is a tar or tar.gz with a `manifest.json` and flat files. For `vz` it m
 - For a screenshot the guest needs a virtio GPU driver (`virtio_gpu`) and a framebuffer console, or a display server. For keyboard input it needs USB HID (`xhci_pci`, `usbhid`).
 - `mounts` in the definition are shared with virtio-fs under the tag `backroom`: run `mount -t virtiofs backroom /mnt` in the guest and each host directory appears as a subdirectory named after it. `target` is not used.
 
+## Run the same image on QEMU
+
+The image also runs on the `qemu` backend (`backend: qemu`), which on Apple silicon uses `hvf`. Install QEMU with `brew install qemu` first. The image's `/init` sees `backroom.agent=virtio-serial` on the kernel command line, which the QEMU driver adds, and starts the agent on the virtio-serial port instead of vsock. Unlike `vz`, QEMU gives you `mounts` (virtio-9p, mounted at each `target`), `provision`, `ports` and `cp`. `make e2e-arm64` runs the whole flow. See [Backends](index.md#linux-qemukvm).
+
 ## What it uses
 
 A virtio block device for the disk, virtio network with NAT, virtio GPU, USB keyboard and pointer, virtio entropy, virtio socket and a virtio console that backroom logs to `console.log` in the VM directory. The guest agent speaks to the host over the virtio socket; the host proxies it to `agent.sock`, so `exec` needs no guest network.
@@ -70,7 +74,7 @@ A virtio block device for the disk, virtio network with NAT, virtio GPU, USB key
 
 ## Limits
 
-`ports`, `provision`, `copy`, `snapshot` and `clone` are not implemented yet. Rosetta, audio and bridged networking are not set up. The guest display is fixed at 1280 by 800.
+`ports`, `provision`, `copy`, `snapshot` and `clone` are not implemented on `vz` yet (the `qemu` backend has `ports`, `provision` and `copy`, see above). Rosetta, audio and bridged networking are not set up. The guest display is fixed at 1280 by 800.
 
 ## Verify on this Mac
 

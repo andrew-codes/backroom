@@ -1,8 +1,10 @@
 #!/bin/sh
-# Build a minimal arm64 Linux guest image for the macOS vz driver: a Debian
-# kernel plus an initramfs whose /init loads the virtio modules, configures
-# the network and starts the backroom guest agent on vsock port 1024, with
-# busybox for a shell and basic tools. The result is an image bundle archive for
+# Build a minimal arm64 Linux guest image for the macOS vz driver and the qemu
+# driver: a Debian kernel plus an initramfs whose /init loads the virtio
+# modules, configures the network and starts the backroom guest agent, with
+# busybox for a shell and basic tools. The agent listens on vsock port 1024
+# (vz), or on the virtio-serial port named org.backroom.agent.0 when the qemu
+# driver says so with backroom.agent=virtio-serial on the kernel command line. The result is an image bundle archive for
 # `backroom image import` (manifest: os linux, arch arm64, direct kernel boot).
 #
 # Usage: images/linux-arm64/build.sh <output.tar.gz>
@@ -28,7 +30,7 @@ trap 'rm -rf "$work"' EXIT
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'; }
 
 # Modules the guest loads, in order. Their dependencies come along.
-modules="vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport virtio_blk virtio_net virtio-gpu xhci_pci usbhid hid_generic"
+modules="vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport virtio_blk virtio_net virtio-gpu xhci_pci usbhid hid_generic 9pnet_virtio 9p"
 
 # Commands the guest gets as busybox applets.
 applets="sh ash cat echo ls pwd env id uname sleep true false mkdir rm cp mv ln chmod date head tail wc tr sort uniq grep sed awk cut seq tee touch printf test [ ps kill mount umount df free dmesg hostname readlink basename dirname insmod lsmod ip ifconfig udhcpc route nslookup wget nc setsid cttyhack poweroff reboot halt"
@@ -130,6 +132,22 @@ ip link set eth0 up 2>/dev/null && udhcpc -i eth0 -q -n -s /usr/share/udhcpc/def
 echo "backroom linux guest, kernel \$(uname -r)" | tee /dev/tty0
 # A shell on the display, so keyboard input has somewhere to go.
 (while :; do sh </dev/tty1 >/dev/tty1 2>&1; sleep 1; done) &
+# The qemu driver puts the agent on a virtio-serial port and says so on the
+# command line. The port shows up a moment after virtio_console loads; find it
+# by its name.
+case \$(cat /proc/cmdline) in
+*backroom.agent=virtio-serial*)
+	n=0
+	while [ \$n -lt 100 ]; do
+		for f in /sys/class/virtio-ports/*/name; do
+			[ -r "\$f" ] && [ "\$(cat \$f)" = org.backroom.agent.0 ] && exec /agent -dev "/dev/\$(basename \$(dirname \$f))"
+		done
+		n=\$((n+1))
+		sleep 0.1
+	done
+	echo "init: no agent port" >&2
+	;;
+esac
 exec /agent -vsock-port 1024
 INIT
 chmod 0755 "$root/init"

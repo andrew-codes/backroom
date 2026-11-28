@@ -261,6 +261,67 @@ func TestArgsARM64Windows(t *testing.T) {
 	}
 }
 
+func TestArgsARM64Linux(t *testing.T) {
+	m := Machine{
+		Name: "lx", Arch: ArchARM64, OS: OSLinux, Accel: AccelKVM, CPUs: 2, MemoryMiB: 1024,
+		Kernel: "/img/Image", Initrd: "/img/initrd", Cmdline: "console=tty0 " + AgentCmdlineArg,
+		Disk: "/vm/disk.qcow2", DiskFormat: "qcow2",
+		QMPSocket: "/vm/qmp.sock", AgentSocket: "/vm/agent.sock", PIDFile: "/vm/qemu.pid",
+		Ports: []config.Port{{Host: 8080, Guest: 80, Protocol: "tcp"}},
+	}
+	a := strings.Join(m.Args(), " ")
+	for _, want := range []string{
+		"-machine virt,accel=kvm,gic-version=3,highmem=on", "-cpu host", "-device virtio-gpu-pci",
+		"-chardev socket,id=agent,path=/vm/agent.sock,server=on,wait=off",
+		"-device virtio-serial-pci", "-device virtserialport,chardev=agent,name=" + AgentPortName,
+		"-kernel /img/Image", "-initrd /img/initrd", "-append console=tty0 backroom.agent=virtio-serial",
+		"-device virtio-blk-pci,drive=disk0,bootindex=0", "hostfwd=tcp:127.0.0.1:8080-:80",
+	} {
+		if !strings.Contains(a, want) {
+			t.Errorf("args missing %q:\n%s", want, a)
+		}
+	}
+	for _, bad := range []string{"pflash", "ramfb", "tpm", " -serial ", "q35"} {
+		if strings.Contains(a, bad) {
+			t.Errorf("a direct kernel boot must not use %q:\n%s", bad, a)
+		}
+	}
+
+	// Without a kernel the guest boots from its disk through UEFI.
+	m.Kernel, m.Initrd, m.Cmdline = "", "", ""
+	m.UEFICode, m.UEFIVars = "/fw/code.fd", "/vm/vars.fd"
+	a = strings.Join(m.Args(), " ")
+	for _, want := range []string{"unit=0,readonly=on,file=/fw/code.fd", "unit=1,file=/vm/vars.fd"} {
+		if !strings.Contains(a, want) {
+			t.Errorf("uefi args missing %q:\n%s", want, a)
+		}
+	}
+	if strings.Contains(a, "-kernel") {
+		t.Errorf("a disk boot has no kernel:\n%s", a)
+	}
+}
+
+func TestArgsShares(t *testing.T) {
+	shares := []Share{{Tag: ShareTag(0), Path: "/srv/a,b"}, {Tag: ShareTag(1), Path: "/srv/ro", ReadOnly: true}}
+	for _, m := range []Machine{
+		{Name: "x", Accel: AccelTCG, CPUs: 1, MemoryMiB: 256, Shares: shares},
+		{Name: "x", Arch: ArchARM64, OS: OSLinux, Accel: AccelTCG, CPUs: 1, MemoryMiB: 256, Shares: shares},
+	} {
+		a := strings.Join(m.Args(), " ")
+		for _, want := range []string{
+			"-fsdev local,id=fs0,path=/srv/a,,b,security_model=none,multidevs=remap -device virtio-9p-pci,fsdev=fs0,mount_tag=backroom0",
+			"-fsdev local,id=fs1,path=/srv/ro,security_model=none,multidevs=remap,readonly=on -device virtio-9p-pci,fsdev=fs1,mount_tag=backroom1",
+		} {
+			if !strings.Contains(a, want) {
+				t.Errorf("%s args missing %q:\n%s", m.Arch, want, a)
+			}
+		}
+	}
+	if strings.Contains(strings.Join(Machine{Name: "x", Accel: AccelTCG}.Args(), " "), "fsdev") {
+		t.Error("no shares, no fsdev")
+	}
+}
+
 func TestBinaryFor(t *testing.T) {
 	if BinaryFor(ArchARM64) != "qemu-system-aarch64" || BinaryFor(ArchAMD64) != Binary || BinaryFor("") != Binary {
 		t.Error("BinaryFor mapping is wrong")

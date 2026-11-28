@@ -159,6 +159,20 @@ func (d Duration) String() string { return time.Duration(d).String() }
 // MarshalJSON renders the duration as a string.
 func (d Duration) MarshalJSON() ([]byte, error) { return []byte(strconv.Quote(d.String())), nil }
 
+// UnmarshalJSON parses the string form written by MarshalJSON.
+func (d *Duration) UnmarshalJSON(data []byte) error {
+	raw, err := strconv.Unquote(string(data))
+	if err != nil {
+		return fmt.Errorf("invalid duration %s: want a string such as \"5m\"", data)
+	}
+	v, err := time.ParseDuration(raw)
+	if err != nil {
+		return fmt.Errorf("invalid duration %q: %w", raw, err)
+	}
+	*d = Duration(v)
+	return nil
+}
+
 // MarshalYAML renders the duration as a string.
 func (d Duration) MarshalYAML() (any, error) { return d.String(), nil }
 

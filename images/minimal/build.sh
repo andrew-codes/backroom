@@ -6,9 +6,11 @@
 # Usage: images/minimal/build.sh <output.tar.gz>
 #
 # Needs: go (or AGENT), cpio, gzip, tar, and on Debian or Ubuntu amd64 apt-get,
-# apt-cache and dpkg-deb so the kernel and busybox can be fetched. Elsewhere, point these
-# at your own files:
+# apt-cache, dpkg-deb and zstd so the kernel, its modules and busybox can be
+# fetched. Elsewhere, point these at your own files:
 #   KERNEL   path to an x86-64 bzImage (a distro vmlinuz works)
+#   KMODULES directory holding that kernel's modules (usr/lib/modules/<version>),
+#            for the network and 9p drivers; without it the guest has neither
 #   BUSYBOX  path to a static x86-64 busybox binary
 #   AGENT    path to a static linux/amd64 backroom-agent (default: built here)
 # Prints the bundle's sha256 digest on success.
@@ -21,7 +23,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # Commands the guest gets as busybox applets. Extend as tests need them.
-applets="sh ash cat echo ls pwd env id uname sleep true false mkdir rm cp mv ln chmod date head tail wc tr sort uniq grep sed awk cut seq tee touch printf test [ ps kill mount umount df free dmesg hostname readlink basename dirname"
+applets="sh ash cat echo ls pwd env id uname sleep true false mkdir rm cp mv ln chmod date head tail wc tr sort uniq grep sed awk cut seq tee touch printf test [ ps kill mount umount df free dmesg hostname readlink basename dirname insmod ip udhcpc nc"
+
+# Kernel modules the guest loads, in order; their dependencies come along.
+modules="virtio_net 9pnet_virtio 9p"
 
 fetch_deb() { # <package> <dest dir>
 	mkdir -p "$2/dl" "$2/x"
@@ -50,6 +55,12 @@ if [ -z "${KERNEL:-}" ]; then
 	[ -n "$pkg" ] || { echo "cannot find the generic kernel package; set KERNEL" >&2; exit 1; }
 	fetch_deb "$pkg" "$work/k"
 	KERNEL=$(ls "$work"/k/x/boot/vmlinuz-* | head -n 1)
+	# The modules live in linux-modules-<version>-generic, a dependency of the image.
+	mpkg=$(apt-cache depends "$pkg" | sed -n 's/^ *Depends: \(linux-modules-[0-9][^ ]*\)$/\1/p' | head -n 1)
+	if [ -n "$mpkg" ] && [ -z "${KMODULES:-}" ]; then
+		fetch_deb "$mpkg" "$work/mod"
+		KMODULES=$(ls -d "$work"/mod/x/usr/lib/modules/* "$work"/mod/x/lib/modules/* 2>/dev/null | head -n 1)
+	fi
 fi
 
 # 4. The initramfs tree.
@@ -59,6 +70,68 @@ install -m 0755 "$AGENT" "$root/init"
 install -m 0755 "$BUSYBOX" "$root/bin/busybox"
 for a in $applets; do ln -s busybox "$root/bin/$a"; done
 printf 'root:x:0:0:root:/:/bin/sh\n' >"$root/etc/passwd"
+mkdir -p "$root/usr/share/udhcpc" "$root/m"
+mv "$root/init" "$root/agent"
+
+# The modules, decompressed (busybox cannot read .ko.zst or .ko.xz) and ordered
+# dependencies first. The dependencies come from each module's "depends=" entry.
+insmods=
+if [ -n "${KMODULES:-}" ]; then
+	norm() { printf %s "$1" | tr - _; }
+	unpack() { case $1 in *.zst) zstd -dcq "$1" ;; *.xz) xz -dc "$1" ;; *) cat "$1" ;; esac; }
+	find "$KMODULES" -name '*.ko*' | while read -r f; do
+		b=$(basename "$f"); b=${b%%.ko*}
+		echo "$(norm "$b") $f"
+	done >"$work/index"
+	: >"$work/seen"
+	: >"$work/order"
+	visit() ( # visit <module name>: append its dependencies, then it, to order
+		grep -qx "$1" "$work/seen" && exit 0
+		echo "$1" >>"$work/seen"
+		f=$(awk -v n="$1" '$1==n {print $2; exit}' "$work/index")
+		[ -n "$f" ] || exit 0 # built into the kernel
+		for d in $(unpack "$f" | tr '\0' '\n' | grep -a '^depends=' | head -n 1 | cut -d= -f2 | tr , ' '); do
+			visit "$(norm "$d")"
+		done
+		echo "$f" >>"$work/order"
+	)
+	for m in $modules; do visit "$(norm "$m")"; done
+	while read -r f; do
+		b=$(basename "$f"); b=${b%%.ko*}.ko
+		unpack "$f" >"$root/m/$b"
+		insmods="$insmods
+insmod /m/$b || echo \"init: cannot load $b\" >&2"
+	done <"$work/order"
+else
+	echo "warning: no KMODULES, so the guest gets no network and no 9p mounts" >&2
+fi
+
+cat >"$root/usr/share/udhcpc/default.script" <<'SCRIPT'
+#!/bin/sh
+case $1 in
+bound|renew)
+	ip addr flush dev "$interface" 2>/dev/null
+	ip addr add "$ip/${mask:-24}" dev "$interface"
+	[ -n "$router" ] && ip route add default via "${router%% *}" dev "$interface"
+	;;
+esac
+SCRIPT
+chmod 0755 "$root/usr/share/udhcpc/default.script"
+
+# PID 1: load the drivers, bring the network up, then become the agent, which
+# keeps PID 1 (it mounts /proc, /sys and /dev itself).
+cat >"$root/init" <<INIT
+#!/bin/busybox sh
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+$insmods
+ip link set lo up
+ip link set eth0 up 2>/dev/null && udhcpc -i eth0 -q -n -s /usr/share/udhcpc/default.script >/dev/null 2>&1 &
+exec /agent
+INIT
+chmod 0755 "$root/init"
 (cd "$root" && find . | LC_ALL=C sort | cpio -o -H newc --owner=0:0 --quiet | gzip -9n) >"$work/initrd.img"
 
 # 5. The bundle.
