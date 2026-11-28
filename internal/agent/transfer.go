@@ -154,6 +154,9 @@ func extractEntry(tr *tar.Reader, hdr *tar.Header, target string) error {
 	mode := fs.FileMode(hdr.Mode).Perm() //nolint:gosec // permission bits only
 	switch hdr.Typeflag {
 	case tar.TypeDir:
+		if fi, err := os.Lstat(target); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("unsafe archive path %q is a symlink", target)
+		}
 		if err := os.MkdirAll(target, 0o755); err != nil { //nolint:gosec // widened to the archive's mode below
 			return err
 		}

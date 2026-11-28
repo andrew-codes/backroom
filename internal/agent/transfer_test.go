@@ -199,6 +199,11 @@ func TestExtractTarRefusesUnsafeArchives(t *testing.T) {
 		"hard link":          {{Name: "top", Typeflag: tar.TypeLink, Linkname: "/etc/passwd"}},
 		"write through link": {{Name: "top/", Typeflag: tar.TypeDir, Mode: 0o755}, {Name: "top/l", Typeflag: tar.TypeSymlink, Linkname: "/tmp"}, {Name: "top/l/evil", Typeflag: tar.TypeReg, Mode: 0o644}},
 	}
+	victim := t.TempDir()
+	if err := os.Chmod(victim, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	cases["chmod through link"] = []tar.Header{{Name: "top/", Typeflag: tar.TypeDir, Mode: 0o755}, {Name: "top/l", Typeflag: tar.TypeSymlink, Linkname: victim}, {Name: "top/l/", Typeflag: tar.TypeDir, Mode: 0o777}}
 	for name, entries := range cases {
 		t.Run(name, func(t *testing.T) {
 			dst := filepath.Join(t.TempDir(), "dst")
@@ -209,6 +214,9 @@ func TestExtractTarRefusesUnsafeArchives(t *testing.T) {
 				t.Fatal("wrote outside the destination")
 			}
 		})
+	}
+	if fi, err := os.Stat(victim); err != nil || fi.Mode().Perm() != 0o500 {
+		t.Errorf("link target was chmodded: %v %v", fi, err)
 	}
 	if err := extractTar(bytes.NewReader(nil), t.TempDir()); err == nil {
 		t.Error("empty archive accepted")
