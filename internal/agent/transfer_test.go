@@ -213,6 +213,24 @@ func TestExtractTarRefusesUnsafeArchives(t *testing.T) {
 	}
 }
 
+func TestExtractTarAcceptsDotDotInsideNames(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "dst")
+	err := extractTar(tarOf(t,
+		tar.Header{Name: "top/", Typeflag: tar.TypeDir, Mode: 0o755},
+		tar.Header{Name: "top/release..notes", Typeflag: tar.TypeReg, Mode: 0o644},
+		tar.Header{Name: "top/a..b/", Typeflag: tar.TypeDir, Mode: 0o755},
+		tar.Header{Name: "top/a..b/v1..2.txt", Typeflag: tar.TypeReg, Mode: 0o644},
+	), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"release..notes", "a..b/v1..2.txt"} {
+		if _, err := os.Stat(filepath.Join(dst, p)); err != nil {
+			t.Errorf("%s not extracted: %v", p, err)
+		}
+	}
+}
+
 func TestMountValidation(t *testing.T) {
 	if r := handle(context.Background(), Request{ID: 1, Op: OpMount}); r.Error == "" {
 		t.Error("an empty mount request must fail")
