@@ -56,6 +56,12 @@ func (c *Config) Validate() error {
 		add("name: %q must be lowercase letters, digits and dashes, 1-63 chars, not starting or ending with a dash", c.Name)
 	}
 
+	switch c.Backend {
+	case "", BackendVZ, BackendHyperV, BackendQEMU:
+	default:
+		add("backend: %q must be one of vz, hyperv or qemu", c.Backend)
+	}
+
 	p = append(p, c.Image.Validate()...)
 
 	if c.Resources.CPUs < 1 || c.Resources.CPUs > 256 {

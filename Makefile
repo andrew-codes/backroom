@@ -13,7 +13,7 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 # Cross-compile matrix: GOOS/GOARCH pairs.
 TARGETS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-.PHONY: help lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e
+.PHONY: help agent-windows-arm64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -44,6 +44,9 @@ build-all: ## Cross-compile all six targets into bin/
 		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" \
 			-o $(BIN_DIR)/backroom-$$os-$$arch$$ext ./cmd/backroom; \
 	done
+
+agent-windows-arm64: ## Build the guest agent for Windows 11 ARM64 images into bin/
+	CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o $(BIN_DIR)/backroom-agent.exe ./cmd/backroom-agent
 
 docs-lint: ## Lint Markdown (README, docs, agent docs)
 	npx --yes markdownlint-cli2@0.24.2

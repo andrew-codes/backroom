@@ -21,14 +21,25 @@ const DefaultFile = "backroom.yaml"
 
 // Config is the in-memory form of a backroom.yaml file.
 type Config struct {
-	Version   int         `yaml:"version" json:"version"`
-	Name      string      `yaml:"name" json:"name"`
+	Version int    `yaml:"version" json:"version"`
+	Name    string `yaml:"name" json:"name"`
+	// Backend optionally selects the driver for this guest: vz, hyperv or
+	// qemu. Empty means the platform default (vz on macOS, hyperv on Windows,
+	// qemu on Linux). Windows guests on macOS use qemu.
+	Backend   string      `yaml:"backend,omitempty" json:"backend,omitempty"`
 	Image     ImageRef    `yaml:"image" json:"image"`
 	Resources Resources   `yaml:"resources" json:"resources"`
 	Mounts    []Mount     `yaml:"mounts,omitempty" json:"mounts,omitempty"`
 	Ports     []Port      `yaml:"ports,omitempty" json:"ports,omitempty"`
 	Provision []Provision `yaml:"provision,omitempty" json:"provision,omitempty"`
 }
+
+// Backend names accepted by Config.Backend.
+const (
+	BackendVZ     = "vz"
+	BackendHyperV = "hyperv"
+	BackendQEMU   = "qemu"
+)
 
 // ImageRef points at a base image in the local image store. At least one of
 // Tag or Digest is required; Digest pins the image content exactly.
