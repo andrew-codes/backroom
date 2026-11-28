@@ -47,3 +47,9 @@ func TestStubReturnsNotImplemented(t *testing.T) {
 		}
 	}
 }
+
+func TestNewStubNamesItself(t *testing.T) {
+	if got := NewStub("probe").Name(); got != "probe" {
+		t.Errorf("Name() = %q", got)
+	}
+}

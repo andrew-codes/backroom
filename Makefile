@@ -3,6 +3,7 @@ GOVULNCHECK_VERSION := v1.10.0
 COVERPROFILE        := coverage.out
 BIN_DIR             := bin
 E2E_IMAGE           := $(BIN_DIR)/e2e-image.tar.gz
+E2E_COVER           := e2e-coverage.out
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -59,4 +60,4 @@ e2e-image: ## Build the minimal Linux guest image for the e2e test (Debian or Ub
 	sh images/minimal/build.sh $(E2E_IMAGE)
 
 e2e: e2e-image ## Boot a real guest and drive it through the CLI (needs QEMU; uses KVM if present)
-	BACKROOM_E2E_IMAGE=$(abspath $(E2E_IMAGE)) go test -count=1 -run E2E -v ./internal/cli
+	BACKROOM_E2E_IMAGE=$(abspath $(E2E_IMAGE)) go test -count=1 -run E2E -v -covermode=atomic -coverpkg=./internal/... -coverprofile=$(E2E_COVER) ./internal/cli

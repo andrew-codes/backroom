@@ -5,7 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -240,5 +243,104 @@ func TestSplitImageName(t *testing.T) {
 		if n, tag := splitImageName(in); n != want[0] || tag != want[1] {
 			t.Errorf("%q = %q, %q", in, n, tag)
 		}
+	}
+}
+
+func TestVMCommandErrors(t *testing.T) {
+	f := newFake()
+	store := image.Store{Root: t.TempDir()}
+	d := f.deps(t, store)
+	missingCfg := filepath.Join(t.TempDir(), "none.yaml")
+	cfg := writeConfig(t, validYAML)
+
+	for name, args := range map[string][]string{
+		"down without name or config":   {"-c", missingCfg, "down"},
+		"status without name or config": {"-c", missingCfg, "status"},
+		"status of unknown vm":          {"status", "ghost"},
+		"down of unknown vm":            {"down", "ghost"},
+		"up without config":             {"-c", missingCfg, "up"},
+		"import missing file":           {"image", "import", filepath.Join(t.TempDir(), "nope.tar"), "a:1"},
+		"import bad name":               {"image", "import", bundle(t), "Bad Name:1"},
+		"exec with no command":          {"exec", "demo", "--"},
+		"screenshot to unwritable path": {"screenshot", "demo", "--file", filepath.Join(t.TempDir(), "no", "dir", "s.png")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if code, _, errText := execWith(t, d, args...); code != ExitError || errText == "" {
+				t.Fatalf("code=%d err=%q", code, errText)
+			}
+		})
+	}
+	if len(f.created) != 0 {
+		t.Errorf("failed commands must not create VMs: %+v", f.created)
+	}
+
+	// up reports a failure to start, after creating the VM.
+	if code, _, _ := execWith(t, d, "image", "import", bundle(t), "base:latest"); code != ExitOK {
+		t.Fatal("import failed")
+	}
+	bad := Deps{
+		Backend: func() (backend.Backend, error) { return &startFails{newFake()}, nil },
+		Images:  func() (image.Store, error) { return store, nil },
+	}
+	if code, _, errText := execWith(t, bad, "-c", cfg, "up"); code != ExitError || !strings.Contains(errText, "no kvm today") {
+		t.Fatalf("up with failing start: code=%d err=%q", code, errText)
+	}
+
+	// A store that cannot be opened fails image commands and up alike.
+	broken := Deps{
+		Backend: d.Backend,
+		Images:  func() (image.Store, error) { return image.Store{}, errors.New("store is gone") },
+	}
+	for _, args := range [][]string{{"image", "ls"}, {"image", "import", bundle(t), "a:1"}, {"-c", cfg, "up"}} {
+		if code, _, errText := execWith(t, broken, args...); code != ExitError || !strings.Contains(errText, "store is gone") {
+			t.Errorf("%v: code=%d err=%q", args, code, errText)
+		}
+	}
+}
+
+type startFails struct{ *fakeBackend }
+
+func (s *startFails) Start(context.Context, string) error { return errors.New("no kvm today") }
+
+func TestImageImportURL(t *testing.T) {
+	data, err := os.ReadFile(bundle(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
+	defer srv.Close()
+	d := newFake().deps(t, image.Store{Root: t.TempDir()})
+	code, out, errText := execWith(t, d, "image", "import", srv.URL+"/img.tar", "web:1")
+	if code != ExitOK || !strings.HasPrefix(out, "web:1 sha256:") {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errText)
+	}
+}
+
+func TestErrorClassification(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+		exit int
+	}{
+		{fmt.Errorf("x: %w", backend.ErrExists), codeExists, ExitError},
+		{fmt.Errorf("x: %w", backend.ErrNotFound), codeNotFound, ExitError},
+		{fmt.Errorf("x: %w", image.ErrNotFound), codeNotFound, ExitError},
+		{errors.New("other"), codeError, ExitError},
+	} {
+		if code, _, exit := classify(tc.err); code != tc.code || exit != tc.exit {
+			t.Errorf("classify(%v) = %s, %d", tc.err, code, exit)
+		}
+	}
+	if got := (&exitError{code: 7}).Error(); got != "exit status 7" {
+		t.Errorf("Error() = %q", got)
+	}
+}
+
+func TestDefaultStoreUsesHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("BACKROOM_HOME", home)
+	s, err := defaultStore()
+	if err != nil || s.Root != filepath.Join(home, "images") {
+		t.Fatalf("store = %+v, %v", s, err)
 	}
 }

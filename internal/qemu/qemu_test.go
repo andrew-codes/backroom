@@ -142,3 +142,87 @@ func TestPPMToPNG(t *testing.T) {
 		}
 	}
 }
+
+// scriptedServer accepts one unix connection and runs fn on it.
+func scriptedServer(t *testing.T, fn func(net.Conn)) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "brqs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		fn(conn)
+	}()
+	return sock
+}
+
+func TestQMPNegotiationFailures(t *testing.T) {
+	// The server hangs up before sending a greeting.
+	sock := scriptedServer(t, func(net.Conn) {})
+	if _, err := DialQMP(context.Background(), sock); err == nil || !strings.Contains(err.Error(), "greeting") {
+		t.Errorf("no greeting err = %v", err)
+	}
+	// The server greets but rejects capability negotiation.
+	sock = scriptedServer(t, func(c net.Conn) {
+		_, _ = c.Write([]byte(`{"QMP":{}}` + "\n"))
+		buf := make([]byte, 256)
+		_, _ = c.Read(buf)
+		_, _ = c.Write([]byte(`{"error":{"class":"CommandNotFound","desc":"nope"}}` + "\n"))
+	})
+	if _, err := DialQMP(context.Background(), sock); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("capabilities err = %v", err)
+	}
+}
+
+func TestQMPConnectionDropsMidCommand(t *testing.T) {
+	sock := scriptedServer(t, func(c net.Conn) {
+		_, _ = c.Write([]byte(`{"QMP":{}}` + "\n"))
+		dec := json.NewDecoder(c)
+		var req map[string]any
+		_ = dec.Decode(&req) // qmp_capabilities
+		_, _ = c.Write([]byte(`{"return":{}}` + "\n"))
+		_ = dec.Decode(&req) // the next command gets no answer
+	})
+	q, err := DialQMP(context.Background(), sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = q.Close() }()
+	if _, err := q.Execute("quit", nil); err == nil || !strings.Contains(err.Error(), "quit") {
+		t.Errorf("dropped connection err = %v", err)
+	}
+	if _, err := q.Execute("again", nil); err == nil {
+		t.Error("a closed session must keep failing")
+	}
+}
+
+func TestPPMHeaderEdgeCases(t *testing.T) {
+	// A comment between header tokens and no trailing newline after maxval's
+	// single whitespace byte must still parse.
+	ppm := append([]byte("P6 1 # width done\n1 255\n"), 1, 2, 3)
+	if _, err := PPMToPNG(bytes.NewReader(ppm)); err != nil {
+		t.Errorf("comment inside the header: %v", err)
+	}
+	for name, in := range map[string]string{
+		"non numeric size": "P6\nx 1\n255\n",
+		"comment to eof":   "P6\n# never ends",
+		"magic only":       "P6",
+		"zero width":       "P6\n0 1\n255\n",
+	} {
+		if _, err := PPMToPNG(strings.NewReader(in)); err == nil {
+			t.Errorf("%s: want error", name)
+		}
+	}
+}

@@ -101,6 +101,14 @@ jobs:
         run: make e2e
         env:
           BACKROOM_E2E_REQUIRE: "1"
+      - name: Upload e2e coverage to Codecov
+        # The e2e run covers the driver paths that unit tests cannot reach.
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: e2e-coverage.out
+          flags: e2e
+          fail_ci_if_error: false
 
   docs-lint:
     name: markdown lint

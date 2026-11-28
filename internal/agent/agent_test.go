@@ -126,3 +126,43 @@ func TestServeIgnoresNoiseAndUnknownOps(t *testing.T) {
 		t.Errorf("Serve returned %v on EOF", err)
 	}
 }
+
+func TestClientErrorsWhenGuestHangsUp(t *testing.T) {
+	dir, err := os.MkdirTemp("", "bragent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "a.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close() // never answers
+		}
+	}()
+	if err := (Client{Socket: sock}).Ping(context.Background()); err == nil || !strings.Contains(err.Error(), "guest agent") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestExecEnvAndEmptyOp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	// handle rejects a request with an unknown op without running anything.
+	if r := handle(context.Background(), Request{ID: 9, Op: "reboot"}); r.Error == "" || r.ID != 9 {
+		t.Errorf("resp = %+v", r)
+	}
+	r := runExec(context.Background(), Request{ID: 1, Command: []string{"sh", "-c", "kill -9 $$"}})
+	if r.ExitCode != 255 {
+		t.Errorf("a signalled command must report 255, got %+v", r)
+	}
+}

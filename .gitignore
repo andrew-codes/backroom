@@ -3,3 +3,4 @@ coverage.out
 *.test
 .DS_Store
 node_modules/
+e2e-coverage.out
