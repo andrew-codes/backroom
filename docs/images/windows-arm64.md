@@ -45,7 +45,6 @@ packer init .
 export PKR_VAR_windows_iso_path=$HOME/isos/Win11_ARM64.iso
 export PKR_VAR_windows_iso_checksum=sha256:<sha256 of that ISO>
 export PKR_VAR_virtio_iso_path=$HOME/isos/virtio-win.iso
-export PKR_VAR_virtio_iso_checksum=sha256:<sha256 of that ISO>
 export PKR_VAR_agent_binary=$PWD/../../../bin/backroom-agent.exe
 export PKR_VAR_windows_image_name="Windows 11 Pro"
 export PKR_VAR_build_password="$(openssl rand -base64 24)"

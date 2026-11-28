@@ -17,11 +17,6 @@ variable "virtio_iso_path" {
   description = "Path to the virtio-win ISO (it carries the ARM64 drivers)."
 }
 
-variable "virtio_iso_checksum" {
-  type        = string
-  description = "Checksum of the virtio-win ISO as sha256:<hex>."
-}
-
 variable "agent_binary" {
   type        = string
   description = "Path to backroom-agent.exe built for windows/arm64 (make agent-windows-arm64)."
