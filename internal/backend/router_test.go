@@ -233,3 +233,37 @@ func TestRoutedUsesPlatformDefault(t *testing.T) {
 		t.Error("an unknown backend must be rejected")
 	}
 }
+
+type pullFake struct {
+	*fake
+	ref  string
+	opts PullOptions
+}
+
+func (p *pullFake) PullImage(_ context.Context, ref string, opts PullOptions) error {
+	p.ref, p.opts = ref, opts
+	return nil
+}
+
+func TestRouterPullImageForwardsToDefault(t *testing.T) {
+	vz := &pullFake{fake: newFake("vz")}
+	var b Backend = newTestRouter(t, vz, newFake("qemu"))
+	p, ok := b.(ImagePuller)
+	if !ok {
+		t.Fatal("router must expose ImagePuller")
+	}
+	if err := p.PullImage(context.Background(), "macos:latest", PullOptions{Source: "x.ipsw"}); err != nil {
+		t.Fatal(err)
+	}
+	if vz.ref != "macos:latest" || vz.opts.Source != "x.ipsw" {
+		t.Errorf("not forwarded: %q %+v", vz.ref, vz.opts)
+	}
+}
+
+func TestRouterPullImageWithoutPuller(t *testing.T) {
+	r := newTestRouter(t, newFake("vz"), &pullFake{fake: newFake("qemu")})
+	err := r.PullImage(context.Background(), "macos:latest", PullOptions{})
+	if !errors.Is(err, ErrNotImplemented) {
+		t.Errorf("err = %v, want ErrNotImplemented", err)
+	}
+}

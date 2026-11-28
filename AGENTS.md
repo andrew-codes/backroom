@@ -1,6 +1,6 @@
 # backroom - agent instructions
 
-Go CLI that defines and controls ephemeral local VMs. Module `github.com/andrew-codes/backroom`. The Linux QEMU driver is real; the macOS and Windows backends are stubs.
+Go CLI that defines and controls ephemeral local VMs. Module `github.com/andrew-codes/backroom`. The Linux QEMU, Windows Hyper-V and macOS Apple Virtualization drivers are real.
 
 ## Commands
 
@@ -20,7 +20,7 @@ Run `make lint vet test docs-lint tidy-check` before declaring work done. CI run
 - `cmd/backroom/` - entrypoint only
 - `internal/cli/` - cobra commands, output formatting, exit codes
 - `internal/config/` - `backroom.yaml` types, parsing, validation
-- `internal/backend/` - `Backend` interface and per-OS drivers (Linux qemu is real, others are stubs)
+- `internal/backend/` - `Backend` interface and per-OS drivers (Linux qemu, Windows hyperv and macOS vz are real)
 - `internal/version/` - ldflags-injected build info
 - `docs/` - human docs (static-site ready). Do not put agent material here.
 - `agent-docs/` - agent-only docs. Do not link these from `docs/`.

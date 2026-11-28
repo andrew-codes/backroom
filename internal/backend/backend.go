@@ -94,6 +94,33 @@ type InputEvent struct {
 	X, Y int
 }
 
+// PullOptions tunes ImagePuller.PullImage.
+type PullOptions struct {
+	// Source is a backend-specific origin, for example a local restore image
+	// path on macOS. Empty means the backend's default source.
+	Source string
+	// SHA256 pins the expected digest of the downloaded source.
+	SHA256 string
+	// Progress receives human-readable progress lines. May be nil.
+	Progress func(string)
+}
+
+// ImagePuller is implemented by backends that build images locally, such as
+// macOS where the base image is installed from Apple's restore image.
+type ImagePuller interface {
+	// PullImage makes the image "name[:tag]" available in the local store.
+	PullImage(ctx context.Context, ref string, opts PullOptions) error
+}
+
+// ImageOwner is implemented by backends that keep their own base images, so
+// the CLI must not resolve cfg.Image in the shared bundle store for them. The
+// macOS vz driver builds images from Apple restore images (see ImagePuller).
+type ImageOwner interface {
+	// OwnsImages reports whether the driver that would create cfg manages its
+	// own images.
+	OwnsImages(cfg config.Config) bool
+}
+
 // Backend drives one virtualization platform. Implementations must be safe
 // to use from a single goroutine; callers serialize access per VM.
 type Backend interface {

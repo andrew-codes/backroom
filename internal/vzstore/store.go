@@ -1,0 +1,226 @@
+// Package vzstore is the on-disk layout of the macOS (vz) driver: where
+// images, VMs and cached restore images live, and the two-guest limit. It is
+// pure Go (no cgo, no darwin-only calls) so it is unit-tested on every OS.
+//
+// Layout under Home:
+//
+//	ipsw/<sha256>.ipsw             cached restore images, named by digest
+//	images/<name>/<tag>/           base images (see Image)
+//	vms/<id>/                      one directory per VM (see VM)
+package vzstore
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/andrew-codes/backroom/internal/paths"
+)
+
+// MaxMacGuests is Apple's limit on concurrently running macOS guests per host.
+const MaxMacGuests = 2
+
+// ErrGuestLimit is returned when starting another guest would exceed MaxMacGuests.
+var ErrGuestLimit = fmt.Errorf("macOS guest limit reached: Apple allows at most %d macOS VMs running at once on one host; stop one with `backroom down <name>`", MaxMacGuests)
+
+// ErrNotFound is returned for an unknown VM.
+var ErrNotFound = errors.New("vm not found")
+
+var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
+
+// ValidName reports whether s is safe to use as a path element.
+func ValidName(s string) bool { return safeName.MatchString(s) }
+
+// Store is a state directory.
+type Store struct{ Root string }
+
+// Open returns the store under the shared backroom state directory (paths.Home).
+func Open() (*Store, error) {
+	h, err := paths.Home()
+	if err != nil {
+		return nil, err
+	}
+	return &Store{Root: filepath.Join(h, "vz")}, nil
+}
+
+// IPSWDir holds cached restore images.
+func (s *Store) IPSWDir() string { return filepath.Join(s.Root, "ipsw") }
+
+// ImageDir is the directory of base image name:tag.
+func (s *Store) ImageDir(name, tag string) string {
+	return filepath.Join(s.Root, "images", name, tag)
+}
+
+// VMDir is the directory of VM id.
+func (s *Store) VMDir(id string) string { return filepath.Join(s.Root, "vms", id) }
+
+// Files that make up a macOS guest, in both images and VMs.
+const (
+	DiskFile      = "disk.img"
+	AuxFile       = "aux.img"
+	HWModelFile   = "hwmodel"
+	MachineIDFile = "machine-id"
+	SpecFile      = "vm.json"
+	ImageFile     = "image.json"
+	SockFile      = "control.sock"
+	AgentSockFile = "agent.sock"
+	PIDFile       = "host.pid"
+	LogFile       = "host.log"
+)
+
+// Mount shares a host directory into the guest.
+type Mount struct {
+	Source   string `json:"source"`
+	ReadOnly bool   `json:"readonly,omitempty"`
+}
+
+// Spec is the machine definition the host process boots from (vm.json).
+type Spec struct {
+	ID     string  `json:"id"`
+	Name   string  `json:"name"`
+	CPUs   uint    `json:"cpus"`
+	Memory uint64  `json:"memory_bytes"`
+	Mounts []Mount `json:"mounts,omitempty"`
+	// Display is the guest framebuffer.
+	Width  int `json:"width"`
+	Height int `json:"height"`
+	PPI    int `json:"ppi"`
+	// Image is the base image the VM was cloned from, as "name:tag".
+	Image string `json:"image,omitempty"`
+}
+
+// Image describes a base image (image.json).
+type Image struct {
+	Name        string `json:"name"`
+	Tag         string `json:"tag"`
+	IPSWSHA256  string `json:"ipsw_sha256,omitempty"`
+	IPSWURL     string `json:"ipsw_url,omitempty"`
+	Build       string `json:"build,omitempty"`
+	DiskBytes   uint64 `json:"disk_bytes"`
+	MinCPUs     uint64 `json:"min_cpus,omitempty"`
+	MinMemory   uint64 `json:"min_memory,omitempty"`
+	AgentReady  bool   `json:"agent_ready"`
+	Description string `json:"description,omitempty"`
+}
+
+// WriteJSON atomically writes v to path.
+func WriteJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// ReadJSON reads path into v.
+func ReadJSON(path string, v any) error {
+	b, err := os.ReadFile(path) //nolint:gosec // paths are built from the store root
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
+// LoadSpec reads the spec of VM id.
+func (s *Store) LoadSpec(id string) (Spec, error) {
+	var sp Spec
+	err := ReadJSON(filepath.Join(s.VMDir(id), SpecFile), &sp)
+	if errors.Is(err, os.ErrNotExist) {
+		return sp, fmt.Errorf("%w: %q", ErrNotFound, id)
+	}
+	return sp, err
+}
+
+// ListIDs returns the ids of all VMs, sorted.
+func (s *Store) ListIDs() ([]string, error) {
+	ents, err := os.ReadDir(filepath.Join(s.Root, "vms"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, e := range ents {
+		if e.IsDir() {
+			ids = append(ids, e.Name())
+		}
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
+// Resolve returns the image directory for a reference and verifies it holds
+// a complete image. tag may be empty for "latest".
+func (s *Store) Resolve(name, tag string) (string, error) {
+	if tag == "" {
+		tag = "latest"
+	}
+	if !ValidName(name) || !ValidName(tag) {
+		return "", fmt.Errorf("invalid image reference %q:%q", name, tag)
+	}
+	dir := s.ImageDir(name, tag)
+	for _, f := range []string{DiskFile, AuxFile, HWModelFile, MachineIDFile} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			return "", fmt.Errorf("image %s:%s is not in the store (%s missing); see docs/backends/macos.md: %w", name, tag, strings.TrimPrefix(f, "/"), err)
+		}
+	}
+	return dir, nil
+}
+
+// PIDAlive reports whether the host process recorded for VM id is running.
+// alive is injected so tests need no real processes.
+func (s *Store) PIDAlive(id string, alive func(pid int) bool) bool {
+	b, err := os.ReadFile(filepath.Join(s.VMDir(id), PIDFile)) //nolint:gosec // store path
+	if err != nil {
+		return false
+	}
+	var pid int
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(b)), "%d", &pid); err != nil || pid <= 0 {
+		return false
+	}
+	return alive(pid)
+}
+
+// Running returns the ids of VMs whose host process is alive.
+func (s *Store) Running(alive func(pid int) bool) ([]string, error) {
+	ids, err := s.ListIDs()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, id := range ids {
+		if s.PIDAlive(id, alive) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+// CheckGuestLimit returns ErrGuestLimit if starting VM id would exceed
+// MaxMacGuests. A VM that is already running does not count against itself.
+func (s *Store) CheckGuestLimit(id string, alive func(pid int) bool) error {
+	running, err := s.Running(alive)
+	if err != nil {
+		return err
+	}
+	n := 0
+	for _, r := range running {
+		if r != id {
+			n++
+		}
+	}
+	if n >= MaxMacGuests {
+		return fmt.Errorf("%w (running: %s)", ErrGuestLimit, strings.Join(running, ", "))
+	}
+	return nil
+}

@@ -11,7 +11,7 @@ It is a single Go binary and talks directly to the platform hypervisor: Apple Vi
 
 The tool and the way you customize a VM are separate from the VM image. Your repository holds a small `backroom.yaml`. The image is built or fetched on its own.
 
-> **Status:** early. The Linux and Windows backends run real VMs. On macOS, Windows 11 ARM64 guests run on QEMU. The default Apple Virtualization backend is a stub.
+> **Status:** early. The Linux, Windows and macOS backends run real VMs. On macOS, Windows 11 ARM64 guests run on QEMU. The default Apple Virtualization backend runs macOS guests headless.
 
 ## Contents
 

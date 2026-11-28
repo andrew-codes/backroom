@@ -53,3 +53,10 @@
 ## Pin a GitHub Action
 
 Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`. Dependabot keeps them current.
+
+## Work on the macOS driver
+
+1. Logic goes in `internal/vz*`, `internal/ipsw` or `internal/backend/vz*.go` behind an interface, with a fake in the test. Do not add logic to `cmd/backroom-vzhost`.
+2. `make build` builds and signs the helpers. An unsigned `backroom-vzhost` fails with a missing entitlement error.
+3. `make test-vz-integration` boots a real guest; it needs the base image from `docs/backends/macos.md` and skips otherwise. Never run it in a job reachable from a fork PR.
+4. Screenshot or input changes: take a screenshot of a booted guest and look at it. A black PNG means the guest is still booting.

@@ -1,4 +1,4 @@
-//go:build !linux && !windows
+//go:build !linux && !windows && !(darwin && cgo)
 
 // Command backroom-agent runs inside a Linux or Windows guest; it does nothing elsewhere.
 package main

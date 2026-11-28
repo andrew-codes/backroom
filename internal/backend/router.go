@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+
+	"github.com/andrew-codes/backroom/internal/config"
 )
 
 // Factory builds a driver on first use.
@@ -22,7 +24,10 @@ type Router struct {
 	built     map[string]Backend
 }
 
-var _ Backend = (*Router)(nil)
+var (
+	_ Backend     = (*Router)(nil)
+	_ ImagePuller = (*Router)(nil)
+)
 
 // NewRouter returns a Router over the named drivers. def must be a key of
 // factories; it is used when a definition does not choose a backend.
@@ -122,6 +127,36 @@ func (r *Router) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, err
 	}
 	return b.Create(ctx, spec)
+}
+
+// OwnsImages reports whether the driver that Create would pick for cfg keeps
+// its own images; see ImageOwner.
+func (r *Router) OwnsImages(cfg config.Config) bool {
+	name := cfg.Backend
+	if name == "" {
+		name = r.def
+	}
+	b, err := r.get(name)
+	if err != nil {
+		return false
+	}
+	o, ok := b.(ImageOwner)
+	return ok && o.OwnsImages(cfg)
+}
+
+// PullImage forwards to the default driver, which is the one that builds
+// images for this host. It returns ErrNotImplemented when that driver has no
+// image puller.
+func (r *Router) PullImage(ctx context.Context, ref string, opts PullOptions) error {
+	b, err := r.get(r.def)
+	if err != nil {
+		return err
+	}
+	p, ok := b.(ImagePuller)
+	if !ok {
+		return fmt.Errorf("image pull: %w", ErrNotImplemented)
+	}
+	return p.PullImage(ctx, ref, opts)
 }
 
 // Start forwards to the owning driver.

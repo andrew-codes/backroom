@@ -124,12 +124,7 @@ func newImageCmd(d Deps, opts *options) *cobra.Command {
 			},
 		},
 		importCmd,
-		&cobra.Command{
-			Use:   "pull <name>[:tag|@digest]",
-			Short: "Fetch an image from a registry (not implemented; use import)",
-			Args:  cobra.ExactArgs(1),
-			RunE:  stub("image pull"),
-		},
+		pullCmd(d),
 	)
 	return cmd
 }
@@ -159,13 +154,15 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 			}
 			ctx := cmd.Context()
 			if _, err := b.Status(ctx, c.Name); errors.Is(err, backend.ErrNotFound) {
-				store, err := d.Images()
-				if err != nil {
-					return err
-				}
-				path, err := store.Resolve(c.Image)
-				if err != nil {
-					return err
+				path := ""
+				if o, ok := b.(backend.ImageOwner); !ok || !o.OwnsImages(*c) {
+					store, err := d.Images()
+					if err != nil {
+						return err
+					}
+					if path, err = store.Resolve(c.Image); err != nil {
+						return err
+					}
 				}
 				if _, err := b.Create(ctx, backend.CreateSpec{Config: *c, ImagePath: path}); err != nil {
 					return err
@@ -378,13 +375,6 @@ func vmName(opts *options, args []string) (string, error) {
 	return c.Name, nil
 }
 
-// stub returns a RunE that reports the command is planned but unimplemented.
-func stub(name string) func(*cobra.Command, []string) error {
-	return func(*cobra.Command, []string) error {
-		return fmt.Errorf("%s: %w", name, backend.ErrNotImplemented)
-	}
-}
-
 func withBackend(d Deps, fn func(context.Context, backend.Backend, []string) error) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		b, err := d.Backend()
@@ -393,4 +383,37 @@ func withBackend(d Deps, fn func(context.Context, backend.Backend, []string) err
 		}
 		return fn(cmd.Context(), b, args)
 	}
+}
+
+// pullCmd is "image pull". Registries are not implemented, but a backend that
+// builds its own images (macOS installs from Apple's restore image) implements
+// backend.ImagePuller and is used here.
+func pullCmd(d Deps) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "pull <name>[:tag|@digest]",
+		Short: "Fetch an image (macOS: install from Apple's restore image; elsewhere use import)",
+		Long: "Fetch an image into the local image store. On macOS this downloads Apple's restore image " +
+			"(or uses --source), verifies and caches it, and installs macOS into a new base image. " +
+			"Other platforms have no registry yet; use `image import`.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			b, err := d.Backend()
+			if err != nil {
+				return err
+			}
+			p, ok := b.(backend.ImagePuller)
+			if !ok {
+				return fmt.Errorf("image pull: %w", backend.ErrNotImplemented)
+			}
+			source, _ := cmd.Flags().GetString("source")
+			sum, _ := cmd.Flags().GetString("sha256")
+			return p.PullImage(cmd.Context(), args[0], backend.PullOptions{
+				Source: source, SHA256: sum,
+				Progress: func(line string) { _, _ = fmt.Fprintln(d.Err, line) },
+			})
+		},
+	}
+	cmd.Flags().String("source", "", "restore image: a local .ipsw path or an https URL (default: latest for this Mac)")
+	cmd.Flags().String("sha256", "", "expected SHA-256 of the restore image")
+	return cmd
 }
