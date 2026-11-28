@@ -155,6 +155,8 @@ This is the de-risking step. Do it before any controller work.
    | Get-VMHost | Hyper-V answers management calls |
    | test VM cycle | A tiny VM was created and started, stayed `Running`, and was removed |
 
+   With `-SkipVmTest` the test VM cycle is skipped and the result reads "host checks passed, VM test skipped, nested Hyper-V not proven". Only a run with the test VM cycle proves nested Hyper-V.
+
    On failure the output includes recent Hyper-V error events, which usually name the cause.
 5. Run the soak. The soak is what finds the intermittent freezes. Eight hours is the target, and each cycle takes about 40 seconds with a 30 second hold:
 
