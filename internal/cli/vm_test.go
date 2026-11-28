@@ -96,7 +96,8 @@ func (f *fakeBackend) Copy(_ context.Context, id string, req backend.CopyRequest
 	return nil
 }
 
-func (f *fakeBackend) ExecStream(_ context.Context, _ string, _ backend.ExecRequest, stdout, stderr io.Writer) (int, error) {
+func (f *fakeBackend) ExecStream(_ context.Context, _ string, req backend.ExecRequest, stdout, stderr io.Writer) (int, error) {
+	f.execReq = req
 	_, _ = stdout.Write(f.exec.Stdout)
 	_, _ = stderr.Write(f.exec.Stderr)
 	return f.exec.ExitCode, nil

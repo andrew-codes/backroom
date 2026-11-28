@@ -777,6 +777,10 @@ func TestVZExecDefaults(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(res.Stdout), "dev s3cret-value\n") || !strings.Contains(string(res.Stdout), filepath.Base(work)) {
 		t.Fatalf("exec: %+v %v", res, err)
 	}
+	var streamed strings.Builder
+	if code, err := v.ExecStream(ctx, "d1", ExecRequest{Command: []string{"sh", "-c", "echo $MODE $TOKEN"}}, &streamed, nil); err != nil || code != 0 || streamed.String() != "dev s3cret-value\n" {
+		t.Fatalf("exec stream: %d %q %v", code, streamed.String(), err)
+	}
 	assertNoSecretOnDisk(t, v.store.VMDir("d1"), "s3cret-value")
 	if st, _ := v.store.LoadSpec("d1"); st.Exec.Secrets[0].FromEnv != "HOST_TOKEN" {
 		t.Errorf("reference not persisted: %+v", st.Exec)
@@ -784,5 +788,8 @@ func TestVZExecDefaults(t *testing.T) {
 	useSecrets(t, nil, nil)
 	if _, err := v.Exec(ctx, "d1", ExecRequest{Command: []string{"true"}}); err == nil || !strings.Contains(err.Error(), "HOST_TOKEN is not set") {
 		t.Errorf("missing secret err = %v", err)
+	}
+	if _, err := v.ExecStream(ctx, "d1", ExecRequest{Command: []string{"true"}}, nil, nil); err == nil || !strings.Contains(err.Error(), "HOST_TOKEN is not set") {
+		t.Errorf("exec stream missing secret err = %v", err)
 	}
 }

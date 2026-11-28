@@ -362,6 +362,10 @@ func TestQEMUExecDefaults(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(res.Stdout), "dev s3cret-value\n") {
 		t.Fatalf("Exec = %+v, %v", res, err)
 	}
+	var streamed strings.Builder
+	if code, err := b.ExecStream(ctx, "run", ExecRequest{Command: []string{"sh", "-c", "echo $MODE $TOKEN"}}, &streamed, nil); err != nil || code != 0 || streamed.String() != "dev s3cret-value\n" {
+		t.Fatalf("ExecStream = %d %q, %v", code, streamed.String(), err)
+	}
 	var onDisk []byte
 	onDisk, _ = os.ReadFile(filepath.Join(dir, "vm.json"))
 	if strings.Contains(string(onDisk), "s3cret-value") || !strings.Contains(string(onDisk), "HOST_TOKEN") {
@@ -370,5 +374,8 @@ func TestQEMUExecDefaults(t *testing.T) {
 	useSecrets(t, nil, nil)
 	if _, err := b.Exec(ctx, "run", ExecRequest{Command: []string{"true"}}); err == nil || !strings.Contains(err.Error(), "HOST_TOKEN is not set") {
 		t.Errorf("missing secret err = %v", err)
+	}
+	if _, err := b.ExecStream(ctx, "run", ExecRequest{Command: []string{"true"}}, nil, nil); err == nil || !strings.Contains(err.Error(), "HOST_TOKEN is not set") {
+		t.Errorf("ExecStream missing secret err = %v", err)
 	}
 }

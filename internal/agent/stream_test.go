@@ -287,3 +287,12 @@ func TestFrameWriterSplitsLargeWritesAndStopsOnSendError(t *testing.T) {
 		t.Errorf("err=%v stopped=%v", err, stopped)
 	}
 }
+
+func TestExecStreamRejectsAnUnknownUser(t *testing.T) {
+	skipWindows(t)
+	c := serveOn(t)
+	code, err := c.ExecStream(context.Background(), []string{"true"}, nil, "", "no-such-user-xyz", nil, nil)
+	if err == nil || code != 127 {
+		t.Errorf("code=%d err=%v", code, err)
+	}
+}
