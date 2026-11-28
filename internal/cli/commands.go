@@ -154,17 +154,7 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 			}
 			ctx := cmd.Context()
 			if _, err := b.Status(ctx, c.Name); errors.Is(err, backend.ErrNotFound) {
-				path := ""
-				if o, ok := b.(backend.ImageOwner); !ok || !o.OwnsImages(*c) {
-					store, err := d.Images()
-					if err != nil {
-						return err
-					}
-					if path, err = store.Resolve(c.Image); err != nil {
-						return err
-					}
-				}
-				if _, err := b.Create(ctx, backend.CreateSpec{Config: *c, ImagePath: path}); err != nil {
+				if err := createVM(ctx, d, b, *c); err != nil {
 					return err
 				}
 			} else if err != nil {
@@ -180,6 +170,23 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 			return writeStatus(d, opts, st)
 		},
 	}
+}
+
+// createVM resolves the image for c (unless the driver owns its images) and
+// creates the VM.
+func createVM(ctx context.Context, d Deps, b backend.Backend, c config.Config) error {
+	path := ""
+	if o, ok := b.(backend.ImageOwner); !ok || !o.OwnsImages(c) {
+		store, err := d.Images()
+		if err != nil {
+			return err
+		}
+		if path, err = store.Resolve(c.Image); err != nil {
+			return err
+		}
+	}
+	_, err := b.Create(ctx, backend.CreateSpec{Config: c, ImagePath: path})
+	return err
 }
 
 func newDownCmd(d Deps, opts *options) *cobra.Command {
@@ -268,40 +275,15 @@ func newExecCmd(d Deps, opts *options) *cobra.Command {
 				return errors.New("exec: no command given")
 			}
 			req := backend.ExecRequest{Command: command, Dir: dir}
-			if len(env) > 0 {
-				req.Env = map[string]string{}
-				for _, kv := range env {
-					k, v, ok := strings.Cut(kv, "=")
-					if !ok || k == "" {
-						return fmt.Errorf("invalid --env %q: want KEY=VALUE", kv)
-					}
-					req.Env[k] = v
-				}
+			var err error
+			if req.Env, err = parseEnv(env); err != nil {
+				return err
 			}
 			res, err := b.Exec(ctx, args[0], req)
 			if err != nil {
 				return err
 			}
-			if opts.output == formatJSON {
-				if err := writeJSON(d.Out, map[string]any{
-					"exit_code": res.ExitCode,
-					"stdout":    string(res.Stdout),
-					"stderr":    string(res.Stderr),
-				}); err != nil {
-					return err
-				}
-			} else {
-				if _, err := d.Out.Write(res.Stdout); err != nil {
-					return err
-				}
-				if _, err := d.Err.Write(res.Stderr); err != nil {
-					return err
-				}
-			}
-			if res.ExitCode != 0 {
-				return &exitError{code: res.ExitCode}
-			}
-			return nil
+			return writeExecResult(d, opts, nil, res)
 		}),
 	}
 	// Flags after the VM name belong to the guest command.

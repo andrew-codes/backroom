@@ -24,7 +24,7 @@ backroom [--output text|json] [--config backroom.yaml] <command>
 | 1 | Error, including invalid config and bad usage |
 | 2 | Command is planned but not implemented yet |
 
-`exec` is the exception: it exits with the exit code of the command it ran in the guest, whatever that is. A guest command that exits with 1 or 2 is then ambiguous with a backroom error, so agents should use `--output json` and read `exit_code` from the result.
+`exec` and `run` are the exception: they exit with the exit code of the command they ran in the guest, whatever that is (`run` exits 130 when interrupted). A guest command that exits with 1 or 2 is then ambiguous with a backroom error, so agents should use `--output json` and read `exit_code` from the result.
 
 ## Errors
 
@@ -50,6 +50,7 @@ Errors go to stderr. With `--output json` they look like this:
 | `status [name]` | works on Linux | Show the state of a VM |
 | `ls`, `list` | works on Linux | List VMs |
 | `exec <name> -- <cmd...>` | works on Linux | Run a command in a VM |
+| `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
 | `screenshot <name>` | works on Linux | Capture the guest display as a PNG |
 | `cp <src> <dst>` | stub | Copy files between host and VM |
 
@@ -68,6 +69,20 @@ backroom exec [--env KEY=VALUE]... [--dir /path] <name> -- <command> [args...]
 ```
 
 Runs the command in the guest and waits. Stdout and stderr are passed through. With `--output json`, stdout is `{"exit_code": 0, "stdout": "...", "stderr": "..."}`. There is no stdin and no TTY.
+
+### run
+
+```sh
+backroom run [--env KEY=VALUE]... [--dir /path] [--keep] -- <command> [args...]
+```
+
+Creates a throwaway VM from the definition file, starts it, runs one command and deletes the VM. Use it for one-off work where `up`, `exec` and `down` would be three steps. The image must already be in the store, as for `up`.
+
+- The VM is named `<name>-run-<6 hex>`, so several runs can go in parallel and none collides with the VM `up` manages. Names longer than 52 characters are shortened to fit.
+- The command's stdout and stderr are passed through, once it finishes, and `backroom` exits with its exit code. With `--output json`, stdout is `{"name": "...", "exit_code": 0, "stdout": "...", "stderr": "..."}`.
+- The VM is deleted whether the command succeeds, fails or the run is interrupted with Ctrl-C or SIGTERM. An interrupt exits 130. If the delete itself fails, the error names the VM so you can run `backroom down <name>`.
+- `--keep` skips the delete and prints the VM name on stderr, for inspecting a failure.
+- Like `exec`, `run` has no stdin and no TTY, and flags after `--` belong to the guest command.
 
 ### screenshot
 
@@ -98,4 +113,6 @@ backroom exec web-tests -- uname -a
 backroom --output json status
 backroom screenshot web-tests --file shot.png
 backroom down
+
+backroom run -- sh -c 'uname -a && make test'
 ```
