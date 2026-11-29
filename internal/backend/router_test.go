@@ -206,6 +206,25 @@ func TestRouterOwnerErrors(t *testing.T) {
 	if _, err := NewRouter("hyperv", map[string]Factory{}); err == nil {
 		t.Error("an unregistered default must be rejected")
 	}
+	// Every verb forwarded to an owner reports a failed owner lookup.
+	if _, err := r.Snapshot(ctx, "x", "s"); !errors.Is(err, boom) {
+		t.Errorf("Snapshot err = %v", err)
+	}
+	if _, err := r.Snapshots(ctx, "x"); !errors.Is(err, boom) {
+		t.Errorf("Snapshots err = %v", err)
+	}
+	if err := r.Restore(ctx, "x", "s"); !errors.Is(err, boom) {
+		t.Errorf("Restore err = %v", err)
+	}
+	if err := r.DeleteSnapshot(ctx, "x", "s"); !errors.Is(err, boom) {
+		t.Errorf("DeleteSnapshot err = %v", err)
+	}
+	if _, err := r.Clone(ctx, "x", "c"); !errors.Is(err, boom) {
+		t.Errorf("Clone err = %v", err)
+	}
+	if err := r.Stop(ctx, "x"); !errors.Is(err, boom) {
+		t.Errorf("Stop err = %v", err)
+	}
 }
 
 type errBackend struct {

@@ -272,3 +272,51 @@ func TestUpStartsExistingVMByName(t *testing.T) {
 		t.Errorf("up ghost: %d %q", code, errText)
 	}
 }
+
+// With no VM argument and no definition file there is nothing to name, so
+// every verb fails instead of guessing a target.
+func TestSnapshotVerbsNeedAVMName(t *testing.T) {
+	for _, args := range [][]string{
+		{"snapshot", "create", "s"},
+		{"snapshot", "ls"},
+		{"snapshot", "rm", "s"},
+		{"restore", "s"},
+		{"branch", "kid"},
+	} {
+		f := newSnapFake()
+		d := f.deps(t)
+		code, _, errText := execWith(t, d, append([]string{"--config", "/nonexistent/backroom.yaml"}, args...)...)
+		if code != ExitError || errText == "" || len(f.cloned) != 0 {
+			t.Errorf("%v: %d %q", args, code, errText)
+		}
+	}
+}
+
+// Backend failures on an unknown VM surface as not-found from every verb.
+func TestSnapshotVerbsUnknownVM(t *testing.T) {
+	for _, args := range [][]string{
+		{"snapshot", "create", "s", "ghost"},
+		{"snapshot", "rm", "s", "ghost"},
+		{"restore", "s", "ghost"},
+		{"branch", "kid", "ghost"},
+	} {
+		d := newSnapFake().deps(t)
+		code, _, errText := execWith(t, d, append([]string{"-o", "json"}, args...)...)
+		var body errorBody
+		if code != ExitError || json.Unmarshal([]byte(errText), &body) != nil || body.Error.Code != codeNotFound {
+			t.Errorf("%v: %d %q", args, code, errText)
+		}
+	}
+}
+
+func TestStopFlagUnknownVM(t *testing.T) {
+	for _, args := range [][]string{
+		{"restore", "s", "ghost", "--stop"},
+		{"branch", "kid", "ghost", "--stop"},
+	} {
+		d := newSnapFake().deps(t)
+		if code, _, e := execWith(t, d, args...); code != ExitError {
+			t.Errorf("%v: %d %q", args, code, e)
+		}
+	}
+}
