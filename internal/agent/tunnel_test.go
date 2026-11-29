@@ -242,7 +242,7 @@ func TestTunnelAgainstAnOldAgent(t *testing.T) {
 		n, _ := guest.Read(buf)
 		var req Request
 		_ = jsonUnmarshalLine(buf[:n], &req)
-		_, _ = guest.Write([]byte(`{"id":` + itoa(req.ID) + `,"error":"unknown op \"tunnel\""}` + "\n"))
+		_, _ = guest.Write([]byte(`{"id":` + utoa(req.ID) + `,"error":"unknown op \"tunnel\""}` + "\n"))
 	}()
 	c := Client{Dial: func(context.Context) (io.ReadWriteCloser, error) { return host, nil }}
 	if _, err := c.Tunnel(context.Background(), 80, "tcp"); err == nil || !strings.Contains(err.Error(), "does not support port forwarding") {
@@ -292,6 +292,6 @@ func TestTunnelCloseStopsTheGuestSide(t *testing.T) {
 	}
 }
 
-func itoa(v uint64) string { return strconv.FormatUint(v, 10) }
+func utoa(v uint64) string { return strconv.FormatUint(v, 10) }
 
 func jsonUnmarshalLine(b []byte, v any) error { return json.Unmarshal(bytes.TrimSpace(b), v) }
