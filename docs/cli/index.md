@@ -88,7 +88,7 @@ backroom resume [name]
 
 A paused VM is still a live VM: it keeps its memory and its name. `exec`, `run`, `cp`, `input` and `up` refuse it with the `paused` error and tell you to `resume`. `status` and `ls` show `paused`, `down` removes it, and `snapshot`, `restore` and `branch` refuse it like a running one (they need a stopped VM). `screenshot` still works on `qemu` and returns the last frame. The guest's clock does not advance while paused, so it runs behind real time after `resume` until the guest corrects it.
 
-A VM that is not running (`created` or `stopped`) cannot be paused. The drivers use QMP `stop` and `cont` (`qemu`), the Virtualization framework's pause and resume (`vz`), the Firecracker API (`firecracker`) and `Suspend-VM` and `Resume-VM` (`hyperv`). The `container` backend cannot freeze a container and returns `not_supported`. Saving the guest to disk so it survives a restart is not part of these verbs.
+A VM that is not running (`created` or `stopped`) cannot be paused. The drivers use QMP `stop` and `cont` (`qemu`), the Virtualization framework's pause and resume (`vz`), the Firecracker API (`firecracker`) and `Suspend-VM` and `Resume-VM` (`hyperv`). The `container` and `utm` backends cannot freeze a guest and return `not_supported`. Saving the guest to disk so it survives a restart is not part of these verbs.
 
 ### cp
 
