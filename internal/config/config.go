@@ -70,7 +70,7 @@ const (
 	BackendVMware     = "vmware"
 	// BackendUTM drives UTM on macOS.
 	BackendUTM = "utm"
-	// BackendProxmox and BackendLibvirt are the remote drivers (decision 0032).
+	// BackendProxmox and BackendLibvirt are the remote drivers (decision 0033).
 	BackendProxmox = "proxmox"
 	BackendLibvirt = "libvirt"
 )
