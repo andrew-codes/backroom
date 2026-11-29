@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -87,7 +88,7 @@ func TestRunDefaults(t *testing.T) {
 	f := &fakeRunner{}
 	v := &Vmrun{Runner: f}
 	_ = v.Start(context.Background(), desktop.Ref{ID: "web", Dir: "/d"})
-	if got := f.calls[0]; !reflect.DeepEqual(got, []string{"vmrun", "-T", "ws", "start", "/d/web.vmx", "nogui"}) {
+	if got := f.calls[0]; !reflect.DeepEqual(got, []string{"vmrun", "-T", "ws", "start", filepath.Join("/d", "web.vmx"), "nogui"}) {
 		t.Errorf("call = %q", got)
 	}
 }
@@ -197,7 +198,8 @@ func TestMakeDisk(t *testing.T) {
 func TestCommands(t *testing.T) {
 	ctx := context.Background()
 	r := desktop.Ref{ID: "web", Dir: "/d"}
-	f := &fakeRunner{out: map[string]string{"list": "Total running VMs: 1\n/d/web.vmx\n"}}
+	vmx := VMX(r)
+	f := &fakeRunner{out: map[string]string{"list": "Total running VMs: 1\n" + vmx + "\n"}}
 	v := newVmrun(f, "")
 	for _, fn := range []func() error{
 		func() error { return v.Start(ctx, r) },
@@ -212,13 +214,13 @@ func TestCommands(t *testing.T) {
 		}
 	}
 	want := []string{
-		"-T fusion start /d/web.vmx nogui",
-		"-T fusion stop /d/web.vmx soft",
-		"-T fusion snapshot /d/web.vmx s1",
-		"-T fusion revertToSnapshot /d/web.vmx s1",
-		"-T fusion deleteSnapshot /d/web.vmx s1",
+		"-T fusion start " + vmx + " nogui",
+		"-T fusion stop " + vmx + " soft",
+		"-T fusion snapshot " + vmx + " s1",
+		"-T fusion revertToSnapshot " + vmx + " s1",
+		"-T fusion deleteSnapshot " + vmx + " s1",
 		"-T fusion list",
-		"-T fusion stop /d/web.vmx hard",
+		"-T fusion stop " + vmx + " hard",
 	}
 	if got := f.lines(); !reflect.DeepEqual(got, want) {
 		t.Errorf("commands:\n%s", strings.Join(got, "\n"))
@@ -296,7 +298,8 @@ func TestStates(t *testing.T) {
 		t.Errorf("list failing: %v", err)
 	}
 	// A vms path that is a file cannot be read.
-	if _, err := newVmrun(f, filepath.Join(vms, "file")).States(ctx); err == nil {
+	// (Windows reports a file path as not found, which means "no VMs".)
+	if _, err := newVmrun(f, filepath.Join(vms, "file")).States(ctx); err == nil && runtime.GOOS != "windows" {
 		t.Error("an unreadable vms dir must fail")
 	}
 }
@@ -331,7 +334,7 @@ func TestClone(t *testing.T) {
 	if err := newVmrun(f, "").Clone(ctx, src, dst); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.lines()[0]; got != "-T fusion clone /s/web.vmx "+filepath.Join(dir, "kid.vmx")+" full -cloneName=backroom-kid" {
+	if got := f.lines()[0]; got != "-T fusion clone "+filepath.Join("/s", "web.vmx")+" "+filepath.Join(dir, "kid.vmx")+" full -cloneName=backroom-kid" {
 		t.Errorf("clone = %q", got)
 	}
 	data, _ := os.ReadFile(filepath.Join(dir, "kid.vmx"))

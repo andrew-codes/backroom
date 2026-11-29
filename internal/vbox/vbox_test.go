@@ -108,7 +108,7 @@ func TestDefine(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"createvm --name backroom-web --ostype Linux26_64 --basefolder /vms/web/vbox --register",
+		"createvm --name backroom-web --ostype Linux26_64 --basefolder " + filepath.Join("/vms/web", "vbox") + " --register",
 		"modifyvm backroom-web --memory 1024 --cpus 2 --uart1 0x3F8 4 --uartmode1 server /vms/web/agent.sock --nic1 nat --natpf1 bk0,tcp,127.0.0.1,8080,,80 --natpf1 bk1,udp,127.0.0.1,5353,,53",
 		"storagectl backroom-web --name SATA --add sata --controller IntelAhci --portcount 1 --bootable on",
 		"storageattach backroom-web --storagectl SATA --port 0 --device 0 --type hdd --medium /vms/web/disk.vdi",
@@ -327,7 +327,7 @@ func TestClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"clonevm backroom-web --name backroom-kid --basefolder /vms/kid/vbox --register",
+		"clonevm backroom-web --name backroom-kid --basefolder " + filepath.Join("/vms/kid", "vbox") + " --register",
 		"modifyvm backroom-kid --uartmode1 server /vms/kid/agent.sock",
 		"modifyvm backroom-kid --natpf1 delete bk0",
 		"modifyvm backroom-kid --natpf1 delete bk1",
