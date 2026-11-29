@@ -252,22 +252,24 @@ const listVMs = `"backroom-web" {1111-aaaa}
 "my other vm" {2222-bbbb}
 "backroom-db" {3333-cccc}
 "backroom-paused" {4444-dddd}
+"backroom-crashed" {6666-eeee}
 "quo\"te" {5555}
 garbage
 `
 
 func TestStates(t *testing.T) {
 	f := &fakeRunner{replies: map[string][]reply{
-		"list vms":                   {{out: listVMs}},
-		"list runningvms":            {{out: `"backroom-web" {1111-aaaa}` + "\n"}},
-		"showvminfo backroom-db":     {{out: "name=\"backroom-db\"\nVMState=\"poweroff\"\n"}},
-		"showvminfo backroom-paused": {{out: "VMState=\"paused\"\n"}},
+		"list vms":                    {{out: listVMs}},
+		"list runningvms":             {{out: `"backroom-web" {1111-aaaa}` + "\n"}},
+		"showvminfo backroom-db":      {{out: "name=\"backroom-db\"\nVMState=\"poweroff\"\n"}},
+		"showvminfo backroom-paused":  {{out: "VMState=\"paused\"\n"}},
+		"showvminfo backroom-crashed": {{out: "VMState=\"aborted\"\n"}},
 	}}
 	got, err := newManage(f).States(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]desktop.State{"web": desktop.StateRunning, "db": desktop.StateOff, "paused": desktop.StateOther}
+	want := map[string]desktop.State{"web": desktop.StateRunning, "db": desktop.StateOff, "paused": desktop.StateOther, "crashed": desktop.StateOff}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("States = %v, want %v", got, want)
 	}
@@ -284,7 +286,7 @@ func TestStates(t *testing.T) {
 }
 
 func TestParseHelpers(t *testing.T) {
-	if got := ParseList(listVMs); len(got) != 5 || got[4] != `quo"te` {
+	if got := ParseList(listVMs); len(got) != 6 || got[5] != `quo"te` {
 		t.Errorf("ParseList = %q", got)
 	}
 	if StateOf("a=1\nVMState=\"running\"\n") != "running" || StateOf("none") != "" {

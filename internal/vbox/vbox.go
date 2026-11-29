@@ -252,7 +252,8 @@ func (m *Manage) state(ctx context.Context, name string) (desktop.State, error) 
 	if err != nil {
 		return "", err
 	}
-	if StateOf(info) == "poweroff" {
+	switch StateOf(info) {
+	case "poweroff", "aborted", "aborted-saved":
 		return desktop.StateOff, nil
 	}
 	return desktop.StateOther, nil

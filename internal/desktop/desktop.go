@@ -25,7 +25,7 @@ type State string
 const (
 	StateOff     State = "off"
 	StateRunning State = "running"
-	// StateOther covers paused, saved, starting, stopping and aborted VMs.
+	// StateOther covers paused, saved, starting and stopping VMs.
 	StateOther State = "other"
 )
 
