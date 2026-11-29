@@ -878,9 +878,19 @@ func TestUTMSetupCopyAndProvision(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "work")
 	marker := filepath.Join(t.TempDir(), "provisioned")
 	spec := utmSpec(t, "web")
-	spec.Config.Mounts = []config.Mount{{Source: src, Target: target, Mode: config.MountCopy}}
+	// Create validates the target as a Linux guest path; the fake guest is this
+	// machine, so repoint the saved record at a host directory afterwards.
+	spec.Config.Mounts = []config.Mount{{Source: src, Target: "/work", Mode: config.MountCopy}}
 	spec.Config.Provision = []config.Provision{{Run: "touch " + marker}}
 	if _, err := b.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	rec0, dir0, err := b.load("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec0.Mounts[0].Target = target
+	if err := b.save(dir0, rec0); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.Start(ctx, "web"); err != nil {
