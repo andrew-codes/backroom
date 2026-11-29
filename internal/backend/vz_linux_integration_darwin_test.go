@@ -3,6 +3,7 @@ package backend
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -123,6 +124,35 @@ func TestVZLinuxIntegration(t *testing.T) {
 	if res, err = b.Exec(ctx, "vzlx-a", ExecRequest{Command: []string{"sh", "-c",
 		"mkdir -p /mnt/share && mount -t virtiofs backroom /mnt/share && cat /mnt/share/" + filepath.Base(share) + "/from-host"}}); err != nil || strings.TrimSpace(string(res.Stdout)) != "host data" {
 		t.Fatalf("virtiofs mount: %+v %v", res, err)
+	}
+
+	// Pause to disk: memory (a tmpfs file, a running process) and the mounted
+	// virtio-fs share survive a save and a restore in a new host process.
+	if res, err = b.Exec(ctx, "vzlx-a", ExecRequest{Command: []string{"sh", "-c", "echo kept-in-memory > /tmp/saved-marker; (sleep 100000 >/dev/null 2>&1 &); sync"}}); err != nil || res.ExitCode != 0 {
+		t.Fatalf("write the marker: %+v %v", res, err)
+	}
+	saver, ok := b.(StateSaver)
+	if !ok {
+		t.Fatal("the vz driver must implement StateSaver")
+	}
+	if err := saver.SaveState(ctx, "vzlx-a"); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if s, err := b.Status(ctx, "vzlx-a"); err != nil || s.State != StateSaved {
+		t.Fatalf("status after save: %+v %v", s, err)
+	}
+	if _, err := b.Exec(ctx, "vzlx-a", ExecRequest{Command: []string{"true"}}); !errors.Is(err, ErrSaved) {
+		t.Fatalf("exec on a saved VM: %v, want ErrSaved", err)
+	}
+	if err := b.Start(ctx, "vzlx-a"); err != nil {
+		t.Fatalf("start from saved state: %v", err)
+	}
+	// A mounted virtio-fs share reports stale directory entries after a restore
+	// (documented): the guest mounts it again, as it did the first time.
+	if res, err = b.Exec(ctx, "vzlx-a", ExecRequest{Command: []string{"sh", "-c",
+		"cat /tmp/saved-marker; ps | grep -c 'sleep 100000'; umount /mnt/share; mount -t virtiofs backroom /mnt/share && cat /mnt/share/" + filepath.Base(share) + "/from-host"}}); err != nil ||
+		!strings.Contains(string(res.Stdout), "kept-in-memory") || !strings.Contains(string(res.Stdout), "host data") {
+		t.Fatalf("after the restore: %+v %v", res, err)
 	}
 
 	// Linux guests do not count against Apple's two-macOS-guest limit.

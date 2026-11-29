@@ -19,7 +19,7 @@ backroom up web-tests-b
 
 ## What is saved
 
-Disk only. Memory, CPU state and running processes are never saved, so a restored or branched VM boots fresh from the saved disk. Some backends may offer saving memory later; do not rely on it.
+Disk only. Memory, CPU state and running processes are never saved, so a restored or branched VM boots fresh from the saved disk. Saving a running VM's memory is a separate feature, [`pause --save`](../backends/pause-to-disk.md), and a VM saved that way refuses `snapshot`, `restore` and `branch` until `--stop` discards its memory.
 
 The VM must be stopped. A running VM is refused with an error that names `--stop`; with `--stop`, backroom powers the guest off first. That is the same immediate power-off as `down`, like pulling the plug: the guest does not flush, so what the snapshot holds is what had reached the disk. Stop the guest cleanly yourself first (for example `backroom exec web-tests -- sync`) when that matters.
 
@@ -52,5 +52,5 @@ On `qemu`, a guest's UEFI variables and TPM state (Windows guests, and arm64 gue
 
 ## Not covered
 
-- Saving running memory.
+- A snapshot of running memory (see [`pause --save`](../backends/pause-to-disk.md) for keeping one VM across a restart).
 - Moving a snapshot between hosts.

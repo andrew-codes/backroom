@@ -35,6 +35,8 @@ func (b *hypervBackend) requireOff(ctx context.Context, id string) error {
 		return nil
 	case "":
 		return fmt.Errorf("vm %q is missing from Hyper-V; delete it with `backroom down` and run `backroom up` again", id)
+	case hypervSaved:
+		return savedErr(id)
 	}
 	return fmt.Errorf("%w: %q is %s and must be stopped first", ErrRunning, id, state)
 }

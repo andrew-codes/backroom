@@ -98,7 +98,7 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 	}
 	switch name {
 	case config.BackendQEMU:
-		checks = checkQEMUFor(h, img.Manifest)
+		checks = checkQEMUFor(ctx, h, img.Manifest)
 	case config.BackendVZ:
 		checks = checkVZ(ctx, h)
 	case config.BackendUTM:
@@ -191,7 +191,7 @@ func availHint(osName string, offered []string) string {
 // of the image's architecture, and swtpm and UEFI firmware where the guest
 // boots that way (both arm64 only). Without a readable manifest it asks for what any guest of
 // this host's architecture needs.
-func checkQEMUFor(h Host, m *image.Manifest) []Check {
+func checkQEMUFor(ctx context.Context, h Host, m *image.Manifest) []Check {
 	arch := h.Arch()
 	if m != nil {
 		arch = m.Arch
@@ -204,6 +204,9 @@ func checkQEMUFor(h Host, m *image.Manifest) []Check {
 	checks := []Check{sys, tool(h, "qemu-img", qemuHint(h, "qemu-img"))}
 	if h.OS() == "linux" {
 		checks = append(checks, kvmCheck(h))
+	}
+	if sys.Status == StatusOK {
+		checks = append(checks, saveStateQEMU(ctx, h, bin))
 	}
 	if m == nil {
 		return checks

@@ -123,6 +123,26 @@ func (f *fakeHyperV) ResumeVM(_ context.Context, name string) error {
 	return nil
 }
 
+func (f *fakeHyperV) SaveVM(_ context.Context, name string) error {
+	if err := f.do("save", name); err != nil {
+		return err
+	}
+	f.set(name, "Saved")
+	return nil
+}
+
+func (f *fakeHyperV) DiscardSavedState(_ context.Context, name string) error {
+	if err := f.do("discard", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.states[name] == "Saved" {
+		f.states[name] = "Off"
+	}
+	return nil
+}
+
 func (f *fakeHyperV) ShutdownVM(_ context.Context, name string) error {
 	if err := f.do("shutdown", name); err != nil {
 		return err

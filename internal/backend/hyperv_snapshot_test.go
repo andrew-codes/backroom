@@ -81,7 +81,7 @@ func TestHyperVSnapshotRequiresOff(t *testing.T) {
 		t.Errorf("Clone: %v", err)
 	}
 	fake.set("web", "Saved")
-	if _, err := b.Snapshot(ctx, "web", "s"); !errors.Is(err, ErrRunning) || !strings.Contains(err.Error(), "Saved") {
+	if _, err := b.Snapshot(ctx, "web", "s"); !errors.Is(err, ErrSaved) || !strings.Contains(err.Error(), "backroom resume web") {
 		t.Errorf("saved VM: %v", err)
 	}
 	delete(fake.states, "web")

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -42,6 +43,9 @@ type Machine interface {
 	// Pause freezes the guest, keeping its memory. Resume continues it.
 	Pause() error
 	Resume() error
+	// SaveState writes the memory and device state of a paused guest to path.
+	// The guest is unchanged afterwards.
+	SaveState(path string) error
 	// Pointer moves (click false) or clicks (click true) at guest pixel x, y.
 	Pointer(click bool, x, y int) error
 }
@@ -86,7 +90,14 @@ func (h *Host) handle(c net.Conn) {
 	if err := vzctl.ReadFrame(c, &req); err != nil {
 		return
 	}
-	_ = vzctl.WriteFrame(c, h.Dispatch(req))
+	resp := h.Dispatch(req)
+	_ = vzctl.WriteFrame(c, resp)
+	if req.Op == vzctl.OpSave && resp.OK {
+		// The state is on disk and the caller has been told. The guest is
+		// paused and its memory is saved, so the process ends with it: nothing
+		// is left to shut down cleanly.
+		h.Finish()
+	}
 }
 
 // Dispatch executes one request.
@@ -113,6 +124,8 @@ func (h *Host) Dispatch(req vzctl.Request) vzctl.Response {
 		return h.setPaused(true)
 	case vzctl.OpResume:
 		return h.setPaused(false)
+	case vzctl.OpSave:
+		return h.save(req.Path)
 	default:
 		return vzctl.Response{Error: "unsupported op " + req.Op}
 	}
@@ -138,6 +151,55 @@ func (h *Host) setPaused(pause bool) vzctl.Response {
 		return vzctl.Response{Error: op + ": " + err.Error()}
 	}
 	return vzctl.Response{OK: true, State: h.M.State()}
+}
+
+// save pauses a running guest and writes its state to path, through a
+// temporary file that is synced and renamed so a crash never leaves a partial
+// file under that name. If it fails the guest is resumed, so a failed save
+// costs nothing.
+func (h *Host) save(path string) vzctl.Response {
+	if path == "" {
+		return vzctl.Response{Error: "save: no state file given"}
+	}
+	state := h.M.State()
+	wasRunning := state == StateRunning
+	if !wasRunning && state != StatePaused {
+		return vzctl.Response{Error: "cannot save a guest that is " + state}
+	}
+	if wasRunning {
+		if err := h.M.Pause(); err != nil {
+			return vzctl.Response{Error: "pause: " + err.Error()}
+		}
+	}
+	tmp := path + ".tmp"
+	err := h.M.SaveState(tmp)
+	if err == nil {
+		err = syncFile(tmp)
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		if wasRunning {
+			_ = h.M.Resume()
+		}
+		return vzctl.Response{Error: "save: " + err.Error()}
+	}
+	return vzctl.Response{OK: true, State: StatePaused}
+}
+
+// syncFile flushes the file at path to stable storage.
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // the state file the framework just wrote
+	if err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // ServeAgent proxies every connection accepted on l to the guest agent's vsock

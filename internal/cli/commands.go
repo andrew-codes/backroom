@@ -143,12 +143,14 @@ func splitImageName(s string) (name, tag string) {
 }
 
 func newUpCmd(d Deps, opts *options) *cobra.Command {
-	var wait bool
+	var wait, fresh bool
 	cmd := &cobra.Command{
 		Use:   "up [name]",
 		Short: "Create and start the VM described by the definition file",
 		Long: "Create the VM from the definition file if it does not exist, start it and wait until the guest agent answers. Safe to repeat: an existing VM is started, a running one is left alone. " +
 			"With --wait it then runs the definition's ready probe in the guest until it exits 0, and fails with the last probe error once the probe's retries are used up. " +
+			"A VM saved to disk with `pause --save` is started again from its saved state, after checking that its disk and machine settings are unchanged; a mismatch is refused. " +
+			"With --fresh the saved state is discarded first and the VM boots from its disk. " +
 			"With a name, start that existing VM instead (for example a branch) without reading the definition file; it is never created.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -161,7 +163,7 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 				if wait {
 					return errors.New("--wait needs the definition file's ready probe and cannot be combined with a VM name")
 				}
-				return startExisting(ctx, d, opts, b, args[0])
+				return startExisting(ctx, d, opts, b, args[0], fresh)
 			}
 			c, err := config.Load(opts.config)
 			if err != nil {
@@ -179,6 +181,11 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 				return err
 			}
 			already := before.State == backend.StateRunning
+			if !already {
+				if err := discardSaved(ctx, b, c.Name, before, fresh); err != nil {
+					return err
+				}
+			}
 			if err := startOrReconcile(ctx, b, c.Name, already); err != nil {
 				return err
 			}
@@ -207,6 +214,7 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 			return err
 		},
 	}
+	cmd.Flags().BoolVar(&fresh, "fresh", false, "discard the VM's saved state (from `pause --save`) and boot it from its disk")
 	cmd.Flags().BoolVar(&wait, "wait", false, "block until the definition's ready probe passes (without a probe: until the guest agent answers)")
 	return cmd
 }
@@ -241,12 +249,17 @@ func startOrReconcile(ctx context.Context, b backend.Backend, name string, runni
 }
 
 // startExisting starts the VM called name, which must exist.
-func startExisting(ctx context.Context, d Deps, opts *options, b backend.Backend, name string) error {
+func startExisting(ctx context.Context, d Deps, opts *options, b backend.Backend, name string, fresh bool) error {
 	before, err := b.Status(ctx, name)
 	if err != nil {
 		return err
 	}
 	already := before.State == backend.StateRunning
+	if !already {
+		if err := discardSaved(ctx, b, name, before, fresh); err != nil {
+			return err
+		}
+	}
 	if err := startOrReconcile(ctx, b, name, already); err != nil {
 		return err
 	}
@@ -255,6 +268,17 @@ func startExisting(ctx context.Context, d Deps, opts *options, b backend.Backend
 		return err
 	}
 	return writeUpStatus(d, opts, st, already)
+}
+
+// discardSaved throws away a saved VM's memory when --fresh was given, by
+// stopping it: a saved VM has no process, so stopping it removes the saved state
+// and leaves a VM that boots from its disk. It does nothing for a VM that is not
+// saved, so --fresh is harmless on one.
+func discardSaved(ctx context.Context, b backend.Backend, name string, st backend.Status, fresh bool) error {
+	if !fresh || st.State != backend.StateSaved {
+		return nil
+	}
+	return b.Stop(ctx, name)
 }
 
 // createVM resolves the image for c (unless the driver owns its images) and

@@ -4,7 +4,6 @@ package backend
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -28,7 +27,7 @@ func (b *qemuBackend) Input(ctx context.Context, id string, ev InputEvent) error
 		return err
 	}
 	if _, running := b.livePID(dir); !running {
-		return fmt.Errorf("vm %q is not running", id)
+		return b.notRunning(id, dir)
 	}
 	if rec.State == StatePaused {
 		return pausedErr(id)

@@ -32,3 +32,6 @@ func hardwareAccel() string {
 	}
 	return qemu.AccelTCG
 }
+
+// qemuEnv is added to the environment of every qemu process; Linux needs nothing.
+var qemuEnv []string

@@ -30,6 +30,7 @@ type fakeGuest struct {
 	keys    int
 	agent   bool
 	paused  bool
+	saveErr error
 }
 
 func (g *fakeGuest) State() string {
@@ -54,6 +55,12 @@ func (g *fakeGuest) Resume() error {
 	g.paused = false
 	g.mu.Unlock()
 	return nil
+}
+func (g *fakeGuest) SaveState(path string) error {
+	if g.saveErr != nil {
+		return g.saveErr
+	}
+	return os.WriteFile(path, []byte("memory"), 0o600)
 }
 func (g *fakeGuest) RequestStop() (bool, error) {
 	g.mu.Lock()
@@ -90,6 +97,12 @@ type fakeSys struct {
 	hang      bool
 	stuck     bool
 	cloneErr  error
+	// saveErr makes the next guest fail SaveState; restoreFail makes a spawn
+	// with a saved state exit early, like a framework that refuses the state.
+	saveErr     error
+	restoreFail bool
+	// restored lists the state files spawns were asked to continue from.
+	restored []string
 }
 
 func newFakeSys(t *testing.T, agent bool) *fakeSys {
@@ -114,7 +127,7 @@ func (f *fakeSys) HostBinary() (string, error) {
 	return "fake-host", nil
 }
 
-func (f *fakeSys) Spawn(_, dir string, _ *os.File) (<-chan error, error) {
+func (f *fakeSys) Spawn(_, dir, restore string, _ *os.File) (<-chan error, error) {
 	if f.spawnErr != nil {
 		return nil, f.spawnErr
 	}
@@ -125,6 +138,19 @@ func (f *fakeSys) Spawn(_, dir string, _ *os.File) (<-chan error, error) {
 	}
 	if f.hang {
 		return exited, nil
+	}
+	if restore != "" {
+		f.mu.Lock()
+		f.restored = append(f.restored, restore)
+		f.mu.Unlock()
+		if f.restoreFail {
+			exited <- errors.New("exit status 1")
+			return exited, nil
+		}
+		// What the real host does once the framework has restored the state:
+		// the manifest goes first, then the rest, before the guest runs.
+		_ = os.Remove(filepath.Join(vzstore.SavedPath(dir), "saved.json"))
+		_ = os.RemoveAll(vzstore.SavedPath(dir))
 	}
 	f.mu.Lock()
 	f.next++
@@ -144,7 +170,7 @@ func (f *fakeSys) Spawn(_, dir string, _ *os.File) (<-chan error, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &vzhost.Host{M: &fakeGuest{agent: f.agent}, Grace: time.Second, Poll: time.Millisecond}
+	h := &vzhost.Host{M: &fakeGuest{agent: f.agent, saveErr: f.saveErr}, Grace: time.Second, Poll: time.Millisecond}
 	go h.Serve(l)
 	go h.ServeAgent(al)
 	go func() {

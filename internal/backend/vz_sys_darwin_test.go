@@ -103,7 +103,7 @@ func TestDarwinSysSpawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = log.Close() }()
-	exited, err := (darwinSys{}).Spawn(script(t, "echo started \"$@\"; exit 4"), t.TempDir(), log)
+	exited, err := (darwinSys{}).Spawn(script(t, "echo started \"$@\"; exit 4"), t.TempDir(), "", log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,17 @@ func TestDarwinSysSpawn(t *testing.T) {
 	if b, _ := os.ReadFile(log.Name()); !strings.Contains(string(b), "started run --dir") {
 		t.Errorf("log = %q", b)
 	}
-	if _, err := (darwinSys{}).Spawn("/nonexistent/host", t.TempDir(), log); err == nil {
+	exited, err = (darwinSys{}).Spawn(script(t, "echo started \"$@\""), t.TempDir(), "/vm/saved/state", log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-exited; err != nil {
+		t.Errorf("restore spawn exit: %v", err)
+	}
+	if b, _ := os.ReadFile(log.Name()); !strings.Contains(string(b), "--restore /vm/saved/state") {
+		t.Errorf("a restore must reach the host process as --restore: %q", b)
+	}
+	if _, err := (darwinSys{}).Spawn("/nonexistent/host", t.TempDir(), "", log); err == nil {
 		t.Error("spawn of a missing binary must fail")
 	}
 }

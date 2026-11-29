@@ -34,7 +34,7 @@ Errors go to stderr. With `--output json` they look like this:
 {"error": {"code": "invalid_config", "message": "invalid config: name: ...", "details": ["name: ..."]}}
 ```
 
-`code` is one of `error`, `invalid_config`, `not_implemented` (planned, not built yet), `not_supported` (the backend cannot do it by design or on its platform, for example `screenshot` on `firecracker`, or on a WSL 2 distro; it exits 1), `not_found` (unknown VM or image) or `exists`, `running` or `paused` (the VM is paused and the command needs it running). See [Pause, resume and display](../backends/pause-display.md) for what `not_supported` covers.
+`code` is one of `error`, `invalid_config`, `not_implemented` (planned, not built yet), `not_supported` (the backend cannot do it by design or on its platform, for example `screenshot` on `firecracker`, or on a WSL 2 distro; it exits 1), `not_found` (unknown VM or image) or `exists`, `running`, `paused` (the VM is paused and the command needs it running), `saved` (the VM is [saved to disk](../backends/pause-to-disk.md) and the command needs it running or its disk changed) or `saved_stale` (its saved state no longer matches the VM and was not used). See [Pause, resume and display](../backends/pause-display.md) for what `not_supported` covers.
 
 ## Commands
 
@@ -52,7 +52,8 @@ Errors go to stderr. With `--output json` they look like this:
 | `down [name]` | works on Linux | Stop and delete a VM |
 | `status [name]` | works on Linux | Show the state of a VM |
 | `pause [name]` | works on `qemu`, `vz`, `firecracker` and `hyperv` | Freeze a running VM, keeping its memory |
-| `resume [name]` | works on `qemu`, `vz`, `firecracker` and `hyperv` | Continue a paused VM |
+| `pause --save [name]` | works on `qemu`, `vz` and `hyperv` | Save a running VM's memory to disk and stop it, so it survives a restart. See [Pause to disk](../backends/pause-to-disk.md) |
+| `resume [name]` | works on `qemu`, `vz`, `firecracker` and `hyperv` | Continue a paused VM, or start a saved one again from its saved state |
 | `ls`, `list` | works on Linux | List VMs |
 | `exec <name> -- <cmd...>` | works on Linux | Run a command in a VM |
 | `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
@@ -66,13 +67,13 @@ Errors go to stderr. With `--output json` they look like this:
 
 Commands marked stub validate their arguments and then return exit code 2.
 
-`name` defaults to the `name` in the definition file for `down` and `status`. VM states are `created`, `running`, `paused` and `stopped`.
+`name` defaults to the `name` in the definition file for `down` and `status`. VM states are `created`, `running`, `paused`, `saved` and `stopped`.
 
 ### up
 
 Resolves the image named in the definition from the local store (it fails with `not_found` if it was never imported, unless the name starts with a registry host: then `up` [pulls it](../images/registry.md#reference-an-image-in-backroomyaml) first), creates the VM if it does not exist, starts it and waits until the guest agent answers. It is safe to repeat: on a VM that is already running it changes nothing, exits 0 and prints `<name>: running (already running, left alone)` (with `--output json` the plain status). `mounts` are attached and `provision` steps run (once, on the first boot) before `up` returns; a failing step fails `up`. See [Backends](../backends/index.md#linux-qemukvm).
 
-With `--wait`, `up` then runs the definition's [`ready` probe](../concepts/config-versus-image.md#ready-probe) in the guest until it exits 0, so a script can start using the guest as soon as `up` returns. If the probe still fails after its `retries` attempts, `up` exits 1 and the error names the probe and the last failure; the VM is left running so you can look at it. Without a `ready` block it returns at once, since the guest agent already answered. With `--output json` it prints the status plus `ready` and `attempts`.
+A VM [saved to disk](../backends/pause-to-disk.md) with `pause --save` is started again from its saved state; `up --fresh` discards the saved state and boots the VM from its disk instead. With `--wait`, `up` then runs the definition's [`ready` probe](../concepts/config-versus-image.md#ready-probe) in the guest until it exits 0, so a script can start using the guest as soon as `up` returns. If the probe still fails after its `retries` attempts, `up` exits 1 and the error names the probe and the last failure; the VM is left running so you can look at it. Without a `ready` block it returns at once, since the guest agent already answered. With `--output json` it prints the status plus `ready` and `attempts`.
 
 `backroom up <name>` starts the existing VM `<name>` (for example a branch) without reading the definition file. It never creates a VM: an unknown name fails with `not_found`.
 
@@ -83,7 +84,7 @@ Stops and deletes the VM. When the definition sets `stop_timeout` and names this
 ### pause and resume
 
 ```sh
-backroom pause [name]
+backroom pause [--save] [name]
 backroom resume [name]
 ```
 
@@ -91,7 +92,9 @@ backroom resume [name]
 
 A paused VM is still a live VM: it keeps its memory and its name. `exec`, `run`, `cp`, `input` and `up` refuse it with the `paused` error and tell you to `resume`. `status` and `ls` show `paused`, `down` removes it, and `snapshot`, `restore` and `branch` refuse it like a running one (they need a stopped VM). `screenshot` still works on `qemu` and returns the last frame. The guest's clock does not advance while paused, so it runs behind real time after `resume` until the guest corrects it.
 
-A VM that is not running (`created` or `stopped`) cannot be paused. The drivers use QMP `stop` and `cont` (`qemu`), the Virtualization framework's pause and resume (`vz`), the Firecracker API (`firecracker`) and `Suspend-VM` and `Resume-VM` (`hyperv`). The `container` and `utm` backends cannot freeze a guest and return `not_supported`. Saving the guest to disk so it survives a restart is not part of these verbs.
+A VM that is not running (`created` or `stopped`) cannot be paused. The drivers use QMP `stop` and `cont` (`qemu`), the Virtualization framework's pause and resume (`vz`), the Firecracker API (`firecracker`) and `Suspend-VM` and `Resume-VM` (`hyperv`). The `container` and `utm` backends cannot freeze a guest and return `not_supported`.
+
+`pause --save` is the variant that survives a restart. It writes the memory to disk and stops the VM, which then shows as `saved`; `resume` or `up` starts it again where it left off, after checking that its disk, firmware and machine settings are unchanged (a mismatch fails with `saved_stale` and starts nothing). `up --fresh` throws the saved memory away and boots from the disk. `exec`, `cp` and the other verbs that need a running guest fail with `saved`, and `snapshot`, `restore` and `branch` refuse a saved VM unless `--stop` discards its memory. It works on `qemu`, `vz` (macOS 14 and newer) and `hyperv`; the other drivers return `not_supported`. See [Pause to disk](../backends/pause-to-disk.md).
 
 ### cp
 
@@ -150,7 +153,7 @@ Checks every backend this OS offers and says whether it is ready, with the reaso
 - Every OS also lists `virtualbox` (`VBoxManage`) and `vmware` (`vmrun`) as optional fallbacks that are never the default. They are ready when their tool is found.
 - Any OS: `proxmox` and `libvirt`, listed only when their `BACKROOM_PROXMOX_*` or `BACKROOM_LIBVIRT_*` settings (or `BACKROOM_REMOTE_CREDENTIALS`) are present. Doctor reads the settings, asks the hypervisor over the network (reachable, credentials accepted, certificate verified) and warns about leaked guests past their TTL. `doctor --config` checks the backend a definition names even when nothing is configured, and says which variables to set. See [Proxmox](../backends/proxmox.md) and [libvirt](../backends/libvirt.md).
 
-Each check is `required` or optional. A missing required check makes its backend `NOT READY`. A missing optional check only warns, and says what it is for: `/dev/kvm` (without it guests run under slow software emulation), `swtpm`, the arm64 UEFI firmware and `packer` (Windows guests and building their images), the other `qemu-system` architecture, and Rosetta.
+Each check is `required` or optional. A missing required check makes its backend `NOT READY`. A missing optional check only warns, and says what it is for: `/dev/kvm` (without it guests run under slow software emulation), `swtpm`, the arm64 UEFI firmware and `packer` (Windows guests and building their images), the other `qemu-system` architecture, Rosetta, and `save-state` (whether this host can [save a VM to disk](../backends/pause-to-disk.md): macOS 14 on Apple silicon for `vz`, and which way the installed QEMU does it).
 
 The exit code is 0 when at least one backend is ready and 1 when none is, so a script can gate on it. With `--output json` the report goes to stdout in both cases:
 

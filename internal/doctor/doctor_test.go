@@ -449,3 +449,72 @@ func TestWindowsWSL2(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+func TestSaveStateChecks(t *testing.T) {
+	ctx := context.Background()
+	t.Run("vz on a Mac that can save", func(t *testing.T) {
+		c := saveStateVZ(ctx, darwinHost())
+		if c.Status != StatusOK || c.Required || c.For != "pause --save" || !strings.Contains(c.Detail, "macOS 15.1") {
+			t.Errorf("%+v", c)
+		}
+	})
+	t.Run("vz on macOS 13", func(t *testing.T) {
+		h := darwinHost()
+		h.outputs["sw_vers"] = "13.6\n"
+		if c := saveStateVZ(ctx, h); c.Status != StatusWarn || c.Required || !strings.Contains(c.Detail, "need 14 or newer") {
+			t.Errorf("%+v", c)
+		}
+		// Other drivers still work, so it never makes the backend not ready.
+		if b := backendNamed(t, Run(ctx, h), "vz"); !b.Ready {
+			t.Errorf("macOS 13 still runs guests: %s", b.Reason)
+		}
+	})
+	t.Run("vz without sw_vers or on Intel", func(t *testing.T) {
+		h := darwinHost()
+		h.outErr = map[string]error{"sw_vers": errors.New("no")}
+		if c := saveStateVZ(ctx, h); c.Status != StatusWarn || !strings.Contains(c.Detail, "sw_vers") {
+			t.Errorf("%+v", c)
+		}
+		h = darwinHost()
+		h.arch = "amd64"
+		if c := saveStateVZ(ctx, h); c.Status != StatusWarn || !strings.Contains(c.Detail, "Apple silicon") {
+			t.Errorf("%+v", c)
+		}
+	})
+	t.Run("qemu versions", func(t *testing.T) {
+		h := darwinHost()
+		h.outputs["qemu-system-aarch64"] = "QEMU emulator version 11.1.3\nCopyright (c) 2003-2026\n"
+		if c := saveStateQEMU(ctx, h, "qemu-system-aarch64"); c.Status != StatusOK || c.Required || !strings.Contains(c.Detail, "11.1 saves a guest straight to a file") {
+			t.Errorf("%+v", c)
+		}
+		h.outputs["qemu-system-aarch64"] = "QEMU emulator version 8.2.0\n"
+		if c := saveStateQEMU(ctx, h, "qemu-system-aarch64"); !strings.Contains(c.Detail, "straight to a file") {
+			t.Errorf("8.2 is the first with file: %+v", c)
+		}
+		h.outputs["qemu-system-aarch64"] = "QEMU emulator version 6.2.0 (Debian 1:6.2+dfsg-2ubuntu6)\n"
+		if c := saveStateQEMU(ctx, h, "qemu-system-aarch64"); c.Status != StatusOK || !strings.Contains(c.Detail, "through cat") {
+			t.Errorf("%+v", c)
+		}
+		h.outputs["qemu-system-aarch64"] = "something unexpected\n"
+		if c := saveStateQEMU(ctx, h, "qemu-system-aarch64"); c.Status != StatusOK || !strings.Contains(c.Detail, "not reported") {
+			t.Errorf("%+v", c)
+		}
+		h.outErr = map[string]error{"qemu-system-aarch64": errors.New("exec format error")}
+		if c := saveStateQEMU(ctx, h, "qemu-system-aarch64"); c.Status != StatusWarn || c.Required {
+			t.Errorf("%+v", c)
+		}
+	})
+	t.Run("the checks are on the reports", func(t *testing.T) {
+		r := Run(ctx, darwinHost())
+		if c := find(t, backendNamed(t, r, "vz"), "save-state"); c.For != "pause --save" {
+			t.Errorf("vz: %+v", c)
+		}
+		if c := find(t, backendNamed(t, r, "qemu"), "save-state"); c.For != "pause --save" {
+			t.Errorf("qemu: %+v", c)
+		}
+		cr := RunConfig(ctx, darwinHost(), cfgFor("qemu"), bundle("linux", "arm64", "qcow2", true))
+		if c := find(t, cr.Backends[0], "save-state"); c.Required {
+			t.Errorf("config report: %+v", c)
+		}
+	})
+}

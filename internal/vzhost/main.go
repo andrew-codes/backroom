@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/portfwd"
+	"github.com/andrew-codes/backroom/internal/savedstate"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
@@ -43,8 +44,13 @@ type Framework interface {
 	// Install installs the restore image onto the machine in dir (disk, aux,
 	// hwmodel and machine-id already written), reporting progress in [0,1].
 	Install(ipsw, dir string, spec vzstore.Spec, progress func(float64)) error
-	// Boot builds and starts the machine in dir.
-	Boot(dir string, spec vzstore.Spec) (Machine, error)
+	// Boot builds and starts the machine in dir. With from set it does not
+	// start the guest but restores the saved state in that file and then
+	// continues it, calling commit after the restore succeeded and before the
+	// guest runs again: from then on the guest changes its disk, so the caller
+	// must have invalidated the saved state by then. A failed restore leaves
+	// the files alone and the guest never ran.
+	Boot(dir string, spec vzstore.Spec, from string, commit func() error) (Machine, error)
 	// Loop runs the platform event loop on the main thread, with a window if
 	// gui is set. It normally never returns; the process exits when the guest stops.
 	Loop(m Machine, spec vzstore.Spec, gui bool) error
@@ -232,20 +238,21 @@ func cmdPrepare(fw Framework, env Env, args []string) error {
 		return err
 	}
 	defer func() { _ = os.Remove(specPath) }()
-	return run(fw, env, *image, true, specPath)
+	return run(fw, env, *image, true, "", specPath)
 }
 
 func cmdRun(fw Framework, env Env, args []string) error {
 	fs := newFlags("run", Env{Stderr: io.Discard})
 	dir := fs.String("dir", "", "VM directory")
 	gui := fs.Bool("gui", false, "show a window (one-time image setup only)")
+	restore := fs.String("restore", "", "continue from this saved state file instead of booting")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *dir == "" {
 		return errors.New("run: --dir is required")
 	}
-	return run(fw, env, *dir, *gui)
+	return run(fw, env, *dir, *gui, *restore)
 }
 
 // LinuxGrace caps how long a Linux guest gets to shut down cleanly. A macOS
@@ -263,7 +270,7 @@ func graceFor(sp vzstore.Spec, grace time.Duration) time.Duration {
 }
 
 // run boots the VM in dir and serves its control socket until the guest stops.
-func run(fw Framework, env Env, dir string, gui bool, remove ...string) error {
+func run(fw Framework, env Env, dir string, gui bool, restore string, remove ...string) error {
 	var sp vzstore.Spec
 	if err := vzstore.ReadJSON(filepath.Join(dir, vzstore.SpecFile), &sp); err != nil {
 		return err
@@ -309,10 +316,18 @@ func run(fw Framework, env Env, dir string, gui bool, remove ...string) error {
 		cleanup()
 		return err
 	}
-	m, err := fw.Boot(dir, sp)
+	var commit func() error
+	if restore != "" {
+		commit = func() error { return invalidateSaved(dir) }
+	}
+	m, err := fw.Boot(dir, sp, restore, commit)
 	if err != nil {
 		cleanup()
 		return fmt.Errorf("start: %w", err)
+	}
+	if restore != "" {
+		// The guest runs again; the state it came from is spent.
+		_ = os.RemoveAll(vzstore.SavedPath(dir))
 	}
 	h := &Host{M: m, Grace: graceFor(sp, env.Grace), Poll: env.Poll}
 	go h.Serve(l)
@@ -331,6 +346,16 @@ func run(fw Framework, env Env, dir string, gui bool, remove ...string) error {
 		env.Exit(0)
 	}()
 	return fw.Loop(m, sp, gui)
+}
+
+// invalidateSaved removes the manifest of the saved state in dir, which is what
+// makes the state unusable, before the restored guest writes to its disk.
+func invalidateSaved(dir string) error {
+	err := os.Remove(filepath.Join(vzstore.SavedPath(dir), savedstate.ManifestFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // startForwards binds the spec's port forwards on 127.0.0.1, before the guest

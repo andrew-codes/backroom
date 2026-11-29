@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/andrew-codes/backroom/internal/savedstate"
 	"github.com/andrew-codes/backroom/internal/vzctl"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
@@ -29,6 +30,9 @@ type fakeFW struct {
 	gui       bool
 	loopWait  bool
 	mu        sync.Mutex
+
+	restoredFrom string
+	restoreErr   error
 }
 
 func (f *fakeFW) LatestRestoreURL() (string, error) { return f.latest, f.latestErr }
@@ -47,9 +51,18 @@ func (f *fakeFW) Install(_, _ string, sp vzstore.Spec, progress func(float64)) e
 	progress(0.5)
 	return f.instErr
 }
-func (f *fakeFW) Boot(string, vzstore.Spec) (Machine, error) {
+func (f *fakeFW) Boot(_ string, _ vzstore.Spec, from string, commit func() error) (Machine, error) {
 	if f.bootErr != nil {
 		return nil, f.bootErr
+	}
+	f.restoredFrom = from
+	if from != "" {
+		if f.restoreErr != nil {
+			return nil, f.restoreErr
+		}
+		if err := commit(); err != nil {
+			return nil, err
+		}
 	}
 	f.mu.Lock()
 	f.machine = &fakeMachine{state: StateRunning, canRequest: true, stopsOnReq: true, stoppedCh: make(chan struct{})}
@@ -360,5 +373,62 @@ func TestDefaultEnv(t *testing.T) {
 	env := DefaultEnv()
 	if env.Exit == nil || env.Signals == nil || env.Grace <= 0 {
 		t.Errorf("%+v", env)
+	}
+}
+
+func TestRunRestoresFromSavedState(t *testing.T) {
+	env, _, _, _, _ := testEnv()
+	dir := vmDir(t)
+	saved := vzstore.SavedPath(dir)
+	if err := savedstate.Write(saved, savedstate.Manifest{Driver: "vz", State: vzstore.SavedStateFile}); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(saved, vzstore.SavedStateFile)
+	if err := os.WriteFile(state, []byte("memory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fw := &fakeFW{loopWait: true}
+	done := make(chan int)
+	go func() { done <- Main(fw, env, []string{"run", "--dir", dir, "--restore", state}) }()
+	m := fw.waitMachine(t)
+	if fw.restoredFrom != state {
+		t.Errorf("restored from %q, want %q", fw.restoredFrom, state)
+	}
+	// The saved state is spent once the guest runs again: no manifest, no directory.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(saved); os.IsNotExist(err) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := os.Stat(saved); !os.IsNotExist(err) {
+		t.Errorf("saved state still on disk after the restore: %v", err)
+	}
+	m.mu.Lock()
+	m.markStopped()
+	m.mu.Unlock()
+	<-done
+}
+
+func TestRunKeepsTheSavedStateWhenTheRestoreFails(t *testing.T) {
+	env, _, errb, _, _ := testEnv()
+	dir := vmDir(t)
+	saved := vzstore.SavedPath(dir)
+	if err := savedstate.Write(saved, savedstate.Manifest{Driver: "vz"}); err != nil {
+		t.Fatal(err)
+	}
+	fw := &fakeFW{restoreErr: errors.New("incompatible with this macOS")}
+	if c := Main(fw, env, []string{"run", "--dir", dir, "--restore", filepath.Join(saved, "state")}); c != 1 || !strings.Contains(errb.String(), "incompatible") {
+		t.Errorf("code %d %q", c, errb.String())
+	}
+	if !savedstate.Has(saved) {
+		t.Error("a failed restore must leave the saved state in place")
+	}
+}
+
+func TestInvalidateSavedToleratesNoManifest(t *testing.T) {
+	if err := invalidateSaved(t.TempDir()); err != nil {
+		t.Errorf("no manifest: %v", err)
 	}
 }

@@ -25,3 +25,10 @@ func killPID(pid int) { _ = syscall.Kill(pid, syscall.SIGKILL) }
 // hardwareAccel is HVF, Apple's Hypervisor.framework, available on every
 // supported Mac.
 func hardwareAccel() string { return qemu.AccelHVF }
+
+// qemuEnv is added to the environment of every qemu process. QEMU daemonizes
+// with fork() after Cocoa and Hypervisor.framework code ran, and the Objective-C
+// runtime then aborts the process the first time it forks or initializes a
+// class again (saving a guest to a file does). Turning the check off is
+// QEMU's own advice for this.
+var qemuEnv = []string{"OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES"}

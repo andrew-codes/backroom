@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/Code-Hex/vz/v3"
 
@@ -28,7 +29,11 @@ func buildLinuxConfig(dir string, sp vzstore.Spec) (*vz.VirtualMachineConfigurat
 	if err != nil {
 		return nil, err
 	}
-	platform, err := vz.NewGenericPlatformConfiguration()
+	mid, err := genericMachineID(filepath.Join(dir, vzstore.MachineIDFile))
+	if err != nil {
+		return nil, err
+	}
+	platform, err := vz.NewGenericPlatformConfiguration(vz.WithGenericMachineIdentifier(mid))
 	if err != nil {
 		return nil, err
 	}
@@ -103,6 +108,28 @@ func buildLinuxConfig(dir string, sp vzstore.Spec) (*vz.VirtualMachineConfigurat
 		return nil, errors.New("invalid machine configuration")
 	}
 	return cfg, nil
+}
+
+// genericMachineID returns the machine identifier stored at path, creating and
+// storing one on the first boot. The framework only restores a saved state into
+// a machine with the identifier it was saved from, so a Linux guest needs the
+// same one on every boot; a macOS guest keeps its own in the same file.
+func genericMachineID(path string) (*vz.GenericMachineIdentifier, error) {
+	if _, err := os.Stat(path); err == nil {
+		id, err := vz.NewGenericMachineIdentifierWithDataPath(path)
+		if err != nil {
+			return nil, fmt.Errorf("machine identifier: %w", err)
+		}
+		return id, nil
+	}
+	id, err := vz.NewGenericMachineIdentifier()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(path, id.DataRepresentation(), 0o600); err != nil {
+		return nil, err
+	}
+	return id, nil
 }
 
 // linuxBootLoader returns the kernel boot loader for a direct boot, else a UEFI

@@ -28,6 +28,8 @@ const (
 	codeExists         = "exists"
 	codeRunning        = "running"
 	codePaused         = "paused"
+	codeSaved          = "saved"
+	codeSavedStale     = "saved_stale"
 )
 
 // exitError carries a process exit code that is not a backroom failure, such
@@ -62,6 +64,10 @@ func classify(err error) (code string, details []string, exit int) {
 		return codeRunning, nil, ExitError
 	case errors.Is(err, backend.ErrPaused):
 		return codePaused, nil, ExitError
+	case errors.Is(err, backend.ErrSavedStale):
+		return codeSavedStale, nil, ExitError
+	case errors.Is(err, backend.ErrSaved):
+		return codeSaved, nil, ExitError
 	case errors.As(err, &ve):
 		return codeInvalidConfig, ve.Problems, ExitError
 	default:

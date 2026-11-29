@@ -14,6 +14,7 @@ import (
 
 	"github.com/andrew-codes/backroom/internal/paths"
 	"github.com/andrew-codes/backroom/internal/qemu"
+	"github.com/andrew-codes/backroom/internal/savedstate"
 )
 
 // Disk-level snapshots and branches of qemu VMs (decision 0017): the disk is a
@@ -41,6 +42,9 @@ func qemuOverlay(ctx context.Context, path, parent string) error {
 func (b *qemuBackend) requireStopped(id, dir string) error {
 	if _, running := b.livePID(dir); running {
 		return fmt.Errorf("%w: %q must be stopped first", ErrRunning, id)
+	}
+	if savedstate.Has(b.savedDir(dir)) {
+		return savedErr(id)
 	}
 	return nil
 }
