@@ -22,6 +22,11 @@ var interruptGrace = 8 * time.Second
 // It returns the guest's exit code and an error. After an interrupt the error
 // is the context's; the caller decides what that means.
 func execGuest(ctx context.Context, d Deps, opts *options, b backend.Backend, name string, req backend.ExecRequest, extra map[string]any) (int, error) {
+	restore, err := prepareInput(ctx, d, opts, &req)
+	if err != nil {
+		return 0, err
+	}
+	defer restore()
 	stdout, stderr := d.Out, d.Err
 	var outBuf, errBuf bytes.Buffer
 	if opts.output == formatJSON {

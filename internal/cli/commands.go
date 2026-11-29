@@ -299,7 +299,8 @@ func newExecCmd(d Deps, opts *options) *cobra.Command {
 		Short: "Run a command inside a VM",
 		Long: "Run a command inside a running VM and wait for it. The definition's env, secrets, workdir and user apply as defaults; --env, --dir and --user override them. Secrets are read from the host each time and never stored. " +
 			"The command's stdout and stderr are streamed to backroom's own as the command produces them, kept separate, and backroom exits with the command's exit code. " +
-			"Ctrl-C (or SIGTERM) stops the command in the guest, keeps the output shown so far and exits 130; a second Ctrl-C quits at once. " +
+			"Stdin is forwarded to the command when it is a pipe or a file (backroom exec demo -- cat < notes.txt); the command sees end of file when it ends. A terminal stdin is forwarded only with -i, and with -t the command gets a pseudo-terminal the size of yours, with your keys passed through raw (Ctrl-C included) and window resizes followed, so shells and programs such as top work: backroom exec -t demo -- sh. A terminal merges stderr into stdout and cannot be combined with --output json. " +
+			"Ctrl-C (or SIGTERM) stops the command in the guest, keeps the output shown so far and exits 130; a second Ctrl-C quits at once (not with -t: Ctrl-C then goes to the command). " +
 			"With --output json, stdout carries one {exit_code, stdout, stderr} document once the command ends or is interrupted; the exit code is still propagated.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
@@ -338,6 +339,8 @@ func newExecCmd(d Deps, opts *options) *cobra.Command {
 	}
 	// Flags after the VM name belong to the guest command.
 	cmd.Flags().SetInterspersed(false)
+	cmd.Flags().BoolVarP(&opts.tty, "tty", "t", false, "run the command on a pseudo-terminal, for interactive programs (shells, top)")
+	cmd.Flags().BoolVarP(&opts.interactive, "interactive", "i", false, "forward stdin even when it is a terminal")
 	cmd.Flags().StringArrayVar(&env, "env", nil, "environment variable for the command, KEY=VALUE (repeatable)")
 	cmd.Flags().StringVar(&dir, "dir", "", "working directory inside the guest (default: workdir from the definition)")
 	cmd.Flags().StringVar(&user, "user", "", "guest user to run the command as (default: user from the definition)")

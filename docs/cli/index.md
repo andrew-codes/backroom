@@ -81,19 +81,25 @@ Exactly one side is `<name>:<path>`, a path inside the named running VM. The oth
 ### exec
 
 ```sh
-backroom exec [--env KEY=VALUE]... [--dir /path] [--user name] <name> -- <command> [args...]
+backroom exec [-t] [-i] [--env KEY=VALUE]... [--dir /path] [--user name] <name> -- <command> [args...]
 ```
 
 Runs the command in the guest and waits. Stdout and stderr are streamed to backroom's own as the command produces them, so a long build or test run shows progress as it goes. The two streams stay separate, and backroom exits with the command's exit code. The definition's `env`, `secrets`, `workdir` and `user` are applied first; `--env`, `--dir` and `--user` override them (see [secrets](../concepts/config-versus-image.md#secrets)). Windows guests run commands as the agent's own account, so `user` is rejected there.
 
-Ctrl-C (or SIGTERM) stops the command in the guest, keeps everything it printed so far and exits 130. A second Ctrl-C quits backroom at once. With `--output json`, stdout is one document, `{"exit_code": 0, "stdout": "...", "stderr": "..."}`, written when the command ends or is interrupted, so nothing streams in that mode. There is no stdin and no TTY.
+Ctrl-C (or SIGTERM) stops the command in the guest, keeps everything it printed so far and exits 130. A second Ctrl-C quits backroom at once. With `--output json`, stdout is one document, `{"exit_code": 0, "stdout": "...", "stderr": "..."}`, written when the command ends or is interrupted, so nothing streams in that mode.
+
+**Stdin.** When backroom's stdin is a pipe or a file, it is sent to the command, and the command sees end of file when the input ends. `backroom exec demo -- cat < notes.txt` and `cat notes.txt | backroom exec demo -- wc -l` work, and so does feeding a script to a shell. A terminal stdin is not forwarded unless you pass `-i`; `/dev/null` is never forwarded. Input is flow controlled, so a command that does not read its stdin does not make backroom buffer it.
+
+**Terminal.** `-t` runs the command on a pseudo-terminal in the guest, for programs that want one: `backroom exec -t demo -- sh`, `backroom exec -t demo -- top`. The pseudo-terminal starts at the size of yours and follows your window as you resize it. While the command runs your terminal is in raw mode, so every key goes to the guest, Ctrl-C included (the guest turns it into SIGINT for the foreground program), and it is restored when the command ends. A terminal has one output, so stderr arrives mixed into stdout. The guest gets `TERM=xterm` unless you set `TERM` with `--env`. `-t` cannot be combined with `--output json`. With `-t` and a piped stdin, the pipe is sent as keystrokes and the pseudo-terminal echoes it. Terminals work in Linux and macOS guests; Windows guests have none and report so.
+
+A guest image built before stdin support has an agent that cannot read stdin: backroom prints a note on stderr and runs the command with no input, and `-t` fails with a message telling you to rebuild the image. Rebuild the image to get both.
 
 A guest image built before streaming existed still works: its agent runs the command buffered, so the output arrives when the command finishes and an interrupt cannot keep it. Rebuild the image to get streaming.
 
 ### run
 
 ```sh
-backroom run [--env KEY=VALUE]... [--dir /path] [--keep] -- <command> [args...]
+backroom run [-t] [-i] [--env KEY=VALUE]... [--dir /path] [--keep] -- <command> [args...]
 ```
 
 Creates a throwaway VM from the definition file, starts it, runs one command and deletes the VM. Use it for one-off work where `up`, `exec` and `down` would be three steps. The image must already be in the store, as for `up`.
@@ -102,7 +108,7 @@ Creates a throwaway VM from the definition file, starts it, runs one command and
 - The command's stdout and stderr are streamed as it produces them, as for `exec`, and `backroom` exits with its exit code. With `--output json`, stdout is one `{"name": "...", "exit_code": 0, "stdout": "...", "stderr": "..."}` document written at the end.
 - The VM is deleted whether the command succeeds, fails or the run is interrupted with Ctrl-C or SIGTERM. An interrupt stops the command, keeps the output shown so far and exits 130. If the delete itself fails, the error names the VM so you can run `backroom down <name>`.
 - `--keep` skips the delete and prints the VM name on stderr, for inspecting a failure.
-- Like `exec`, `run` has no stdin and no TTY, and flags after `--` belong to the guest command. It also applies the definition's `env`, `secrets`, `workdir` and `user` the same way; `--env` and `--dir` override them, and there is no `--user`.
+- Like `exec`, `run` forwards stdin and takes `-t` and `-i` (see [exec](#exec)), and flags after `--` belong to the guest command. Your terminal goes into raw mode only while the command runs, not while the VM is created or deleted. It also applies the definition's `env`, `secrets`, `workdir` and `user` the same way; `--env` and `--dir` override them, and there is no `--user`.
 
 ### doctor
 
@@ -170,6 +176,8 @@ backroom --output json config validate examples/backroom.yaml
 backroom image import minimal.tar.gz minimal:1.0
 backroom up
 backroom exec web-tests -- uname -a
+backroom exec web-tests -- sh -c 'cat > /tmp/in' < notes.txt
+backroom exec -t web-tests -- sh
 backroom --output json status
 backroom screenshot web-tests --file shot.png
 backroom down

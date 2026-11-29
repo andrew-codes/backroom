@@ -15,6 +15,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/config"
 )
 
@@ -68,7 +69,20 @@ type ExecRequest struct {
 	Dir     string
 	// User runs the command as this guest user; empty means the agent's own.
 	User string
+
+	// The fields below only apply to ExecStream. Stdin, when set, is copied to
+	// the command's standard input until it ends. TTY runs the command on a
+	// pseudo-terminal of Size, which merges stderr into stdout; every size
+	// received on Resize resizes it. A driver that cannot honour them returns
+	// an error instead of running the command without.
+	Stdin  io.Reader
+	TTY    bool
+	Size   TermSize
+	Resize <-chan TermSize
 }
+
+// TermSize is the size of a terminal in character cells.
+type TermSize = agent.Size
 
 // ExecResult is the outcome of ExecRequest.
 type ExecResult struct {

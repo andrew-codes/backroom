@@ -80,7 +80,55 @@ func (c Client) Exec(ctx context.Context, command []string, env map[string]strin
 // env may carry secrets: it travels only on the channel and is never logged or
 // stored. user, when set, is the guest account the command runs as.
 func (c Client) ExecStream(ctx context.Context, command []string, env map[string]string, dir, user string, stdout, stderr io.Writer) (int, error) {
-	code, err := c.execStream(ctx, Request{Op: OpExecStream, Command: command, Env: env, Dir: dir, User: user}, stdout, stderr)
+	return c.ExecStreamIO(ctx, command, env, dir, user, StreamIO{Stdout: stdout, Stderr: stderr})
+}
+
+// Size is the size of a terminal in character cells.
+type Size struct{ Rows, Cols uint16 }
+
+// StreamIO is what ExecStreamIO connects to the guest command.
+type StreamIO struct {
+	// Stdin, when set, is copied to the command's standard input until it
+	// ends, and the command then sees end of file. It is read in its own
+	// goroutine, which outlives the command when Stdin never returns.
+	Stdin io.Reader
+	// Stdout and Stderr receive the command's output; a nil one discards it.
+	Stdout, Stderr io.Writer
+	// TTY runs the command on a pseudo-terminal of the given Size. The
+	// terminal merges stderr into stdout, so Stderr stays unused. Every Size
+	// received on Resize is applied to the terminal.
+	TTY    bool
+	Size   Size
+	Resize <-chan Size
+}
+
+// ExecStreamIO is ExecStream with standard input and an optional terminal.
+//
+// A guest agent that predates stdin support runs the command with no input; a
+// note about that is written to Stderr. One that predates terminals cannot run
+// a TTY command and the call fails.
+func (c Client) ExecStreamIO(ctx context.Context, command []string, env map[string]string, dir, user string, sio StreamIO) (int, error) {
+	req := Request{Op: OpExecStream, Command: command, Env: env, Dir: dir, User: user}
+	if sio.Stdin != nil || sio.TTY {
+		resp, err := c.do(ctx, Request{Op: OpPing})
+		if err != nil {
+			return 0, err
+		}
+		have := map[string]bool{}
+		for _, f := range resp.Features {
+			have[f] = true
+		}
+		if sio.TTY && !have[FeatureTTY] {
+			return 0, errors.New("the guest agent does not support a terminal (-t); rebuild the image with a newer backroom")
+		}
+		if sio.Stdin != nil && !have[FeatureStdin] {
+			_ = writeAll(sio.Stderr, []byte("backroom: the guest agent predates stdin support, so the command gets no input; rebuild the image with a newer backroom\n"))
+			sio.Stdin = nil
+		}
+		req.Stdin = sio.Stdin != nil
+		req.TTY, req.Rows, req.Cols = sio.TTY, sio.Size.Rows, sio.Size.Cols
+	}
+	code, err := c.execStream(ctx, req, sio)
 	if !errors.Is(err, errStreamUnsupported) {
 		return code, err
 	}
@@ -88,10 +136,10 @@ func (c Client) ExecStream(ctx context.Context, command []string, env map[string
 	if err != nil {
 		return 0, err
 	}
-	if err := writeAll(stdout, resp.Stdout); err != nil {
+	if err := writeAll(sio.Stdout, resp.Stdout); err != nil {
 		return resp.ExitCode, err
 	}
-	return resp.ExitCode, writeAll(stderr, resp.Stderr)
+	return resp.ExitCode, writeAll(sio.Stderr, resp.Stderr)
 }
 
 var errStreamUnsupported = errors.New("guest agent does not support streaming exec")
@@ -104,7 +152,54 @@ func writeAll(w io.Writer, p []byte) error {
 	return err
 }
 
-func (c Client) execStream(ctx context.Context, req Request, stdout, stderr io.Writer) (int, error) {
+// stdinChunk is the most stdin bytes one frame carries.
+const stdinChunk = 32 * 1024
+
+// credit is the host's side of the stdin window: it lets the sender have at
+// most StdinWindow bytes outstanding, that is sent and not yet acknowledged.
+type credit struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	used   int
+	closed bool
+}
+
+func newCredit() *credit {
+	c := &credit{}
+	c.cond = sync.NewCond(&c.mu)
+	return c
+}
+
+// acquire waits until n more bytes fit in the window. It reports false once
+// the credit is closed. A chunk always fits an empty window.
+func (c *credit) acquire(n int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for !c.closed && c.used > 0 && c.used+n > StdinWindow {
+		c.cond.Wait()
+	}
+	if c.closed {
+		return false
+	}
+	c.used += n
+	return true
+}
+
+func (c *credit) release(n int) {
+	c.mu.Lock()
+	c.used -= n
+	c.mu.Unlock()
+	c.cond.Broadcast()
+}
+
+func (c *credit) close() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.cond.Broadcast()
+}
+
+func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int, error) {
 	conn, err := c.dial(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("connect to guest agent: %w", err)
@@ -126,15 +221,17 @@ func (c Client) execStream(ctx context.Context, req Request, stdout, stderr io.W
 	}
 
 	var wmu sync.Mutex
-	cancelGuest := func() {
-		cancel, err := json.Marshal(Request{ID: req.ID, Op: OpCancel})
+	send := func(r Request) {
+		r.ID = req.ID
+		b, err := json.Marshal(r)
 		if err != nil {
 			return
 		}
 		wmu.Lock()
 		defer wmu.Unlock()
-		_, _ = conn.Write(append(append([]byte{'\n'}, cancel...), '\n'))
+		_, _ = conn.Write(append(append([]byte{'\n'}, b...), '\n'))
 	}
+	cancelGuest := func() { send(Request{Op: OpCancel}) }
 	// When ctx ends, ask the guest to stop the command and keep reading for its
 	// last output. Closing the connection after a grace period is what bounds
 	// a guest that never answers.
@@ -150,6 +247,27 @@ func (c Client) execStream(ctx context.Context, req Request, stdout, stderr io.W
 		case <-done:
 		}
 	}()
+
+	window := newCredit()
+	defer window.close()
+	if req.Stdin {
+		go pumpStdin(sio.Stdin, window, send)
+	}
+	if req.TTY && sio.Resize != nil {
+		go func() {
+			for {
+				select {
+				case sz, ok := <-sio.Resize:
+					if !ok {
+						return
+					}
+					send(Request{Op: OpResize, Rows: sz.Rows, Cols: sz.Cols})
+				case <-done:
+					return
+				}
+			}
+		}()
+	}
 
 	br := bufio.NewReader(conn)
 	for {
@@ -168,18 +286,40 @@ func (c Client) execStream(ctx context.Context, req Request, stdout, stderr io.W
 			}
 			return resp.ExitCode, ctx.Err()
 		case resp.Stream != "":
-			w := stdout
+			w := sio.Stdout
 			if resp.Stream == StreamStderr {
-				w = stderr
+				w = sio.Stderr
 			}
 			if err := writeAll(w, resp.Data); err != nil {
 				cancelGuest()
 				return 0, err
 			}
+		case resp.Ack > 0:
+			window.release(resp.Ack)
 		case isUnknownOp(resp.Error):
 			return 0, errStreamUnsupported
 		case resp.Error != "":
 			return 0, fmt.Errorf("guest exec: %s", resp.Error)
+		}
+	}
+}
+
+// pumpStdin copies r to the guest as stdin frames, never more than the window
+// ahead of what the guest consumed, and ends with the EOF marker. It stops when
+// the window is closed.
+func pumpStdin(r io.Reader, window *credit, send func(Request)) {
+	buf := make([]byte, stdinChunk)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			if !window.acquire(n) {
+				return
+			}
+			send(Request{Op: OpStdin, Data: append([]byte(nil), buf[:n]...)})
+		}
+		if err != nil {
+			send(Request{Op: OpStdin, EOF: true})
+			return
 		}
 	}
 }
