@@ -27,8 +27,33 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
+// freePorts returns the first of three consecutive TCP ports nothing listens on.
+func freePorts(t *testing.T) int {
+	t.Helper()
+	for range 50 {
+		first := freePort(t)
+		ok := first < 65000
+		for i := 1; ok && i < 3; i++ {
+			l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", first+i))
+			if err != nil {
+				ok = false
+				continue
+			}
+			_ = l.Close()
+		}
+		if ok {
+			return first
+		}
+	}
+	t.Fatal("no three consecutive free ports")
+	return 0
+}
+
 // featureYAML is a definition that uses mounts, a forwarded port and
 // provisioning, with the shared directory share under home.
+//
+// The copy mount's source is $BACKROOM_E2E_COPY, set by the test, so the run
+// also covers $VAR expansion. The port range is hostPort+1 and hostPort+2.
 func featureYAML(name, imageRef, extra string, hostPort int, home string) string {
 	return fmt.Sprintf(`version: 1
 name: %s
@@ -37,12 +62,18 @@ resources: {cpus: 1, memory: 512MiB, disk: 1GiB}
 mounts:
   - {source: %s, target: /mnt/share}
   - {source: %s, target: /mnt/ro, readonly: true}
+  - {source: $BACKROOM_E2E_COPY, target: /mnt/copy, mode: copy}
 ports:
   - {host: %d, guest: 8080}
+  - {host: %d-%d, guest: 8100-8101}
 provision:
   - name: marker
     run: echo provisioned > /tmp/marker && cat /mnt/share/from-host >> /tmp/marker
-`, name, extra, imageRef, filepath.Join(home, "share"), filepath.Join(home, "ro"), hostPort)
+  - name: as-builder
+    shell: sh
+    user: builder
+    run: id -u > /tmp/builder-id && cat /mnt/copy/seed >> /tmp/builder-id
+`, name, extra, imageRef, filepath.Join(home, "share"), filepath.Join(home, "ro"), hostPort, hostPort+1, hostPort+2)
 }
 
 // checkGuestFeatures runs the commands that need mounts, provisioning, port
@@ -53,6 +84,19 @@ func checkGuestFeatures(t *testing.T, name, home string, hostPort int, run func(
 	// Provisioning ran once, after the mounts were in place.
 	if code, out, _ := run("exec", name, "--", "cat", "/tmp/marker"); code != ExitOK || out != "provisioned\nhost data\n" {
 		t.Fatalf("provision marker: code=%d out=%q", code, out)
+	}
+	// A provision step with a shell and a user ran as that user and saw the
+	// copy mount, which was copied in before provisioning.
+	if code, out, _ := run("exec", name, "--", "cat", "/tmp/builder-id"); code != ExitOK || out != "1000\ncopied data\n" {
+		t.Fatalf("user step: code=%d out=%q", code, out)
+	}
+	// The copy is the guest's own: a guest write does not reach the host, and
+	// the host's later changes do not reach the guest.
+	if code, _, _ := run("exec", name, "--", "sh", "-c", "echo guest-only > /mnt/copy/guest-file"); code != ExitOK {
+		t.Fatal("guest write to the copy failed")
+	}
+	if _, err := os.Stat(filepath.Join(home, "copy", "guest-file")); err == nil {
+		t.Error("a copy mount wrote through to the host")
 	}
 	// A guest write to a writable mount lands on the host; a read-only mount refuses it.
 	if code, _, _ := run("exec", name, "--", "sh", "-c", "echo from-guest > /mnt/share/from-guest"); code != ExitOK {
@@ -112,19 +156,49 @@ func checkGuestFeatures(t *testing.T, name, home string, hostPort int, run func(
 	if got != "hello-from-the-guest\n" {
 		t.Errorf("forwarded port %s returned %q", addr, got)
 	}
+	// A port range forwards each host port to the guest port at its offset.
+	for i := range 2 {
+		if code, _, _ := run("exec", name, "--", "sh", "-c", fmt.Sprintf("echo range-%d | nc -l -p %d >/dev/null 2>&1 &", i, 8100+i)); code != ExitOK {
+			t.Fatal("cannot start a guest listener for the range")
+		}
+		raddr := fmt.Sprintf("127.0.0.1:%d", hostPort+1+i)
+		var rgot string
+		for j := 0; j < 20 && rgot == ""; j++ {
+			if c, err := net.DialTimeout("tcp", raddr, 2*time.Second); err == nil {
+				_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+				buf := make([]byte, 64)
+				n, _ := c.Read(buf)
+				rgot = string(buf[:n])
+				_ = c.Close()
+			}
+			if rgot == "" {
+				time.Sleep(500 * time.Millisecond)
+			}
+		}
+		if rgot != fmt.Sprintf("range-%d\n", i) {
+			t.Errorf("range port %s returned %q", raddr, rgot)
+		}
+	}
 }
 
 // writeShares creates the host directories featureYAML mounts.
 func writeShares(t *testing.T, home string) {
 	t.Helper()
+	t.Setenv("BACKROOM_E2E_COPY", filepath.Join(home, "copy"))
 	for p, body := range map[string]string{
 		filepath.Join(home, "share", "from-host"): "host data\n",
 		filepath.Join(home, "ro", "ro-file"):      "readonly data\n",
+		filepath.Join(home, "copy", "seed"):       "copied data\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// A copy keeps file modes and the files are root's in the guest, so
+		// the unprivileged provision step can only read what is world-readable.
+		if err := os.Chmod(p, 0o644); err != nil { //nolint:gosec // test fixture
 			t.Fatal(err)
 		}
 	}
@@ -164,7 +238,7 @@ func TestE2EArm64LinuxGuestOnQEMU(t *testing.T) {
 	t.Setenv(backend.EnvBootTimeout, "5m")
 	cfg := filepath.Join(home, "backroom.yaml")
 	const name = "e2e-arm64"
-	port := freePort(t)
+	port := freePorts(t)
 	writeShares(t, home)
 	if err := os.WriteFile(cfg, []byte(featureYAML(name, "e2e-arm64", "backend: qemu\n", port, home)), 0o600); err != nil {
 		t.Fatal(err)
