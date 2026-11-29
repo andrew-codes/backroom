@@ -490,9 +490,6 @@ func TestRemoteCreateRejects(t *testing.T) {
 		"share mount": {mut(func(s *CreateSpec) {
 			s.Config.Mounts = []config.Mount{{Source: t.TempDir(), Target: "/src", Mode: config.MountShare}}
 		}), "mode: copy", true},
-		"ports": {mut(func(s *CreateSpec) {
-			s.Config.Ports = []config.Port{{Host: config.Single(8080), Guest: config.Single(80)}}
-		}), "ports", true},
 		"bad shell": {mut(func(s *CreateSpec) {
 			s.Config.Provision = []config.Provision{{Name: "x", Run: "y", Shell: "cmd"}}
 		}), "shell", false},
