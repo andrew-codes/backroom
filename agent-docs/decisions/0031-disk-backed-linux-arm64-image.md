@@ -1,4 +1,4 @@
-# 0028 - Disk-backed arm64 Linux image with a display stack
+# 0029 - Disk-backed arm64 Linux image with a display stack
 
 Status: accepted (captain intent for issue 69). Adds to 0010 and 0017; does not reopen them.
 
