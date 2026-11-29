@@ -1170,6 +1170,10 @@ func (f *fakeChannel) Start(_ context.Context, dir, kind, name string, fw []conf
 
 func portsSpec(t *testing.T, name string) CreateSpec {
 	t.Helper()
+	// The tests drive a fake channel, so they run on every host OS.
+	old := remotePortsAvailable
+	remotePortsAvailable = true
+	t.Cleanup(func() { remotePortsAvailable = old })
 	spec := rSpec(t, name)
 	spec.Config.Ports = []config.Port{
 		{Host: config.Single(18080), Guest: config.Single(80)},
@@ -1256,11 +1260,10 @@ func TestRemoteCloneBindsNoPorts(t *testing.T) {
 }
 
 func TestRemotePortsRefusedWhereTheHelperCannotRun(t *testing.T) {
-	old := remotePortsAvailable
-	remotePortsAvailable = false
-	defer func() { remotePortsAvailable = old }()
 	b, fake := newTestRemote(t)
-	_, err := b.Create(context.Background(), portsSpec(t, "web"))
+	spec := portsSpec(t, "web")
+	remotePortsAvailable = false // restored by portsSpec's cleanup
+	_, err := b.Create(context.Background(), spec)
 	if !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "Linux or macOS") {
 		t.Fatalf("create = %v, want ErrNotSupported naming the host OS", err)
 	}
