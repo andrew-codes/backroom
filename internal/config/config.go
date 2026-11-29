@@ -24,7 +24,7 @@ type Config struct {
 	Version int    `yaml:"version" json:"version"`
 	Name    string `yaml:"name" json:"name"`
 	// Backend optionally selects the driver for this guest: vz, hyperv, qemu,
-	// container, firecracker or wsl2. Empty means the platform default (vz on
+	// container, firecracker, wsl2 or utm. Empty means the platform default (vz on
 	// macOS, hyperv on Windows, qemu on Linux). Windows guests on macOS use
 	// qemu; Linux guests on Windows can use wsl2.
 	Backend   string    `yaml:"backend,omitempty" json:"backend,omitempty"`
@@ -66,6 +66,8 @@ const (
 	// VBoxManage and vmrun, on any host that has them.
 	BackendVirtualBox = "virtualbox"
 	BackendVMware     = "vmware"
+	// BackendUTM drives UTM on macOS.
+	BackendUTM = "utm"
 )
 
 // Network modes accepted by Network.Mode.

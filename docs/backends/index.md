@@ -13,6 +13,7 @@ backroom talks directly to the hypervisor built into each operating system. Each
 | macOS | Apple Virtualization, arm64 Linux guests | `vz` | works: up, down, status, list, exec, screenshot, input, provision, ports, copy mounts; see [Linux guests on a Mac](linux-on-macos.md) |
 | macOS | Apple's `container` tool (a lightweight VM per OCI image), Linux guests | `container` | works: up, down, status, list, exec with stdin and terminal, cp, snapshot, restore, branch, mounts, provision, ports; no screenshot or input (no display); see [Apple's container tool](container.md) |
 | macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 and arm64 Linux guests | `qemu` | works: up, down, status, list, exec, cp, screenshot, input; mounts and provision on Linux guests, copy mounts on Windows guests |
+| macOS | UTM (QEMU backend), for Linux guests that boot their disk under UEFI, including emulated x86-64 | `utm` | up, down, status, list, exec, cp, screenshot, input, snapshot, restore, branch, copy mounts, provision, ports; unit-tested only, not yet run against a real UTM; see [UTM guests on a Mac](utm.md) |
 | Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot, input; mounts, provision and ports (see below) |
 | Windows | WSL 2 distros as Linux guests, controlled through `wsl.exe` | `wsl2` | works: up, down, status, list, exec, cp, snapshot, restore, branch, mounts, provision, ports. No screenshot or input (a distro has no display); see [Linux guests on Windows](wsl2.md) |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, cp, screenshot, input, mounts, provision, ports; amd64 and arm64 guests |
@@ -153,6 +154,10 @@ The QEMU backend also runs on macOS. It is not the default there: pick it per gu
 Requirements: `brew install qemu swtpm` and a Windows 11 ARM64 image you supply. Setup, image build, registration and the commands to run are in [Windows 11 ARM64 on a Mac](../images/windows-arm64.md).
 
 The default backend is unchanged: a config without `backend` uses `vz` on macOS, `hyperv` on Windows and `qemu` on Linux. `backroom list`, `status`, `exec` and the rest find the backend that owns a VM by name.
+
+## macOS (UTM)
+
+The `utm` backend drives UTM's QEMU backend through AppleScript and talks to the guest with the backroom agent. It needs UTM 5 or newer and an image that boots its disk under UEFI. See [UTM guests on a Mac](utm.md).
 
 ## Requirements elsewhere
 

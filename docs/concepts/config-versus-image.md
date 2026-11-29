@@ -42,7 +42,7 @@ The config never contains image data, and this repository distributes no images.
 | --- | --- | --- |
 | `version` | Schema version, currently `1` | required |
 | `name` | VM name, lowercase letters, digits and dashes | required |
-| `backend` | Driver for this guest: `vz`, `hyperv`, `qemu`, `container`, `wsl2`, `virtualbox` or `vmware` | the platform default |
+| `backend` | Driver for this guest: `vz`, `hyperv`, `qemu`, `container`, `wsl2`, `virtualbox`, `vmware` or `utm` | the platform default |
 | `image` | Base image reference | required |
 | `resources.cpus` | Virtual CPUs, 1 to 256 | `2` |
 | `resources.memory` | Memory, such as `4GiB` (min `256MiB`) | `2GiB` |

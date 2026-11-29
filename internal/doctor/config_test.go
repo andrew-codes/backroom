@@ -313,3 +313,100 @@ func TestConfigWSL2(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+func utmHost() *fakeHost {
+	h := darwinHost()
+	h.tools["osascript"] = "/usr/bin/osascript"
+	h.paths["/Applications/UTM.app"] = true
+	h.outputs["defaults"] = "5.0.1\n"
+	return h
+}
+
+func TestUTMHostWide(t *testing.T) {
+	r := Run(context.Background(), utmHost())
+	b := backendNamed(t, r, "utm")
+	if !b.Ready || b.Default {
+		t.Fatalf("%+v", b)
+	}
+	if c := find(t, b, "utm"); c.Status != StatusOK || !strings.Contains(c.Detail, "UTM 5.0.1") {
+		t.Errorf("utm check = %+v", c)
+	}
+	// A Mac without UTM still has vz, so the host is ready; utm is not.
+	bare := darwinHost()
+	r = Run(context.Background(), bare)
+	b = backendNamed(t, r, "utm")
+	if !r.Ready || b.Ready {
+		t.Fatalf("ready %v, utm %+v", r.Ready, b)
+	}
+	if c := find(t, b, "utm"); c.Status != StatusFail || !strings.Contains(c.Hint, "brew install --cask utm") {
+		t.Errorf("utm check = %+v", c)
+	}
+	if c := find(t, b, "osascript"); c.Status != StatusFail {
+		t.Errorf("osascript check = %+v", c)
+	}
+}
+
+func TestUTMVersionChecks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		out  string
+		err  error
+		want string
+	}{
+		"old":        {out: "4.7.5\n", want: "too old"},
+		"garbled":    {out: "abc\n", want: "no readable version"},
+		"unreadable": {err: errors.New("no plist"), want: "no readable version"},
+	} {
+		h := utmHost()
+		h.outputs["defaults"], h.outErr = tc.out, map[string]error{"defaults": tc.err}
+		b := backendNamed(t, Run(context.Background(), h), "utm")
+		c := find(t, b, "utm")
+		if b.Ready || c.Status != StatusFail || !strings.Contains(c.Detail, tc.want) {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+	// UTM in the user's own Applications folder counts.
+	h := utmHost()
+	delete(h.paths, "/Applications/UTM.app")
+	h.env = map[string]string{"HOME": "/Users/me"}
+	h.paths["/Users/me/Applications/UTM.app"] = true
+	if b := backendNamed(t, Run(context.Background(), h), "utm"); !b.Ready {
+		t.Errorf("per-user UTM not found: %+v", b)
+	}
+}
+
+func TestConfigUTM(t *testing.T) {
+	ctx := context.Background()
+	r := RunConfig(ctx, utmHost(), cfgFor("utm"), bundle("", "arm64", "qcow2", false))
+	if !r.Ready || r.Backends[0].Name != "utm" || r.Config.BackendFrom != "config" {
+		t.Fatalf("%+v", r)
+	}
+	for _, n := range []string{"osascript", "utm", "image", "image-backend"} {
+		if c := find(t, r.Backends[0], n); c.Status != StatusOK {
+			t.Errorf("%s = %+v", n, c)
+		}
+	}
+	for name, img := range map[string]ImageInfo{
+		"windows": bundle("windows", "arm64", "qcow2", false),
+		"kernel":  bundle("", "arm64", "qcow2", true),
+		"vhdx":    bundle("", "arm64", "vhdx", false),
+	} {
+		r := RunConfig(ctx, utmHost(), cfgFor("utm"), img)
+		c := find(t, r.Backends[0], "image-backend")
+		if r.Ready || c.Status != StatusFail || !strings.Contains(c.Hint, "qemu") && name != "vhdx" {
+			t.Errorf("%s: %+v", name, c)
+		}
+		if name == "vhdx" && !strings.Contains(c.Hint, "qcow2 or raw") {
+			t.Errorf("vhdx hint: %+v", c)
+		}
+	}
+	// A macOS image never runs on utm.
+	r = RunConfig(ctx, utmHost(), cfgFor("utm"), ImageInfo{Kind: ImageMacOS})
+	if r.Ready {
+		t.Errorf("macOS image on utm: %+v", r)
+	}
+	// Linux has no utm backend.
+	r = RunConfig(ctx, &fakeHost{os: "linux", arch: "amd64"}, cfgFor("utm"), bundle("", "amd64", "qcow2", false))
+	if r.Ready || find(t, r.Backends[0], "backend-available").Status != StatusFail {
+		t.Errorf("%+v", r)
+	}
+}

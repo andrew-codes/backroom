@@ -87,6 +87,7 @@ func Run(ctx context.Context, h Host) Report {
 			finish(config.BackendVZ, true, checkVZ(ctx, h)),
 			finish(config.BackendQEMU, false, checkQEMU(h)),
 			finish(config.BackendContainer, false, checkContainer(ctx, h)),
+			finish(config.BackendUTM, false, checkUTM(ctx, h)),
 		}
 		r.Backends = append(r.Backends, desktopBackends(ctx, h)...)
 	case "windows":
@@ -237,6 +238,49 @@ func checkQEMU(h Host) []Check {
 	}
 	checks = append(checks, optional(tool(h, "packer", packerHint(h)), forBld))
 	return checks
+}
+
+// minUTMMajor is the first UTM release with the scripting interface the utm
+// driver needs: screen capture, input automation, snapshots, port forwards.
+const minUTMMajor = 5
+
+// utmApps are where UTM.app is looked for; the user's own Applications folder
+// is tried second.
+func utmApps(h Host) []string {
+	apps := []string{"/Applications/UTM.app"}
+	if home := h.Getenv("HOME"); home != "" {
+		apps = append(apps, filepath.Join(home, "Applications", "UTM.app"))
+	}
+	return apps
+}
+
+// checkUTM is what the utm driver needs on a Mac: osascript (it drives UTM
+// through AppleScript) and UTM.app of a release with that scripting interface.
+func checkUTM(ctx context.Context, h Host) []Check {
+	const hint = "brew install --cask utm  # or download UTM from https://mac.getutm.app"
+	checks := []Check{tool(h, "osascript", "osascript ships with macOS; check PATH")}
+	app := ""
+	for _, p := range utmApps(h) {
+		if h.Exists(p) {
+			app = p
+			break
+		}
+	}
+	if app == "" {
+		return append(checks, missing("utm", "UTM.app not found in /Applications or ~/Applications", hint))
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	out, err := h.Output(ctx, "defaults", "read", filepath.Join(app, "Contents", "Info"), "CFBundleShortVersionString")
+	ver := strings.TrimSpace(out)
+	major, convErr := strconv.Atoi(strings.SplitN(ver, ".", 2)[0])
+	switch {
+	case err != nil || convErr != nil:
+		return append(checks, missing("utm", app+" has no readable version", hint))
+	case major < minUTMMajor:
+		return append(checks, missing("utm", fmt.Sprintf("UTM %s is too old, the utm driver needs %d or newer", ver, minUTMMajor), "brew upgrade --cask utm"))
+	}
+	return append(checks, ok("utm", "UTM "+ver+" at "+app))
 }
 
 // kvmCheck reports /dev/kvm. Without it the guest runs under TCG, which works

@@ -11,5 +11,6 @@ func optionalDrivers() map[string]Factory {
 	for name, f := range containerDrivers() {
 		out[name] = f
 	}
+	addPlatformDrivers(out)
 	return out
 }

@@ -56,3 +56,9 @@ func TestDriverIsNotVMs(t *testing.T) {
 		t.Errorf("Driver = %q", got)
 	}
 }
+
+func TestUTMDir(t *testing.T) {
+	if got := UTM("/h"); got != filepath.Join("/h", "utm") {
+		t.Errorf("UTM = %q", got)
+	}
+}

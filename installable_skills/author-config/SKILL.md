@@ -9,12 +9,13 @@ description: Use when you must write or fix a backroom.yaml - the VM definition 
 
 ## Which backend and guest
 
-The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox` or `vmware` (the last two are fallbacks for hosts without a native hypervisor and need a vdi, vmdk or vhd image; see docs/backends). Leave it out for the host default.
+The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox`, `vmware` or `utm` (virtualbox and vmware are fallbacks for hosts without a native hypervisor and need a vdi, vmdk or vhd image; see docs/backends). Leave it out for the host default.
 
 | Host | Guest | Backend | Default |
 | --- | --- | --- | --- |
 | macOS (Apple silicon) | macOS, arm64 Linux | `vz` | yes |
 | macOS (Apple silicon) | arm64 Linux, Windows 11 ARM64 | `qemu` | set `backend: qemu` |
+| macOS (Apple silicon) | Linux whose disk boots under UEFI (no kernel in the bundle) | `utm` | set `backend: utm` |
 | macOS 26 (Apple silicon) | Linux from an OCI image (`image.name` is a registry reference) | `container` | set `backend: container`. No screenshot or input, no `network: none`. Not run live for this guide |
 | Linux | amd64 or arm64 Linux | `qemu` | yes |
 | Linux with KVM | Linux of the host's architecture, headless (no screenshot, input or share mounts) | `firecracker` | set `backend: firecracker` |
@@ -63,7 +64,7 @@ Verified live for this guide: the fields below against an arm64 Linux guest on `
 | --- | --- | --- |
 | `version` | schema version, `1` | required |
 | `name` | VM name: lowercase letters, digits, dashes | required |
-| `backend` | `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox` or `vmware` | host default |
+| `backend` | `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox`, `vmware` or `utm` | host default |
 | `image` | `name`, plus `tag` and/or `digest` (one is required; with both, the digest wins) | required |
 | `resources` | `cpus` 1 to 256, `memory` (min `256MiB`), `disk` (min `1GiB`) | 2, `2GiB`, `20GiB` |
 | `mounts` | `source`, `target`, `mode`, `readonly`, `owner` | none |
@@ -169,7 +170,7 @@ stop_timeout: 30s
 | --- | --- |
 | `invalid_config ... field X not found` | a typo or unsupported field; fix the name |
 | `doctor --config` says `image: image not found` | run the `fix:` line, `backroom image import ...` |
-| `image-backend` fails | the backend cannot boot that image: `hyperv` needs `vhdx`, `qemu` refuses `vhdx` and `rootfs`, `wsl2` needs a `rootfs` archive of the host architecture, `vz` needs an arm64 Linux bundle with a raw disk or a macOS base image, `firecracker` needs a bundle with a kernel, a raw disk or none, and the host's architecture |
+| `image-backend` fails | the backend cannot boot that image: `hyperv` needs `vhdx`, `qemu` refuses `vhdx` and `rootfs`, `wsl2` needs a `rootfs` archive of the host architecture, `vz` needs an arm64 Linux bundle with a raw disk or a macOS base image, `firecracker` needs a bundle with a kernel, a raw disk or none, and the host's architecture, `utm` needs a Linux bundle with a qcow2 or raw disk and no kernel |
 | `ports ... need a network` | remove `ports` or set `network.mode: nat` |
 | `not_supported ... display` | the driver cannot apply that `display` field; drop it or pick a driver that can (see `display` above) |
 | `provision` shell not found | the guest lacks it; use `sh` |
