@@ -88,6 +88,18 @@ if changed_path:
 with open(sarif_path) as f:
     sarif = json.load(f)
 
+def suppressed(path, line, rule):
+    # GitHub code scanning honours "// codeql[rule-id]" on the alert's line or
+    # the line above; the local CLI does not, so apply the same rule here.
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return False
+    tag = "codeql[" + rule + "]"
+    return any(0 <= i < len(lines) and tag in lines[i] for i in (line - 1, line - 2))
+
+
 alerts = []
 total = 0
 for run in sarif.get("runs", []):
@@ -97,6 +109,9 @@ for run in sarif.get("runs", []):
         path = loc.get("artifactLocation", {}).get("uri", "?")
         line = loc.get("region", {}).get("startLine", 0)
         if changed is not None and path not in changed:
+            continue
+        if suppressed(path, line, res.get("ruleId", "?")):
+            total -= 1
             continue
         alerts.append((path, line, res.get("level", "warning"), res.get("ruleId", "?"), res.get("message", {}).get("text", "")))
 

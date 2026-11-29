@@ -51,12 +51,12 @@ The server certificate is verified against the system roots by default. A fresh 
 - `snapshot` and `restore` use Proxmox snapshots without RAM state; `branch` is a full clone (copy-on-write only when the storage does that). The guest must be stopped.
 - `down` powers the guest off and destroys it with its disks; with `stop_timeout` set it asks the guest to shut down first.
 - `mounts` with `mode: copy` and `provision` work, over the agent.
+- `screenshot` and `input` read and drive the guest's display over the VNC websocket (`vncproxy` with `websocket=1`, then `vncwebsocket`), the same path the web console uses. backroom speaks RFB itself, in-process: no browser, no `vncviewer`, no window on your machine, so your focus and pointer are never touched. Each command opens its own one-shot console session. The guest must be running and have the default VGA display (backroom creates guests with `vga: std`) and, for pointer input, the default USB tablet (the VM option `tablet`, on by default). Pointer coordinates are guest display pixels. The API token needs `VM.Console` on the guest.
 
 ## What is not supported
 
-These return a `not_supported` error (exit code 1); nothing is silently ignored:
+These return a `not_supported` error (exit code 1); nothing is silently ignored. `screenshot` and `input` are supported (see above), except that a guest whose display was changed to `serial0` has none and fails with the Proxmox error:
 
-- `screenshot` and `input`: Proxmox has no screenshot or pointer API that an API token can use.
 - `ports` and `mounts` with `mode: share`: a remote guest has no host loopback to forward to and no shared directory with your machine. Reach the guest on the lab network, or use `mode: copy`.
 
 Windows and arm64 guests are not supported.
@@ -77,7 +77,17 @@ backroom doctor --config backroom.yaml
 backroom up && backroom exec web -- uname -a && backroom down
 ```
 
-To check the API calls and the serial relay without an image, run the live test, which boots a 512-byte boot sector that echoes the serial port:
+Screenshot and input, and the proof that they leave your machine alone (run it on your Mac or any desktop; it needs the guest to be up):
+
+```sh
+backroom screenshot web --file web.png
+backroom input key web ctrl+alt+delete
+backroom input type web 'hello'
+backroom input move web 100 100 && backroom input click web 100 100
+scripts/verify-no-host-focus.sh web   # PASS: host focus and pointer unchanged
+```
+
+To check the API calls, the serial relay and the display without an image, run the live test, which boots a 512-byte boot sector that echoes the serial port and checks a screenshot and input:
 
 ```sh
 BACKROOM_E2E_REMOTE=proxmox go test -run TestLiveHost -v ./internal/remote/

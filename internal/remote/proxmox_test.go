@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +24,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/andrew-codes/backroom/internal/rfb/rfbtest"
 )
 
 const (
@@ -68,6 +71,14 @@ type fakePVE struct {
 	gotProto string
 	refuseWS bool
 	badCtnt  map[string]string // storage -> content override
+
+	// vnc is the display the fake serves on vncproxy's websocket; nil means
+	// the guest has none and vncproxy fails.
+	vnc       *rfbtest.Server
+	noGenPass bool // an older host: vncproxy rejects generate-password
+	vncForms  []url.Values
+	// vncTicketless makes vncproxy answer without a ticket.
+	vncTicketless bool
 }
 
 func newFakePVE(t *testing.T) *fakePVE {
@@ -320,6 +331,8 @@ func (f *fakePVE) vmCall(w http.ResponseWriter, r *http.Request, id int, rest st
 			}
 		}
 		reply(w, f.upid("qmdelsnapshot", id))
+	case rest == "/vncproxy":
+		f.vncProxy(w, r, vm)
 	case rest == "/termproxy":
 		reply(w, map[string]any{"port": 5900, "ticket": "PVEVNC:ticket+/=", "user": testTokID, "upid": "x"})
 	default:
@@ -327,9 +340,58 @@ func (f *fakePVE) vmCall(w http.ResponseWriter, r *http.Request, id int, rest st
 	}
 }
 
+const (
+	vncTicket   = "PVEVNC:vncticket+/="
+	vncPassword = "oneTimePw"
+)
+
+func (f *fakePVE) vncProxy(w http.ResponseWriter, r *http.Request, vm *fakeVM) {
+	f.vncForms = append(f.vncForms, r.PostForm)
+	if vm.status != "running" || f.vnc == nil {
+		fail(w, http.StatusInternalServerError, "VM "+strconv.Itoa(vm.id)+" not running")
+		return
+	}
+	if f.noGenPass && r.PostForm.Get("generate-password") != "" {
+		fail(w, http.StatusBadRequest, "Parameter verification failed.\ngenerate-password: property is not defined in schema")
+		return
+	}
+	if op, ok := f.failOps["vncproxy"]; ok {
+		fail(w, http.StatusForbidden, "Permission check failed ("+op+")")
+		return
+	}
+	out := map[string]any{"port": "5901", "ticket": vncTicket, "user": testTokID, "upid": "x", "cert": "x"}
+	if f.vncTicketless {
+		delete(out, "ticket")
+	}
+	if r.PostForm.Get("generate-password") != "" {
+		out["password"] = vncPassword
+	}
+	reply(w, out)
+}
+
+// serveVNC relays the websocket to the fake RFB server, as pveproxy relays it
+// to QEMU's VNC server.
+func (f *fakePVE) serveVNC(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("vncticket") != vncTicket {
+		http.Error(w, "bad ticket", http.StatusForbidden)
+		return
+	}
+	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"binary"}})
+	if err != nil {
+		return
+	}
+	conn := websocket.NetConn(r.Context(), c, websocket.MessageBinary)
+	defer func() { _ = conn.Close() }()
+	_ = f.vnc.Serve(conn)
+}
+
 func (f *fakePVE) serveWS(w http.ResponseWriter, r *http.Request) {
 	if f.refuseWS {
 		http.Error(w, "refused", http.StatusForbidden)
+		return
+	}
+	if r.URL.Query().Get("port") == "5901" {
+		f.serveVNC(w, r)
 		return
 	}
 	if r.URL.Query().Get("port") != "5900" || r.URL.Query().Get("vncticket") != "PVEVNC:ticket+/=" {
@@ -805,16 +867,6 @@ func TestProxmoxRejectedCreateSparesConcurrentGuest(t *testing.T) {
 	}
 	if f.byName("shared") == nil {
 		t.Fatal("a rejected create destroyed the guest another run made under the same name")
-	}
-}
-
-func TestProxmoxUnsupported(t *testing.T) {
-	c := &Proxmox{}
-	if _, err := c.Screenshot(context.Background(), "x"); !errors.Is(err, ErrUnsupported) {
-		t.Errorf("screenshot: %v", err)
-	}
-	if err := c.Input(context.Background(), "x", InputEvent{Kind: "key", Keys: "a"}); !errors.Is(err, ErrUnsupported) {
-		t.Errorf("input: %v", err)
 	}
 }
 

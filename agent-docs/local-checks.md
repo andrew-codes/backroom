@@ -8,6 +8,7 @@
 ## make codeql
 
 - Runs `scripts/codeql.sh`: `codeql database create --language=go` (autobuild, no custom command), then `codeql database analyze` with `codeql/go-queries:codeql-suites/go-code-scanning.qls`. This is what `.github/workflows/codeql.yml` does with `languages: go`, `build-mode: autobuild` and the default suite. Do not change one without the other.
+- A `// codeql[rule-id]` comment on the alert's line or the line above suppresses it, as on GitHub; the script applies the same rule because the local CLI does not. Use it only where a protocol forces the construct (the one use is VNC authentication's DES in `internal/rfb`, decision 0034), with the reason in the comment.
 - Writes the database and `results.sarif` to `.codeql/` (git-ignored). Prints each alert as `file:line: level: [rule] message`. Exits non-zero on any alert.
 - Needs the `codeql` CLI: `brew install --cask codeql`. Without it the script prints that hint and exits 127.
 - The cask has no query packs; the script downloads `codeql/go-queries` on first run (needs network, cached under `~/.codeql`).
