@@ -62,3 +62,11 @@ Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh 
 4. Screenshot or input changes: take a screenshot of a booted guest and look at it. A black PNG means the guest is still booting.
 5. Linux guests on vz: `make linux-arm64-image` builds the minimal image (`images/linux-arm64/build.sh`) and `make test-vz-linux-integration` boots three guests, execs, takes a screenshot, types into the console and mounts a virtio-fs share, in a private `BACKROOM_HOME`. `scripts/vz/verify-linux.sh` is the same flow for a person. `internal/vzhost/linux.go` and `internal/backend/vz_linuxguest.go` hold the logic; `cmd/backroom-vzhost/linux_darwin.go` only calls the framework.
 6. A black Linux screenshot after the guest booted is not "still booting": check that the guest has `virtio_gpu` and a framebuffer console, and that the frame came through `bk_attach`.
+
+## Change `backroom doctor`
+
+1. Checks live in `internal/doctor/doctor.go`, one `check*` function per backend; they only talk to the machine through the `Host` interface (`host.go`). Add a method there instead of calling `os` or `exec` in a check, and extend `fakeHost` in the test.
+2. A required check that fails makes its backend not ready; build optional ones with `optional(check, "what it is for")`.
+3. Every failing check carries the exact install or enable command in `Hint`. Hints that name a package manager are chosen by `h.OS()`.
+4. Hyper-V is probed through `hyperv.RunPreflight`; keep PowerShell text in `internal/hyperv`.
+5. When a driver gains a new host requirement, add the check here in the same change.

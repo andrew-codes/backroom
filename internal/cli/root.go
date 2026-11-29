@@ -11,6 +11,7 @@ import (
 
 	"github.com/andrew-codes/backroom/internal/backend"
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/doctor"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/paths"
 )
@@ -28,6 +29,8 @@ type Deps struct {
 	Backend func() (backend.Backend, error)
 	// Images returns the image store. Nil means the store under paths.Home.
 	Images func() (image.Store, error)
+	// Host describes the machine for doctor. Nil means the real host.
+	Host doctor.Host
 }
 
 type options struct {
@@ -92,6 +95,7 @@ func newRoot(d Deps) (*cobra.Command, *options) {
 		newRunCmd(d, opts),
 		newCpCmd(d, opts),
 		newScreenshotCmd(d, opts),
+		newDoctorCmd(d, opts),
 	)
 	return root, opts
 }
