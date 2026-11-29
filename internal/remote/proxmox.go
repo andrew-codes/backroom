@@ -51,6 +51,9 @@ type Proxmox struct {
 	// of the termproxy ping.
 	poll      time.Duration
 	keepalive time.Duration
+	// vncHold and vncTypePause override the key hold and typing pace of the
+	// display session when positive; tests shorten them.
+	vncHold, vncTypePause time.Duration
 }
 
 var _ Host = (*Proxmox)(nil)
@@ -786,16 +789,6 @@ func (c *Proxmox) Clone(ctx context.Context, name, newName string, labels Labels
 		return fmt.Errorf("label clone %q: %w", newName, err)
 	}
 	return nil
-}
-
-// Screenshot implements Host.
-func (*Proxmox) Screenshot(context.Context, string) ([]byte, error) {
-	return nil, fmt.Errorf("proxmox has no screenshot API usable with an API token: %w", ErrUnsupported)
-}
-
-// Input implements Host.
-func (*Proxmox) Input(context.Context, string, InputEvent) error {
-	return fmt.Errorf("proxmox has no keyboard or pointer API usable with an API token: %w", ErrUnsupported)
 }
 
 // DialAgent implements Host. It asks termproxy for a relay of serial0, then

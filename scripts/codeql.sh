@@ -75,11 +75,15 @@ if [ "$changed_only" = 1 ]; then
 	scripts/changed.sh files >"$changed_list"
 fi
 
-python3 -I - "$sarif" "$changed_list" <<'PY'
+python3 -I - "$sarif" "$changed_list" .github/codeql/codeql-config.yml <<'PY'
 import json
 import sys
 
-sarif_path, changed_path = sys.argv[1], sys.argv[2]
+sarif_path, changed_path, config_path = sys.argv[1], sys.argv[2], sys.argv[3]
+# The CLI does not apply the config's query-filters (the GitHub action does), so
+# drop the rules it excludes here.
+with open(config_path) as f:
+    excluded = {l.split("id:", 1)[1].strip() for l in f if l.strip().startswith("id:")}
 changed = None
 if changed_path:
     with open(changed_path) as f:
@@ -96,6 +100,9 @@ for run in sarif.get("runs", []):
         loc = (res.get("locations") or [{}])[0].get("physicalLocation", {})
         path = loc.get("artifactLocation", {}).get("uri", "?")
         line = loc.get("region", {}).get("startLine", 0)
+        if res.get("ruleId") in excluded:
+            total -= 1
+            continue
         if changed is not None and path not in changed:
             continue
         alerts.append((path, line, res.get("level", "warning"), res.get("ruleId", "?"), res.get("message", {}).get("text", "")))

@@ -146,8 +146,19 @@ func TestLiveHost(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = h.Stop(context.WithoutCancel(ctx), name) })
 	echoOverSerial(ctx, t, h, name)
-	if _, err := h.Screenshot(ctx, name); err != nil && !errors.Is(err, ErrUnsupported) {
+	if shot, err := h.Screenshot(ctx, name); err != nil {
 		t.Errorf("Screenshot: %v", err)
+	} else if !bytes.HasPrefix(shot, []byte("\x89PNG")) {
+		t.Errorf("Screenshot is not a PNG: %d bytes", len(shot))
+	}
+	if h.Kind() == KindProxmox {
+		// The boot sector never reads the keyboard, so this proves only that the
+		// events were accepted over the VNC websocket, which is the point.
+		for _, ev := range []InputEvent{{Kind: "key", Keys: "shift"}, {Kind: "type", Keys: "ok"}, {Kind: "move", X: 10, Y: 10}, {Kind: "click", X: 10, Y: 10}} {
+			if err := h.Input(ctx, name, ev); err != nil {
+				t.Errorf("Input %+v: %v", ev, err)
+			}
+		}
 	}
 	if err := h.Shutdown(ctx, name, 5*time.Second); err != nil {
 		t.Errorf("Shutdown: %v", err)

@@ -34,7 +34,7 @@ Errors go to stderr. With `--output json` they look like this:
 {"error": {"code": "invalid_config", "message": "invalid config: name: ...", "details": ["name: ..."]}}
 ```
 
-`code` is one of `error`, `invalid_config`, `not_implemented` (planned, not built yet), `not_supported` (the backend cannot do it by design or on its platform, for example `screenshot` on `firecracker`, on a WSL 2 distro or on `proxmox`; it exits 1; see [Proxmox](../backends/proxmox.md#what-is-not-supported)), `not_found` (unknown VM or image) or `exists`, `running` or `paused` (the VM is paused and the command needs it running). See [Pause, resume and display](../backends/pause-display.md) for what `not_supported` covers.
+`code` is one of `error`, `invalid_config`, `not_implemented` (planned, not built yet), `not_supported` (the backend cannot do it by design or on its platform, for example `screenshot` on `firecracker`, or on a WSL 2 distro; it exits 1), `not_found` (unknown VM or image) or `exists`, `running` or `paused` (the VM is paused and the command needs it running). See [Pause, resume and display](../backends/pause-display.md) for what `not_supported` covers.
 
 ## Commands
 

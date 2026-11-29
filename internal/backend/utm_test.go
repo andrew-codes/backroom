@@ -869,13 +869,16 @@ func TestUTMInput(t *testing.T) {
 }
 
 func TestUTMSetupCopyAndProvision(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake guest is this machine and provision runs through /bin/sh")
+	}
 	b, _, _ := newTestUTM(t)
 	ctx := context.Background()
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "f.txt"), []byte("data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	target := filepath.Join(t.TempDir(), "work")
+	target := filepath.ToSlash(filepath.Join(t.TempDir(), "work"))
 	marker := filepath.Join(t.TempDir(), "provisioned")
 	spec := utmSpec(t, "web")
 	// Create validates the target as a Linux guest path; the fake guest is this
