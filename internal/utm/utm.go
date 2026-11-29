@@ -204,6 +204,16 @@ update configuration of vm with config`, vmRef(name), port))
 	return err
 }
 
+// ClearPortForwards puts the first network interface back on shared
+// networking, which carries no host forwards. The VM must be stopped.
+func (c Client) ClearPortForwards(ctx context.Context, name string) error {
+	_, err := c.run(ctx, fmt.Sprintf(`set vm to %s
+set config to configuration of vm
+set item 1 of network interfaces of config to %s
+update configuration of vm with config`, vmRef(name), networkRecord(nil)))
+	return err
+}
+
 // Start starts the VM.
 func (c Client) Start(ctx context.Context, name string) error {
 	_, err := c.run(ctx, "start "+vmRef(name))

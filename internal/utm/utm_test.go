@@ -130,6 +130,8 @@ func TestSimpleScripts(t *testing.T) {
 			[]string{`set vm to virtual machine named "vm"`, `guest size:8192`, `update configuration of vm with config`}},
 		{"serial", func(c Client) error { return c.SetSerialPort(ctx, "vm", 40001) },
 			[]string{`set port of sp to 40001`, `item 1 of serial ports of config`, `update configuration of vm with config`}},
+		{"clear forwards", func(c Client) error { return c.ClearPortForwards(ctx, "vm") },
+			[]string{`set item 1 of network interfaces of config to {mode:shared}`, `update configuration of vm with config`}},
 		{"start", func(c Client) error { return c.Start(ctx, "vm") }, []string{`start virtual machine named "vm"`}},
 		{"stop", func(c Client) error { return c.Stop(ctx, "vm", StopForce) }, []string{`stop virtual machine named "vm" by force`}},
 		{"delete", func(c Client) error { return c.Delete(ctx, "vm") }, []string{`delete virtual machine named "vm"`}},

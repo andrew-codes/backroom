@@ -32,6 +32,7 @@ type utmControl interface {
 	Create(ctx context.Context, m utm.Machine) (string, error)
 	GrowDisk(ctx context.Context, name string, mib uint64) error
 	SetSerialPort(ctx context.Context, name string, port int) error
+	ClearPortForwards(ctx context.Context, name string) error
 	Start(ctx context.Context, name string) error
 	Stop(ctx context.Context, name, method string) error
 	Delete(ctx context.Context, name string) error
@@ -746,7 +747,11 @@ func (b *utmBackend) Clone(ctx context.Context, id, name string) (VM, error) {
 	if err := b.ctl.SetSerialPort(ctx, dst, port); err != nil {
 		return VM{}, fmt.Errorf("give the clone its own agent port: %w", err)
 	}
+	if err := b.ctl.ClearPortForwards(ctx, dst); err != nil {
+		return VM{}, fmt.Errorf("drop the clone's port forwards: %w", err)
+	}
 	cp := *rec
+	cp.Ports = nil
 	cp.ID, cp.Created, cp.SerialPort, cp.State = name, time.Now().UTC(), port, StateCreated
 	if err := b.save(dir, &cp); err != nil {
 		return VM{}, err

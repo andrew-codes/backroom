@@ -125,6 +125,17 @@ func (f *fakeUTM) SetSerialPort(_ context.Context, name string, port int) error 
 	return nil
 }
 
+func (f *fakeUTM) ClearPortForwards(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	vm, err := f.do("clearports", name)
+	if err != nil {
+		return err
+	}
+	vm.m.Ports = nil
+	return nil
+}
+
 func (f *fakeUTM) Start(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -767,7 +778,12 @@ func TestUTMSnapshots(t *testing.T) {
 func TestUTMClone(t *testing.T) {
 	b, f, _ := newTestUTM(t)
 	ctx := context.Background()
-	_, _ = b.Create(ctx, utmSpec(t, "web"))
+	spec := utmSpec(t, "web")
+	spec.Config.Ports = []config.Port{{Host: config.Single(8080), Guest: config.Single(80)}}
+	_, _ = b.Create(ctx, spec)
+	if len(f.vms["backroom-web"].m.Ports) == 0 {
+		t.Fatal("source VM has no port forwards to clone")
+	}
 	vm, err := b.Clone(ctx, "web", "copy")
 	if err != nil || vm.ID != "copy" {
 		t.Fatalf("Clone = %+v, %v", vm, err)
@@ -776,8 +792,11 @@ func TestUTMClone(t *testing.T) {
 	if dst == nil || dst.serial == src.serial {
 		t.Errorf("clone serial %v vs source %v", dst, src.serial)
 	}
+	if len(dst.m.Ports) != 0 {
+		t.Errorf("clone kept UTM port forwards: %+v", dst.m.Ports)
+	}
 	rec, _, err := b.load("copy")
-	if err != nil || rec.SerialPort != dst.serial || rec.State != StateCreated {
+	if err != nil || len(rec.Ports) != 0 || rec.SerialPort != dst.serial || rec.State != StateCreated {
 		t.Errorf("clone record %+v, %v", rec, err)
 	}
 	if _, err := b.Clone(ctx, "web", "copy"); !errors.Is(err, ErrExists) {
