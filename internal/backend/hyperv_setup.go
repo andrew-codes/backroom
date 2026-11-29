@@ -10,26 +10,11 @@ import (
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
-	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/hyperv"
 	"github.com/andrew-codes/backroom/internal/image"
 )
 
 const hypervShareWhy = " on hyperv (it is mounted with cifs)"
-
-// checkHyperVSetup rejects what the Hyper-V driver cannot do for this guest,
-// so the mistake shows at create and not at the first boot.
-func checkHyperVSetup(guestOS string, c config.Config) error {
-	if err := checkMounts(guestOS, c.Mounts, hypervShareWhy); err != nil {
-		return err
-	}
-	for _, p := range c.Ports {
-		if p.Protocol != "" && p.Protocol != "tcp" {
-			return fmt.Errorf("port %s: hyperv forwards tcp only, not %s", p.Host, p.Protocol)
-		}
-	}
-	return checkProvision(guestOS, c.Provision)
-}
 
 func (r *hypervRecord) shares() (out []hyperv.Share, idx []int) {
 	for i, m := range r.Mounts {

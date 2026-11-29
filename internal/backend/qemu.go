@@ -136,10 +136,7 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if manifest.Arch == qemu.ArchARM64 && manifest.GuestOS() == image.OSWindows && c.Resources.Memory < 2*config.GiB {
 		return VM{}, fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", c.Resources.Memory)
 	}
-	if err := checkMounts(manifest.GuestOS(), c.Mounts, qemuShareWhy); err != nil {
-		return VM{}, err
-	}
-	if err := checkProvision(manifest.GuestOS(), c.Provision); err != nil {
+	if err := FirstDefinitionError(config.BackendQEMU, Guest{OS: manifest.GuestOS(), AgentReady: true}, c); err != nil {
 		return VM{}, err
 	}
 	mounts, err := resolveMounts(c.Mounts)

@@ -125,7 +125,8 @@ func (h tuxHost) FindUEFI(string) (string, string, error) {
 	}
 	return "", "", errors.New("none")
 }
-func (h tuxHost) HasMacOSImage(config.ImageRef) bool { return h.mac }
+func (h tuxHost) HasMacOSImage(config.ImageRef) bool   { return h.mac }
+func (h tuxHost) MacOSAgentReady(config.ImageRef) bool { return h.mac }
 
 // bundleOf builds an image archive from a manifest and the files it names.
 func bundleOf(t *testing.T, manifest string, files ...string) string {
@@ -286,5 +287,45 @@ func TestDoctorWithoutConfigFlagStaysHostWide(t *testing.T) {
 	var rep doctor.Report
 	if err := json.Unmarshal([]byte(out), &rep); err != nil || rep.Config != nil {
 		t.Errorf("err=%v config=%+v", err, rep.Config)
+	}
+}
+
+const winShareYAML = `version: 1
+name: demo
+image: {name: base, tag: latest}
+mounts:
+  - {source: /tmp, target: "C:/w"}
+`
+
+func TestDoctorConfigDefinitionRefusedByDriver(t *testing.T) {
+	h := tuxHost{arch: "arm64", have: map[string]bool{"qemu-system-aarch64": true, "qemu-img": true, "swtpm": true}}
+	d := Deps{Host: h, Images: doctorStore(t, bundleOf(t, winManifest, "d.qcow2"))}
+	code, out, _ := execWith(t, d, "doctor", "-c", writeConfig(t, winShareYAML), "-o", "json")
+	var rep doctor.Report
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err, out)
+	}
+	var mounts *doctor.Check
+	for i, c := range rep.Backends[0].Checks {
+		if c.Name == "mounts" {
+			mounts = &rep.Backends[0].Checks[i]
+		}
+	}
+	if mounts == nil || mounts.Status != doctor.StatusFail || !strings.Contains(mounts.Detail, "share mount needs a Linux guest") {
+		t.Fatalf("mounts check = %+v", mounts)
+	}
+	if code != ExitError || rep.Ready {
+		t.Errorf("code=%d ready=%v", code, rep.Ready)
+	}
+}
+
+func TestDoctorConfigDefinitionAccepted(t *testing.T) {
+	h := tuxHost{have: map[string]bool{"qemu-system-x86_64": true, "qemu-img": true}}
+	d := Deps{Host: h, Images: doctorStore(t, bundle(t))}
+	_, out, _ := execWith(t, d, "doctor", "-c", writeConfig(t, validYAML))
+	for _, want := range []string{"ok   mounts:", "ok   ports:", "ok   provision:"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
 	}
 }

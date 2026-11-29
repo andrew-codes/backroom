@@ -30,6 +30,7 @@ type fakeHost struct {
 	hv       hyperv.Preflight
 	hvErr    error
 	macImage bool
+	macAgent bool
 }
 
 func (f *fakeHost) OS() string                  { return f.os }
@@ -54,6 +55,7 @@ func (f *fakeHost) FindUEFI(string) (string, string, error) {
 	return "", "", errors.New("none")
 }
 func (f *fakeHost) HasMacOSImage(config.ImageRef) bool               { return f.macImage }
+func (f *fakeHost) MacOSAgentReady(config.ImageRef) bool             { return f.macAgent }
 func (f *fakeHost) HyperV(context.Context) (hyperv.Preflight, error) { return f.hv, f.hvErr }
 
 func tools(names ...string) map[string]string {
@@ -388,5 +390,14 @@ func TestSystemHost(t *testing.T) {
 	_, _, _ = h.FindUEFI("")
 	if runtime.GOOS != "windows" {
 		_, _ = h.HyperV(context.Background())
+	}
+}
+
+func TestSystemHostMacOSAgentReadyOffMac(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("reads the real vz store")
+	}
+	if (SystemHost{}).MacOSAgentReady(config.ImageRef{Name: "x"}) {
+		t.Error("only macOS has base images")
 	}
 }

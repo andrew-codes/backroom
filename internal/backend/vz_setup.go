@@ -24,24 +24,23 @@ import (
 const guestMacOS = "macos"
 
 // checkVZDefinition rejects what the guest cannot do, at create, so the mistake
-// shows before anything boots. Copy mounts and provision steps need the guest
-// agent; a macOS image built without one cannot honour them.
-func checkVZDefinition(c config.Config, guestOS string, agentReady bool) error {
-	if err := checkProvision(guestOS, c.Provision); err != nil {
-		return err
-	}
+// shows before anything boots: the mounts error and the provision error, each
+// nil when accepted. Copy mounts and provision steps need the guest agent; a
+// macOS image built without one cannot honour them.
+func checkVZDefinition(c config.Config, guestOS string, agentReady bool) (mounts, provision error) {
+	provision = checkProvision(guestOS, c.Provision)
 	if agentReady {
-		return nil
+		return nil, provision
 	}
-	if len(c.Provision) > 0 {
-		return fmt.Errorf("provision needs the guest agent, and image %s:%s has none; install it with scripts/vz/guest-install.sh (see docs/backends/macos.md)", c.Image.Name, orDefault(c.Image.Tag))
+	if provision == nil && len(c.Provision) > 0 {
+		provision = fmt.Errorf("provision needs the guest agent, and image %s:%s has none; install it with scripts/vz/guest-install.sh (see docs/backends/macos.md)", c.Image.Name, orDefault(c.Image.Tag))
 	}
 	for i, m := range c.Mounts {
 		if m.Mode == config.MountCopy {
-			return fmt.Errorf("mounts[%d] has mode copy, which needs the guest agent, and image %s:%s has none; install it with scripts/vz/guest-install.sh (see docs/backends/macos.md)", i, c.Image.Name, orDefault(c.Image.Tag))
+			return fmt.Errorf("mounts[%d] has mode copy, which needs the guest agent, and image %s:%s has none; install it with scripts/vz/guest-install.sh (see docs/backends/macos.md)", i, c.Image.Name, orDefault(c.Image.Tag)), provision
 		}
 	}
-	return nil
+	return nil, provision
 }
 
 // applyVZDefinition records the definition's mounts, ports and provision steps

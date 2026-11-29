@@ -36,6 +36,9 @@ type Host interface {
 	// HasMacOSImage reports whether the vz store holds the macOS base image
 	// ref names. It is always false off macOS.
 	HasMacOSImage(ref config.ImageRef) bool
+	// MacOSAgentReady reports whether that macOS base image carries the guest
+	// agent, which provision and copy mounts need. False when unknown.
+	MacOSAgentReady(ref config.ImageRef) bool
 }
 
 // SystemHost is the real machine.
@@ -98,4 +101,21 @@ func (SystemHost) HasMacOSImage(ref config.ImageRef) bool {
 	}
 	_, err = st.Resolve(ref.Name, ref.Tag)
 	return err == nil
+}
+
+// MacOSAgentReady implements Host. An image whose metadata cannot be read is
+// treated as having the agent, as the vz driver does.
+func (SystemHost) MacOSAgentReady(ref config.ImageRef) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	st, err := vzstore.Open()
+	if err != nil {
+		return false
+	}
+	var img vzstore.Image
+	if err := vzstore.ReadJSON(filepath.Join(st.ImageDir(ref.Name, ref.Tag), vzstore.ImageFile), &img); err != nil {
+		return true
+	}
+	return img.AgentReady
 }

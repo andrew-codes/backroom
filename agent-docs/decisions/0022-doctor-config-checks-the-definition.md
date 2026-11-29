@@ -1,0 +1,12 @@
+# 0022 - doctor --config checks the definition against the driver
+
+Status: accepted (captain intent for issue 65, follow-up to issue 54). Builds on 0006 (image bundles) and the doctor `--config` mode.
+
+- Problem: `doctor --config` judged the backend and the image but not the rest of the definition, so a definition could pass it and still fail `up` at create (a `copy` mount on a macOS image without the agent, a share mount on a Windows guest, a `udp` port on Hyper-V, a shell the guest lacks).
+- Decision: the rules live in one tag-free function, `backend.CheckDefinition(driver, Guest, config.Config)`, which returns one verdict per field (`mounts`, `ports`, `provision`). Every driver's `Create` calls `backend.FirstDefinitionError`, which is the first refused field of that same function, and `doctor.RunConfig` turns each verdict into a required check of the same name. Doctor does not copy any driver message or condition, so the two cannot drift: a new refusal added to the function shows up in both.
+- Not done by copying: the older `bundleProblem` in `internal/doctor/config.go` still mirrors the drivers' image refusals (disk format, architecture). That is the image check, not the definition, and moving it onto the same mechanism is a separate step.
+- `Guest` is what the driver will boot: `OS` (`linux`, `windows` or `macos`) and `AgentReady`. Every bundle carries the agent; a macOS base image may not (`vzstore.Image.AgentReady`). Doctor reads that flag through the new `Host.MacOSAgentReady`, so tests use a fake host. An unreadable image record counts as having the agent, as `vz.agentExpected` does.
+- Without a readable image, or for a macOS image on a backend other than vz, there is no guest to judge, so the three checks are left out; the `image` and `image-backend` checks already fail in those cases.
+- Each failing check carries the driver's error as `detail` and a `hint` per field and driver. A passing check says how many entries the backend accepts, or that the definition has none.
+- Layering: `doctor` now imports `backend` for this one function. `backend` does not import `doctor`, so there is no cycle, and doctor still never creates or starts anything.
+- Not covered: refusals that depend on state outside the definition and image metadata, for example the minimum CPU count a macOS image records, a Windows guest's 2GiB memory floor, host capacity, a taken host port and mount sources that do not exist. They remain create-time errors.
