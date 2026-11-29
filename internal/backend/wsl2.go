@@ -21,7 +21,7 @@ import (
 	"github.com/andrew-codes/backroom/internal/wsl"
 )
 
-// The wsl2 driver (decision 0025) runs a Linux guest as a WSL 2 distro named
+// The wsl2 driver (decision 0028) runs a Linux guest as a WSL 2 distro named
 // "backroom-<name>", imported from a root file system archive. WSL 2 distros
 // share one lightweight VM and one kernel, have no display and no guest agent:
 // everything goes through wsl.exe, so the image needs no backroom agent.
