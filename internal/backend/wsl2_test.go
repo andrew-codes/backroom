@@ -1251,7 +1251,17 @@ func TestWSL2Restore(t *testing.T) {
 	if err := b.Restore(ctx, "web", "clean"); err == nil || !strings.Contains(err.Error(), "run restore again") {
 		t.Errorf("import failure err = %v", err)
 	}
-	fake.fail["import"], fake.fail["unregister"] = nil, errors.New("busy")
+	if fake.names["backroom-web"] {
+		t.Fatal("distro still registered after failed import")
+	}
+	fake.fail["import"] = nil
+	if err := b.Restore(ctx, "web", "clean"); err != nil {
+		t.Fatalf("retry after failed import: %v", err)
+	}
+	if !fake.names["backroom-web"] {
+		t.Error("distro not re-imported by the retry")
+	}
+	fake.fail["unregister"] = errors.New("busy")
 	if err := b.Restore(ctx, "web", "clean"); err == nil {
 		t.Error("unregister error swallowed")
 	}

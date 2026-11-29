@@ -101,13 +101,19 @@ func (b *wsl2Backend) Snapshots(_ context.Context, id string) ([]Snapshot, error
 
 // Restore replaces the distro with the snapshot: it is unregistered and
 // imported again from the archive, which is kept. The distro must be stopped.
+// A distro that is already unregistered, such as after a failed import, is
+// imported without the unregister step.
 func (b *wsl2Backend) Restore(ctx context.Context, id, name string) error {
 	rec, dir, err := b.load(id)
 	if err != nil {
 		return err
 	}
-	if err := b.requireOff(ctx, id); err != nil {
+	registered, running, err := b.distroState(ctx, id)
+	if err != nil {
 		return err
+	}
+	if running {
+		return fmt.Errorf("%w: %q is running and must be stopped first", ErrRunning, id)
 	}
 	i, ok := rec.findSnapshot(name)
 	if !ok {
@@ -115,8 +121,10 @@ func (b *wsl2Backend) Restore(ctx context.Context, id, name string) error {
 	}
 	snap := rec.Snapshots[i]
 	distro := wsl.DistroName(id)
-	if err := b.ctl.Unregister(ctx, distro); err != nil {
-		return err
+	if registered {
+		if err := b.ctl.Unregister(ctx, distro); err != nil {
+			return err
+		}
 	}
 	if err := b.ctl.Import(ctx, distro, filepath.Join(dir, "distro"), b.snapshotFile(dir, name)); err != nil {
 		return fmt.Errorf("%w; the distro is gone, run restore again to import it", err)
