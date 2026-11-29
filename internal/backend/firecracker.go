@@ -626,10 +626,8 @@ func (b *firecrackerBackend) Status(ctx context.Context, id string) (Status, err
 	if _, running := b.livePID(dir); running {
 		rec.State = StateRunning
 	} else if rec.State == StateRunning {
-		rec.State = StateStopped // firecracker went away without a Stop
-		if err := b.releaseStale(ctx, rec, dir); err != nil {
-			return Status{}, err
-		}
+		rec.State = StateStopped          // firecracker went away without a Stop
+		_ = b.releaseStale(ctx, rec, dir) // net.up stays on failure so Start or Stop retries the tap removal
 		if err := b.save(dir, rec); err != nil {
 			return Status{}, err
 		}
@@ -699,11 +697,13 @@ func (b *firecrackerBackend) cleanRuntimeFiles(dir string) {
 // the port forward helper and the tap, then the runtime files.
 func (b *firecrackerBackend) releaseStale(ctx context.Context, rec *fcRecord, dir string) error {
 	b.stopForwarder(dir)
-	if err := b.netDown(ctx, rec, dir); err != nil {
-		return err
-	}
+	err := b.netDown(ctx, rec, dir)
+	keep, _ := os.ReadFile(filepath.Join(dir, "net.up")) //nolint:gosec // inside the vm dir
 	b.cleanRuntimeFiles(dir)
-	return nil
+	if err != nil {
+		_ = os.WriteFile(filepath.Join(dir, "net.up"), keep, 0o600)
+	}
+	return err
 }
 
 // stopForwarder ends the port forward helper of the VM, if any.

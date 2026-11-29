@@ -831,6 +831,38 @@ func TestFirecrackerStatusNoticesADeadVM(t *testing.T) {
 	}
 }
 
+func TestFirecrackerStatusAndListTolerateTapCleanupFailure(t *testing.T) {
+	r := newFCRig(t)
+	ctx := context.Background()
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+	if err := r.Start(ctx, "box"); err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := r.livePID(r.vmDir("box"))
+	killPID(pid)
+	if !waitGone(pid, r.vmDir("box"), 5*time.Second) {
+		t.Fatal("fake firecracker did not die")
+	}
+	r.net.downErr = errors.New("sudo: a password is required")
+	st, err := r.Status(ctx, "box")
+	if err != nil || st.State != StateStopped {
+		t.Fatalf("status = %+v, %v", st, err)
+	}
+	list, err := r.List(ctx)
+	if err != nil || len(list) != 1 || list[0].State != StateStopped {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	r.net.mu.Lock()
+	r.net.downErr = nil
+	r.net.mu.Unlock()
+	if err := r.Stop(ctx, "box"); err != nil {
+		t.Fatal(err)
+	}
+	if r.net.liveTaps["bkfc0"] {
+		t.Error("the tap was not removed by the later Stop")
+	}
+}
+
 func TestFirecrackerStopGraceful(t *testing.T) {
 	for _, arch := range []string{"amd64", "arm64"} {
 		t.Run(arch, func(t *testing.T) {
