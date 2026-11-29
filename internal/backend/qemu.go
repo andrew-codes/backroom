@@ -283,7 +283,11 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 	if restore != nil {
 		if err := b.continueRestored(ctx, dir, pid); err != nil {
 			b.abortRestore(dir, pid)
-			return fmt.Errorf("start %s from its saved state: %w\n%s%s", id, err, tail(logPath), restoreHint(id))
+			hint := restoreHint(id)
+			if _, ok, rerr := savedstate.Read(b.savedDir(dir)); rerr != nil || !ok {
+				hint = fmt.Sprintf("\nThe saved state was already used up. Boot the VM from its disk with `backroom up --fresh %s`.", id)
+			}
+			return fmt.Errorf("start %s from its saved state: %w\n%s%s", id, err, tail(logPath), hint)
 		}
 	}
 
