@@ -256,12 +256,171 @@ func TestStartProvisionTimeoutAndMountFailure(t *testing.T) {
 }
 
 func TestProvisionCommand(t *testing.T) {
-	if got := strings.Join(provisionCommand(image.OSLinux, "echo hi"), "|"); got != "/bin/sh|-c|echo hi" {
-		t.Errorf("linux = %q", got)
+	tests := []struct {
+		os, shell string
+		want      string // joined; empty means an error
+	}{
+		{image.OSLinux, "", "/bin/sh|-c|echo hi"},
+		{image.OSLinux, "sh", "/bin/sh|-c|echo hi"},
+		{image.OSLinux, "bash", "/bin/bash|-c|echo hi"},
+		{image.OSLinux, "powershell", "pwsh|-NoProfile|-NonInteractive|-Command|echo hi"},
+		{image.OSLinux, "cmd", ""},
+		{image.OSWindows, "", "powershell.exe|-NoProfile|-NonInteractive|-ExecutionPolicy|Bypass|-Command|echo hi"},
+		{image.OSWindows, "powershell", "powershell.exe|-NoProfile|-NonInteractive|-ExecutionPolicy|Bypass|-Command|echo hi"},
+		{image.OSWindows, "cmd", "cmd.exe|/D|/C|echo hi"},
+		{image.OSWindows, "sh", ""},
+		{image.OSWindows, "bash", ""},
 	}
-	got := provisionCommand(image.OSWindows, "Get-Date")
-	if got[0] != "powershell.exe" || got[len(got)-1] != "Get-Date" || got[len(got)-2] != "-Command" {
-		t.Errorf("windows = %v", got)
+	for _, tt := range tests {
+		got, err := provisionCommand(tt.os, tt.shell, "echo hi")
+		if tt.want == "" {
+			if err == nil || !strings.Contains(err.Error(), "not available on a "+tt.os+" guest") {
+				t.Errorf("%s/%s: err = %v, want unavailable", tt.os, tt.shell, err)
+			}
+			continue
+		}
+		if err != nil || strings.Join(got, "|") != tt.want {
+			t.Errorf("%s/%s = %v, %v; want %s", tt.os, tt.shell, got, err, tt.want)
+		}
+	}
+}
+
+func TestStartProvisionUsesShellAndUser(t *testing.T) {
+	b := newTestBackend(t)
+	t.Setenv(EnvBootTimeout, "10s")
+	dir := startableVM(t, b, vmRecord{
+		ID: "shu",
+		Provision: []config.Provision{
+			{Name: "a", Run: "echo a", Shell: "bash", User: "builder"},
+			{Name: "b", Run: "echo b"},
+		},
+	})
+	g := &fakeAgentGuest{}
+	bootFakeAgentGuest(t, dir, g)
+	if err := b.Start(context.Background(), "shu"); err != nil {
+		t.Fatal(err)
+	}
+	execs := g.requests(agent.OpExec)
+	if len(execs) != 2 {
+		t.Fatalf("exec requests = %+v", execs)
+	}
+	if strings.Join(execs[0].Command, " ") != "/bin/bash -c echo a" || execs[0].User != "builder" {
+		t.Errorf("first step = %+v", execs[0])
+	}
+	if strings.Join(execs[1].Command, " ") != "/bin/sh -c echo b" || execs[1].User != "" {
+		t.Errorf("second step = %+v", execs[1])
+	}
+}
+
+func TestStartCopiesMountsOnceBeforeProvision(t *testing.T) {
+	b := newTestBackend(t)
+	ctx := context.Background()
+	t.Setenv(EnvBootTimeout, "10s")
+	work := t.TempDir()
+	src := filepath.Join(work, "src")
+	if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for p, c := range map[string]string{"a.txt": "a", "sub/b.txt": "b"} {
+		if err := os.WriteFile(filepath.Join(src, p), []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// "Guest" paths are directories on this machine: the real agent serves them.
+	target := filepath.Join(work, "guest", "deep", "work")
+	dir := startableVM(t, b, vmRecord{
+		ID:     "cpm",
+		Mounts: []vmMount{{Source: src, Target: target, Mode: config.MountCopy}},
+		// The step sees the copied files: copies come before provisioning.
+		Provision: []config.Provision{{Name: "check", Run: "test -f " + filepath.Join(target, "sub", "b.txt")}},
+	})
+	bootFakeAgent(t, dir)
+	if err := b.Start(ctx, "cpm"); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]string{"a.txt": "a", "sub/b.txt": "b"} {
+		if got, err := os.ReadFile(filepath.Join(target, p)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v", p, got, err)
+		}
+	}
+	if rec := loadRec(t, b, "cpm"); !rec.Copied || !rec.Provisioned {
+		t.Errorf("record = %+v", rec)
+	}
+
+	// A reboot does not copy again: what the guest deleted stays deleted.
+	if err := os.Remove(filepath.Join(target, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Stop(ctx, "cpm"); err != nil {
+		t.Fatal(err)
+	}
+	bootFakeAgent(t, dir)
+	if err := b.Start(ctx, "cpm"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "a.txt")); err == nil {
+		t.Error("copy mount copied again on reboot")
+	}
+}
+
+func TestStartShareTagsSkipCopyMounts(t *testing.T) {
+	b := newTestBackend(t)
+	t.Setenv(EnvBootTimeout, "10s")
+	work := t.TempDir()
+	dir := startableVM(t, b, vmRecord{
+		ID: "mix",
+		Mounts: []vmMount{
+			{Source: work, Target: "/copied", Mode: config.MountCopy},
+			{Source: work, Target: "/shared", Mode: config.MountShare},
+		},
+	})
+	g := &fakeAgentGuest{}
+	bootFakeAgentGuest(t, dir, g)
+	if err := b.Start(context.Background(), "mix"); err != nil {
+		t.Fatal(err)
+	}
+	mounts := g.requests(agent.OpMount)
+	// Only the share is mounted, under the tag of its position in the list.
+	if len(mounts) != 1 || mounts[0].Source != "backroom1" || mounts[0].Path != "/shared" {
+		t.Errorf("mount requests = %+v", mounts)
+	}
+	if puts := g.requests(agent.OpPut); len(puts) == 0 || puts[0].Path != "/" {
+		t.Errorf("put requests = %+v", puts)
+	}
+}
+
+func TestStartCopyFailures(t *testing.T) {
+	b := newTestBackend(t)
+	t.Setenv(EnvBootTimeout, "10s")
+	work := t.TempDir()
+	for name, tt := range map[string]struct {
+		target string
+		answer func(agent.Request) agent.Response
+		want   string
+	}{
+		"root target": {"/", nil, "must be a directory below the root"},
+		"mkdir fails": {"/w", func(r agent.Request) agent.Response {
+			return agent.Response{ExitCode: 1, Stderr: []byte("read-only fs")}
+		}, "mkdir / failed with exit code 1"},
+		"put fails": {"/w", func(r agent.Request) agent.Response {
+			if r.Op == agent.OpPut {
+				return agent.Response{Error: "disk full"}
+			}
+			return agent.Response{}
+		}, "disk full"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := "cf" + strings.ReplaceAll(name, " ", "")
+			dir := startableVM(t, b, vmRecord{ID: id, Mounts: []vmMount{{Source: work, Target: tt.target, Mode: config.MountCopy}}})
+			bootFakeAgentGuest(t, dir, &fakeAgentGuest{answer: tt.answer})
+			err := b.Start(context.Background(), id)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Start err = %v, want %q", err, tt.want)
+			}
+			if rec := loadRec(t, b, id); rec.Copied || rec.State != StateStopped {
+				t.Errorf("record = %+v", rec)
+			}
+		})
 	}
 }
 
@@ -452,4 +611,67 @@ sleep 0.3
 			}
 		}
 	}()
+}
+
+func TestCreateExpandsMountSourceAndRecordsMode(t *testing.T) {
+	b := newTestBackend(t)
+	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
+	t.Setenv("BR_SRC", "/srv/data")
+	cfg := config.Config{
+		Name:      "ex1",
+		Resources: config.Resources{CPUs: 1, Memory: 512 * config.MiB, Disk: config.GiB},
+		Mounts:    []config.Mount{{Source: "$BR_SRC/code", Target: "/work", Mode: config.MountCopy}},
+	}
+	if _, err := b.Create(context.Background(), CreateSpec{Config: cfg, ImagePath: testBundle(t)}); err != nil {
+		t.Fatal(err)
+	}
+	rec := loadRec(t, b, "ex1")
+	if len(rec.Mounts) != 1 || rec.Mounts[0].Source != "/srv/data/code" || rec.Mounts[0].Mode != config.MountCopy {
+		t.Errorf("mounts = %+v", rec.Mounts)
+	}
+
+	cfg.Name = "ex2"
+	cfg.Mounts[0].Source = "$BR_UNDEFINED/code"
+	_, err := b.Create(context.Background(), CreateSpec{Config: cfg, ImagePath: testBundle(t)})
+	if err == nil || !strings.Contains(err.Error(), "BR_UNDEFINED is not defined") {
+		t.Errorf("undefined variable: %v", err)
+	}
+	if _, _, err := b.load("ex2"); err == nil {
+		t.Error("a failed create left a VM behind")
+	}
+}
+
+func TestCreateChecksProvisionAgainstGuest(t *testing.T) {
+	b := newTestBackend(t)
+	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
+	fakeBin(t, "qemu-system-aarch64", `exit 0`)
+	fakeFirmware(t)
+	mk := func(name string, steps ...config.Provision) config.Config {
+		return config.Config{
+			Name:      name,
+			Resources: config.Resources{CPUs: 2, Memory: 4 * config.GiB, Disk: 64 * config.GiB},
+			Provision: steps,
+		}
+	}
+	win := windowsBundle(t, false)
+	for name, tt := range map[string]struct {
+		img  string
+		step config.Provision
+		want string
+	}{
+		"cmd on linux":    {testBundle(t), config.Provision{Name: "s", Run: "x", Shell: "cmd"}, `provision step "s": shell "cmd" is not available on a linux guest`},
+		"sh on windows":   {win, config.Provision{Name: "s", Run: "x", Shell: "sh"}, `shell "sh" is not available on a windows guest`},
+		"user on windows": {win, config.Provision{Name: "s", Run: "x", User: "bob"}, "user is not supported on a Windows guest"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := b.Create(context.Background(), CreateSpec{Config: mk("pc", tt.step), ImagePath: tt.img})
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want %q", err, tt.want)
+			}
+		})
+	}
+	// The same steps are fine where the guest has the shell.
+	if _, err := b.Create(context.Background(), CreateSpec{Config: mk("pc-ok", config.Provision{Name: "s", Run: "x", Shell: "cmd"}), ImagePath: win}); err != nil {
+		t.Errorf("cmd on windows: %v", err)
+	}
 }

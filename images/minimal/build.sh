@@ -69,7 +69,9 @@ mkdir -p "$root/bin" "$root/dev" "$root/proc" "$root/sys" "$root/tmp" "$root/etc
 install -m 0755 "$AGENT" "$root/init"
 install -m 0755 "$BUSYBOX" "$root/bin/busybox"
 for a in $applets; do ln -s busybox "$root/bin/$a"; done
-printf 'root:x:0:0:root:/:/bin/sh\n' >"$root/etc/passwd"
+# builder is an unprivileged account for the provision `user` e2e check.
+printf 'root:x:0:0:root:/:/bin/sh\nbuilder:x:1000:1000:builder:/tmp:/bin/sh\n' >"$root/etc/passwd"
+printf 'root:x:0:\nbuilder:x:1000:\n' >"$root/etc/group"
 mkdir -p "$root/usr/share/udhcpc" "$root/m"
 mv "$root/init" "$root/agent"
 

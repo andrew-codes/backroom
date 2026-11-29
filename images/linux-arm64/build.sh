@@ -74,7 +74,9 @@ mkdir -p "$root/bin" "$root/dev" "$root/proc" "$root/sys" "$root/tmp" "$root/etc
 install -m 0755 "$AGENT" "$root/agent"
 install -m 0755 "$BUSYBOX" "$root/bin/busybox"
 for a in $applets; do ln -s busybox "$root/bin/$a"; done
-printf 'root:x:0:0:root:/:/bin/sh\n' >"$root/etc/passwd"
+# builder is an unprivileged account for the provision `user` e2e check.
+printf 'root:x:0:0:root:/:/bin/sh\nbuilder:x:1000:1000:builder:/tmp:/bin/sh\n' >"$root/etc/passwd"
+printf 'root:x:0:\nbuilder:x:1000:\n' >"$root/etc/group"
 
 # The modules and everything they depend on, decompressed (busybox cannot read
 # .ko.xz) and ordered dependencies first. The package ships no modules.dep, so

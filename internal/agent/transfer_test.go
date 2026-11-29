@@ -151,7 +151,7 @@ func TestPackTarRejectsSpecialFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	if err := packTar(&bytes.Buffer{}, "/dev/null"); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+	if err := packTar(&bytes.Buffer{}, "/dev/null", ""); err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Errorf("device: %v", err)
 	}
 }
@@ -239,5 +239,30 @@ func TestMountValidation(t *testing.T) {
 	err := c.Mount(context.Background(), "tag", filepath.Join(t.TempDir(), "m"), "9p", "trans=virtio", true)
 	if err == nil || !strings.Contains(err.Error(), "guest mount") {
 		t.Errorf("mount without privileges or a 9p device: %v", err)
+	}
+}
+
+func TestPutAsFillsNamedDirectory(t *testing.T) {
+	c := serveOn(t)
+	work := t.TempDir()
+	tree := filepath.Join(work, "tree")
+	writeFile(t, filepath.Join(tree, "a.txt"), []byte("a"), 0o644)
+	writeFile(t, filepath.Join(tree, "sub", "b.txt"), []byte("b"), 0o644)
+	parent := filepath.Join(work, "guest")
+	if err := os.Mkdir(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The target exists and has content: the tree merges into it, not under it.
+	writeFile(t, filepath.Join(parent, "target", "old.txt"), []byte("old"), 0o644)
+	if err := c.PutAs(context.Background(), tree, parent, "target"); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]string{"target/a.txt": "a", "target/sub/b.txt": "b", "target/old.txt": "old"} {
+		if got, err := os.ReadFile(filepath.Join(parent, p)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v", p, got, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(parent, "target", "tree")); err == nil {
+		t.Error("tree landed under its own name")
 	}
 }

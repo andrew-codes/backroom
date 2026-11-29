@@ -21,7 +21,7 @@ func TestArgsDirectKernelBoot(t *testing.T) {
 		Kernel: "/img/vmlinuz", Initrd: "/img/initrd", Cmdline: "console=tty0",
 		Disk: "/vm/disk.qcow2", DiskFormat: "qcow2",
 		QMPSocket: "/vm/qmp.sock", AgentSocket: "/vm/agent.sock", PIDFile: "/vm/qemu.pid",
-		Ports: []config.Port{{Host: 8080, Guest: 80, Protocol: "tcp"}, {Host: 5353, Guest: 53, Protocol: "udp"}},
+		Ports: []config.Port{{Host: config.Single(8080), Guest: config.Single(80), Protocol: "tcp"}, {Host: config.Single(5353), Guest: config.Single(53), Protocol: "udp"}},
 	}
 	a := strings.Join(m.Args(), " ")
 	for _, want := range []string{
@@ -233,7 +233,7 @@ func TestArgsARM64Windows(t *testing.T) {
 		Disk: "/vm/disk.qcow2", DiskFormat: "qcow2",
 		UEFICode: "/fw/code.fd", UEFIVars: "/vm/vars.fd", TPMSocket: "/vm/tpm.sock",
 		QMPSocket: "/vm/qmp.sock", AgentSocket: "/vm/agent.sock", PIDFile: "/vm/qemu.pid",
-		Ports: []config.Port{{Host: 3389, Guest: 3389, Protocol: "tcp"}},
+		Ports: []config.Port{{Host: config.Single(3389), Guest: config.Single(3389), Protocol: "tcp"}},
 	}
 	a := strings.Join(m.Args(), " ")
 	for _, want := range []string{
@@ -267,7 +267,7 @@ func TestArgsARM64Linux(t *testing.T) {
 		Kernel: "/img/Image", Initrd: "/img/initrd", Cmdline: "console=tty0 " + AgentCmdlineArg,
 		Disk: "/vm/disk.qcow2", DiskFormat: "qcow2",
 		QMPSocket: "/vm/qmp.sock", AgentSocket: "/vm/agent.sock", PIDFile: "/vm/qemu.pid",
-		Ports: []config.Port{{Host: 8080, Guest: 80, Protocol: "tcp"}},
+		Ports: []config.Port{{Host: config.Single(8080), Guest: config.Single(80), Protocol: "tcp"}},
 	}
 	a := strings.Join(m.Args(), " ")
 	for _, want := range []string{
@@ -381,5 +381,17 @@ func TestCopyFile(t *testing.T) {
 	}
 	if err := CopyFile(filepath.Join(dir, "missing"), dst); err == nil {
 		t.Error("copying a missing file must fail")
+	}
+}
+
+func TestArgsPortRangeExpandsToOneForwardPerPort(t *testing.T) {
+	m := Machine{
+		Name: "r", Accel: AccelTCG, CPUs: 1, MemoryMiB: 256, Disk: "/d", DiskFormat: "raw",
+		Ports: []config.Port{{Host: config.PortRange{Start: 8000, End: 8002}, Guest: config.PortRange{Start: 9000, End: 9002}, Protocol: "tcp"}},
+	}
+	a := strings.Join(m.Args(), " ")
+	want := "hostfwd=tcp:127.0.0.1:8000-:9000,hostfwd=tcp:127.0.0.1:8001-:9001,hostfwd=tcp:127.0.0.1:8002-:9002"
+	if !strings.Contains(a, want) {
+		t.Errorf("args missing %q:\n%s", want, a)
 	}
 }

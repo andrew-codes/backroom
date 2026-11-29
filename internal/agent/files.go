@@ -106,7 +106,7 @@ func packToFile(staging, src string) error {
 	if err != nil {
 		return err
 	}
-	if err := packTar(out, src); err != nil {
+	if err := packTar(out, src, ""); err != nil {
 		_ = out.Close()
 		return err
 	}

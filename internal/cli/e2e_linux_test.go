@@ -58,7 +58,7 @@ func TestE2EGuestLifecycle(t *testing.T) {
 	t.Setenv(backend.EnvBootTimeout, "4m")
 	cfg := filepath.Join(home, "backroom.yaml")
 	const name = "e2e-guest"
-	port := freePort(t)
+	port := freePorts(t)
 	writeShares(t, home)
 	if err := os.WriteFile(cfg, []byte(featureYAML(name, "e2e-minimal", "", port, home)), 0o600); err != nil {
 		t.Fatal(err)

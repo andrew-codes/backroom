@@ -268,7 +268,9 @@ func (m Machine) argsARM64Linux() []string {
 func (m Machine) hostFwds() string {
 	var b strings.Builder
 	for _, p := range m.Ports {
-		fmt.Fprintf(&b, ",hostfwd=%s:127.0.0.1:%d-:%d", p.Protocol, p.Host, p.Guest)
+		for _, f := range p.Forwards() {
+			fmt.Fprintf(&b, ",hostfwd=%s:127.0.0.1:%d-:%d", f.Protocol, f.Host, f.Guest)
+		}
 	}
 	return b.String()
 }

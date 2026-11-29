@@ -121,7 +121,7 @@ func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	c := spec.Config
 	switch {
 	case len(c.Mounts) > 0:
-		return VM{}, b.notImplemented("create with mounts")
+		return VM{}, b.notImplemented("create with mounts (share or copy)")
 	case len(c.Provision) > 0:
 		return VM{}, b.notImplemented("create with provision steps")
 	case len(c.Ports) > 0:
