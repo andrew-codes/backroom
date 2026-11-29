@@ -25,6 +25,9 @@ var cancelGrace = 5 * time.Second
 type Client struct {
 	Socket string
 	Dial   func(ctx context.Context) (io.ReadWriteCloser, error)
+	// Poll is the pause between pings in WaitReady; zero means 250ms. A driver
+	// whose guest is up in well under a second sets it lower.
+	Poll time.Duration
 }
 
 // Ping succeeds once the guest agent answers.
@@ -48,9 +51,16 @@ func (c Client) WaitReady(ctx context.Context, timeout time.Duration) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("guest agent not ready after %s: %w", timeout, last)
-		case <-time.After(250 * time.Millisecond):
+		case <-time.After(c.poll()):
 		}
 	}
+}
+
+func (c Client) poll() time.Duration {
+	if c.Poll > 0 {
+		return c.Poll
+	}
+	return 250 * time.Millisecond
 }
 
 // Exec runs a command in the guest and waits for it to finish.

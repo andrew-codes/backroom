@@ -50,6 +50,10 @@ func NewRouter(def string, factories map[string]Factory) (*Router, error) {
 	return &Router{def: def, order: append(order, rest...), factories: factories, built: map[string]Backend{}}, nil
 }
 
+// extraDrivers are drivers a platform registers from its own files (firecracker
+// on Linux), so adding one does not touch optionalDrivers.
+var extraDrivers = map[string]Factory{}
+
 // Routed returns a Router over the drivers of this host: the platform default
 // plus any optional driver (macOS offers qemu next to vz). It is what the CLI
 // uses, so a definition's backend field is honoured or rejected everywhere.
@@ -58,7 +62,13 @@ func Routed() (Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	extra := optionalDrivers()
+	extra := map[string]Factory{}
+	for name, f := range optionalDrivers() {
+		extra[name] = f
+	}
+	for name, f := range extraDrivers {
+		extra[name] = f
+	}
 	factories := map[string]Factory{def.Name(): func() (Backend, error) { return def, nil }}
 	for name, f := range extra {
 		if name != def.Name() {

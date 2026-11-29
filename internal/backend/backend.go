@@ -24,7 +24,7 @@ var ErrNotImplemented = errors.New("not implemented")
 
 // ErrNotSupported is returned when a driver cannot do something by design, as
 // opposed to ErrNotImplemented, which means it has not been written yet. The
-// container driver has no display, so screenshot and input fail this way; the
+// container and firecracker drivers have no display, so screenshot and input fail this way; the
 // docs of each driver list what it does not support.
 var ErrNotSupported = errors.New("not supported by this backend")
 

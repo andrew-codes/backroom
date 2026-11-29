@@ -15,8 +15,9 @@ backroom talks directly to the hypervisor built into each operating system. Each
 | macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 and arm64 Linux guests | `qemu` | works: up, down, status, list, exec, cp, screenshot, input; mounts and provision on Linux guests, copy mounts on Windows guests |
 | Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot, input; mounts, provision and ports (see below) |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, cp, screenshot, input, mounts, provision, ports; amd64 and arm64 guests |
+| Linux | Firecracker microVMs, controlled over its API | `firecracker` | works: up, down, status, list, exec, cp, provision, copy mounts, ports, snapshot, restore, branch. No screenshot, input or share mounts (`not_supported`); needs KVM and a matching-architecture image. See [Firecracker microVMs](firecracker.md) |
 
-All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, restore, branch (copy-on-write), status, screenshot and input. The one exception is the `container` backend, which has no display and answers screenshot and input with a `not_supported` error. Snapshot, restore and branch are disk-level on every backend; see [Snapshots and branches](../concepts/snapshots-and-branches.md).
+All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, restore, branch (copy-on-write), status, screenshot and input. The exceptions are the `container` and `firecracker` backends, which have no display and answer screenshot and input with a `not_supported` error. Snapshot, restore and branch are disk-level on every backend; see [Snapshots and branches](../concepts/snapshots-and-branches.md).
 
 Each backend must keep the host usable: input and screenshots target the guest only and never move the host cursor or take focus.
 
@@ -51,6 +52,10 @@ How it works:
 - `down` powers the guest off immediately, like pulling the plug. VMs are ephemeral, so the guest does not get to flush.
 - `snapshot`, `restore` and `branch` freeze the qcow2 overlay into a read-only layer under `<state dir>/layers/` and put a new empty overlay on top. They need `qemu-img`.
 - Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 2 minutes.
+
+## Linux (Firecracker)
+
+For fast headless Linux guests on a KVM host, `backend: firecracker` boots a microVM in a fraction of a second. See [Firecracker microVMs](firecracker.md) for requirements, images, networking, how to measure the boot time and the commands to verify it on a KVM host.
 
 ## Windows (Hyper-V)
 

@@ -76,3 +76,10 @@ Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh 
 ## Change input
 
 1. Input changes on any backend: boot a guest, run `scripts/verify-no-host-focus.sh <name>` and expect PASS (exit 0). Exit 2 means the host probe could not run, which is not a pass. Also type into the guest and read the result back with `exec`; a QEMU guest needs a moment before the typed command has run.
+
+## Work on the firecracker driver
+
+1. Logic that does not need a process goes in `internal/firecracker`, tested against a fake API server; driver logic is `internal/backend/firecracker*.go` and is tested against the fake firecracker of `firecracker_fake_test.go` (this test binary, re-run with `BACKROOM_FAKE_FIRECRACKER`). Both run on a Mac. A change to the API calls or their order must also pass `BACKROOM_REAL_FIRECRACKER=<binary> go test -run Real ./internal/firecracker`, which sends them to a real firecracker (it fails only at the start action without KVM).
+2. Run the Linux-only files on Linux without KVM: `docker run --rm -v "$PWD":/src -w /src golang:1.26 go test ./internal/firecracker ./internal/backend ./internal/doctor ./internal/portfwd ./internal/cli`.
+3. `make firecracker-image` builds the minimal bundle. `make e2e-firecracker` and `scripts/firecracker-boot-bench.sh` need Linux, `/dev/kvm`, `firecracker` and root or passwordless sudo; they are for a person on a KVM host (see `docs/backends/firecracker.md`).
+4. Never call `ip`, `iptables` or `sysctl` outside `firecracker.Runner`, and never let a test touch the host network.
