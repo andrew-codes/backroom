@@ -53,6 +53,8 @@ type Report struct {
 	Arch     string    `json:"arch"`
 	Ready    bool      `json:"ready"`
 	Backends []Backend `json:"backends"`
+	// Config is set when the report is scoped to a definition.
+	Config *Scope `json:"config,omitempty"`
 }
 
 const (
@@ -188,7 +190,11 @@ func uefiCheck(h Host, qemuBin Check) Check {
 	}
 	code, _, err := h.FindUEFI(bin)
 	if err != nil {
-		return missing("uefi-firmware", "arm64 UEFI firmware (edk2) not found", "brew install qemu  # ships edk2-aarch64-code.fd; or set "+qemu.EnvUEFICode+" and "+qemu.EnvUEFIVars)
+		install := "brew install qemu  # ships edk2-aarch64-code.fd"
+		if h.OS() != "darwin" {
+			install = "sudo apt install qemu-efi-aarch64  # Fedora: sudo dnf install edk2-aarch64"
+		}
+		return missing("uefi-firmware", "arm64 UEFI firmware (edk2) not found", install+"; or set "+qemu.EnvUEFICode+" and "+qemu.EnvUEFIVars)
 	}
 	return ok("uefi-firmware", code)
 }

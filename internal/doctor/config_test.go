@@ -1,0 +1,231 @@
+package doctor
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
+)
+
+func cfgFor(backend string) config.Config {
+	return config.Config{Name: "box", Backend: backend, Image: config.ImageRef{Name: "win", Tag: "11"}}
+}
+
+func bundle(os, arch, format string, kernel bool) ImageInfo {
+	m := &image.Manifest{Schema: 1, Arch: arch, OS: os, Disk: "d", DiskFormat: format}
+	if kernel {
+		m.Kernel = "k"
+	}
+	return ImageInfo{Kind: ImageBundle, Manifest: m}
+}
+
+func TestConfigWindowsGuestOnMac(t *testing.T) {
+	h := darwinHost()
+	r := RunConfig(context.Background(), h, cfgFor("qemu"), bundle("windows", "arm64", "qcow2", false))
+	if !r.Ready || len(r.Backends) != 1 || r.Backends[0].Name != "qemu" || r.Config.Guest != "windows/arm64" || r.Config.BackendFrom != "config" {
+		t.Fatalf("%+v", r)
+	}
+	b := r.Backends[0]
+	for _, n := range []string{"swtpm", "uefi-firmware", "qemu-system-aarch64", "qemu-img", "image", "image-backend"} {
+		if c := find(t, b, n); c.Status != StatusOK || !c.Required {
+			t.Errorf("%s = %+v", n, c)
+		}
+	}
+	for _, c := range b.Checks {
+		if c.Name == "packer" || c.Name == "rosetta" {
+			t.Errorf("host-wide extra %s leaked into the config report", c.Name)
+		}
+	}
+}
+
+func TestConfigAMD64WindowsGuestNeedsNoSwtpm(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	r := RunConfig(context.Background(), h, cfgFor("qemu"), bundle("windows", "amd64", "qcow2", false))
+	for _, c := range r.Backends[0].Checks {
+		if c.Name == "swtpm" {
+			t.Errorf("amd64 guest does not start swtpm: %+v", c)
+		}
+	}
+}
+
+func TestConfigWindowsGuestNeedsSwtpmAndUEFI(t *testing.T) {
+	h := darwinHost()
+	delete(h.tools, "swtpm")
+	h.uefi = false
+	r := RunConfig(context.Background(), h, cfgFor("qemu"), bundle("windows", "arm64", "qcow2", false))
+	b := r.Backends[0]
+	if r.Ready || b.Ready {
+		t.Fatalf("ready: %+v", r)
+	}
+	if c := find(t, b, "swtpm"); c.Status != StatusFail || c.Hint != "brew install swtpm" {
+		t.Errorf("swtpm = %+v", c)
+	}
+	if c := find(t, b, "uefi-firmware"); c.Status != StatusFail || !strings.Contains(c.Hint, "brew install qemu") {
+		t.Errorf("uefi = %+v", c)
+	}
+}
+
+func TestConfigLinuxUEFIHint(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "arm64", tools: tools("qemu-system-aarch64", "qemu-img", "swtpm")}
+	r := RunConfig(context.Background(), h, cfgFor(""), bundle("windows", "arm64", "qcow2", false))
+	if c := find(t, r.Backends[0], "uefi-firmware"); !strings.Contains(c.Hint, "apt install qemu-efi-aarch64") {
+		t.Errorf("uefi = %+v", c)
+	}
+}
+
+func TestConfigLinuxGuestNeedsNoWindowsParts(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	r := RunConfig(context.Background(), h, cfgFor(""), bundle("", "amd64", "qcow2", true))
+	if !r.Ready || r.Config.BackendFrom != "default" || r.Config.Backend != "qemu" || !r.Backends[0].Default {
+		t.Fatalf("%+v", r)
+	}
+	for _, c := range r.Backends[0].Checks {
+		if c.Name == "swtpm" || c.Name == "uefi-firmware" {
+			t.Errorf("unneeded check %s", c.Name)
+		}
+	}
+}
+
+func TestConfigArm64LinuxDiskBootNeedsUEFIOnly(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "arm64", tools: tools("qemu-system-aarch64", "qemu-img"), uefi: true}
+	r := RunConfig(context.Background(), h, cfgFor(""), bundle("", "arm64", "qcow2", false))
+	b := r.Backends[0]
+	if !r.Ready {
+		t.Fatalf("%+v", r)
+	}
+	find(t, b, "uefi-firmware")
+	for _, c := range b.Checks {
+		if c.Name == "swtpm" {
+			t.Error("swtpm is Windows only")
+		}
+	}
+}
+
+func TestConfigGuestArchPicksQEMUBinary(t *testing.T) {
+	// An amd64 guest on an arm64 Mac needs the x86 binary, which is absent.
+	h := darwinHost()
+	r := RunConfig(context.Background(), h, cfgFor("qemu"), bundle("", "amd64", "qcow2", true))
+	if r.Ready || find(t, r.Backends[0], "qemu-system-x86_64").Status != StatusFail {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestConfigVhdxNeedsHyperV(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	r := RunConfig(context.Background(), h, cfgFor(""), bundle("windows", "arm64", "vhdx", false))
+	c := find(t, r.Backends[0], "image-backend")
+	if r.Ready || c.Status != StatusFail || !strings.Contains(c.Detail, "Hyper-V") || !strings.Contains(c.Hint, "backend: hyperv") {
+		t.Fatalf("%+v %+v", r, c)
+	}
+}
+
+func TestConfigHyperV(t *testing.T) {
+	h := &fakeHost{os: "windows", arch: "amd64", tools: tools("powershell.exe")}
+	h.hv.ServiceRunning, h.hv.CanManage = true, true
+	r := RunConfig(context.Background(), h, cfgFor(""), bundle("windows", "arm64", "vhdx", false))
+	if !r.Ready {
+		t.Fatalf("%+v", r)
+	}
+	r = RunConfig(context.Background(), h, cfgFor(""), bundle("", "amd64", "qcow2", true))
+	if c := find(t, r.Backends[0], "image-backend"); r.Ready || c.Status != StatusFail || !strings.Contains(c.Detail, "qcow2") || !strings.Contains(c.Hint, "backend: qemu") {
+		t.Fatalf("%+v", c)
+	}
+	m := bundle("", "amd64", "", true)
+	m.Manifest.Disk = ""
+	if c := find(t, RunConfig(context.Background(), h, cfgFor(""), m).Backends[0], "image-backend"); !strings.Contains(c.Detail, "no disk") {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestConfigVZ(t *testing.T) {
+	h := darwinHost()
+	if r := RunConfig(context.Background(), h, cfgFor(""), bundle("", "arm64", "raw", false)); !r.Ready || r.Config.Backend != "vz" {
+		t.Fatalf("%+v", r)
+	}
+	if r := RunConfig(context.Background(), h, cfgFor(""), ImageInfo{Kind: ImageMacOS}); !r.Ready || r.Config.Guest != "macos/arm64" {
+		t.Fatalf("%+v", r)
+	}
+	for name, img := range map[string]ImageInfo{
+		"windows": bundle("windows", "arm64", "qcow2", false),
+		"qcow2":   bundle("", "arm64", "qcow2", false),
+		"amd64":   bundle("", "amd64", "raw", false),
+	} {
+		r := RunConfig(context.Background(), h, cfgFor(""), img)
+		if c := find(t, r.Backends[0], "image-backend"); r.Ready || c.Status != StatusFail || c.Hint == "" {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+	if c := find(t, RunConfig(context.Background(), h, cfgFor("qemu"), ImageInfo{Kind: ImageMacOS}).Backends[0], "image-backend"); c.Status != StatusFail {
+		t.Errorf("macOS image on qemu: %+v", c)
+	}
+}
+
+func TestConfigVZNeedsOnlyVZ(t *testing.T) {
+	h := darwinHost()
+	h.tools = tools()
+	if r := RunConfig(context.Background(), h, cfgFor(""), ImageInfo{Kind: ImageMacOS}); !r.Ready {
+		t.Fatalf("qemu tools are not a vz need: %+v", r)
+	}
+}
+
+func TestConfigImageMissing(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	r := RunConfig(context.Background(), h, cfgFor(""), ImageInfo{Err: errors.New("image not found: win:11")})
+	c := find(t, r.Backends[0], "image")
+	if r.Ready || c.Status != StatusFail || c.Detail != "image not found: win:11" || !strings.Contains(c.Hint, "backroom image import") || !strings.Contains(c.Hint, "win:11") {
+		t.Fatalf("%+v", c)
+	}
+	// Without a reason, and the vz hint.
+	r = RunConfig(context.Background(), darwinHost(), cfgFor(""), ImageInfo{})
+	c = find(t, r.Backends[0], "image")
+	if !strings.Contains(c.Detail, "not in an image store") || !strings.Contains(c.Hint, "image pull") {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestConfigBackendNotOnThisHost(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	r := RunConfig(context.Background(), h, cfgFor("hyperv"), bundle("windows", "arm64", "vhdx", false))
+	b := r.Backends[0]
+	if r.Ready || b.Name != "hyperv" || find(t, b, "backend-available").Hint != "remove backend from backroom.yaml or set it to one of: qemu" {
+		t.Fatalf("%+v", r)
+	}
+	r = RunConfig(context.Background(), &fakeHost{os: "plan9"}, cfgFor(""), ImageInfo{})
+	if r.Ready || r.Config.Backend != "none" || !strings.Contains(r.Backends[0].Checks[0].Hint, "no backend for plan9") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestConfigImageRefLabel(t *testing.T) {
+	h := &fakeHost{os: "plan9"}
+	c := cfgFor("")
+	c.Image = config.ImageRef{Name: "win", Digest: "sha256:abc"}
+	if got := RunConfig(context.Background(), h, c, ImageInfo{}).Config.Image; got != "win@sha256:abc" {
+		t.Errorf("label = %q", got)
+	}
+	c.Image = config.ImageRef{Name: "win"}
+	if got := RunConfig(context.Background(), h, c, ImageInfo{}).Config.Image; got != "win:latest" {
+		t.Errorf("label = %q", got)
+	}
+}
+
+func TestConfigQEMUWithoutManifest(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	r := RunConfig(context.Background(), h, cfgFor(""), ImageInfo{Err: errors.New("x")})
+	if r.Ready {
+		t.Fatal("missing image must not be ready")
+	}
+	if c := find(t, r.Backends[0], "qemu-system-x86_64"); c.Status != StatusOK {
+		t.Errorf("%+v", c)
+	}
+}
+
+func TestSystemHostMacOSImage(t *testing.T) {
+	t.Setenv("BACKROOM_HOME", t.TempDir())
+	if (SystemHost{}).HasMacOSImage(config.ImageRef{Name: "nope", Tag: "x"}) {
+		t.Error("empty store reports an image")
+	}
+}

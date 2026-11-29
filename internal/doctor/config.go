@@ -1,0 +1,232 @@
+package doctor
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
+	"github.com/andrew-codes/backroom/internal/qemu"
+)
+
+// Kinds of image ImageInfo can describe.
+const (
+	// ImageBundle is an image bundle in the shared image store.
+	ImageBundle = "bundle"
+	// ImageMacOS is a macOS base image in the vz store.
+	ImageMacOS = "macos"
+)
+
+// ImageInfo is what the caller found when it looked up the definition's
+// image. Doctor does not read the stores itself, so the CLI resolves the
+// image and hands the outcome over.
+type ImageInfo struct {
+	// Kind is ImageBundle or ImageMacOS; empty when the image was not found.
+	Kind string
+	// Manifest is the bundle's manifest; nil unless Kind is ImageBundle.
+	Manifest *image.Manifest
+	// Err says why the image could not be used; set when Kind is empty.
+	Err error
+}
+
+// Scope says which definition a config-scoped report is about.
+type Scope struct {
+	Name string `json:"name"`
+	// Backend is the driver the definition selects on this host.
+	Backend string `json:"backend"`
+	// BackendFrom is "config" when the definition sets backend, else "default".
+	BackendFrom string `json:"backend_from"`
+	Image       string `json:"image"`
+	// Guest is the guest os and architecture, e.g. windows/arm64; empty when
+	// the image could not be read.
+	Guest string `json:"guest,omitempty"`
+}
+
+// backendsOf lists the drivers each OS offers, default first.
+func backendsOf(osName string) []string {
+	switch osName {
+	case "linux":
+		return []string{config.BackendQEMU}
+	case "darwin":
+		return []string{config.BackendVZ, config.BackendQEMU}
+	case "windows":
+		return []string{config.BackendHyperV}
+	}
+	return nil
+}
+
+// RunConfig checks only what the definition c needs: the backend it selects
+// (its backend field, else the host default) and the needs of its image. The
+// report holds that one backend; Ready says whether the definition can run
+// here. Optional extras of the host-wide report (packer, Rosetta, the other
+// qemu architecture) are left out, and a part the image needs, such as swtpm
+// for a Windows guest, is required.
+func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Report {
+	r := Report{OS: h.OS(), Arch: h.Arch()}
+	offered := backendsOf(h.OS())
+	name, from := c.Backend, "config"
+	if name == "" {
+		from = "default"
+		if len(offered) > 0 {
+			name = offered[0]
+		} else {
+			name = "none"
+		}
+	}
+	ref := c.Image.Name + ":" + orLatest(c.Image.Tag)
+	if c.Image.Tag == "" && c.Image.Digest != "" {
+		ref = c.Image.Name + "@" + c.Image.Digest
+	}
+	r.Config = &Scope{Name: c.Name, Backend: name, BackendFrom: from, Image: ref}
+	if img.Manifest != nil {
+		r.Config.Guest = img.Manifest.GuestOS() + "/" + img.Manifest.Arch
+	} else if img.Kind == ImageMacOS {
+		r.Config.Guest = "macos/arm64"
+	}
+
+	var checks []Check
+	if !slices.Contains(offered, name) {
+		checks = []Check{missing("backend-available", fmt.Sprintf("the %s backend is not available on %s", name, h.OS()), availHint(h.OS(), offered))}
+		r.Backends = []Backend{finish(name, from == "default", checks)}
+		return r
+	}
+	switch name {
+	case config.BackendQEMU:
+		checks = checkQEMUFor(h, img.Manifest)
+	case config.BackendVZ:
+		checks = checkVZ(ctx, h)
+	case config.BackendHyperV:
+		checks = checkHyperV(ctx, h)
+	}
+	checks = append(checks, imageChecks(name, c.Image, ref, img)...)
+	b := finish(name, name == offered[0], checks)
+	r.Backends = []Backend{b}
+	r.Ready = b.Ready
+	return r
+}
+
+func orLatest(tag string) string {
+	if tag == "" {
+		return "latest"
+	}
+	return tag
+}
+
+func availHint(osName string, offered []string) string {
+	if len(offered) == 0 {
+		return "backroom has no backend for " + osName
+	}
+	return "remove backend from backroom.yaml or set it to one of: " + strings.Join(offered, ", ")
+}
+
+// checkQEMUFor is the qemu check list for one guest: the qemu-system binary
+// of the image's architecture, and swtpm and UEFI firmware where the guest
+// boots that way (both arm64 only). Without a readable manifest it asks for what any guest of
+// this host's architecture needs.
+func checkQEMUFor(h Host, m *image.Manifest) []Check {
+	arch := h.Arch()
+	if m != nil {
+		arch = m.Arch
+	}
+	bin := qemu.Binary
+	if arch == "arm64" {
+		bin = qemu.BinaryARM64
+	}
+	sys := tool(h, bin, qemuHint(h, bin))
+	checks := []Check{sys, tool(h, "qemu-img", qemuHint(h, "qemu-img"))}
+	if h.OS() == "linux" {
+		checks = append(checks, kvmCheck(h))
+	}
+	if m == nil {
+		return checks
+	}
+	if m.GuestOS() == image.OSWindows && m.Arch == "arm64" {
+		checks = append(checks, tool(h, "swtpm", swtpmHint(h)))
+	}
+	if m.Arch == "arm64" && (m.GuestOS() == image.OSWindows || m.Kernel == "") {
+		checks = append(checks, uefiCheck(h, sys))
+	}
+	return checks
+}
+
+// imageChecks says whether the image exists and whether the selected backend
+// can boot it.
+func imageChecks(backend string, ref config.ImageRef, label string, img ImageInfo) []Check {
+	switch {
+	case img.Kind == ImageMacOS:
+		c := []Check{ok("image", label+" is a macOS base image")}
+		if backend != config.BackendVZ {
+			c = append(c, missing("image-backend", "a macOS image runs on the vz backend only, not "+backend, "remove backend from backroom.yaml on an Apple silicon Mac, or set backend: vz"))
+		}
+		return c
+	case img.Manifest == nil:
+		detail := label + " is not in an image store"
+		if img.Err != nil {
+			detail = img.Err.Error()
+		}
+		return []Check{missing("image", detail, importHint(backend, ref))}
+	}
+	m := img.Manifest
+	c := []Check{ok("image", fmt.Sprintf("%s is a %s/%s bundle", label, m.GuestOS(), m.Arch))}
+	if p := bundleProblem(backend, m); p != "" {
+		c = append(c, missing("image-backend", p, bundleHint(backend, m)))
+	} else {
+		c = append(c, ok("image-backend", "the "+backend+" backend can boot this image"))
+	}
+	return c
+}
+
+func importHint(backend string, ref config.ImageRef) string {
+	name := ref.Name
+	if ref.Tag != "" {
+		name += ":" + ref.Tag
+	}
+	if backend == config.BackendVZ {
+		return "backroom image import <bundle.tar> " + name + "  # an arm64 Linux bundle; a macOS guest comes from `backroom image pull " + name + "`"
+	}
+	return "backroom image import <bundle.tar|url> " + name
+}
+
+// bundleProblem mirrors what each driver refuses at create time.
+func bundleProblem(backend string, m *image.Manifest) string {
+	switch backend {
+	case config.BackendHyperV:
+		if m.Disk == "" || m.DiskFormat != "vhdx" {
+			return "Hyper-V boots a vhdx disk only; this image has " + diskOf(m)
+		}
+	case config.BackendVZ:
+		if m.GuestOS() != image.OSLinux || m.Arch != "arm64" {
+			return fmt.Sprintf("the vz backend runs arm64 Linux bundles and macOS images; this image is %s/%s", m.GuestOS(), m.Arch)
+		}
+		if m.Disk != "" && m.DiskFormat != "raw" {
+			return "the vz backend boots raw disks only; this image has a " + m.DiskFormat + " disk"
+		}
+	case config.BackendQEMU:
+		if m.DiskFormat == "vhdx" {
+			return "this image has a vhdx disk, which only the Hyper-V backend boots"
+		}
+	}
+	return ""
+}
+
+func diskOf(m *image.Manifest) string {
+	if m.Disk == "" {
+		return "no disk"
+	}
+	return "a " + m.DiskFormat + " disk"
+}
+
+func bundleHint(backend string, m *image.Manifest) string {
+	switch backend {
+	case config.BackendHyperV:
+		return "use a bundle with disk_format vhdx, or set backend: qemu on a Linux or macOS host"
+	case config.BackendVZ:
+		if m.GuestOS() != image.OSLinux || m.Arch != "arm64" {
+			return "set backend: qemu for this image (Windows on a Mac), or use an arm64 Linux bundle"
+		}
+		return "convert the disk: qemu-img convert -O raw <disk> <disk.raw> and rebuild the bundle with disk_format raw"
+	}
+	return "use a bundle with disk_format qcow2 or raw, or set backend: hyperv on a Windows host"
+}

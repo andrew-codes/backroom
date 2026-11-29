@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/hyperv"
 )
 
@@ -28,6 +29,7 @@ type fakeHost struct {
 	uefi     bool
 	hv       hyperv.Preflight
 	hvErr    error
+	macImage bool
 }
 
 func (f *fakeHost) OS() string                  { return f.os }
@@ -51,6 +53,7 @@ func (f *fakeHost) FindUEFI(string) (string, string, error) {
 	}
 	return "", "", errors.New("none")
 }
+func (f *fakeHost) HasMacOSImage(config.ImageRef) bool               { return f.macImage }
 func (f *fakeHost) HyperV(context.Context) (hyperv.Preflight, error) { return f.hv, f.hvErr }
 
 func tools(names ...string) map[string]string {
