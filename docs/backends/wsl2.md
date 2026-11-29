@@ -148,3 +148,5 @@ go test -count=1 -tags wsl2_integration -run E2EWSL2 -v ./internal/cli
 ```
 
 While a guest runs, `wsl --list --running --quiet` shows `backroom-<name>` and no window may be open. After `down`, `wsl --list --quiet` must not list it.
+
+backroom reads a failing `wsl --list` as an empty list only for exit code 1 or 0xFFFFFFFF (-1) with no backroom distro printed, and treats every other failure as an error. Those codes are not verified against a real `wsl.exe`. On a host with no distros, and on a host with nothing running, check the exit codes of `wsl --list --quiet` and `wsl --list --running --quiet` (`$LASTEXITCODE`).

@@ -149,14 +149,21 @@ func (c Client) Running(ctx context.Context) ([]string, error) {
 	return c.list(ctx, "--list", "--running", "--quiet")
 }
 
-// emptyListExit is the exit code wsl.exe uses when a listing has nothing to
-// show ("There are no running distributions."). Any other failure is not an
-// empty list.
-const emptyListExit = 1
+// A listing with nothing to show exits non-zero with a sentence. The exact
+// code is unverified against a real wsl.exe: 1 and 0xFFFFFFFF (-1 as a signed
+// 32-bit value, which Go may report either way) are the known candidates.
+const (
+	emptyListExit         = 1
+	emptyListExitUnsigned = 0xFFFFFFFF
+)
 
-// list runs a listing. An exit with emptyListExit that printed no backroom
-// distro is an empty list; every other failure is an error, so callers never
-// mistake a broken wsl.exe for "no distros".
+func isEmptyListExit(code int) bool {
+	return code == emptyListExit || code == -1 || uint32(code) == emptyListExitUnsigned
+}
+
+// list runs a listing. An empty-list exit that printed no backroom distro is
+// an empty list; every other failure is an error, so callers never mistake a
+// broken wsl.exe for "no distros".
 func (c Client) list(ctx context.Context, args ...string) ([]string, error) {
 	text, err := c.run(ctx, args...)
 	names := ParseNames(text)
@@ -164,7 +171,7 @@ func (c Client) list(ctx context.Context, args ...string) ([]string, error) {
 		return names, nil
 	}
 	var ee *ExitError
-	if errors.As(err, &ee) && ee.Code == emptyListExit && len(names) == 0 {
+	if errors.As(err, &ee) && isEmptyListExit(ee.Code) && len(names) == 0 {
 		return names, nil
 	}
 	return nil, wrap("list", err)

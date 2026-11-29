@@ -214,6 +214,13 @@ func TestListing(t *testing.T) {
 	if !reflect.DeepEqual(f.calls[1], []string{"--list", "--running", "--quiet"}) {
 		t.Errorf("args = %q", f.calls[1])
 	}
+	// The other known empty-list codes.
+	for _, code := range []int{-1, 4294967295} {
+		f.replies["--list"] = reply{out: utf16le("There is no distribution.\r\n"), err: &ExitError{Code: code}}
+		if names, err := c.Names(context.Background()); err != nil || len(names) != 0 {
+			t.Errorf("Names with exit %d = %v, %v", code, names, err)
+		}
+	}
 	// A listing that fails but printed distros is not trusted.
 	f.replies["--list"] = reply{out: []byte("backroom-a\n"), err: &ExitError{Code: 1}}
 	if _, err := c.Names(context.Background()); err == nil {
