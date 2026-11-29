@@ -41,7 +41,8 @@ trap cleanup EXIT
 echo "exporting the file system of $base for linux/$ARCH" >&2
 docker pull --quiet --platform "linux/$ARCH" "$base" >/dev/null
 cid=$(docker create --platform "linux/$ARCH" "$base" /bin/true)
-docker export "$cid" | gzip -n >"$work/rootfs.tar.gz"
+docker export -o "$work/rootfs.tar" "$cid"
+gzip -n "$work/rootfs.tar"
 
 cat >"$work/manifest.json" <<MANIFEST
 {"schema":1,"arch":"$ARCH","os":"linux","disk":"rootfs.tar.gz","disk_format":"rootfs"}
