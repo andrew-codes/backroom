@@ -40,7 +40,7 @@ The bundles that boot a kernel directly (for example the minimal image from `mak
 - `up` returns once the agent answers. `down` stops the guest through the emulator (like pulling the plug) and falls back to killing it. `stop_timeout` is honoured: backroom asks the guest OS to power down first.
 - `screenshot` uses UTM's `capture screen`, which renders the emulator's framebuffer to a PNG. It does not need a window, and it does not capture the host screen.
 - `input key`, `input type` and `input click` go through UTM's scan code and mouse click automation, so the host's focus and pointer are untouched. Typing is limited to the US layout, as on the other backends.
-- `snapshot`, `restore` and `branch` use UTM's snapshots and `duplicate`. The guest must be stopped (`down` first), so a snapshot holds disk state only. A branch gets its own agent port and starts without the source's `ports` forwards.
+- `snapshot`, `restore` and `branch` use UTM's snapshots and `duplicate`. The guest must be stopped (pass `--stop` to have backroom power it off first), so a snapshot holds disk state only. A branch gets its own agent port and starts without the source's `ports` forwards.
 - `ports` entries forward from `127.0.0.1` on the host. A guest with forwards uses UTM's emulated network, otherwise its shared (NAT) network.
 - UTM is a GUI app. backroom never opens a window for a guest, but UTM itself appears in the Dock while it runs.
 
@@ -80,9 +80,8 @@ bin/backroom exec utmbox -- uname -a
 bin/backroom screenshot utmbox --file /tmp/utm.png
 bin/backroom input type utmbox "echo hi" && bin/backroom input key utmbox enter
 scripts/verify-no-host-focus.sh -c /tmp/utm.yaml utmbox
-bin/backroom down utmbox
-bin/backroom snapshot create before utmbox && bin/backroom branch utmbox2 utmbox
-bin/backroom down utmbox2
+bin/backroom snapshot create before utmbox --stop && bin/backroom branch utmbox2 utmbox
+bin/backroom down utmbox2 && bin/backroom down utmbox
 ```
 
 Report what differs. Things most likely to need a fix: the display hardware name (`virtio-vga` or `virtio-ramfb`), whether `capture screen` may write outside UTM's sandbox (`screenshot` writes under `<state dir>/utm/<name>/`), and the serial port edit used for branches.
