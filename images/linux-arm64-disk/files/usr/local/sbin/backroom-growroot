@@ -19,3 +19,7 @@ guid=$(sgdisk -i "$part" "$disk" | awk '/Partition unique GUID/ {print $4}')
 sgdisk -d "$part" -n "$part:0:0" -t "$part:8300" -c "$part:root" -u "$part:$guid" "$disk" >/dev/null
 partx -u "$disk"
 resize2fs "$root" >/dev/null 2>&1
+# The filesystem has no journal (the build is deterministic), so push the new
+# group descriptors to disk now: a guest powered off before the next writeback
+# would otherwise fail to mount with "group descriptors corrupted".
+sync

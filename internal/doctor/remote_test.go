@@ -249,3 +249,75 @@ func TestKernelOnlyBundleOnRemote(t *testing.T) {
 		}
 	})
 }
+
+func TestConfigRemoteWindowsAndArm64(t *testing.T) {
+	h := linuxHost()
+	h.remotes[config.BackendProxmox] = goodProbe()
+	h.remotes[config.BackendLibvirt] = goodProbe()
+	ctx := context.Background()
+
+	r := RunConfig(ctx, h, cfgFor("proxmox"), bundle("windows", "amd64", "qcow2", false))
+	if !r.Ready {
+		t.Fatalf("windows on proxmox: %+v", r.Backends[0].Checks)
+	}
+	if g := find(t, r.Backends[0], "guest-support"); g.Status != StatusOK || !strings.Contains(g.Detail, "TPM") {
+		t.Errorf("guest-support = %+v", g)
+	}
+	h.guestErr = map[string]error{config.BackendProxmox: errors.New("node \"pve\" offers no q35 machine type")}
+	r = RunConfig(ctx, h, cfgFor("proxmox"), bundle("windows", "amd64", "qcow2", false))
+	if r.Ready {
+		t.Fatal("a hypervisor that cannot run Windows is ready")
+	}
+	if g := find(t, r.Backends[0], "guest-support"); g.Status != StatusFail || !strings.Contains(g.Hint, "pve-edk2-firmware") {
+		t.Errorf("guest-support = %+v", g)
+	}
+
+	// arm64 runs on libvirt, not on proxmox.
+	if r := RunConfig(ctx, h, cfgFor("libvirt"), bundle("linux", "arm64", "raw", false)); !r.Ready {
+		t.Errorf("arm64 on libvirt: %+v", r.Backends[0].Checks)
+	}
+	r = RunConfig(ctx, h, cfgFor("proxmox"), bundle("linux", "arm64", "raw", false))
+	if ib := find(t, r.Backends[0], "image-backend"); r.Ready || !strings.Contains(ib.Detail, "linux/arm64") {
+		t.Errorf("arm64 on proxmox: %+v", ib)
+	}
+	h.guestErr = map[string]error{config.BackendLibvirt: errors.New("no UEFI firmware")}
+	r = RunConfig(ctx, h, cfgFor("libvirt"), bundle("windows", "amd64", "qcow2", false))
+	if g := find(t, r.Backends[0], "guest-support"); r.Ready || !strings.Contains(g.Hint, "swtpm") {
+		t.Errorf("libvirt guest-support = %+v", g)
+	}
+
+	// A Linux amd64 guest needs no extra question; nor does an unreachable host.
+	h.guestErr = nil
+	r = RunConfig(ctx, h, cfgFor("proxmox"), bundle("linux", "amd64", "qcow2", false))
+	for _, c := range r.Backends[0].Checks {
+		if c.Name == "guest-support" {
+			t.Errorf("linux/amd64 asked the hypervisor: %+v", c)
+		}
+	}
+	h.remotes[config.BackendProxmox] = RemoteProbe{Configured: true, CheckErr: errors.New("connection refused")}
+	r = RunConfig(ctx, h, cfgFor("proxmox"), bundle("windows", "amd64", "qcow2", false))
+	for _, c := range r.Backends[0].Checks {
+		if c.Name == "guest-support" {
+			t.Errorf("asked an unreachable hypervisor: %+v", c)
+		}
+	}
+}
+
+func TestSystemHostRemoteGuest(t *testing.T) {
+	for _, k := range []string{"BACKROOM_PROXMOX_URL", "BACKROOM_LIBVIRT_URI", remote.EnvCredentials} {
+		t.Setenv(k, "")
+	}
+	if err := (SystemHost{}).RemoteGuest(context.Background(), config.BackendProxmox, "windows", "amd64"); err == nil {
+		t.Error("an unconfigured host answered")
+	}
+	t.Setenv("BACKROOM_PROXMOX_URL", "https://127.0.0.1:1")
+	t.Setenv("BACKROOM_PROXMOX_TOKEN_ID", "u@pve!t")
+	t.Setenv("BACKROOM_PROXMOX_TOKEN_SECRET", "s3cret-value")
+	t.Setenv("BACKROOM_PROXMOX_NODE", "pve")
+	t.Setenv("BACKROOM_PROXMOX_STORAGE", "local-lvm")
+	t.Setenv("BACKROOM_PROXMOX_INSECURE", "1")
+	err := (SystemHost{}).RemoteGuest(context.Background(), config.BackendProxmox, "windows", "amd64")
+	if err == nil || strings.Contains(err.Error(), "s3cret-value") {
+		t.Errorf("unreachable host: %v", err)
+	}
+}

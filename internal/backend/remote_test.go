@@ -979,3 +979,69 @@ func TestRemoteReap(t *testing.T) {
 		t.Errorf("list failure = %v", err)
 	}
 }
+
+const (
+	winManifest   = `{"schema":1,"arch":"amd64","os":"windows","disk":"base.qcow2","disk_format":"qcow2"}`
+	armManifest   = `{"schema":1,"arch":"arm64","disk":"base.qcow2","disk_format":"raw"}`
+	winArmManifst = `{"schema":1,"arch":"arm64","os":"windows","disk":"base.qcow2","disk_format":"qcow2"}`
+)
+
+func TestRemoteCreatePassesGuestKind(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		manifest string
+		kind     string
+		os, arch string
+	}{
+		"windows on proxmox":   {winManifest, remote.KindProxmox, "windows", "amd64"},
+		"windows on libvirt":   {winManifest, remote.KindLibvirt, "windows", "amd64"},
+		"arm64 on libvirt":     {armManifest, remote.KindLibvirt, "linux", "arm64"},
+		"win arm64 on libvirt": {winArmManifst, remote.KindLibvirt, "windows", "arm64"},
+		"linux on proxmox":     {qcowManifest, remote.KindProxmox, "linux", "amd64"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, fake := newTestRemote(t)
+			fake.kind = tc.kind
+			b.kind = tc.kind
+			spec := rSpec(t, "g")
+			spec.ImagePath = qcowImage(t, tc.manifest)
+			if _, err := b.Create(ctx, spec); err != nil {
+				t.Fatal(err)
+			}
+			if got := fake.created[0]; got.GuestOS != tc.os || got.Arch != tc.arch {
+				t.Errorf("host spec guest = %s/%s, want %s/%s", got.GuestOS, got.Arch, tc.os, tc.arch)
+			}
+			rec, err := b.load("g")
+			if err != nil || rec.GuestOS != tc.os {
+				t.Errorf("record = %+v, %v", rec, err)
+			}
+		})
+	}
+}
+
+func TestRemoteProxmoxRefusesArm64WithSupportError(t *testing.T) {
+	b, fake := newTestRemote(t)
+	spec := rSpec(t, "arm")
+	spec.ImagePath = qcowImage(t, armManifest)
+	_, err := b.Create(context.Background(), spec)
+	if !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "backend: libvirt") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(fake.created) != 0 {
+		t.Error("touched the hypervisor")
+	}
+}
+
+func TestRemoteWindowsProvisionAndBootTimeout(t *testing.T) {
+	t.Setenv(EnvBootTimeout, "")
+	if got := bootTimeoutFor("windows"); got != defaultWindowsBootTimeout {
+		t.Errorf("windows boot timeout = %s", got)
+	}
+	if got := bootTimeoutFor("linux"); got != defaultBootTimeout {
+		t.Errorf("linux boot timeout = %s", got)
+	}
+	t.Setenv(EnvBootTimeout, "42s")
+	if got := bootTimeoutFor("windows"); got != 42*time.Second {
+		t.Errorf("override ignored: %s", got)
+	}
+}

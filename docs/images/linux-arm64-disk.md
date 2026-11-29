@@ -24,7 +24,7 @@ The build takes a few minutes and prints the archive's `sha256:` digest. Package
 
 - A GPT disk: a 64 MiB EFI system partition with a standalone GRUB at the removable-media path, and an ext4 root labelled `root`. No UEFI variables are needed, so the bundle sets no `uefi_vars`.
 - Debian with the current arm64 kernel, systemd, DHCP through `systemd-networkd`, `curl`, `sudo` and an unprivileged `builder` account (uid 1000, passwordless `sudo`). `root` has no password and nothing logs in on the console.
-- The guest agent. A launcher picks the channel the driver gives it: the virtio-serial port `org.backroom.agent.0` under `qemu`, else virtio socket port 1024 under `vz`.
+- The guest agent. A launcher picks the channel the driver gives it: the virtio-serial port `org.backroom.agent.0` under `qemu`, else virtio socket port 1024 under `vz`, else the PL011 serial port `/dev/ttyAMA0` under `libvirt` (reached with `virsh console`; the image masks the login prompt on it). The root file system is grown to a larger `resources.disk` on first boot and flushed to disk at once, because the file system has no journal.
 - Xorg on the virtual GPU as display `:0`, started at boot with a `builder` session: a flat blue background and an `xterm`. `x11-apps` (`xcalc`, `xclock`, `xeyes`) and `xdotool` are installed. Any local user may connect to the display, and it does not listen on TCP.
 - On first boot the guest grows its root partition and filesystem to the VM's disk, so `resources.disk` larger than 3 GiB gives you the space.
 

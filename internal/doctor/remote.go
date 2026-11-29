@@ -166,8 +166,8 @@ func remoteBundleProblem(backend string, m *image.Manifest) string {
 		return backend + " needs a disk or a kernel to boot"
 	case m.DiskFormat != "qcow2" && m.DiskFormat != "raw":
 		return backend + " needs a qcow2 or raw disk; this image has a " + m.DiskFormat + " disk"
-	case m.Arch != "amd64":
-		return backend + " runs amd64 guests only; this image is " + m.Arch
+	case m.Arch != "amd64" && backend != config.BackendLibvirt:
+		return fmt.Sprintf("%s runs amd64 guests only; this image is %s/%s", backend, m.GuestOS(), m.Arch)
 	}
 	return ""
 }
@@ -179,4 +179,38 @@ func kernelBootCheck(kind string) Check {
 		return ok("kernel-boot", "a kernel-only bundle (images/minimal) boots: the kernel and initramfs are uploaded as pool volumes")
 	}
 	return optional(missing("kernel-boot", "a kernel-only bundle (images/minimal) cannot run on proxmox: "+remote.ProxmoxKernelBootReason, "build a disk image: make linux-amd64-disk-image, then backroom image import"), "kernel-only images")
+}
+
+// remoteGuestCheck asks the hypervisor whether it can run the image's guest.
+// It runs only when the control plane answered, since the probe would fail
+// for the same reason.
+func remoteGuestCheck(ctx context.Context, h Host, kind string, probe RemoteProbe, guestOS, arch string) []Check {
+	if !probe.Configured || probe.Err != nil || probe.CheckErr != nil {
+		return nil
+	}
+	if guestOS == "linux" && arch == "amd64" {
+		return nil
+	}
+	label := guestOS + "/" + arch
+	if err := h.RemoteGuest(ctx, kind, guestOS, arch); err != nil {
+		return []Check{missing("guest-support", err.Error(), guestHint(kind, guestOS))}
+	}
+	return []Check{ok("guest-support", kind+" can run "+label+" guests (firmware"+tpmNote(guestOS)+" and machine type present)")}
+}
+
+func tpmNote(guestOS string) string {
+	if guestOS == "windows" {
+		return ", TPM"
+	}
+	return ""
+}
+
+func guestHint(kind, guestOS string) string {
+	if kind == config.BackendLibvirt {
+		return "on the libvirt host install qemu-system for the guest architecture, UEFI firmware (edk2-ovmf, edk2-aarch64) and, for Windows, swtpm and swtpm-tools"
+	}
+	if guestOS == "windows" {
+		return "use a Proxmox VE 8.2+ node with the q35 machine type and the pve-edk2-firmware package"
+	}
+	return "run arm64 guests on a libvirt host"
 }

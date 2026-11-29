@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,7 +80,10 @@ type Libvirt struct {
 	// domainType is the libvirt domain type: kvm (the default), hvf or qemu
 	// (software emulation).
 	domainType string
-	run        VirshRunner
+	// windowsDisk and windowsNIC are the bus and NIC model of Windows guests.
+	windowsDisk string
+	windowsNIC  string
+	run         VirshRunner
 	// consoleCmd builds the virsh console command; tests replace it.
 	consoleCmd func(args []string) *exec.Cmd
 	// attachWait is how long DialAgent waits for virsh console to attach.
@@ -90,14 +94,17 @@ type Libvirt struct {
 	typePause time.Duration
 }
 
-var _ Host = (*Libvirt)(nil)
+var (
+	_ Host         = (*Libvirt)(nil)
+	_ GuestChecker = (*Libvirt)(nil)
+)
 
 // NewLibvirt returns a Host over the libvirt daemon the profile names.
 func NewLibvirt(p Profile, run VirshRunner) *Libvirt {
 	return &Libvirt{
 		uri: p.Get(SetURI), pool: p.Or(SetPool, "default"), network: p.Or(SetNetwork, "default"),
-		domainType: p.Or(SetDomainType, "kvm"),
-		run:        run, attachWait: consoleAttachWait, pollEvery: time.Second, typePause: 30 * time.Millisecond,
+		domainType: p.Or(SetDomainType, "kvm"), windowsDisk: p.Or(SetWindowsDisk, DiskSATA), windowsNIC: p.Or(SetWindowsNIC, NICE1000E),
+		run: run, attachWait: consoleAttachWait, pollEvery: time.Second, typePause: 30 * time.Millisecond,
 		consoleCmd: func(args []string) *exec.Cmd {
 			c := exec.Command("virsh", args...) //nolint:gosec // fixed program, argv never goes through a shell
 			c.Env = append(os.Environ(), "LC_ALL=C")
@@ -202,20 +209,56 @@ type libvirtBoot struct {
 // KernelBoot implements KernelBooter: libvirt can, through pool volumes.
 func (*Libvirt) KernelBoot() error { return nil }
 
-// libvirtDomainXML renders the guest definition.
-func libvirtDomainXML(domainType, name string, spec CreateSpec, diskPath, network, tags string, boot libvirtBoot) string {
-	esc := func(s string) string {
-		var b bytes.Buffer
-		_ = xml.EscapeText(&b, []byte(s))
-		return b.String()
+// libvirtDomainCfg is everything the domain definition depends on.
+type libvirtDomainCfg struct {
+	DomainType string
+	Name       string
+	Spec       CreateSpec
+	DiskPath   string
+	Network    string
+	Tags       string
+	// WindowsDisk and WindowsNIC are the bus and NIC model of a Windows guest.
+	WindowsDisk string
+	WindowsNIC  string
+	// Boot is set for a kernel-only guest, which boots its kernel not the disk.
+	Boot libvirtBoot
+}
+
+func xmlEscape(s string) string {
+	var b bytes.Buffer
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
+// libvirtArch is the libvirt architecture and machine type of a guest.
+func libvirtArch(spec CreateSpec) (arch, machine string) {
+	if spec.ARM64() {
+		return "aarch64", "virt"
 	}
+	return "x86_64", "q35"
+}
+
+// libvirtDomainXML renders the guest definition.
+//
+// A Linux amd64 guest has one ISA serial port for the agent. A Windows amd64
+// guest adds UEFI, a TPM 2.0 emulated by swtpm and SATA and e1000e devices
+// Windows boots without drivers; its agent reads COM1, which is that serial
+// port. An arm64 guest boots UEFI on the virt machine and carries the agent on
+// its PL011 serial port (/dev/ttyAMA0): `virsh console` opens consoles and
+// serial ports, not virtio-serial channels.
+func libvirtDomainXML(c libvirtDomainCfg) string {
+	esc := xmlEscape
+	spec := c.Spec
+	arch, machine := libvirtArch(spec)
+	windows := spec.Windows()
+	arm := spec.ARM64()
 	var b strings.Builder
-	fmt.Fprintf(&b, "<domain type='%s'>\n", esc(domainType))
-	fmt.Fprintf(&b, "  <name>%s</name>\n", esc(libvirtDomain(name)))
-	fmt.Fprintf(&b, "  <description>%s%s</description>\n", libvirtTagsPrefix, esc(tags))
+	fmt.Fprintf(&b, "<domain type='%s'>\n", esc(c.DomainType))
+	fmt.Fprintf(&b, "  <name>%s</name>\n", esc(libvirtDomain(c.Name)))
+	fmt.Fprintf(&b, "  <description>%s%s</description>\n", libvirtTagsPrefix, esc(c.Tags))
 	fmt.Fprintf(&b, "  <memory unit='MiB'>%d</memory>\n  <vcpu>%d</vcpu>\n", spec.MemoryMiB, spec.CPUs)
-	if boot.kernel != "" {
-		fmt.Fprintf(&b, "  <os><type arch='x86_64' machine='q35'>hvm</type><kernel>%s</kernel>", esc(boot.kernel))
+	if boot := c.Boot; boot.kernel != "" {
+		fmt.Fprintf(&b, "  <os><type arch='%s' machine='%s'>hvm</type><kernel>%s</kernel>", arch, machine, esc(boot.kernel))
 		if boot.initrd != "" {
 			fmt.Fprintf(&b, "<initrd>%s</initrd>", esc(boot.initrd))
 		}
@@ -223,30 +266,140 @@ func libvirtDomainXML(domainType, name string, spec CreateSpec, diskPath, networ
 			fmt.Fprintf(&b, "<cmdline>%s</cmdline>", esc(boot.cmdline))
 		}
 		b.WriteString("</os>\n")
+	} else if windows || arm {
+		fmt.Fprintf(&b, "  <os firmware='efi'><type arch='%s' machine='%s'>hvm</type>\n", arch, machine)
+		b.WriteString("    <firmware><feature enabled='no' name='secure-boot'/><feature enabled='no' name='enrolled-keys'/></firmware>\n")
+		b.WriteString("    <boot dev='hd'/></os>\n")
 	} else {
-		b.WriteString("  <os><type arch='x86_64' machine='q35'>hvm</type><boot dev='hd'/></os>\n")
+		fmt.Fprintf(&b, "  <os><type arch='%s' machine='%s'>hvm</type><boot dev='hd'/></os>\n", arch, machine)
 	}
-	b.WriteString("  <features><acpi/><apic/></features>\n")
-	if domainType != "qemu" {
+	switch {
+	case arm:
+		// GICv3: Hypervisor.framework supports no other interrupt controller.
+		b.WriteString("  <features><acpi/><gic version='3'/></features>\n")
+	case windows && c.DomainType == "kvm":
+		b.WriteString("  <features><acpi/><apic/><hyperv mode='custom'><relaxed state='on'/><vapic state='on'/><spinlocks state='on' retries='8191'/></hyperv></features>\n")
+	default:
+		b.WriteString("  <features><acpi/><apic/></features>\n")
+	}
+	if c.DomainType == "qemu" {
+		if arm {
+			b.WriteString("  <cpu mode='custom' match='exact'><model>max</model></cpu>\n")
+		}
+	} else {
 		b.WriteString("  <cpu mode='host-passthrough'/>\n")
+	}
+	if windows {
+		b.WriteString("  <clock offset='localtime'/>\n")
 	}
 	b.WriteString("  <on_poweroff>destroy</on_poweroff>\n  <on_reboot>restart</on_reboot>\n  <on_crash>destroy</on_crash>\n")
 	b.WriteString("  <devices>\n")
-	fmt.Fprintf(&b, "    <disk type='file' device='disk'><driver name='qemu' type='qcow2'/><source file='%s'/><target dev='vda' bus='virtio'/></disk>\n", esc(diskPath))
+	target, bus := "vda", "virtio"
+	if windows && c.WindowsDisk != DiskVirtio {
+		target, bus = "sda", "sata"
+	}
+	fmt.Fprintf(&b, "    <disk type='file' device='disk'><driver name='qemu' type='qcow2'/><source file='%s'/><target dev='%s' bus='%s'/></disk>\n", esc(c.DiskPath), target, bus)
 	if spec.Network {
-		if network == LibvirtUserNetwork {
-			b.WriteString("    <interface type='user'><model type='virtio'/></interface>\n")
+		model := "virtio"
+		if windows && c.WindowsNIC != NICVirtio {
+			model = NICE1000E
+		}
+		if c.Network == LibvirtUserNetwork {
+			fmt.Fprintf(&b, "    <interface type='user'><model type='%s'/></interface>\n", model)
 		} else {
-			fmt.Fprintf(&b, "    <interface type='network'><source network='%s'/><model type='virtio'/></interface>\n", esc(network))
+			fmt.Fprintf(&b, "    <interface type='network'><source network='%s'/><model type='%s'/></interface>\n", esc(c.Network), model)
 		}
 	}
-	b.WriteString("    <serial type='pty'><target port='0'/></serial>\n")
+	if arm {
+		b.WriteString("    <serial type='pty'><target type='system-serial' port='0'><model name='pl011'/></target></serial>\n")
+	} else {
+		b.WriteString("    <serial type='pty'><target port='0'/></serial>\n")
+	}
 	b.WriteString("    <console type='pty'><target type='serial' port='0'/></console>\n")
-	b.WriteString("    <input type='tablet' bus='usb'/>\n    <input type='keyboard' bus='usb'/>\n")
+	if windows {
+		b.WriteString("    <tpm model='tpm-crb'><backend type='emulator' version='2.0'/></tpm>\n")
+	}
+	if arm {
+		b.WriteString("    <input type='tablet' bus='virtio'/>\n    <input type='keyboard' bus='virtio'/>\n")
+	} else {
+		b.WriteString("    <input type='tablet' bus='usb'/>\n    <input type='keyboard' bus='usb'/>\n")
+	}
 	b.WriteString("    <graphics type='vnc' autoport='yes' listen='127.0.0.1'><listen type='address' address='127.0.0.1'/></graphics>\n")
-	b.WriteString("    <video><model type='vga'/></video>\n")
+	if arm {
+		b.WriteString("    <video><model type='virtio'/></video>\n")
+	} else {
+		b.WriteString("    <video><model type='vga'/></video>\n")
+	}
 	b.WriteString("  </devices>\n</domain>\n")
 	return b.String()
+}
+
+// hostArch is the architecture of the libvirt host as libvirt names it, such
+// as x86_64 or aarch64.
+func (l *Libvirt) hostArch(ctx context.Context) (string, error) {
+	out, err := l.virsh(ctx, "capabilities")
+	if err != nil {
+		return "", fmt.Errorf("read host capabilities: %w", err)
+	}
+	var caps struct {
+		Arch string `xml:"host>cpu>arch"`
+	}
+	if err := xml.Unmarshal(out, &caps); err != nil || caps.Arch == "" {
+		return "", errors.New("the libvirt capabilities do not name a host architecture")
+	}
+	return caps.Arch, nil
+}
+
+// domainTypeFor is the domain type a guest runs under: the configured one when
+// the guest is the host's own architecture, and software emulation (qemu)
+// otherwise, which is slow but runs an arm64 guest on an amd64 host and back.
+func (l *Libvirt) domainTypeFor(ctx context.Context, spec CreateSpec) (string, error) {
+	want, _ := libvirtArch(spec)
+	have, err := l.hostArch(ctx)
+	if err != nil {
+		return "", err
+	}
+	if have != want && (have != "i686" || want != "x86_64") {
+		return "qemu", nil
+	}
+	return l.domainType, nil
+}
+
+// CheckGuest implements GuestChecker: libvirt's own capability report says
+// whether this host has the firmware, the TPM emulator and the machine type a
+// guest of this kind needs.
+func (l *Libvirt) CheckGuest(ctx context.Context, guestOS, arch string) error {
+	spec := CreateSpec{GuestOS: guestOS, Arch: arch}
+	domainType, err := l.domainTypeFor(ctx, spec)
+	if err != nil {
+		return err
+	}
+	la, machine := libvirtArch(spec)
+	out, err := l.virsh(ctx, "domcapabilities", "--virttype", domainType, "--arch", la, "--machine", machine)
+	if err != nil {
+		return fmt.Errorf("this libvirt host cannot run %s guests (domain type %s, machine %s): %w", la, domainType, machine, err)
+	}
+	var caps struct {
+		Loader struct {
+			Supported string `xml:"supported,attr"`
+		} `xml:"os>loader"`
+		TPM struct {
+			Supported string   `xml:"supported,attr"`
+			Backends  []string `xml:"enum>value"`
+		} `xml:"devices>tpm"`
+	}
+	if err := xml.Unmarshal(out, &caps); err != nil {
+		return fmt.Errorf("read domain capabilities: %w", err)
+	}
+	if guestOS == OSWindows || arch == ArchARM64 {
+		if caps.Loader.Supported != "yes" {
+			return fmt.Errorf("this libvirt host has no UEFI firmware for %s guests (install edk2-ovmf, or edk2-aarch64 / qemu-efi-aarch64)", la)
+		}
+	}
+	if guestOS == OSWindows && (caps.TPM.Supported != "yes" || !slices.Contains(caps.TPM.Backends, "emulator")) {
+		return errors.New("this libvirt host cannot give a guest a TPM: install swtpm and swtpm-tools (a Windows 11 guest needs a TPM 2.0)")
+	}
+	return nil
 }
 
 func (l *Libvirt) withTemp(content string, fn func(path string) error) error {
@@ -437,7 +590,15 @@ func (l *Libvirt) Create(ctx context.Context, spec CreateSpec) error {
 		cleanup()
 		return err
 	}
-	xmlDoc := libvirtDomainXML(l.domainType, spec.Name, spec, strings.TrimSpace(string(path)), l.network, strings.Join(spec.Labels.Tags(), " "), boot)
+	domainType, err := l.domainTypeFor(ctx, spec)
+	if err != nil {
+		cleanup()
+		return err
+	}
+	xmlDoc := libvirtDomainXML(libvirtDomainCfg{
+		DomainType: domainType, Name: spec.Name, Spec: spec, DiskPath: strings.TrimSpace(string(path)),
+		Network: l.network, Tags: strings.Join(spec.Labels.Tags(), " "), WindowsDisk: l.windowsDisk, WindowsNIC: l.windowsNIC, Boot: boot,
+	})
 	if err := l.withTemp(xmlDoc, func(p string) error {
 		_, err := l.virsh(ctx, "define", p)
 		return err
@@ -526,7 +687,12 @@ func (l *Libvirt) Delete(ctx context.Context, name string) error {
 	if err := l.destroy(ctx, dom); err != nil {
 		return err
 	}
-	if _, err := l.virsh(ctx, "undefine", dom, "--nvram", "--snapshots-metadata"); err != nil {
+	undefine := []string{"undefine", dom, "--nvram", "--snapshots-metadata"}
+	// A Windows guest has a TPM whose state libvirt keeps apart from the disk.
+	if x, err := l.virsh(ctx, "dumpxml", dom, "--inactive"); err == nil && strings.Contains(string(x), "<tpm ") {
+		undefine = append(undefine, "--tpm")
+	}
+	if _, err := l.virsh(ctx, undefine...); err != nil {
 		return err
 	}
 	if _, err := l.virsh(ctx, "vol-delete", "--pool", l.pool, libvirtGuestVol(name)); err != nil && !libvirtNoVol(err) {

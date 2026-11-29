@@ -45,6 +45,10 @@ type Host interface {
 	// Remote reads the settings of a remote kind and asks its hypervisor; see
 	// RemoteProbe. It never returns a secret.
 	Remote(ctx context.Context, kind string) RemoteProbe
+	// RemoteGuest asks a remote hypervisor whether it can run a guest of this
+	// OS and architecture: UEFI firmware, a TPM emulator, the machine type.
+	// A nil error means it can.
+	RemoteGuest(ctx context.Context, kind, guestOS, arch string) error
 }
 
 // SystemHost is the real machine.
@@ -125,6 +129,26 @@ func (SystemHost) MacOSAgentReady(ref config.ImageRef) bool {
 		return false
 	}
 	return img.AgentReady
+}
+
+// RemoteGuest implements Host.
+func (SystemHost) RemoteGuest(ctx context.Context, kind, guestOS, arch string) error {
+	src := remote.SystemSource()
+	p, err := remote.LoadProfile(src, kind)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
+	defer cancel()
+	host, err := remote.Open(p, src)
+	if err != nil {
+		return err
+	}
+	gc, ok := host.(remote.GuestChecker)
+	if !ok {
+		return nil
+	}
+	return gc.CheckGuest(ctx, guestOS, arch)
 }
 
 // Remote implements Host.

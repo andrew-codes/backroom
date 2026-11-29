@@ -46,6 +46,8 @@ install -m 0755 /in/backroom-agent "$rootfs/usr/local/bin/backroom-agent"
 mkdir -p "$rootfs/etc/modules-load.d"
 printf 'vsock\nvmw_vsock_virtio_transport\nvirtio_gpu\nxhci_pci\nusbhid\n9pnet_virtio\n9p\n' >"$rootfs/etc/modules-load.d/backroom.conf"
 chroot "$rootfs" systemctl enable backroom-agent.service backroom-growroot.service backroom-display.service systemd-networkd.service systemd-resolved.service
+# The agent may own the PL011 serial port (libvirt driver): no login prompt on it.
+chroot "$rootfs" systemctl mask serial-getty@ttyAMA0.service
 chroot "$rootfs" systemctl set-default multi-user.target
 # The initramfs must find a virtio disk on any host.
 mkdir -p "$rootfs/etc/initramfs-tools/conf.d"

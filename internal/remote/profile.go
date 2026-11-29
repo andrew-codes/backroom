@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,6 +49,8 @@ const (
 	SetPool          = "pool"
 	SetNetwork       = "network"
 	SetDomainType    = "domain_type"
+	SetWindowsDisk   = "windows_disk"
+	SetWindowsNIC    = "windows_nic"
 	SetCAFile        = "ca_file"
 	SetFingerprint   = "fingerprint"
 	SetInsecure      = "insecure"
@@ -118,8 +121,8 @@ var required = map[string][]string{
 
 // settingsOf lists every setting a kind reads.
 var settingsOf = map[string][]string{
-	KindProxmox: {SetURL, SetTokenID, SetTokenSecret, SetNode, SetStorage, SetImportStorage, SetBridge, SetBIOS, SetCAFile, SetFingerprint, SetInsecure},
-	KindLibvirt: {SetURI, SetPool, SetNetwork, SetDomainType},
+	KindProxmox: {SetURL, SetTokenID, SetTokenSecret, SetNode, SetStorage, SetImportStorage, SetBridge, SetBIOS, SetWindowsDisk, SetWindowsNIC, SetCAFile, SetFingerprint, SetInsecure},
+	KindLibvirt: {SetURI, SetPool, SetNetwork, SetDomainType, SetWindowsDisk, SetWindowsNIC},
 }
 
 // EnvName is the environment variable for a setting of a kind.
@@ -256,6 +259,16 @@ func loadCredentialFile(src Source, kind string) (map[string]string, bool, error
 }
 
 func (p Profile) validate() error {
+	disks := []string{DiskSATA, DiskVirtio}
+	if p.Kind == KindProxmox {
+		disks = append(disks, DiskSCSI)
+	}
+	if d := p.Get(SetWindowsDisk); d != "" && !slices.Contains(disks, d) {
+		return fmt.Errorf("%s: %q must be one of %s", EnvName(p.Kind, SetWindowsDisk), d, strings.Join(disks, ", "))
+	}
+	if n := p.Get(SetWindowsNIC); n != "" && n != NICE1000E && n != NICVirtio {
+		return fmt.Errorf("%s: %q must be %s or %s", EnvName(p.Kind, SetWindowsNIC), n, NICE1000E, NICVirtio)
+	}
 	switch p.Kind {
 	case KindProxmox:
 		u, err := url.Parse(p.Get(SetURL))

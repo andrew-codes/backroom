@@ -17,7 +17,7 @@ An image is a bundle, distributed as a tar or tar.gz archive with flat files:
 | a kernel | Optional if the manifest names a bootable disk |
 | an initramfs | Optional |
 | a disk | Optional base disk: `qcow2` or `raw` for QEMU, `vhdx` for Hyper-V, `raw` for `vz`, `rootfs` (a root file system archive) for WSL 2 |
-| a UEFI variable store | Optional, arm64 Windows images only |
+| a UEFI variable store | Optional, arm64 images only |
 
 ```json
 {
@@ -31,7 +31,7 @@ An image is a bundle, distributed as a tar or tar.gz archive with flat files:
 }
 ```
 
-- `arch` is `amd64` or `arm64`. `os` is `linux` (the default) or `windows`; a `windows` image must be `arm64`. An `arm64` Linux image runs on a Mac with the `vz` backend, see [Linux guests on a Mac](../backends/linux-on-macos.md); an `arm64` Windows image, see [Windows 11 ARM64 on a Mac](windows-arm64.md).
+- `arch` is `amd64` or `arm64`. `os` is `linux` (the default) or `windows`; a `windows` image is `arm64` for the `qemu` backend on a Mac, see [Windows 11 ARM64 on a Mac](windows-arm64.md), or `amd64` for the `proxmox`, `libvirt` and `hyperv` backends, see [Windows 11 amd64](windows-amd64.md). An `arm64` Linux image runs on a Mac with the `vz` backend, see [Linux guests on a Mac](../backends/linux-on-macos.md), and on `libvirt` on an arm64 host.
 - At least one of `kernel` or `disk` is required. With a kernel, QEMU boots it directly. A disk is attached as a copy-on-write overlay, so the base is never modified and each VM gets its own writable copy.
 - File names must not contain path separators.
 - The Hyper-V backend needs `"disk_format": "vhdx"` and ignores the kernel. See [Backends](../backends/index.md#build-a-hyper-v-image).

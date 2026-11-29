@@ -12,7 +12,8 @@ The `libvirt` backend runs guests on a libvirt host (QEMU/KVM) that you reach ov
 - `virsh` on the machine that runs backroom (`brew install libvirt` on macOS, `libvirt-clients` on Debian and Ubuntu, `libvirt-client` on Fedora). backroom shells out to it, so `qemu+ssh` and `qemu+tls` work as they do for `virsh`.
 - A libvirt URI you can reach without a prompt: an ssh key for `qemu+ssh://user@host/system`, or client certificates for `qemu+tls://host/system?pkipath=/path`. A URI with a password in it is refused.
 - On the host: a running `libvirtd` with the QEMU driver, a storage pool (default `default`, a directory pool is fine) with room for the image and the guests, and a network (default `default`).
-- A bootable amd64 Linux disk image bundle (`disk_format` qcow2 or raw) whose guest runs the backroom agent on its first serial port (`ttyS0`). `make linux-amd64-disk-image` builds one, see [Bootable amd64 Linux disk image](../images/linux-amd64-disk.md). A kernel-only bundle such as `minimal` (a kernel and initramfs, no disk) runs too, see [Kernel-only images](#kernel-only-images).
+- A bootable disk image bundle (`disk_format` qcow2 or raw): amd64 Linux whose guest runs the backroom agent on its first serial port (`ttyS0`; `make linux-amd64-disk-image` builds one, see [Bootable amd64 Linux disk image](../images/linux-amd64-disk.md)), [Windows 11 amd64](#windows-guests), or [arm64](#arm64-guests). A kernel-only bundle such as `minimal` (a kernel and initramfs, no disk) runs too, see [Kernel-only images](#kernel-only-images).
+- For Windows guests, `swtpm` and `swtpm-tools` and UEFI firmware (`edk2-ovmf`) on the libvirt host; for arm64 guests, `qemu-system-aarch64` and `edk2-aarch64` (Debian: `qemu-efi-aarch64`).
 
 ## Settings
 
@@ -23,7 +24,9 @@ All settings come from the environment, or from the `libvirt:` section of a YAML
 | `BACKROOM_LIBVIRT_URI` | `uri` | libvirt connection URI, required |
 | `BACKROOM_LIBVIRT_POOL` | `pool` | storage pool for the image and disks, default `default` |
 | `BACKROOM_LIBVIRT_NETWORK` | `network` | libvirt network for guests, default `default`; `user` gives user-mode networking, which a `qemu:///session` connection needs |
-| `BACKROOM_LIBVIRT_DOMAIN_TYPE` | `domain_type` | `kvm` (default), `hvf` or `qemu` (software emulation, slow) |
+| `BACKROOM_LIBVIRT_DOMAIN_TYPE` | `domain_type` | `kvm` (default), `hvf` or `qemu` (software emulation, slow); a guest of another architecture than the host always uses `qemu` |
+| `BACKROOM_LIBVIRT_WINDOWS_DISK` | `windows_disk` | boot disk bus of a Windows guest: `sata` (default, needs no driver) or `virtio` (needs the virtio-win driver in the image) |
+| `BACKROOM_LIBVIRT_WINDOWS_NIC` | `windows_nic` | network card of a Windows guest: `e1000e` (default, needs no driver) or `virtio` (needs NetKVM) |
 | `BACKROOM_REMOTE_TTL` | | lifetime of a guest before `reap` may delete it, default `8h`, `0` for never |
 | `BACKROOM_REMOTE_OWNER` | | owner label, default the user name; create, list and per-guest commands need it when no user name is set, as in most CI containers; reap and doctor do not |
 
@@ -37,7 +40,7 @@ libvirt:
 ## How it works
 
 - `up` uploads the image's base disk into the pool once (a volume named after its digest, so the next `up` from the same image uploads nothing; parallel `up` runs on one image take a `<volume>.lock` marker volume in the pool, wait up to 15 minutes for it, and if a killed run left it behind, the error names the `virsh vol-delete` that clears it), creates a qcow2 volume for the guest backed by it, grown to `resources.disk`, and defines a domain `backroom-<name>` with virtio disk and network, a serial port, a VGA display with VNC on the host's loopback, and a USB keyboard and tablet.
-- The guest agent protocol runs on the guest's first serial port, carried by `virsh console`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput (about 100 KB/s). One `virsh` process per request.
+- The guest agent protocol runs on the guest's first serial port (`ttyS0`, COM1 on Windows, `ttyAMA0` on arm64), carried by `virsh console`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput (about 100 KB/s). One `virsh` process per request.
 - Each guest carries a label in its description with the owner and expiry. `ls`, `status`, `exec` and the other commands see only the guests of your owner. See [reaping leaked guests](#reaping-leaked-guests).
 - `snapshot`, `restore` and `branch` use libvirt internal qcow2 snapshots and `vol-clone`. The guest must be stopped. A branch is a full copy of the disk, not copy-on-write.
 - `screenshot` uses `virsh screenshot` and `input` sends QMP `input-send-event` through `virsh qemu-monitor-command`, so nothing touches the host's screen, focus or pointer.
@@ -54,11 +57,44 @@ The [Proxmox backend](proxmox.md#kernel-only-images) cannot do this, and says wh
 
 ## What is not supported
 
-`ports` and `mounts` with `mode: share` return a `not_supported` error at `up` (exit code 1): a remote guest has no host loopback to forward to and no shared directory with your machine. Reach the guest on the lab network, or use `mode: copy`. Windows and arm64 guests are not supported.
+`ports` and `mounts` with `mode: share` return a `not_supported` error at `up` (exit code 1): a remote guest has no host loopback to forward to and no shared directory with your machine. Reach the guest on the lab network, or use `mode: copy`.
+
+## Windows guests
+
+A bundle with `"os": "windows"` and `"arch": "amd64"` boots as a Windows 11 guest. See [Windows 11 amd64](../images/windows-amd64.md) for the image. The domain `up` defines has:
+
+- UEFI through libvirt's firmware autoselection (`<os firmware='efi'>`, Secure Boot off), a `q35` machine, and a virtual TPM 2.0 emulated by `swtpm` (`<tpm model='tpm-crb'>`).
+- A SATA boot disk and an e1000e network card by default, or virtio with `BACKROOM_LIBVIRT_WINDOWS_DISK=virtio` and `BACKROOM_LIBVIRT_WINDOWS_NIC=virtio`. A local clock (`offset='localtime'`, as Windows expects) and, under KVM, the Hyper-V enlightenments.
+- The first serial port, which Windows sees as COM1. The agent listens there and backroom reaches it with `virsh console`, as for a Linux guest's `ttyS0`.
+- `down` also deletes the guest's TPM state. A `branch` is a new domain with a new, empty TPM: it does not inherit the source's TPM keys, which backroom guests do not rely on.
+- `up` waits 10 minutes by default for a Windows guest to boot; change it with `BACKROOM_BOOT_TIMEOUT`.
+- `snapshot` of a Windows guest uses libvirt internal snapshots. Whether libvirt accepts one for a domain with a TPM depends on its version; if it refuses, the error is shown as libvirt printed it.
+- `backroom doctor --config backroom.yaml` asks `virsh domcapabilities` whether the host has the UEFI firmware and the TPM emulator and says what to install.
+
+## arm64 guests
+
+A bundle with `"arch": "arm64"` boots on the `virt` machine with UEFI (`edk2-aarch64`), virtio disk, network, GPU and input, and a PL011 serial port. The agent runs on that serial port (`/dev/ttyAMA0`), carried by `virsh console`, as on amd64. The host picks the speed:
+
+- On an arm64 host, with `kvm` (Linux) or `hvf` (Apple silicon) as the domain type, the guest runs natively.
+- On any other host, backroom uses software emulation (`qemu`), which works but is slow: expect minutes to boot and a UART's throughput for `cp`. A Windows 11 ARM64 guest this way is impractical.
+
+The disk-backed Debian image (`make linux-arm64-disk-image`, see [Disk-backed arm64 Linux](../images/linux-arm64-disk.md)) starts its agent on the serial port when the host offers no virtio port or socket, so the same bundle runs on `vz`, `qemu` and `libvirt`. The initramfs-only `linux-arm64` image has a kernel and no disk, so it cannot run here. A `windows` arm64 image is accepted but untested on libvirt: its agent is installed for the qemu driver's virtio-serial port, and `virsh console` cannot open that, so reinstall it with `Install-Agent.ps1 -Channel com1` and give the guest a serial port.
 
 ## Reaping leaked guests
 
 A killed job can leave a guest on shared hardware. Every guest has a TTL; `backroom reap --dry-run` lists the expired ones of every owner and `backroom reap` deletes them. See [reap](../cli/index.md#reap). `backroom doctor` warns when expired guests exist.
+
+## Verify on your host
+
+```sh
+export BACKROOM_LIBVIRT_URI=qemu+ssh://backroom@kvm.lab/system
+make build
+bin/backroom doctor --config backroom.yaml          # for a definition that names the image
+scripts/verify-remote-guest.sh -k libvirt -i win11-amd64:1 -g windows
+scripts/verify-remote-guest.sh -k libvirt -i debian-arm64:1 -g linux      # an arm64 Linux image
+```
+
+On a Mac with libvirt (`brew install libvirt`) and a user session, add `BACKROOM_LIBVIRT_URI=qemu:///session BACKROOM_LIBVIRT_NETWORK=user BACKROOM_LIBVIRT_DOMAIN_TYPE=hvf` to run an arm64 guest natively on Apple silicon.
 
 ## Try it
 
