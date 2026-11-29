@@ -20,11 +20,20 @@ func runContainerTTY(cmd *exec.Cmd, in containerIO) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = ptmx.Close() }()
 	done := make(chan struct{})
-	defer close(done)
-	if in.Resize != nil {
+	resized := make(chan struct{})
+	// Stop the resize goroutine before closing the master: Setsize reads its
+	// file descriptor, which must not race with Close.
+	defer func() {
+		close(done)
+		<-resized
+		_ = ptmx.Close()
+	}()
+	if in.Resize == nil {
+		close(resized)
+	} else {
 		go func() {
+			defer close(resized)
 			for {
 				select {
 				case s, ok := <-in.Resize:
