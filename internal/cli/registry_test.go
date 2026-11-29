@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/registry"
@@ -172,28 +173,38 @@ func TestEnsureImageResolvesNormalizedPulledName(t *testing.T) {
 	}
 }
 
-func TestAutoPullNeverSendsEnvCredentialsToOtherHost(t *testing.T) {
-	var sawAuth bool
-	inner := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
+func TestAutoPullSendsEnvCredentialsOnlyToConfiguredHost(t *testing.T) {
+	var authed, anon atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" {
-			sawAuth = true
+		if r.Header.Get("Authorization") == "" {
+			anon.Add(1)
+			w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
 		}
-		inner.ServeHTTP(w, r)
+		authed.Add(1)
+		http.Error(w, "not found", http.StatusNotFound)
 	}))
 	defer srv.Close()
 	host := strings.TrimPrefix(srv.URL, "http://")
 	t.Setenv(reg.EnvPassword, "s3cret")
-	t.Setenv(reg.EnvToken, "tok")
 	t.Setenv("DOCKER_CONFIG", t.TempDir())
-	for _, h := range []string{"", "other.example.com"} {
-		t.Setenv(reg.EnvHost, h)
+	pull := func(envHost string) {
+		t.Helper()
+		t.Setenv(reg.EnvHost, envHost)
 		_, err := ensureImage(context.Background(), Deps{Registry: reg.New}, image.Store{Root: t.TempDir()}, config.ImageRef{Name: host + "/team/base", Tag: "1"})
 		if err == nil {
 			t.Fatal("pull of a missing image succeeded")
 		}
-		if sawAuth {
-			t.Fatalf("credentials sent to %s with BACKROOM_REGISTRY_HOST=%q", host, h)
+	}
+	for _, h := range []string{"", "other.example.com"} {
+		pull(h)
+		if authed.Load() != 0 || anon.Load() == 0 {
+			t.Fatalf("BACKROOM_REGISTRY_HOST=%q: authed=%d anon=%d, want credentials withheld after a challenge", h, authed.Load(), anon.Load())
 		}
+	}
+	pull(host)
+	if authed.Load() == 0 {
+		t.Fatal("credentials not sent to the configured host")
 	}
 }

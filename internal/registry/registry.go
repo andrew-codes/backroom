@@ -224,6 +224,9 @@ func (c *Client) Pull(ctx context.Context, store image.Store, ref string) (Resul
 	if err := c.fetch(ctx, img, plan, stage); err != nil {
 		return Result{}, fmt.Errorf("pull %s: %w (run the same command again to resume)", ref, err)
 	}
+	if err := verifyStage(filepath.Join(stage, "bundle"), filepath.Join(stage, "done"), plan); err != nil {
+		return Result{}, fmt.Errorf("pull %s: %w (run the same command again to fetch the damaged chunks)", ref, err)
+	}
 	e, err := store.Commit(filepath.Join(stage, "bundle"), digest, repo, tag)
 	if err != nil {
 		return Result{}, err
@@ -401,6 +404,47 @@ func (c *Client) copyChunk(img v1.Image, out *os.File, ch chunk) error {
 		return fmt.Errorf("short chunk: got %d of %d bytes", n, ch.desc.Size)
 	}
 	return nil
+}
+
+// verifyStage re-hashes every chunk of the staged files against its layer
+// digest, including chunks a resumed pull took from the done log. Chunks that
+// differ are dropped from the log so the next pull fetches them again.
+func verifyStage(bundle, donePath string, plan []plannedFile) error {
+	done, err := readDone(donePath)
+	if err != nil {
+		return err
+	}
+	var bad []string
+	for _, f := range plan {
+		in, err := os.Open(filepath.Join(bundle, f.title)) //nolint:gosec // title validated flat
+		if err != nil {
+			return err
+		}
+		for _, ch := range f.chunks {
+			h := sha256.New()
+			n, err := io.Copy(h, io.NewSectionReader(in, ch.offset, ch.desc.Size))
+			if err != nil {
+				_ = in.Close()
+				return err
+			}
+			if n != ch.desc.Size || ch.desc.Digest.Algorithm != "sha256" || hex.EncodeToString(h.Sum(nil)) != ch.desc.Digest.Hex {
+				delete(done, ch.index)
+				bad = append(bad, fmt.Sprintf("%s at byte %d", f.title, ch.offset))
+			}
+		}
+		_ = in.Close()
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	for i := range done {
+		fmt.Fprintf(&b, "%d\n", i)
+	}
+	if err := os.WriteFile(donePath, []byte(b.String()), 0o600); err != nil {
+		return err
+	}
+	return fmt.Errorf("staged data does not match its digest: %s", strings.Join(bad, ", "))
 }
 
 func readDone(path string) (map[int]bool, error) {

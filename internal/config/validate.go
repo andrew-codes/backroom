@@ -18,7 +18,7 @@ func (e *ValidationError) Error() string {
 
 var (
 	vmNamePattern    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	imageNamePattern = regexp.MustCompile(`^([a-z0-9]+([._-][a-z0-9]+)*:[0-9]{1,5}/)?[a-z0-9]+([._/-][a-z0-9]+)*$`)
+	imageNamePattern = regexp.MustCompile(`^((\[[0-9a-f:.]+\]|[a-z0-9]+([._-][a-z0-9]+)*):[0-9]{1,5}/)?[a-z0-9]+(([._/]|__|-+)[a-z0-9]+)*$`)
 	tagPattern       = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 	digestPattern    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	envNamePattern   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

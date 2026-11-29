@@ -341,3 +341,16 @@ func TestImageNameAllowsRegistryHost(t *testing.T) {
 		}
 	}
 }
+
+func TestImageRefAcceptsOCIRepositoryNames(t *testing.T) {
+	for _, n := range []string{"acme/my--img", "acme/my__img", "acme/a.b-c_d", "[::1]:5000/team/img", "localhost:5000/team/img", "ghcr.io/org/img"} {
+		if p := (ImageRef{Name: n, Tag: "1"}).Validate(); len(p) > 0 {
+			t.Errorf("%q rejected: %v", n, p)
+		}
+	}
+	for _, n := range []string{"Acme/img", "acme//img", "acme/_img", "acme/img-", "acme/a___b", "[::1]/img"} {
+		if p := (ImageRef{Name: n, Tag: "1"}).Validate(); len(p) == 0 {
+			t.Errorf("%q accepted", n)
+		}
+	}
+}

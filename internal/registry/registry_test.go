@@ -521,3 +521,76 @@ func TestRepoName(t *testing.T) {
 		}
 	}
 }
+
+func TestPullRejectsStagedChunkCorruptedAfterLogged(t *testing.T) {
+	fr := newFakeRegistry(t)
+	dir, disk := writeBundle(t, "linux", 5000)
+	c := New(Options{ChunkSize: 1024})
+	ref := fr.host() + "/team/img:1.0"
+	digest, err := c.Push(context.Background(), dir, ref, PushOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := image.Store{Root: t.TempDir()}
+	fr.failAfter = 3
+	if _, err := c.Pull(context.Background(), store, ref); err == nil {
+		t.Fatal("interrupted pull succeeded")
+	}
+	fr.mu.Lock()
+	fr.failAfter = -1
+	fr.mu.Unlock()
+	stage := filepath.Join(store.Root, "tmp", "pull-"+strings.TrimPrefix(digest, "sha256:"))
+	f, err := os.OpenFile(filepath.Join(stage, "bundle", "disk.raw"), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte("damaged"), 0); err != nil { // inside the first, already logged, disk chunk
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	if _, err := c.Pull(context.Background(), store, ref); err == nil || !strings.Contains(err.Error(), "does not match its digest") {
+		t.Fatalf("pull of a damaged stage = %v", err)
+	}
+	if store.Has(digest) {
+		t.Fatal("a damaged image was committed")
+	}
+	res, err := c.Pull(context.Background(), store, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, _ := store.Resolve(refFor(res.Entry))
+	got, _ := os.ReadFile(filepath.Join(blob, "disk.raw"))
+	if !bytes.Equal(got, disk) {
+		t.Fatal("retry did not repair the damaged chunk")
+	}
+}
+
+func TestPullDoesNotTrustUnmarkedBlobDirectory(t *testing.T) {
+	fr := newFakeRegistry(t)
+	dir, _ := writeBundle(t, "linux", 100)
+	c := New(Options{ChunkSize: 1024})
+	ref := fr.host() + "/team/img:1.0"
+	digest, err := c.Push(context.Background(), dir, ref, PushOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := image.Store{Root: t.TempDir()}
+	planted := filepath.Join(store.Root, "blobs", strings.TrimPrefix(digest, "sha256:"))
+	if err := os.MkdirAll(planted, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(planted, "evil"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Pull(context.Background(), store, ref)
+	if err != nil || res.Cached {
+		t.Fatalf("pull = %+v, %v; an unmarked directory must not be a cache hit", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(planted, "evil")); err == nil {
+		t.Fatal("unverified contents survived the pull")
+	}
+	if res, err := c.Pull(context.Background(), store, ref); err != nil || !res.Cached {
+		t.Fatalf("second pull = %+v, %v; want a cache hit", res, err)
+	}
+}
