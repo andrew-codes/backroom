@@ -387,19 +387,20 @@ func TestEveryInputKeyHasAKeysym(t *testing.T) {
 }
 
 func TestVNCResponseKnownVector(t *testing.T) {
-	// A fixed challenge and password must keep producing the same response;
-	// the bit-reversed key is the part implementations get wrong.
+	// Expected bytes come from OpenSSL, not this package: DES-ECB, no padding,
+	// with each password byte bit-reversed (key 0e86ceceeef64e26), over the
+	// challenge "0123456789abcdef". A missing bit reversal or a wrong
+	// challenge-half split changes these bytes.
+	want := []byte{
+		0x56, 0x45, 0xab, 0xeb, 0x5f, 0x1e, 0x64, 0x75,
+		0xe8, 0xfe, 0xb1, 0x1b, 0xeb, 0x66, 0xea, 0x19,
+	}
 	got, err := vncResponse([]byte("0123456789abcdef"), "password")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 16 {
-		t.Fatalf("len %d", len(got))
-	}
-	again, _ := vncResponse([]byte("0123456789abcdef"), "password")
-	other, _ := vncResponse([]byte("0123456789abcdef"), "passwore")
-	if !bytes.Equal(got, again) || bytes.Equal(got, other) {
-		t.Error("the response is not a function of the password")
+	if !bytes.Equal(got, want) {
+		t.Errorf("response = %x, want %x", got, want)
 	}
 }
 
