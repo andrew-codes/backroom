@@ -62,7 +62,7 @@ Use `--output json` everywhere you parse results. Take the VM name from `name:` 
    - Live host directory: `mode: share` (the default). It works on `qemu` and Hyper-V Linux guests. On `vz` it is attached as virtio-fs tag `backroom` and you mount it yourself: `backroom exec <name> -- mount -t virtiofs backroom /mnt`.
    - After boot with `cp` (`qemu` only): `backroom cp ./app.bin <name>:/tmp/app.bin`.
 
-3. Launch the app in the background so `exec` returns. On the repo's disk-backed image the display is `:0` and apps run as `builder`: `backroom exec <name> -- sh -c 'runuser -u builder -- env DISPLAY=:0 nohup xcalc > /tmp/app.log 2>&1 &'`. In general: The guest agent returns when the command exits, so background it and send output to a file:
+3. Launch the app in the background so `exec` returns. On the repo's disk-backed image the display is `:0` and apps run as `builder`: `backroom exec <name> -- sh -c 'runuser -u builder -- env DISPLAY=:0 nohup xcalc > /tmp/app.log 2>&1 &'`. In general, the guest agent returns when the command exits, so background it and send output to a file:
 
    ```sh
    backroom exec <name> -- sh -c 'nohup /app/run > /tmp/app.log 2>&1 &'
