@@ -18,6 +18,7 @@ A paused VM has stopped CPUs and keeps its memory in the host process, so `resum
 | `container` (macOS hosts, Linux guests) | not supported: the container tool cannot freeze a container, so `pause` and `resume` fail with `not_supported` | Use `down`, or the `vz` or `qemu` backend. |
 | `firecracker` (Linux hosts) | the Firecracker API, `PATCH /vm` with state `Paused` and `Resumed` | The state is recorded in the VM's `vm.json`. `down` with `stop_timeout` resumes the guest before it sends Ctrl+Alt+Del. |
 | `hyperv` (Windows hosts) | `Suspend-VM` and `Resume-VM` | Hyper-V reports the state `Paused`. `down` resumes the guest before it asks it to shut down. A VM in Hyper-V's `Saved` state (`Save-VM`) is not a backroom pause. |
+| `utm` (macOS hosts, Linux guests) | not supported: the driver does not drive UTM's suspend, so `pause` and `resume` fail with `not_supported` | Use `down`, or the `vz` or `qemu` backend. |
 
 A VM that is not running fails with `vm "<name>" is not running`.
 

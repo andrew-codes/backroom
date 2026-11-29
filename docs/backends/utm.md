@@ -1,0 +1,87 @@
+---
+title: UTM guests on a Mac
+order: 3
+---
+
+# UTM guests on a Mac
+
+The `utm` backend runs Linux guests on a Mac through [UTM](https://getutm.app), using UTM's QEMU backend. backroom does not own the hypervisor code here: it defines, starts, snapshots and deletes the guest through UTM's AppleScript interface and talks to the guest with its own agent. x86-64 guests run emulated on an Apple silicon Mac, arm64 guests run with the Hypervisor framework.
+
+Pick it per guest with `backend: utm`. It is not the default on any host. Use `vz` for macOS guests and for arm64 Linux bundles that boot a kernel directly, and `qemu` for Windows guests.
+
+> Status: the driver is covered by unit tests against a fake UTM. It has not yet been run against a real UTM. Treat the first run as a verification; see [Verify on a Mac](#verify-on-a-mac).
+
+## Requirements
+
+- UTM 5 or newer in `/Applications` or `~/Applications` (`brew install --cask utm`). backroom starts it in the background when it first talks to it.
+- `osascript`, which ships with macOS. The first call asks for permission to control UTM (System Settings, Privacy and Security, Automation).
+- An [image](../images/index.md) that the driver can boot (see below).
+
+`backroom doctor` and `backroom doctor --config` check UTM and `osascript`, and for a definition also that its image suits the backend.
+
+## The image
+
+UTM's scripting interface cannot set a kernel, an initramfs or a kernel command line. The `utm` backend therefore needs a bundle whose disk boots by itself under UEFI:
+
+```json
+{ "schema": 1, "arch": "arm64", "disk": "disk.qcow2", "disk_format": "qcow2" }
+```
+
+- Linux only, `arch` `amd64` or `arm64`, no `kernel` entry, a `qcow2` or `raw` disk.
+- The disk's OS must run `backroom-agent` on its first serial port (`/dev/ttyS0` on amd64, `/dev/ttyAMA0` on arm64), for example from a systemd service: `ExecStart=/usr/local/bin/backroom-agent -dev /dev/ttyS0`.
+- UTM copies the disk into its own library when the guest is created, so each guest has a full copy, not an overlay. `resources.disk` larger than the image's disk grows the drive; a smaller value keeps the image's size.
+
+The bundles that boot a kernel directly (for example the minimal image from `make linux-arm64-image`) do not work here; use `vz` or `qemu` for them.
+
+## How it works
+
+- Each guest is a UTM virtual machine named `backroom-<name>`. backroom keeps its own record in `<state dir>/utm/<name>/vm.json`. UTM keeps the disk and the emulator process, in its own library.
+- The guest agent rides on the guest's first serial port, which UTM serves as a TCP port on `127.0.0.1` (chosen at `up`, kept in the record, and moved if something else takes it). `exec` (including streaming, stdin and tty), `cp`, copy mounts and `provision` work as on the `qemu` backend. UTM's own `exec` is not used: it needs the QEMU guest agent in the guest and has no streaming, tty or stdin stream.
+- `up` returns once the agent answers. `down` stops the guest through the emulator (like pulling the plug) and falls back to killing it. `stop_timeout` is honoured: backroom asks the guest OS to power down first.
+- `screenshot` uses UTM's `capture screen`, which renders the emulator's framebuffer to a PNG. It does not need a window, and it does not capture the host screen.
+- `input key`, `input type` and `input click` go through UTM's scan code and mouse click automation, so the host's focus and pointer are untouched. Typing is limited to the US layout, as on the other backends.
+- `snapshot`, `restore` and `branch` use UTM's snapshots and `duplicate`. The guest must be stopped (pass `--stop` to have backroom power it off first), so a snapshot holds disk state only. A branch gets its own agent port and starts without the source's `ports` forwards.
+- `ports` entries forward from `127.0.0.1` on the host. A guest with forwards uses UTM's emulated network, otherwise its shared (NAT) network.
+- UTM is a GUI app. backroom never opens a window for a guest, but UTM itself appears in the Dock while it runs.
+
+## Not supported
+
+Each of these is a typed error (`not_supported` in `--output json`, exit code 1), reported when you run `up` for the first time or when you use the verb, never a silent no-op:
+
+| What | Why |
+| --- | --- |
+| Windows guests | The Windows agent needs a virtio-serial port that UTM's scripting interface cannot add. Use `backend: qemu`. |
+| macOS guests, Apple Virtualization guests | They have no QEMU guest agent and only a pseudo-terminal serial port; use `vz`. |
+| Images that boot a kernel (`kernel` in the manifest), or have no disk | UTM's scripting has no kernel, initramfs or command line setting. |
+| `network.mode: none` | UTM cannot create a guest without a network device. |
+| `mounts` with `mode: share` | UTM's scripting cannot attach a shared directory. `mode: copy` works. |
+| `input move` | UTM can click at a point but not move the pointer without clicking. |
+| Disks other than `qcow2` and `raw` | |
+
+## Verify on a Mac
+
+Nothing here has run against a real UTM yet. On a Mac with Apple silicon and a bundle that meets the image requirements above:
+
+```sh
+brew install --cask utm
+open -a UTM            # accept the Automation prompt the first time backroom drives it
+bin/backroom doctor
+bin/backroom image import <bundle.tar.gz> uefi:1
+cat > /tmp/utm.yaml <<'YAML'
+version: 1
+name: utmbox
+backend: utm
+image: {name: uefi, tag: "1"}
+resources: {cpus: 2, memory: 2GiB, disk: 8GiB}
+YAML
+bin/backroom doctor --config /tmp/utm.yaml
+bin/backroom -c /tmp/utm.yaml up
+bin/backroom exec utmbox -- uname -a
+bin/backroom screenshot utmbox --file /tmp/utm.png
+bin/backroom input type utmbox "echo hi" && bin/backroom input key utmbox enter
+scripts/verify-no-host-focus.sh -c /tmp/utm.yaml utmbox
+bin/backroom snapshot create before utmbox --stop && bin/backroom branch utmbox2 utmbox
+bin/backroom down utmbox2 && bin/backroom down utmbox
+```
+
+Report what differs. Things most likely to need a fix: the display hardware name (`virtio-vga` or `virtio-ramfb`), whether `capture screen` may write outside UTM's sandbox (`screenshot` writes under `<state dir>/utm/<name>/`), and the serial port edit used for branches.

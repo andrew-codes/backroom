@@ -48,3 +48,7 @@ func VMs(home string) string { return filepath.Join(home, "vms") }
 // (virtualbox or vmware): one directory per VM. It is separate from VMs, which
 // the qemu driver reads as its own.
 func Driver(home, driver string) string { return filepath.Join(home, driver) }
+
+// UTM is the directory of the utm driver's per-VM records. It is separate from
+// VMs so the qemu driver never mistakes a UTM guest for one of its own.
+func UTM(home string) string { return filepath.Join(home, "utm") }

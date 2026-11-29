@@ -54,7 +54,7 @@ func backendsOf(osName string) []string {
 	case "linux":
 		return []string{config.BackendQEMU, config.BackendFirecracker, config.BackendVirtualBox, config.BackendVMware}
 	case "darwin":
-		return []string{config.BackendVZ, config.BackendQEMU, config.BackendContainer, config.BackendVirtualBox, config.BackendVMware}
+		return []string{config.BackendVZ, config.BackendQEMU, config.BackendContainer, config.BackendVirtualBox, config.BackendVMware, config.BackendUTM}
 	case "windows":
 		return []string{config.BackendHyperV, config.BackendWSL2, config.BackendVirtualBox, config.BackendVMware}
 	}
@@ -101,6 +101,8 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 		checks = checkQEMUFor(h, img.Manifest)
 	case config.BackendVZ:
 		checks = checkVZ(ctx, h)
+	case config.BackendUTM:
+		checks = checkUTM(ctx, h)
 	case config.BackendHyperV:
 		checks = checkHyperV(ctx, h)
 	case config.BackendContainer:
@@ -272,6 +274,15 @@ func bundleProblem(h Host, backend string, m *image.Manifest) string {
 		case m.Disk != "" && m.DiskFormat != "raw":
 			return "firecracker attaches raw disks only; this image has a " + m.DiskFormat + " disk"
 		}
+	case config.BackendUTM:
+		switch {
+		case m.GuestOS() != image.OSLinux:
+			return "the utm backend runs Linux guests only; this image is " + m.GuestOS()
+		case m.Kernel != "" || m.Disk == "":
+			return "UTM cannot direct-boot a kernel; the utm backend needs a bundle whose disk boots under UEFI (disk, no kernel)"
+		case m.DiskFormat != "qcow2" && m.DiskFormat != "raw":
+			return "the utm backend boots qcow2 or raw disks; this image has a " + m.DiskFormat + " disk"
+		}
 	case config.BackendQEMU:
 		if m.DiskFormat == "vhdx" {
 			return "this image has a vhdx disk, which only the Hyper-V backend boots"
@@ -317,6 +328,9 @@ func bundleHint(backend string, m *image.Manifest) string {
 		return "convert the disk: qemu-img convert -O raw <disk> <disk.raw> and rebuild the bundle with disk_format raw"
 	case config.BackendWSL2:
 		return "use a bundle whose disk is a Linux root file system archive (disk_format rootfs, same architecture as the host), see docs/backends/wsl2.md"
+	}
+	if backend == config.BackendUTM {
+		return "use a Linux bundle with a qcow2 or raw disk that boots under UEFI and no kernel, or set backend: qemu"
 	}
 	return "use a bundle with disk_format qcow2 or raw, or set backend: hyperv or wsl2 on a Windows host"
 }
