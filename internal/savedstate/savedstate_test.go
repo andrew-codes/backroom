@@ -137,12 +137,12 @@ func TestVerify(t *testing.T) {
 
 func TestFingerprintError(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, "plain", "x")
-	if _, err := Fingerprint(filepath.Join(root, "plain"), []string{"child"}); err == nil {
+	// A NUL byte makes os.Stat fail with an invalid argument error on every OS.
+	if _, err := Fingerprint(root, []string{"bad\x00name"}); err == nil {
 		t.Error("want a stat error that is not 'not exist'")
 	}
-	m := Manifest{Files: map[string]File{"child": {Size: 1}}}
-	if _, err := m.Verify("", "", filepath.Join(root, "plain")); err == nil {
+	m := Manifest{Files: map[string]File{"bad\x00name": {Size: 1}}}
+	if _, err := m.Verify("", "", root); err == nil {
 		t.Error("Verify must pass the error on")
 	}
 }
