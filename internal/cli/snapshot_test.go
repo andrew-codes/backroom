@@ -256,3 +256,19 @@ func TestSnapshotDefaultsToConfigVM(t *testing.T) {
 		t.Error("rm")
 	}
 }
+
+func TestUpStartsExistingVMByName(t *testing.T) {
+	f := newSnapFake()
+	f.vms["kid"] = backend.StateStopped
+	d := f.deps(t)
+	// No definition file is needed, and nothing is created.
+	code, out, errText := execWith(t, d, "--config", "/nonexistent/backroom.yaml", "up", "kid")
+	if code != ExitOK || out != "kid: running\n" || len(f.created) != 0 {
+		t.Fatalf("up kid: %d %q %q", code, out, errText)
+	}
+	code, _, errText = execWith(t, d, "-o", "json", "up", "ghost")
+	var body errorBody
+	if code != ExitError || json.Unmarshal([]byte(errText), &body) != nil || body.Error.Code != codeNotFound || len(f.created) != 0 {
+		t.Errorf("up ghost: %d %q", code, errText)
+	}
+}

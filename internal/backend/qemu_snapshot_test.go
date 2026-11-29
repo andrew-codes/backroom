@@ -404,3 +404,34 @@ func TestCopyTree(t *testing.T) {
 		t.Errorf("copied = %q", got)
 	}
 }
+
+func TestQEMURestoreRewindsFirstBootState(t *testing.T) {
+	ctx := context.Background()
+	b := newTestBackend(t)
+	dir, _ := seedDisk(t, b, "boot")
+	setFlags := func(done bool) {
+		rec, _, err := b.load("boot")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Provisioned, rec.Copied = done, done
+		if err := b.save(dir, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.Snapshot(ctx, "boot", "before"); err != nil {
+		t.Fatal(err)
+	}
+	setFlags(true)
+	if _, err := b.Snapshot(ctx, "boot", "after"); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"before": false, "after": true} {
+		if err := b.Restore(ctx, "boot", name); err != nil {
+			t.Fatal(err)
+		}
+		if rec, _, _ := b.load("boot"); rec.Provisioned != want || rec.Copied != want {
+			t.Errorf("after restoring %s: provisioned %v copied %v", name, rec.Provisioned, rec.Copied)
+		}
+	}
+}

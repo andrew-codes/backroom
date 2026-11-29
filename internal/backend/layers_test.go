@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func TestLayersSnapshotRestore(t *testing.T) {
 	var c diskChain
 	now := time.Now()
 
-	snap, err := s.snapshot(ctx, &c, disk, "one", true, now)
+	snap, err := s.snapshot(ctx, &c, disk, "one", firstBoot{Provisioned: true, Copied: true}, now)
 	if err != nil || snap.Name != "one" || snap.ID != "one" {
 		t.Fatalf("snapshot = %+v, %v", snap, err)
 	}
@@ -55,7 +56,7 @@ func TestLayersSnapshotRestore(t *testing.T) {
 	if got := readFile(t, disk); got != "overlay of "+c.Base+".img" {
 		t.Errorf("active disk = %q", got)
 	}
-	if fi, _ := os.Stat(s.file(c.Base)); fi.Mode().Perm() != 0o400 {
+	if fi, _ := os.Stat(s.file(c.Base)); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o400 {
 		t.Errorf("layer mode = %v, want read-only", fi.Mode())
 	}
 	if p, err := s.parentOf(c.Base); err != nil || p != "" {
@@ -63,7 +64,7 @@ func TestLayersSnapshotRestore(t *testing.T) {
 	}
 
 	writeDisk(t, disk, "state two")
-	if _, err := s.snapshot(ctx, &c, disk, "two", false, now.Add(time.Second)); err != nil {
+	if _, err := s.snapshot(ctx, &c, disk, "two", firstBoot{}, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if p, _ := s.parentOf(c.Base); p != c.Snapshots[0].Layer {
@@ -75,7 +76,7 @@ func TestLayersSnapshotRestore(t *testing.T) {
 
 	writeDisk(t, disk, "scribbles")
 	rec, err := s.restore(ctx, &c, disk, "one")
-	if err != nil || !rec.Provisioned {
+	if err != nil || !rec.Provisioned || !rec.Copied {
 		t.Fatalf("restore = %+v, %v", rec, err)
 	}
 	if c.Base != c.Snapshots[0].Layer || readFile(t, disk) != "overlay of "+c.Base+".img" {
@@ -92,14 +93,14 @@ func TestLayersSnapshotErrors(t *testing.T) {
 	writeDisk(t, disk, "x")
 	var c diskChain
 	for _, bad := range []string{"", "-a", "a/b", "a b", strings.Repeat("a", 64)} {
-		if _, err := s.snapshot(ctx, &c, disk, bad, false, time.Now()); err == nil {
+		if _, err := s.snapshot(ctx, &c, disk, bad, firstBoot{}, time.Now()); err == nil {
 			t.Errorf("name %q accepted", bad)
 		}
 	}
-	if _, err := s.snapshot(ctx, &c, disk, "ok", false, time.Now()); err != nil {
+	if _, err := s.snapshot(ctx, &c, disk, "ok", firstBoot{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.snapshot(ctx, &c, disk, "ok", false, time.Now()); !errors.Is(err, ErrSnapshotExists) {
+	if _, err := s.snapshot(ctx, &c, disk, "ok", firstBoot{}, time.Now()); !errors.Is(err, ErrSnapshotExists) {
 		t.Errorf("duplicate: %v", err)
 	}
 	if _, err := s.restore(ctx, &c, disk, "nope"); !errors.Is(err, ErrSnapshotNotFound) {
@@ -124,7 +125,7 @@ func TestLayersFreezeFailureLeavesDiskAlone(t *testing.T) {
 	writeDisk(t, disk, "precious")
 	s.overlay = func(context.Context, string, string) error { return errors.New("boom") }
 	var c diskChain
-	if _, err := s.snapshot(ctx, &c, disk, "s", false, time.Now()); err == nil || !strings.Contains(err.Error(), "boom") {
+	if _, err := s.snapshot(ctx, &c, disk, "s", firstBoot{}, time.Now()); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("err = %v", err)
 	}
 	if readFile(t, disk) != "precious" || c.Base != "" || len(c.Snapshots) != 0 {
@@ -136,7 +137,7 @@ func TestLayersFreezeFailureLeavesDiskAlone(t *testing.T) {
 	}
 	// A restore whose overlay fails keeps the old disk and base too.
 	s.overlay = func(_ context.Context, p, _ string) error { return os.WriteFile(p, []byte("o"), 0o600) }
-	if _, err := s.snapshot(ctx, &c, disk, "s", false, time.Now()); err != nil {
+	if _, err := s.snapshot(ctx, &c, disk, "s", firstBoot{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	base := c.Base
@@ -162,7 +163,7 @@ func TestLayersCollect(t *testing.T) {
 	writeDisk(t, disk, "d")
 	var c diskChain
 	for _, n := range []string{"a", "b", "c"} {
-		if _, err := s.snapshot(ctx, &c, disk, n, false, time.Now()); err != nil {
+		if _, err := s.snapshot(ctx, &c, disk, n, firstBoot{}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -200,10 +201,10 @@ func TestLayersCollectKeepsEverythingOnBadMeta(t *testing.T) {
 	s, disk := textStore(t)
 	writeDisk(t, disk, "d")
 	var c diskChain
-	if _, err := s.snapshot(ctx, &c, disk, "a", false, time.Now()); err != nil {
+	if _, err := s.snapshot(ctx, &c, disk, "a", firstBoot{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.snapshot(ctx, &c, disk, "b", false, time.Now()); err != nil {
+	if _, err := s.snapshot(ctx, &c, disk, "b", firstBoot{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(s.meta(c.Base), []byte("{"), 0o600); err != nil {

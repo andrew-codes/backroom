@@ -46,7 +46,7 @@ Errors go to stderr. With `--output json` they look like this:
 | `image ls` | works | List images in the local image store |
 | `image import <file\|url> <name>[:tag]` | works | Verify and add an image bundle to the local store |
 | `image pull <name>[:tag]` | macOS only | Install macOS from Apple's restore image into a base image (`--source`, `--sha256`); registries are not implemented, use `image import` elsewhere. See [macOS guests](../backends/macos.md) |
-| `up` | works on Linux | Create (if needed), start and wait for the VM from the definition |
+| `up [name]` | works on Linux | Create (if needed), start and wait for the VM from the definition |
 | `down [name]` | works on Linux | Stop and delete a VM |
 | `status [name]` | works on Linux | Show the state of a VM |
 | `ls`, `list` | works on Linux | List VMs |
@@ -67,6 +67,8 @@ Commands marked stub validate their arguments and then return exit code 2.
 Resolves the image named in the definition from the local store (it fails with `not_found` if it was never imported), creates the VM if it does not exist, starts it and waits until the guest agent answers. It is safe to repeat. `mounts` are attached and `provision` steps run (once, on the first boot) before `up` returns; a failing step fails `up`. See [Backends](../backends/index.md#linux-qemukvm).
 
 With `--wait`, `up` then runs the definition's [`ready` probe](../concepts/config-versus-image.md#ready-probe) in the guest until it exits 0, so a script can start using the guest as soon as `up` returns. If the probe still fails after its `retries` attempts, `up` exits 1 and the error names the probe and the last failure; the VM is left running so you can look at it. Without a `ready` block it returns at once, since the guest agent already answered. With `--output json` it prints the status plus `ready` and `attempts`.
+
+`backroom up <name>` starts the existing VM `<name>` (for example a branch) without reading the definition file. It never creates a VM: an unknown name fails with `not_found`.
 
 ### down
 

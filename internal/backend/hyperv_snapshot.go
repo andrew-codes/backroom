@@ -73,7 +73,7 @@ func (b *hypervBackend) Snapshot(ctx context.Context, id, name string) (Snapshot
 		return Snapshot{}, err
 	}
 	b.collectLayers() // sweeps leaks of an earlier crash
-	snap, err := b.layers().snapshot(ctx, &rec.diskChain, filepath.Join(dir, "disk.vhdx"), name, false, time.Now().UTC())
+	snap, err := b.layers().snapshot(ctx, &rec.diskChain, filepath.Join(dir, "disk.vhdx"), name, firstBoot{}, time.Now().UTC())
 	if err != nil {
 		return Snapshot{}, err
 	}

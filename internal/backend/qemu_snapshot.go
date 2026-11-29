@@ -106,7 +106,7 @@ func (b *qemuBackend) Snapshot(ctx context.Context, id, name string) (Snapshot, 
 			return Snapshot{}, err
 		}
 	}
-	snap, err := b.layers().snapshot(ctx, &rec.diskChain, filepath.Join(dir, "disk.qcow2"), name, rec.Provisioned, time.Now().UTC())
+	snap, err := b.layers().snapshot(ctx, &rec.diskChain, filepath.Join(dir, "disk.qcow2"), name, firstBoot{rec.Provisioned, rec.Copied}, time.Now().UTC())
 	if err != nil {
 		_ = os.RemoveAll(fw)
 		return Snapshot{}, err
@@ -139,7 +139,7 @@ func (b *qemuBackend) Restore(ctx context.Context, id, name string) error {
 	if err != nil {
 		return err
 	}
-	rec.Provisioned = snap.Provisioned
+	rec.Provisioned, rec.Copied = snap.Provisioned, snap.Copied
 	fw := snapshotFirmwareDir(dir, name)
 	for _, f := range firmwareState {
 		if err := replaceTree(filepath.Join(fw, f), filepath.Join(dir, f)); err != nil {

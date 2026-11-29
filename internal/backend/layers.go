@@ -46,8 +46,10 @@ type snapshotRec struct {
 	Name    string    `json:"name"`
 	Layer   string    `json:"layer"`
 	Created time.Time `json:"created"`
-	// Provisioned is the VM's provisioning state at the time, restored with the disk.
+	// Provisioned and Copied are the VM's first-boot state at the time (the
+	// provision steps ran, the copy mounts were made), restored with the disk.
 	Provisioned bool `json:"provisioned,omitempty"`
+	Copied      bool `json:"copied,omitempty"`
 }
 
 // diskChain is the layer state of one VM; drivers embed it in their record.
@@ -183,8 +185,12 @@ func (s layerStore) parentOf(id string) (string, error) {
 	return m.Parent, nil
 }
 
+// firstBoot is the first-boot progress a driver keeps in its record and that
+// belongs to the disk: a snapshot saves it and a restore sets it back.
+type firstBoot struct{ Provisioned, Copied bool }
+
 // snapshot records the current disk of the VM as snapshot name.
-func (s layerStore) snapshot(ctx context.Context, c *diskChain, disk, name string, provisioned bool, now time.Time) (Snapshot, error) {
+func (s layerStore) snapshot(ctx context.Context, c *diskChain, disk, name string, first firstBoot, now time.Time) (Snapshot, error) {
 	if err := checkSnapshotName(name); err != nil {
 		return Snapshot{}, err
 	}
@@ -196,7 +202,7 @@ func (s layerStore) snapshot(ctx context.Context, c *diskChain, disk, name strin
 		return Snapshot{}, err
 	}
 	c.Base = id
-	c.Snapshots = append(c.Snapshots, snapshotRec{Name: name, Layer: id, Created: now, Provisioned: provisioned})
+	c.Snapshots = append(c.Snapshots, snapshotRec{Name: name, Layer: id, Created: now, Provisioned: first.Provisioned, Copied: first.Copied})
 	return Snapshot{ID: name, Name: name, Created: now}, nil
 }
 
