@@ -1,4 +1,4 @@
-# 0024 - WSL 2 driver (Linux guests on Windows)
+# 0025 - WSL 2 driver (Linux guests on Windows)
 
 Status: accepted (captain intent for issue 19). Refines 0003 and 0007; the behaviour contract is the `Backend` interface, as for issue 13.
 

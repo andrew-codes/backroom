@@ -12,7 +12,7 @@ import (
 	"github.com/andrew-codes/backroom/internal/wsl"
 )
 
-// Snapshots and branches of WSL 2 distros (decision 0024) are full copies:
+// Snapshots and branches of WSL 2 distros (decision 0025) are full copies:
 // `wsl --export` writes the stopped distro's file system to a tar archive and
 // `wsl --import` makes a distro from one. There is no copy-on-write, so each
 // snapshot and each branch costs the size of the file system, and a snapshot
