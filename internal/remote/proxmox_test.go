@@ -761,17 +761,25 @@ func TestProxmoxClone(t *testing.T) {
 	}
 }
 
-func TestProxmoxCleanupSparesForeignGuest(t *testing.T) {
+func TestProxmoxRejectedCreateSparesConcurrentGuest(t *testing.T) {
 	f := newFakePVE(t)
 	c := newTestHost(t, f, nil)
-	vm := f.add(&fakeVM{id: 900, name: "winner", tags: ""})
-	c.cleanup(900, "loser")
-	if f.byName("winner") == nil {
-		t.Fatal("cleanup destroyed a guest it does not own")
+	spec := testSpec(t, "shared")
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/qemu") {
+			f.mu.Lock()
+			f.add(&fakeVM{id: f.nextID, name: "shared", tags: spec.Labels.Tags()[0]})
+			f.mu.Unlock()
+			fail(w, 500, "unable to create VM: VM already exists")
+			return
+		}
+		f.serve(w, r)
+	})
+	if err := c.Create(t.Context(), spec); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("create: %v", err)
 	}
-	c.cleanup(vm.id, "winner")
-	if f.byName("winner") != nil {
-		t.Error("cleanup left its own guest")
+	if f.byName("shared") == nil {
+		t.Fatal("a rejected create destroyed the guest another run made under the same name")
 	}
 }
 

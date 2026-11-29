@@ -357,6 +357,16 @@ func (c *Proxmox) do(ctx context.Context, method, path string, params url.Values
 	return c.task(ctx, data)
 }
 
+// start sends a request that begins a task and waits for it. accepted reports
+// whether Proxmox took the request, which is when the vmid became this call's.
+func (c *Proxmox) start(ctx context.Context, method, path string, params url.Values) (accepted bool, err error) {
+	data, err := c.raw(ctx, method, path, params)
+	if err != nil {
+		return false, err
+	}
+	return true, c.task(ctx, data)
+}
+
 func (c *Proxmox) nextID(ctx context.Context) (int, error) {
 	var raw json.RawMessage
 	if err := c.get(ctx, "/cluster/nextid", nil, &raw); err != nil {
@@ -452,12 +462,14 @@ func (c *Proxmox) Create(ctx context.Context, spec CreateSpec) error {
 	if err != nil {
 		return err
 	}
-	if err := c.do(ctx, http.MethodPost, c.nodePath("/qemu"), c.createParams(spec, vmid, file)); err != nil {
-		c.cleanup(vmid, spec.Name)
+	if accepted, err := c.start(ctx, http.MethodPost, c.nodePath("/qemu"), c.createParams(spec, vmid, file)); err != nil {
+		if accepted {
+			c.cleanup(vmid)
+		}
 		return fmt.Errorf("create guest %q: %w", spec.Name, err)
 	}
 	if err := c.growDisk(ctx, vmid, spec.DiskBytes); err != nil {
-		c.cleanup(vmid, spec.Name)
+		c.cleanup(vmid)
 		return fmt.Errorf("grow disk of %q: %w", spec.Name, err)
 	}
 	return nil
@@ -492,18 +504,11 @@ func (c *Proxmox) createParams(spec CreateSpec, vmid int, file string) url.Value
 
 // cleanup removes a half-created guest. It runs on a detached context so a
 // cancelled create still cleans up, and its own failure is only best effort.
-// It only removes a guest still named name, so a vmid another run claimed first
-// is left alone.
-func (c *Proxmox) cleanup(vmid int, name string) {
+// Callers only use it for a vmid Proxmox accepted from them, never for one a
+// concurrent run claimed first.
+func (c *Proxmox) cleanup(vmid int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	var cfg map[string]any
-	if err := c.get(ctx, c.vmPath(vmid, "/config"), nil, &cfg); err != nil {
-		return
-	}
-	if got, _ := cfg["name"].(string); got != name {
-		return
-	}
 	_ = c.do(ctx, http.MethodDelete, c.vmPath(vmid, ""), url.Values{"purge": {"1"}, "destroy-unreferenced-disks": {"1"}})
 }
 
@@ -753,15 +758,17 @@ func (c *Proxmox) Clone(ctx context.Context, name, newName string, labels Labels
 	if err != nil {
 		return err
 	}
-	if err := c.do(ctx, http.MethodPost, c.vmPath(src.VMID, "/clone"),
+	if accepted, err := c.start(ctx, http.MethodPost, c.vmPath(src.VMID, "/clone"),
 		url.Values{"newid": {strconv.Itoa(id)}, "name": {newName}, "full": {"1"}}); err != nil {
-		c.cleanup(id, newName)
+		if accepted {
+			c.cleanup(id)
+		}
 		return fmt.Errorf("clone %q: %w", name, vmErr(err, name))
 	}
 	// The clone carries the source's tags; replace them with the new labels.
 	if err := c.do(ctx, http.MethodPut, c.vmPath(id, "/config"),
 		url.Values{"tags": {strings.Join(labels.Tags(), ";")}}); err != nil {
-		c.cleanup(id, newName)
+		c.cleanup(id)
 		return fmt.Errorf("label clone %q: %w", newName, err)
 	}
 	return nil
