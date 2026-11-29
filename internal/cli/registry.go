@@ -117,7 +117,7 @@ func ensureImage(ctx context.Context, d Deps, store image.Store, ref config.Imag
 		target = ref.Name + "@" + ref.Digest
 	}
 	if _, err := d.Registry(registryOptions(d, false, 0)).Pull(ctx, store, target); err != nil {
-		return "", err
+		return "", fmt.Errorf("%w (if %s is a local image rather than a registry, run backroom image import)", err, ref.Name)
 	}
 	return store.Resolve(ref)
 }
