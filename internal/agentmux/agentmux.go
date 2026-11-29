@@ -78,8 +78,7 @@ func (u *upstream) write(line []byte) error {
 	u.wmu.Lock()
 	defer u.wmu.Unlock()
 	// The leading newline ends any partial line left in the guest's buffer.
-	buf := make([]byte, 0, len(line)+2)
-	buf = append(append(append(buf, '\n'), line...), '\n')
+	buf := append(append([]byte{'\n'}, line...), '\n')
 	_, err := u.conn.Write(buf)
 	return err
 }
