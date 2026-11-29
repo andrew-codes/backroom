@@ -21,7 +21,7 @@ func goodProbe() RemoteProbe {
 
 func TestRunOmitsUnconfiguredRemoteBackends(t *testing.T) {
 	r := Run(context.Background(), linuxHost())
-	if len(r.Backends) != 1 || r.Backends[0].Name != "qemu" {
+	if len(r.Backends) != 2 || r.Backends[0].Name != "qemu" || r.Backends[1].Name != "firecracker" {
 		t.Fatalf("backends = %+v", r.Backends)
 	}
 }
@@ -36,10 +36,10 @@ func TestRunReportsConfiguredRemoteBackends(t *testing.T) {
 	h.remotes[config.BackendProxmox] = p
 	h.remotes[config.BackendLibvirt] = RemoteProbe{Err: errors.New("BACKROOM_LIBVIRT_URI is missing")}
 	r := Run(context.Background(), h)
-	if len(r.Backends) != 3 {
+	if len(r.Backends) != 4 {
 		t.Fatalf("backends = %+v", r.Backends)
 	}
-	px := r.Backends[1]
+	px := r.Backends[2]
 	if px.Name != "proxmox" || !px.Ready || px.Default {
 		t.Errorf("proxmox = %+v", px)
 	}
@@ -47,7 +47,7 @@ func TestRunReportsConfiguredRemoteBackends(t *testing.T) {
 	if leak.Status != StatusWarn || leak.Required || !strings.Contains(leak.Detail, "a") || !strings.Contains(leak.Hint, "reap") {
 		t.Errorf("leak = %+v", leak)
 	}
-	lv := r.Backends[2]
+	lv := r.Backends[3]
 	if lv.Ready || find(t, lv, "settings").Status != StatusFail {
 		t.Errorf("libvirt = %+v", lv)
 	}
