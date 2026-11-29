@@ -91,6 +91,6 @@ backroom down
 
 - `up` waits for the agent for 10 minutes by default for a Windows guest. Change it with `BACKROOM_BOOT_TIMEOUT=20m`.
 - The guest needs at least 2 GiB of memory, 4 GiB or more in practice.
-- `copy` mounts work, with a drive path as `target` (`C:\work`). `provision` runs `powershell` or `cmd`. `share` mounts and `ports` are not supported on a remote guest.
+- `copy` mounts work, with a drive path as `target` (`C:\work`). `provision` runs `powershell` or `cmd`. `share` mounts are not supported on a remote guest. `ports` work through the agent channel on a Linux or macOS backroom host, see [forwarding ports](../backends/proxmox.md#forwarding-ports).
 
 To check a real host end to end, run `scripts/verify-remote-guest.sh`, see [Proxmox VE](../backends/proxmox.md#verify-on-your-cluster).
