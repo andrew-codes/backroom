@@ -264,7 +264,7 @@ backroom reap --owner ci-4 --all
 Deletes the guests that the `proxmox` and `libvirt` backends created and left behind, for example when a CI job was killed before `down`. Each remote guest carries a label with its owner and its expiry (the TTL, `BACKROOM_REMOTE_TTL`, 8 hours by default), stored on the hypervisor, so `reap` works from any machine and finds guests made by any other. It never touches a guest without the backroom label.
 
 - With no flags it deletes the guests of every owner that are past their TTL.
-- `--owner <name>` limits the sweep to one owner.
+- `--owner <name>` limits the sweep to one owner. The name is lowercased and reduced to letters, digits and `-`, as in the label; a name with none of those is an error.
 - `--all` also deletes guests that have not expired. It needs `--owner`, so one command cannot take every guest on a shared host.
 - `--dry-run` lists what would go and deletes nothing. Run it first.
 
