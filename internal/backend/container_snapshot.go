@@ -89,10 +89,10 @@ func (b *containerBackend) Restore(ctx context.Context, id, name string) error {
 			return fmt.Errorf("restore %q: %w", name, err)
 		}
 	}
-	if _, err := b.run(ctx, b.createArgs(id, snap.Image, sp.Flags)...); err != nil {
+	if _, err := b.run(ctx, b.createArgs(id, snap.Image, sp.Flags, sp.Publish)...); err != nil {
 		// The old container is gone; put an empty one back from the image it
 		// had so the VM is not left without a container.
-		_, _ = b.run(context.WithoutCancel(ctx), b.createArgs(id, sp.Current, sp.Flags)...)
+		_, _ = b.run(context.WithoutCancel(ctx), b.createArgs(id, sp.Current, sp.Flags, sp.Publish)...)
 		return fmt.Errorf("restore %q: %w", name, err)
 	}
 	sp.Current, sp.Copied, sp.Provisioned = snap.Image, snap.Copied, snap.Provisioned
@@ -146,7 +146,7 @@ func (b *containerBackend) Clone(ctx context.Context, id, name string) (VM, erro
 	if _, err := b.run(ctx, "commit", id, base); err != nil {
 		return VM{}, fmt.Errorf("clone %q: %w", id, err)
 	}
-	if _, err := b.run(ctx, b.createArgs(name, base, src.Flags)...); err != nil {
+	if _, err := b.run(ctx, b.createArgs(name, base, src.Flags, nil)...); err != nil {
 		_, _ = b.run(context.WithoutCancel(ctx), "image", "delete", base)
 		return VM{}, fmt.Errorf("clone %q: %w", id, err)
 	}

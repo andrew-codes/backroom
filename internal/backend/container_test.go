@@ -979,3 +979,33 @@ func TestRouterPicksContainer(t *testing.T) {
 		t.Error("not started")
 	}
 }
+
+func TestContainerCloneDropsPortForwardsRestoreKeepsThem(t *testing.T) {
+	ctx := context.Background()
+	b, f := newTestContainer(t)
+	c := testContainerConfig("dev")
+	c.Ports = []config.Port{{Host: config.PortRange{Start: 8080, End: 8080}, Guest: config.PortRange{Start: 80, End: 80}}}
+	mustCreate(t, b, c)
+	if _, err := b.Snapshot(ctx, "dev", "clean"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Restore(ctx, "dev", "clean"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Clone(ctx, "dev", "twin"); err != nil {
+		t.Fatal(err)
+	}
+	creates := f.callsTo("create")
+	if len(creates) != 3 {
+		t.Fatalf("create calls = %d, want 3", len(creates))
+	}
+	for i, wantPublish := range []bool{true, true, false} {
+		got := strings.Contains(strings.Join(creates[i], " "), "--publish 127.0.0.1:8080:80/tcp")
+		if got != wantPublish {
+			t.Errorf("create #%d publish = %v, want %v: %v", i, got, wantPublish, creates[i])
+		}
+	}
+	if !strings.Contains(strings.Join(creates[2], " "), "--cpus 2") {
+		t.Errorf("clone must keep the other create flags: %v", creates[2])
+	}
+}

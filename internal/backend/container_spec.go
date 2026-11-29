@@ -30,8 +30,11 @@ type containerSpec struct {
 	Image   string `json:"image"`
 	Current string `json:"current"`
 	// Flags are the `container create` flags that shape the container (cpus,
-	// memory, mounts, ports), so a restore or a clone can build it again.
-	Flags     []string            `json:"flags"`
+	// memory, mounts), so a restore or a clone can build it again.
+	Flags []string `json:"flags"`
+	// Publish are the host port forwards. A restore keeps them; a clone does
+	// not, so branches never contend for host ports.
+	Publish   []string            `json:"publish,omitempty"`
 	Exec      config.ExecDefaults `json:"exec,omitzero"`
 	Provision []config.Provision  `json:"provision,omitempty"`
 	Copies    []vmMount           `json:"copies,omitempty"`

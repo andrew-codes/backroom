@@ -102,19 +102,17 @@ func expandedSource(m config.Mount) string {
 
 // containerFlags are the `container create` flags that come from the
 // definition. They are stored so a restore or a clone builds the same VM.
-func containerFlags(c config.Config) ([]string, []vmMount, error) {
+func containerFlags(c config.Config) (flags, publish []string, copies []vmMount, err error) {
 	mounts, err := resolveMounts(c.Mounts)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	var flags []string
 	if c.Resources.CPUs > 0 {
 		flags = append(flags, "--cpus", strconv.Itoa(c.Resources.CPUs))
 	}
 	if c.Resources.Memory > 0 {
 		flags = append(flags, "--memory", strconv.FormatUint(max(uint64(c.Resources.Memory)>>20, 1), 10)+"M")
 	}
-	var copies []vmMount
 	for _, m := range mounts {
 		if m.isCopy() {
 			copies = append(copies, m)
@@ -131,14 +129,15 @@ func containerFlags(c config.Config) ([]string, []vmMount, error) {
 		if proto == "" {
 			proto = "tcp"
 		}
-		flags = append(flags, "--publish", fmt.Sprintf("127.0.0.1:%d:%d/%s", f.Host, f.Guest, proto))
+		publish = append(publish, "--publish", fmt.Sprintf("127.0.0.1:%d:%d/%s", f.Host, f.Guest, proto))
 	}
-	return flags, copies, nil
+	return flags, publish, copies, nil
 }
 
-func (b *containerBackend) createArgs(id, img string, flags []string) []string {
+func (b *containerBackend) createArgs(id, img string, flags, publish []string) []string {
 	args := []string{"create", "--name", id, "--label", containerLabel + "=" + id, "--init", "--entrypoint", containerIdleCommand[0]}
 	args = append(args, flags...)
+	args = append(args, publish...)
 	args = append(args, img)
 	return append(args, containerIdleCommand[1:]...)
 }
@@ -165,16 +164,16 @@ func (b *containerBackend) Create(ctx context.Context, spec CreateSpec) (VM, err
 	} else if found {
 		return VM{}, fmt.Errorf("%w: the container tool already has a container named %q that backroom does not manage", ErrExists, id)
 	}
-	flags, copies, err := containerFlags(c)
+	flags, publish, copies, err := containerFlags(c)
 	if err != nil {
 		return VM{}, err
 	}
 	img := containerImageRef(c.Image)
-	if _, err := b.run(ctx, b.createArgs(id, img, flags)...); err != nil {
+	if _, err := b.run(ctx, b.createArgs(id, img, flags, publish)...); err != nil {
 		return VM{}, fmt.Errorf("create %q from %s: %w", id, img, err)
 	}
 	sp := containerSpec{
-		ID: id, Created: b.now().UTC(), Image: img, Current: img, Flags: flags,
+		ID: id, Created: b.now().UTC(), Image: img, Current: img, Flags: flags, Publish: publish,
 		Exec: c.ExecDefaults(), Provision: c.Provision, Copies: copies,
 	}
 	if err := b.store.save(sp); err != nil {
