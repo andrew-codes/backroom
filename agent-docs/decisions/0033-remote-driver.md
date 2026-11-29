@@ -15,9 +15,9 @@ Question: can a driver on this machine meet the `Backend` contract on a hypervis
 | snapshot, restore, branch | `snapshot` (`vmstate=0`), `rollback`, full `clone` | internal qcow2 snapshots, `vol-clone`. Snapshot, restore and clone checked live |
 | status, ls | `/cluster/resources`, `status/current` | `list --all`, `domstate` |
 | screenshot, input | Proxmox: over the VNC websocket (superseded, see 0034); originally recorded as not supported | `virsh screenshot`, QMP `input-send-event` through `qemu-monitor-command` (not booted here) |
-| ports, share mounts | not supported (typed error) | not supported (typed error) |
+| ports, share mounts | share mounts: not supported (typed error). ports: originally not supported, now forwarded over the agent channel (see 0035) | same |
 
-Verdict: the contract can be met. `ports` and share `mounts` are not available on either (screenshot and input on Proxmox were later added, see 0034); each returns `backend.ErrNotSupported` (exit 2, JSON code `not_supported`) and is listed in `docs/backends/`. Nothing returns `ErrNotImplemented`.
+Verdict: the contract can be met. Share `mounts` are not available on either (`ports` was later added, see 0035; screenshot and input on Proxmox were later added, see 0034); it returns `backend.ErrNotSupported` (exit 2, JSON code `not_supported`) and is listed in `docs/backends/`. Nothing returns `ErrNotImplemented`.
 
 Live here, against `qemu:///session` libvirt with software emulation: `doctor --config`, `up`, snapshot, restore, branch, `reap` (dry run and delete), and `TestLiveHost`, which boots a guest that echoes its serial port and proves the `virsh console` relay on two fresh connections, plus screenshot, shutdown and delete. Live runs also found three wrong assumptions that are fixed: `DialAgent` must wait for virsh's console banner before writing (earlier bytes are lost); libvirt 12 `snapshot-info` has no creation time (the driver reads `<creationTime>` from `snapshot-dumpxml`) and a session connection has no libvirt networks (`BACKROOM_LIBVIRT_NETWORK=user` selects user-mode networking). Not live: everything on Proxmox, a real image with the agent, libvirt input, TLS and ssh transports. `internal/remote/live_test.go` runs those steps against a real host when `BACKROOM_E2E_REMOTE` is set; the PR lists the commands.
 
@@ -33,4 +33,4 @@ Live here, against `qemu:///session` libvirt with software emulation: `doctor --
 - Router: remote drivers are registered only when configured, are asked last in `owner` probing, and an error from one is returned only when no driver found the VM; `ls` warns on stderr and still lists local guests when a lab is down.
 - Local state: `<home>/remote/<kind>/<name>/vm.json` (exec defaults as secret references, copy mounts, provision steps and their done flags), apart from `<home>/vms/` so local drivers never mistake it for theirs. A guest without a record (made on another machine) still takes exec, cp, snapshot and delete.
 - `network.mode none` drops the NIC (the agent does not use the network). `stop_timeout` works (`StopGraceful`). `ready` and `up --wait` are driver-independent.
-- Not done, tracked as issues: `ports` over the agent (92); arm64 and Windows guests (93); live verification on a Proxmox host (95).
+- Not done, tracked as issues: arm64 and Windows guests (93); live verification on a Proxmox host (95).
