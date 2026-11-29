@@ -55,11 +55,11 @@ Errors go to stderr. With `--output json` they look like this:
 | `exec <name> -- <cmd...>` | works on Linux | Run a command in a VM |
 | `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
 | `screenshot <name>` | works on Linux; `container` and `wsl2` have no display and return `not_supported` | Capture the guest display as a PNG |
-| `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz` and `hyperv`; keys and text only on `virtualbox`; `container`, `wsl2` and `vmware` return `not_supported` | Send keyboard and mouse input to the guest display |
-| `cp <src> <dst>` | works with the `qemu`, `container`, `wsl2`, `virtualbox` and `vmware` backends | Copy files between host and VM |
-| `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox` and `vmware` | Save, list and delete disk snapshots of a VM |
-| `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox` and `vmware` | Return a VM's disk to a snapshot |
-| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox` and `vmware` (a full copy on `wsl2`) | Create a VM from a copy-on-write copy of another |
+| `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz` and `hyperv`; keys and text only on `virtualbox`; keys, text and click on `utm` (no move); `container`, `wsl2` and `vmware` return `not_supported` | Send keyboard and mouse input to the guest display |
+| `cp <src> <dst>` | works with the `qemu`, `container`, `wsl2`, `virtualbox`, `vmware` and `utm` backends | Copy files between host and VM |
+| `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware` and `utm` | Save, list and delete disk snapshots of a VM |
+| `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware` and `utm` | Return a VM's disk to a snapshot |
+| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware` and `utm` (a full copy on `wsl2`) | Create a VM from a copy-on-write copy of another |
 
 Commands marked stub validate their arguments and then return exit code 2.
 
@@ -75,7 +75,7 @@ With `--wait`, `up` then runs the definition's [`ready` probe](../concepts/confi
 
 ### down
 
-Stops and deletes the VM. When the definition sets `stop_timeout` and names this VM, `down` first asks the guest OS to shut down and waits up to that long, then forces it off. The setting is read from `--config` only when the VM being removed is the one the definition names; otherwise each driver's own stop behavior applies. A driver that cannot ask a guest to shut down fails with exit code 2 and leaves the VM alone instead of ignoring the setting. The `qemu` driver sends an ACPI power-down, `vz` asks the guest to stop, and `hyperv` uses the shutdown integration service; the guest must act on the request (a minimal image without an init that handles ACPI power-down is forced off after the timeout).
+Stops and deletes the VM. When the definition sets `stop_timeout` and names this VM, `down` first asks the guest OS to shut down and waits up to that long, then forces it off. The setting is read from `--config` only when the VM being removed is the one the definition names; otherwise each driver's own stop behavior applies. A driver that cannot ask a guest to shut down fails with exit code 2 and leaves the VM alone instead of ignoring the setting. The `qemu` driver sends an ACPI power-down, `vz` asks the guest to stop, and `hyperv` uses the shutdown integration service, `utm` asks UTM to request a guest stop; the guest must act on the request (a minimal image without an init that handles ACPI power-down is forced off after the timeout).
 
 ### pause and resume
 
@@ -142,7 +142,7 @@ backroom doctor --config backroom.yaml
 Checks every backend this OS offers and says whether it is ready, with the reason and the exact fix for anything missing. It only reads the host and changes nothing, so run it first on a new machine or in a script before `up`.
 
 - Linux: `qemu` (the `qemu-system` binary for the host architecture, `qemu-img`, access to `/dev/kvm`).
-- macOS: `vz` (Apple silicon, macOS 13 or newer, `backroom-vzhost` next to `backroom` and signed with the `com.apple.security.virtualization` entitlement, Rosetta) and `qemu` (`qemu-system-aarch64`, `qemu-img`).
+- macOS: `vz` (Apple silicon, macOS 13 or newer, `backroom-vzhost` next to `backroom` and signed with the `com.apple.security.virtualization` entitlement, Rosetta) and `qemu` (`qemu-system-aarch64`, `qemu-img`) and `utm` (`osascript` and UTM 5 or newer).
 - Windows: `hyperv` (Windows PowerShell, the Hyper-V service, Administrator or Hyper-V Administrators rights) and `wsl2` (`wsl.exe` and a working WSL 2).
 - Every OS also lists `virtualbox` (`VBoxManage`) and `vmware` (`vmrun`) as optional fallbacks that are never the default. They are ready when their tool is found.
 
