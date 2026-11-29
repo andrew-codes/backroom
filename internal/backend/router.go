@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"time"
 
 	"github.com/andrew-codes/backroom/internal/config"
 )
@@ -28,6 +29,8 @@ type Router struct {
 var (
 	_ Backend     = (*Router)(nil)
 	_ ImagePuller = (*Router)(nil)
+
+	_ GracefulStopper = (*Router)(nil)
 )
 
 // NewRouter returns a Router over the named drivers. def must be a key of
@@ -176,6 +179,20 @@ func (r *Router) Stop(ctx context.Context, id string) error {
 		return err
 	}
 	return b.Stop(ctx, id)
+}
+
+// StopGraceful forwards to the owning driver, or fails when that driver cannot
+// shut a guest down cleanly.
+func (r *Router) StopGraceful(ctx context.Context, id string, grace time.Duration) error {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return err
+	}
+	g, ok := b.(GracefulStopper)
+	if !ok {
+		return fmt.Errorf("stop_timeout: the %s driver cannot shut a guest down cleanly: %w", b.Name(), ErrNotImplemented)
+	}
+	return g.StopGraceful(ctx, id, grace)
 }
 
 // Delete forwards to the owning driver.

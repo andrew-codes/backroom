@@ -217,6 +217,17 @@ func (p PowerShell) StopVM(ctx context.Context, name string) error {
 	return err
 }
 
+// ShutdownVM asks the guest OS to shut down through the Hyper-V shutdown
+// integration service and returns once the VM is off. It fails when the guest
+// has no such service; callers bound it with ctx and follow up with StopVM.
+func (p PowerShell) ShutdownVM(ctx context.Context, name string) error {
+	n := quote(HostName(name))
+	_, err := p.Runner.Run(ctx, fmt.Sprintf(`$v = Get-VM -Name %s -ErrorAction SilentlyContinue
+if ($v -and $v.State -ne 'Off') { Stop-VM -Name %s -Force }
+`, n, n))
+	return err
+}
+
 // RemoveVM turns the VM off and deletes its definition. The disk files stay.
 func (p PowerShell) RemoveVM(ctx context.Context, name string) error {
 	n := quote(HostName(name))

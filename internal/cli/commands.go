@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -140,11 +141,13 @@ func splitImageName(s string) (name, tag string) {
 }
 
 func newUpCmd(d Deps, opts *options) *cobra.Command {
-	return &cobra.Command{
+	var wait bool
+	cmd := &cobra.Command{
 		Use:   "up",
 		Short: "Create and start the VM described by the definition file",
-		Long:  "Create the VM from the definition file if it does not exist, start it and wait until the guest agent answers. Safe to repeat: an existing VM is started, a running one is left alone.",
-		Args:  cobra.NoArgs,
+		Long: "Create the VM from the definition file if it does not exist, start it and wait until the guest agent answers. Safe to repeat: an existing VM is started, a running one is left alone. " +
+			"With --wait it then runs the definition's ready probe in the guest until it exits 0, and fails with the last probe error once the probe's retries are used up.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := config.Load(opts.config)
 			if err != nil {
@@ -169,9 +172,29 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return writeStatus(d, opts, st)
+			if !wait {
+				return writeStatus(d, opts, st)
+			}
+			res, err := waitReady(ctx, b, c.Name, c.Ready)
+			if err != nil {
+				return err
+			}
+			if opts.output == formatJSON {
+				return writeJSON(d.Out, struct {
+					backend.Status
+					readyResult
+				}{st, res})
+			}
+			if c.Ready == nil {
+				_, err = fmt.Fprintf(d.Out, "%s: %s, ready\n", st.VM.Name, st.State)
+			} else {
+				_, err = fmt.Fprintf(d.Out, "%s: %s, ready after %d attempt(s) in %s\n", st.VM.Name, st.State, res.Attempts, res.Elapsed.Round(time.Millisecond))
+			}
+			return err
 		},
 	}
+	cmd.Flags().BoolVar(&wait, "wait", false, "block until the definition's ready probe passes (without a probe: until the guest agent answers)")
+	return cmd
 }
 
 // createVM resolves the image for c (unless the driver owns its images) and
@@ -195,12 +218,22 @@ func newDownCmd(d Deps, opts *options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "down [name]",
 		Short: "Stop and delete a VM",
-		Long:  "Stop and delete a VM. The name defaults to the one in the definition file.",
-		Args:  cobra.MaximumNArgs(1),
+		Long: "Stop and delete a VM. The name defaults to the one in the definition file. " +
+			"When the definition sets stop_timeout and names this VM, the guest gets that long to shut down cleanly before it is forced off; a driver that cannot do this fails instead of ignoring the setting.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
 			name, err := vmName(opts, args)
 			if err != nil {
 				return err
+			}
+			if grace := stopTimeout(opts, name); grace > 0 {
+				g, ok := b.(backend.GracefulStopper)
+				if !ok {
+					return fmt.Errorf("down: stop_timeout is set but the %s driver cannot shut a guest down cleanly: %w", b.Name(), backend.ErrNotImplemented)
+				}
+				if err := g.StopGraceful(ctx, name, grace); err != nil {
+					return err
+				}
 			}
 			if err := b.Delete(ctx, name); err != nil {
 				return err
@@ -420,6 +453,16 @@ func vmName(opts *options, args []string) (string, error) {
 		return "", err
 	}
 	return c.Name, nil
+}
+
+// stopTimeout is the definition's stop_timeout when the definition loads and
+// names this VM; otherwise zero, which keeps each driver's default.
+func stopTimeout(opts *options, name string) time.Duration {
+	c, err := config.Load(opts.config)
+	if err != nil || c.Name != name {
+		return 0
+	}
+	return time.Duration(c.StopTimeout)
 }
 
 func withBackend(d Deps, fn func(context.Context, backend.Backend, []string) error) func(*cobra.Command, []string) error {

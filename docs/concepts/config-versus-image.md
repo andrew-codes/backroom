@@ -54,6 +54,22 @@ The config never contains image data, and this repository distributes no images.
 | `workdir` | Absolute guest directory `exec` runs in | the agent's own |
 | `user` | Guest user `exec` runs as (Linux and macOS guests) | the agent's own |
 | `secrets` | Named values `exec` reads from the host: `name` plus one of `from_env` or `from_file` | none |
+| `ready` | Probe `up --wait` runs in the guest until it passes: `command` (argv), `interval`, `timeout`, `retries` | none |
+| `stop_timeout` | How long `down` lets the guest shut down cleanly before forcing it off, such as `30s` | each driver's own |
+
+### Ready probe
+
+`up` returns once the guest agent answers, which is earlier than the guest is usable. `ready` says what usable means:
+
+```yaml
+ready:
+  command: [systemctl, is-system-running, --wait]
+  interval: 2s   # pause between attempts, default 2s
+  timeout: 10s   # limit for one attempt, default 10s; a hung command counts as a failed attempt
+  retries: 30    # failed attempts allowed before giving up, default 30
+```
+
+`command` is an argv run directly in the guest with the agent's own user and environment, not through a shell; write `[sh, -c, "..."]` to use one. `backroom up --wait` runs it until it exits 0. After `retries` failed attempts it fails and prints the last exit code or error. Without `--wait`, `ready` is not run. Without a `ready` block, `--wait` returns once the guest agent answers.
 
 ### Secrets
 

@@ -319,10 +319,11 @@ func TestGeneratedScriptsParse(t *testing.T) {
 	_, _ = ps.DiskSize(ctx, "a")
 	_ = ps.StartVM(ctx, "web")
 	_ = ps.StopVM(ctx, "web")
+	_ = ps.ShutdownVM(ctx, "web")
 	_ = ps.RemoveVM(ctx, "web")
 	_, _ = ps.VMStates(ctx)
 	_, _ = ps.Screenshot(ctx, "web")
-	if len(r.scripts) != 10 {
+	if len(r.scripts) != 11 {
 		t.Fatalf("recorded %d scripts", len(r.scripts))
 	}
 	for i, s := range r.scripts {
@@ -333,5 +334,16 @@ func TestGeneratedScriptsParse(t *testing.T) {
 		if err != nil || !strings.Contains(string(out), "errors=0") {
 			t.Errorf("script %d does not parse: %v\n%s\n--- script ---\n%s", i, err, out, s)
 		}
+	}
+}
+
+func TestShutdownVMIsGraceful(t *testing.T) {
+	r := &recorder{}
+	ps := PowerShell{Runner: r}
+	if err := ps.ShutdownVM(context.Background(), "web"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.scripts) != 1 || !strings.Contains(r.scripts[0], "Stop-VM -Name 'backroom-web' -Force") || strings.Contains(r.scripts[0], "-TurnOff") {
+		t.Errorf("want a clean Stop-VM without -TurnOff:\n%v", r.scripts)
 	}
 }

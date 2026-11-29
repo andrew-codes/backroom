@@ -105,6 +105,7 @@ func (c *Config) Validate() error {
 	}
 
 	p = append(p, c.validateExec()...)
+	p = append(p, c.validateLifecycle()...)
 
 	if len(p) > 0 {
 		return &ValidationError{Problems: p}
@@ -148,6 +149,31 @@ func (c *Config) validateExec() []string {
 	}
 	if c.User != "" && !userPattern.MatchString(c.User) {
 		add("user: %q must be a user name or numeric id", c.User)
+	}
+	return p
+}
+
+// validateLifecycle checks the ready probe and stop_timeout.
+func (c *Config) validateLifecycle() []string {
+	var p []string
+	add := func(msg string) { p = append(p, msg) }
+
+	if c.StopTimeout < 0 {
+		add("stop_timeout: must not be negative")
+	}
+	if r := c.Ready; r != nil {
+		if len(r.Command) == 0 || strings.TrimSpace(r.Command[0]) == "" {
+			add("ready.command: required, the argv to run in the guest")
+		}
+		if r.Interval < 0 {
+			add("ready.interval: must not be negative")
+		}
+		if r.Timeout < 0 {
+			add("ready.timeout: must not be negative")
+		}
+		if r.Retries < 0 {
+			add("ready.retries: must not be negative")
+		}
 	}
 	return p
 }

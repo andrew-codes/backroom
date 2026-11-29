@@ -344,6 +344,23 @@ func (b *qemuBackend) Stop(ctx context.Context, id string) error {
 	return nil
 }
 
+// StopGraceful sends an ACPI power-down to the guest, waits up to grace for
+// qemu to exit on its own, then falls back to Stop.
+func (b *qemuBackend) StopGraceful(ctx context.Context, id string, grace time.Duration) error {
+	_, dir, err := b.load(id)
+	if err != nil {
+		return err
+	}
+	if pid, running := b.livePID(dir); running {
+		if q, err := qemu.DialQMP(ctx, filepath.Join(dir, "qmp.sock")); err == nil {
+			_, _ = q.Execute("system_powerdown", nil)
+			_ = q.Close()
+			waitGone(pid, dir, grace)
+		}
+	}
+	return b.Stop(ctx, id)
+}
+
 // Delete stops the VM if needed and removes all of its files.
 func (b *qemuBackend) Delete(ctx context.Context, id string) error {
 	if err := b.Stop(ctx, id); err != nil {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andrew-codes/backroom/internal/config"
 )
@@ -278,5 +279,35 @@ func TestRouterPullImageWithoutPuller(t *testing.T) {
 	err := r.PullImage(context.Background(), "macos:latest", PullOptions{})
 	if !errors.Is(err, ErrNotImplemented) {
 		t.Errorf("err = %v, want ErrNotImplemented", err)
+	}
+}
+
+// gracefulFake is a fake whose driver can shut guests down cleanly.
+type gracefulFake struct {
+	*fake
+	graces []time.Duration
+}
+
+func (g *gracefulFake) StopGraceful(_ context.Context, _ string, grace time.Duration) error {
+	g.graces = append(g.graces, grace)
+	return nil
+}
+
+func TestRouterStopGraceful(t *testing.T) {
+	ctx := context.Background()
+	vz := &gracefulFake{fake: newFake("vz", "mac")}
+	q := newFake("qemu", "win")
+	r := newTestRouter(t, vz, q)
+
+	if err := r.StopGraceful(ctx, "mac", 7*time.Second); err != nil || len(vz.graces) != 1 || vz.graces[0] != 7*time.Second {
+		t.Errorf("graceful driver: graces=%v err=%v", vz.graces, err)
+	}
+	// A driver without clean shutdown fails instead of ignoring the setting.
+	err := r.StopGraceful(ctx, "win", time.Second)
+	if !errors.Is(err, ErrNotImplemented) || !strings.Contains(err.Error(), "qemu") {
+		t.Errorf("driver without support: %v", err)
+	}
+	if err := r.StopGraceful(ctx, "ghost", time.Second); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown vm: %v", err)
 	}
 }

@@ -90,7 +90,11 @@ func (h *Host) Dispatch(req vzctl.Request) vzctl.Response {
 	case vzctl.OpStatus:
 		return vzctl.Response{OK: true, State: h.M.State()}
 	case vzctl.OpStop:
-		go h.Stop()
+		grace := h.Grace
+		if req.GraceMS > 0 {
+			grace = time.Duration(req.GraceMS) * time.Millisecond
+		}
+		go h.StopWithin(grace)
 		return vzctl.Response{OK: true}
 	case vzctl.OpScreenshot:
 		png, err := h.M.Screenshot()
@@ -172,10 +176,13 @@ func (h *Host) input(req vzctl.Request) vzctl.Response {
 }
 
 // Stop shuts the guest down cleanly, forcing it off after Grace, then calls Finish.
-func (h *Host) Stop() {
+func (h *Host) Stop() { h.StopWithin(h.Grace) }
+
+// StopWithin is Stop with a caller-chosen grace period.
+func (h *Host) StopWithin(grace time.Duration) {
 	defer h.Finish()
 	if ok, _ := h.M.RequestStop(); ok {
-		deadline := time.Now().Add(h.Grace)
+		deadline := time.Now().Add(grace)
 		for time.Now().Before(deadline) {
 			if h.M.State() == StateStopped {
 				return
