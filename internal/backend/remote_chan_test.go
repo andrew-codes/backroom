@@ -182,6 +182,9 @@ func TestServeChannelReportsWhyItCannotServe(t *testing.T) {
 		}
 	})
 	t.Run("agent unreachable", func(t *testing.T) {
+		old := agentReadyTimeout
+		agentReadyTimeout = 400 * time.Millisecond
+		defer func() { agentReadyTimeout = old }()
 		dir := shortDir(t)
 		fake := newFakeRemoteHost()
 		fake.agentUp = false
