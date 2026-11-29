@@ -37,5 +37,9 @@ func Home() (string, error) {
 // Images is the image store root under home.
 func Images(home string) string { return filepath.Join(home, "images") }
 
+// Layers is the directory of frozen disk layers shared by snapshots and
+// branches (qemu and Hyper-V drivers) under home.
+func Layers(home string) string { return filepath.Join(home, "layers") }
+
 // VMs is the directory holding one subdirectory per VM under home.
 func VMs(home string) string { return filepath.Join(home, "vms") }

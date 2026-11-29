@@ -100,6 +100,9 @@ func newRoot(d Deps) (*cobra.Command, *options) {
 		newExecCmd(d, opts),
 		newRunCmd(d, opts),
 		newCpCmd(d, opts),
+		newSnapshotCmd(d, opts),
+		newRestoreCmd(d, opts),
+		newBranchCmd(d, opts),
 		newScreenshotCmd(d, opts),
 		newDoctorCmd(d, opts),
 	)

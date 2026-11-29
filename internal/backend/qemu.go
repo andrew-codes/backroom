@@ -81,6 +81,8 @@ type vmRecord struct {
 	Provision   []config.Provision `json:"provision,omitempty"`
 	Provisioned bool               `json:"provisioned,omitempty"`
 	State       State              `json:"state"`
+	// diskChain is the snapshot and branch state of the disk (layers.go).
+	diskChain
 }
 
 // vmMount is one host directory brought into the guest. Mode is share or
@@ -367,7 +369,11 @@ func (b *qemuBackend) Delete(ctx context.Context, id string) error {
 	if err := b.Stop(ctx, id); err != nil {
 		return err
 	}
-	return os.RemoveAll(b.vmDir(id))
+	if err := os.RemoveAll(b.vmDir(id)); err != nil {
+		return err
+	}
+	b.collectLayers()
+	return nil
 }
 
 // Exec runs a command in the guest through the agent and waits for it.

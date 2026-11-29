@@ -54,6 +54,9 @@ Errors go to stderr. With `--output json` they look like this:
 | `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
 | `screenshot <name>` | works on Linux | Capture the guest display as a PNG |
 | `cp <src> <dst>` | works with the `qemu` backend | Copy files between host and VM |
+| `snapshot create\|ls\|rm` | works on `qemu`, `hyperv` and `vz` | Save, list and delete disk snapshots of a VM |
+| `restore <snapshot> [vm]` | works on `qemu`, `hyperv` and `vz` | Return a VM's disk to a snapshot |
+| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv` and `vz` | Create a VM from a copy-on-write copy of another |
 
 Commands marked stub validate their arguments and then return exit code 2.
 
@@ -157,6 +160,23 @@ backroom screenshot <name> --file shot.png
 ```
 
 Without `--file`, the PNG bytes go to stdout. With `--output json`, `--file` is required and the result is `{"file": "shot.png", "bytes": 4428}`.
+
+### snapshot, restore and branch
+
+```sh
+backroom snapshot create <snapshot> [vm] [--stop]
+backroom snapshot ls [vm]
+backroom snapshot rm <snapshot> [vm]
+backroom restore <snapshot> [vm] [--stop]
+backroom branch <new-vm> [source-vm] [--stop]
+```
+
+Disk-level, copy-on-write copies; see [Snapshots and branches](../concepts/snapshots-and-branches.md). The VM name defaults to the one in the definition file. The VM must be stopped: without `--stop` a running VM is refused (error code `running`), with it backroom powers the guest off first, like `down` does. A snapshot holds the disk only, never memory.
+
+- `snapshot create` fails with code `exists` if the name is taken. Names are letters, digits, `.`, `_` and `-`, up to 63 characters.
+- `snapshot ls` prints name and creation time; `--output json` prints `{"vm", "snapshots": [{"id", "name", "created"}]}`. `snapshot rm` works on a running VM.
+- `restore` discards every write since the snapshot and keeps the snapshot, so it can be restored again. The VM is left stopped.
+- `branch` creates the new VM stopped, with the source's resources, mounts and exec defaults, and none of its snapshots. Start it with `backroom up <new-vm>`.
 
 ### image import
 

@@ -6,10 +6,11 @@ order: 2
 # Concepts
 
 - [Config versus image](config-versus-image.md): the definition lives in your repo, the image does not.
+- [Snapshots and branches](snapshots-and-branches.md): save a disk state, return to it, or fan out from it.
 
 ## Ephemeral VMs
 
-A backroom VM is meant to be thrown away. It is created from a base image using a copy-on-write disk, used for a test run, and deleted. Snapshots and clones let you branch from a prepared state cheaply.
+A backroom VM is meant to be thrown away. It is created from a base image using a copy-on-write disk, used for a test run, and deleted. [Snapshots and branches](snapshots-and-branches.md) let you return to, or fan out from, a prepared state cheaply.
 
 ## Not stealing focus
 

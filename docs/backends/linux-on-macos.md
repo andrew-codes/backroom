@@ -72,9 +72,13 @@ A virtio block device for the disk, virtio network with NAT, virtio GPU, USB key
 
 `down` asks the guest to shut down, and powers it off after 5 seconds if it has not. The minimal image does not handle the request, so `down` takes about 5 seconds for it. VMs are ephemeral: the guest does not get to flush unless its init handles the power button.
 
+## Snapshots and branches
+
+`snapshot`, `restore` and `branch` work: the disk, UEFI variables and macOS auxiliary storage are APFS clones. See [Snapshots and branches](../concepts/snapshots-and-branches.md).
+
 ## Limits
 
-`ports`, `provision`, `copy`, `snapshot` and `clone` are not implemented on `vz` yet (`ports` and `provision` are ignored, and `up` fails on a `mode: copy` mount; the `qemu` backend has `ports`, `provision` and `copy`, see above). Rosetta, audio and bridged networking are not set up. The guest display is fixed at 1280 by 800.
+`ports`, `provision` and `copy` are not implemented on `vz` yet (`ports` and `provision` are ignored, and `up` fails on a `mode: copy` mount; the `qemu` backend has `ports`, `provision` and `copy`, see above). Rosetta, audio and bridged networking are not set up. The guest display is fixed at 1280 by 800.
 
 ## Verify on this Mac
 

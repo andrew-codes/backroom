@@ -58,8 +58,8 @@ func TestQEMUIdentity(t *testing.T) {
 		t.Errorf("Name = %q", b.Name())
 	}
 	// Operations the driver does not implement still report ErrNotImplemented.
-	if _, err := b.Snapshot(context.Background(), "x", "s"); !errors.Is(err, ErrNotImplemented) {
-		t.Errorf("Snapshot err = %v", err)
+	if err := b.Input(context.Background(), "x", InputEvent{}); !errors.Is(err, ErrNotImplemented) {
+		t.Errorf("Input err = %v", err)
 	}
 }
 

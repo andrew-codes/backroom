@@ -123,5 +123,5 @@ It only builds on `darwin/arm64`.
 ## Not supported
 
 - Intel Macs and Windows on x86 (the guest must match the Mac's architecture for `hvf`).
-- Share mounts (there is no virtio-9p driver for Windows), `owner` on a copy mount, provisioning as another `user`, snapshots, clones and input events, which the QEMU backend does not implement for Windows guests. `mounts` with `mode: copy` work, with a drive path as `target` such as `C:\work`: the host directory is copied in once, on the first boot.
+- Share mounts (there is no virtio-9p driver for Windows), `owner` on a copy mount, provisioning as another `user` and input events, which the QEMU backend does not implement for Windows guests. `mounts` with `mode: copy` work, with a drive path as `target` such as `C:\work`: the host directory is copied in once, on the first boot.
 - Downloading Windows. Do not put an ISO, disk or bundle in a repository.
