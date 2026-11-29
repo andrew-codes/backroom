@@ -80,7 +80,7 @@ func TestParseErrors(t *testing.T) {
 	}{
 		{"empty", "", "file is empty"},
 		{"unknown field", "version: 1\nname: a\nbogus: 1\nimage: {name: b, tag: t}\n", "bogus"},
-		{"bad backend", "version: 1\nname: a\nbackend: virtualbox\nimage: {name: b, tag: t}\n", "backend:"},
+		{"bad backend", "version: 1\nname: a\nbackend: bogus\nimage: {name: b, tag: t}\n", "backend:"},
 		{"bad version", "version: 2\nname: a\nimage: {name: b, tag: t}\n", "version: must be 1"},
 		{"bad name", "version: 1\nname: Bad_Name\nimage: {name: b, tag: t}\n", "name:"},
 		{"no tag or digest", "version: 1\nname: a\nimage: {name: b}\n", "one of tag or digest"},

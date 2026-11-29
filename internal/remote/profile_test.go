@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +171,9 @@ func TestLoadProfileSecretFile(t *testing.T) {
 }
 
 func TestCheckPrivateRefusesOpenFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no POSIX file modes, so checkPrivate does not check them")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "creds.yaml")
 	if err := os.WriteFile(path, []byte("proxmox:\n  url: https://x:8006\n"), 0o600); err != nil {

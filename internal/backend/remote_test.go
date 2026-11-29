@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -712,6 +713,9 @@ func TestRemoteScreenshotAndInput(t *testing.T) {
 }
 
 func TestRemoteSetupCopyAndProvisionOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake guest runs on the host and the guest is Linux, so the mount targets must be POSIX paths")
+	}
 	ctx := context.Background()
 	b, fake := newTestRemote(t)
 	src := t.TempDir()
