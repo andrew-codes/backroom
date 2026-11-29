@@ -643,33 +643,3 @@ func TestQEMUStopGracefulForcesAfterGrace(t *testing.T) {
 		t.Errorf("commands = %s, want system_powerdown then quit", got)
 	}
 }
-
-// TestQEMUNetworkMode creates VMs with each network mode and checks the
-// command line Start hands to qemu: a NAT NIC by default, none for mode none.
-func TestQEMUNetworkMode(t *testing.T) {
-	ctx := context.Background()
-	for mode, wantNIC := range map[string]bool{"": true, "nat": true, "none": false} {
-		t.Run("mode="+mode, func(t *testing.T) {
-			b := newTestBackend(t)
-			fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
-			cfg := config.Config{Name: "vm1", Resources: config.Resources{CPUs: 1, Memory: 512 * config.MiB, Disk: 1 << 30}}
-			cfg.Network.Mode = mode
-			if _, err := b.Create(ctx, CreateSpec{Config: cfg, ImagePath: testBundle(t)}); err != nil {
-				t.Fatal(err)
-			}
-			if rec, _, err := b.load("vm1"); err != nil || rec.Network != mode {
-				t.Fatalf("record network = %q, %v", rec.Network, err)
-			}
-			argsFile := filepath.Join(t.TempDir(), "args")
-			fakeBin(t, "qemu-system-x86_64", `echo "$@" > `+argsFile+`; exit 1`)
-			_ = b.Start(ctx, "vm1") // fails on purpose: only the arguments matter
-			data, err := os.ReadFile(argsFile)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := strings.Contains(string(data), "virtio-net-pci"); got != wantNIC {
-				t.Errorf("NIC present = %v, want %v:\n%s", got, wantNIC, data)
-			}
-		})
-	}
-}

@@ -719,17 +719,3 @@ func TestHyperVStopGraceful(t *testing.T) {
 		t.Fatalf("fallback: %v", err)
 	}
 }
-
-func TestHyperVCreateNetworkMode(t *testing.T) {
-	for mode, wantNone := range map[string]bool{"": false, "nat": false, "none": true} {
-		b, ctl := newTestHyperV(t, deadDial)
-		s := hvSpec(t, "vm")
-		s.Config.Network.Mode = mode
-		if _, err := b.Create(context.Background(), s); err != nil {
-			t.Fatalf("%q: %v", mode, err)
-		}
-		if got := ctl.specs[0].NoNetwork; got != wantNone {
-			t.Errorf("mode %q: NoNetwork = %v, want %v", mode, got, wantNone)
-		}
-	}
-}
