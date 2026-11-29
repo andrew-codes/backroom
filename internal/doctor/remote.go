@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/remote"
 )
 
@@ -90,7 +91,7 @@ func checkRemote(h Host, kind string, p RemoteProbe) []Check {
 		checks = append(checks, missing("control-plane", p.CheckErr.Error(), controlHint(kind)))
 		return checks
 	}
-	checks = append(checks, ok("control-plane", "the "+kind+" control plane answers and accepts the credentials"))
+	checks = append(checks, ok("control-plane", "the "+kind+" control plane answers and accepts the credentials"), kernelBootCheck(kind))
 	if p.ListErr != nil {
 		checks = append(checks, optional(missing("leaked-guests", "could not list guests: "+p.ListErr.Error(), "give the credentials read access to guests"), "finding leaked guests"))
 		return checks
@@ -153,14 +154,29 @@ func first(s []string, n int) []string {
 }
 
 // remoteBundleProblem mirrors what the remote drivers refuse at create time.
-func remoteBundleProblem(backend, disk, format, arch string) string {
+func remoteBundleProblem(backend string, m *image.Manifest) string {
 	switch {
-	case disk == "":
-		return backend + " boots a disk, not a bare kernel: a kernel file on this machine is not visible to the hypervisor"
-	case format != "qcow2" && format != "raw":
-		return backend + " needs a qcow2 or raw disk; this image has a " + format + " disk"
-	case arch != "amd64":
-		return backend + " runs amd64 guests only; this image is " + arch
+	case m.Disk == "" && m.Kernel != "" && backend == config.BackendProxmox:
+		return "proxmox cannot boot a bare kernel and initramfs: " + remote.ProxmoxKernelBootReason
+	case m.Disk == "" && m.Kernel != "" && strings.Contains(m.Cmdline, "console=ttyS0"):
+		return "the kernel command line sends the console to ttyS0, the port the guest agent uses; use console=tty0"
+	case m.Disk == "" && m.Kernel != "":
+		return ""
+	case m.Disk == "":
+		return backend + " needs a disk or a kernel to boot"
+	case m.DiskFormat != "qcow2" && m.DiskFormat != "raw":
+		return backend + " needs a qcow2 or raw disk; this image has a " + m.DiskFormat + " disk"
+	case m.Arch != "amd64":
+		return backend + " runs amd64 guests only; this image is " + m.Arch
 	}
 	return ""
+}
+
+// kernelBootCheck says whether the remote kind boots a kernel-only bundle such
+// as images/minimal, and for Proxmox why it never does.
+func kernelBootCheck(kind string) Check {
+	if kind == config.BackendLibvirt {
+		return ok("kernel-boot", "a kernel-only bundle (images/minimal) boots: the kernel and initramfs are uploaded as pool volumes")
+	}
+	return optional(missing("kernel-boot", "a kernel-only bundle (images/minimal) cannot run on proxmox: "+remote.ProxmoxKernelBootReason, "build a disk image: make linux-amd64-disk-image, then backroom image import"), "kernel-only images")
 }

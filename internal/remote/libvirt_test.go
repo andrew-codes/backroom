@@ -31,8 +31,9 @@ type fakeVirsh struct {
 	shot        []byte
 	qmp         []string
 	qmpErr      string
-	stubborn    bool   // shutdown never completes
-	onLockWait  func() // runs once when a lock create is refused
+	stubborn    bool             // shutdown never completes
+	onLockWait  func()           // runs once when a lock create is refused
+	failVol     map[string]error // volume name -> error when vol-create-as makes it
 }
 
 type fakeDom struct {
@@ -172,6 +173,9 @@ func (f *fakeVirsh) Run(_ context.Context, args []string, _ io.Reader) ([]byte, 
 		return nil, nil
 	case "vol-create-as":
 		name := a[1]
+		if err := f.failVol[name]; err != nil {
+			return nil, err
+		}
 		if _, ok := f.vols[name]; ok {
 			if f.onLockWait != nil && strings.HasSuffix(name, ".lock") {
 				f.onLockWait()
@@ -674,7 +678,7 @@ func TestLibvirtClone(t *testing.T) {
 
 func TestLibvirtDomainXMLEscapes(t *testing.T) {
 	spec := CreateSpec{Name: "a", CPUs: 3, MemoryMiB: 512, Network: true}
-	x := libvirtDomainXML("kvm", "a", spec, "/p/a'><evil/>&.qcow2", "net'<x>", "backroom bk-owner-x")
+	x := libvirtDomainXML("kvm", "a", spec, "/p/a'><evil/>&.qcow2", "net'<x>", "backroom bk-owner-x", libvirtBoot{})
 	for _, bad := range []string{"<evil/>", "<x>"} {
 		if strings.Contains(x, bad) {
 			t.Fatalf("unescaped %q in\n%s", bad, x)
@@ -686,7 +690,7 @@ func TestLibvirtDomainXMLEscapes(t *testing.T) {
 		}
 	}
 	spec.Network = false
-	if strings.Contains(libvirtDomainXML("kvm", "a", spec, "/p", "n", "t"), "<interface") {
+	if strings.Contains(libvirtDomainXML("kvm", "a", spec, "/p", "n", "t", libvirtBoot{}), "<interface") {
 		t.Fatal("network none still has an interface")
 	}
 	var v struct{}
@@ -872,10 +876,10 @@ func xmlUnmarshal(s string, v any) error { return xml.Unmarshal([]byte(s), v) }
 
 func TestLibvirtDomainTypes(t *testing.T) {
 	spec := CreateSpec{Name: "a", CPUs: 1, MemoryMiB: 256, Network: true}
-	if x := libvirtDomainXML("qemu", "a", spec, "/p", "n", "t"); !strings.Contains(x, "<domain type='qemu'>") || strings.Contains(x, "host-passthrough") {
+	if x := libvirtDomainXML("qemu", "a", spec, "/p", "n", "t", libvirtBoot{}); !strings.Contains(x, "<domain type='qemu'>") || strings.Contains(x, "host-passthrough") {
 		t.Errorf("software emulation must not ask for host cpu passthrough:\n%s", x)
 	}
-	if x := libvirtDomainXML("hvf", "a", spec, "/p", "n", "t"); !strings.Contains(x, "<domain type='hvf'>") || !strings.Contains(x, "host-passthrough") {
+	if x := libvirtDomainXML("hvf", "a", spec, "/p", "n", "t", libvirtBoot{}); !strings.Contains(x, "<domain type='hvf'>") || !strings.Contains(x, "host-passthrough") {
 		t.Errorf("hvf:\n%s", x)
 	}
 	p, err := LoadProfile(envSource(map[string]string{"BACKROOM_LIBVIRT_URI": "qemu:///session", "BACKROOM_LIBVIRT_DOMAIN_TYPE": "qemu"}, nil), KindLibvirt)
@@ -885,4 +889,177 @@ func TestLibvirtDomainTypes(t *testing.T) {
 	if _, err := LoadProfile(envSource(map[string]string{"BACKROOM_LIBVIRT_URI": "qemu:///session", "BACKROOM_LIBVIRT_DOMAIN_TYPE": "xen"}, nil), KindLibvirt); err == nil {
 		t.Error("an unknown domain type should fail")
 	}
+}
+
+func kernelSpec(t *testing.T, name string) CreateSpec {
+	t.Helper()
+	dir := t.TempDir()
+	for f, body := range map[string]string{"vmlinuz": "kernel bytes", "initrd.img": "initrd bytes"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return CreateSpec{
+		Name: name, CPUs: 2, MemoryMiB: 512, DiskBytes: 1 << 30, Network: true,
+		Kernel: filepath.Join(dir, "vmlinuz"), Initrd: filepath.Join(dir, "initrd.img"), Cmdline: "console=tty0 rdinit=/init",
+		KernelSHA256: strings.Repeat("ab", 32), InitrdSHA256: strings.Repeat("cd", 32),
+		Labels: NewLabels("Alice B", time.Unix(1700000000, 0), time.Hour),
+	}
+}
+
+func TestLibvirtKernelBoot(t *testing.T) {
+	ctx := t.Context()
+	l, f := newTestLibvirt(t)
+	if err := l.KernelBoot(); err != nil {
+		t.Fatal(err)
+	}
+	var kb KernelBooter = l
+	_ = kb
+	if err := l.Create(ctx, kernelSpec(t, "k1")); err != nil {
+		t.Fatal(err)
+	}
+	if f.uploads != 2 {
+		t.Fatalf("uploads = %d, want the kernel and the initramfs", f.uploads)
+	}
+	for _, v := range []string{"backroom-abababababababab.kernel", "backroom-cdcdcdcdcdcdcdcd.initrd"} {
+		if _, ok := f.vols[v]; !ok {
+			t.Errorf("volume %s missing from %v", v, f.vols)
+		}
+	}
+	if back, ok := f.vols["backroom-k1.qcow2"]; !ok || back != "" {
+		t.Errorf("guest disk = %q, %v; want a blank qcow2 with no backing volume", back, ok)
+	}
+	x := f.domains["backroom-k1"].xml
+	for _, want := range []string{
+		"<kernel>/pool/backroom-abababababababab.kernel</kernel>",
+		"<initrd>/pool/backroom-cdcdcdcdcdcdcdcd.initrd</initrd>",
+		"<cmdline>console=tty0 rdinit=/init</cmdline>",
+		"/pool/backroom-k1.qcow2",
+	} {
+		if !strings.Contains(x, want) {
+			t.Errorf("domain XML lacks %q:\n%s", want, x)
+		}
+	}
+	if strings.Contains(x, "<boot dev") {
+		t.Errorf("a kernel boot must not name a boot device:\n%s", x)
+	}
+	// A second guest from the same image reuses both uploads.
+	if err := l.Create(ctx, kernelSpec(t, "k2")); err != nil {
+		t.Fatal(err)
+	}
+	if f.uploads != 2 {
+		t.Errorf("uploads = %d after a second guest, want 2", f.uploads)
+	}
+	// Snapshot, restore and branch work on the blank disk like any other.
+	if err := l.Snapshot(ctx, "k1", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Clone(ctx, "k1", "k3", NewLabels("Alice B", time.Unix(1700000000, 0), time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.domains["backroom-k3"].xml, "<kernel>/pool/backroom-abababababababab.kernel</kernel>") {
+		t.Error("a clone must keep the kernel boot")
+	}
+	// Deleting a guest leaves the shared kernel volumes for the next one.
+	if err := l.Delete(ctx, "k1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.vols["backroom-abababababababab.kernel"]; !ok {
+		t.Error("delete removed the shared kernel volume")
+	}
+}
+
+func TestLibvirtKernelBootWithoutInitrd(t *testing.T) {
+	l, f := newTestLibvirt(t)
+	spec := kernelSpec(t, "k")
+	spec.Initrd, spec.InitrdSHA256, spec.Cmdline = "", "", ""
+	if err := l.Create(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	x := f.domains["backroom-k"].xml
+	if strings.Contains(x, "<initrd>") || strings.Contains(x, "<cmdline>") || f.uploads != 1 {
+		t.Errorf("uploads %d, XML:\n%s", f.uploads, x)
+	}
+}
+
+func TestLibvirtKernelBootFailures(t *testing.T) {
+	ctx := t.Context()
+	t.Run("upload failure leaks nothing", func(t *testing.T) {
+		l, f := newTestLibvirt(t)
+		f.failOn["vol-upload"] = errors.New("upload broke")
+		if err := l.Create(ctx, kernelSpec(t, "k")); err == nil {
+			t.Fatal("no error")
+		}
+		if len(f.vols) != 0 {
+			t.Fatalf("leaked volumes: %v", f.vols)
+		}
+	})
+	t.Run("vol-path failure", func(t *testing.T) {
+		l, f := newTestLibvirt(t)
+		f.failOn["vol-path"] = errors.New("no path")
+		if err := l.Create(ctx, kernelSpec(t, "k")); err == nil || !strings.Contains(err.Error(), "locate kernel volume") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("hostile digest", func(t *testing.T) {
+		l, _ := newTestLibvirt(t)
+		spec := kernelSpec(t, "k")
+		spec.InitrdSHA256 = "../../etc"
+		if err := l.Create(ctx, spec); err == nil {
+			t.Fatal("accepted a hostile digest")
+		}
+	})
+	t.Run("missing kernel file", func(t *testing.T) {
+		l, _ := newTestLibvirt(t)
+		spec := kernelSpec(t, "k")
+		spec.Kernel = filepath.Join(t.TempDir(), "gone")
+		if err := l.Create(ctx, spec); err == nil {
+			t.Fatal("no error")
+		}
+	})
+	t.Run("zero disk size", func(t *testing.T) {
+		l, _ := newTestLibvirt(t)
+		spec := kernelSpec(t, "k")
+		spec.DiskBytes = 0
+		if err := l.Create(ctx, spec); err == nil || !strings.Contains(err.Error(), "size is zero") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestLibvirtDomainXMLKernelEscapes(t *testing.T) {
+	spec := CreateSpec{Name: "a", CPUs: 1, MemoryMiB: 256}
+	x := libvirtDomainXML("kvm", "a", spec, "/p", "n", "t", libvirtBoot{kernel: "/k'><evil/>", initrd: "/i", cmdline: "a<b>&c"})
+	if strings.Contains(x, "<evil/>") || strings.Contains(x, "<b>") {
+		t.Fatalf("unescaped boot setting:\n%s", x)
+	}
+	if err := xmlUnmarshal(x, &struct{}{}); err != nil {
+		t.Fatalf("not well formed: %v", err)
+	}
+}
+
+func TestLibvirtVolumeCreateFailures(t *testing.T) {
+	ctx := t.Context()
+	t.Run("kernel volume", func(t *testing.T) {
+		l, f := newTestLibvirt(t)
+		f.failVol = map[string]error{"backroom-abababababababab.kernel": errors.New("no space")}
+		if err := l.Create(ctx, kernelSpec(t, "k")); err == nil || !strings.Contains(err.Error(), "create kernel volume") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("guest disk", func(t *testing.T) {
+		l, f := newTestLibvirt(t)
+		f.failVol = map[string]error{"backroom-k.qcow2": errors.New("no space")}
+		if err := l.Create(ctx, kernelSpec(t, "k")); err == nil || !strings.Contains(err.Error(), "create disk") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("a missing disk file", func(t *testing.T) {
+		l, _ := newTestLibvirt(t)
+		spec := libvirtSpec(t, "a")
+		spec.Disk = filepath.Join(t.TempDir(), "absent")
+		if err := l.Create(ctx, spec); err == nil {
+			t.Fatal("no error")
+		}
+	})
 }

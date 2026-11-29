@@ -71,6 +71,16 @@ type CreateSpec struct {
 	Disk       string
 	DiskFormat string
 	DiskSHA256 string
+	// Kernel, Initrd and Cmdline boot a bare kernel instead of the disk's boot
+	// sector (the `minimal` image). Kernel and Initrd are host paths, keyed by
+	// KernelSHA256 and InitrdSHA256 the way the disk is. A Host that sees them
+	// uploads both to storage the hypervisor can read and boots from there. With
+	// no Disk, the guest gets a blank DiskBytes disk, so snapshots still work.
+	Kernel       string
+	Initrd       string
+	Cmdline      string
+	KernelSHA256 string
+	InitrdSHA256 string
 	// Network is false for network.mode none: the guest gets no network device.
 	Network bool
 	Labels  Labels
@@ -88,6 +98,14 @@ type InputEvent struct {
 	Keys   string
 	X, Y   int
 	Button string
+}
+
+// KernelBooter is implemented by a Host to say whether it can boot a bare
+// kernel and initramfs. KernelBoot returns nil when it can and an error
+// wrapping ErrUnsupported that says why not (and what to do instead) when it
+// cannot. A Host that does not implement it cannot.
+type KernelBooter interface {
+	KernelBoot() error
 }
 
 // Host is one hypervisor reached over the network. Every method is safe to

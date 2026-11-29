@@ -12,7 +12,7 @@ The `proxmox` backend runs guests on a Proxmox VE host or cluster node through i
 - Proxmox VE 8.2 or newer (it creates disks with `import-from`), reachable over https from the machine that runs backroom.
 - An API token with a privilege separation role that covers `VM.Allocate`, `VM.Config.*`, `VM.PowerMgmt`, `VM.Console`, `VM.Snapshot`, `VM.Audit` and `Datastore.AllocateSpace` and `Datastore.AllocateTemplate` on the node and storages. Create one in the web UI under Datacenter, Permissions, API Tokens.
 - A file storage with the `import` content type (default `local`: Datacenter, Storage, edit, Content) for the uploaded base disk, and a storage for the guest disks (for example `local-lvm`).
-- A bootable amd64 Linux disk image bundle (`disk_format` qcow2 or raw) whose guest runs the backroom agent on its first serial port (`ttyS0`) and boots with SeaBIOS, or UEFI when `BACKROOM_PROXMOX_BIOS=ovmf`. A kernel-only bundle such as `minimal` cannot run here, because an API token cannot set the `args` a direct kernel boot needs.
+- A bootable amd64 Linux disk image bundle (`disk_format` qcow2 or raw) whose guest runs the backroom agent on its first serial port (`ttyS0`) and boots with SeaBIOS, or UEFI when `BACKROOM_PROXMOX_BIOS=ovmf`. `make linux-amd64-disk-image` builds one, see [Bootable amd64 Linux disk image](../images/linux-amd64-disk.md). A kernel-only bundle such as `minimal` cannot run here, see [Kernel-only images](#kernel-only-images).
 
 ## Settings
 
@@ -53,6 +53,12 @@ The server certificate is verified against the system roots by default. A fresh 
 - `mounts` with `mode: copy` and `provision` work, over the agent.
 - `screenshot` and `input` read and drive the guest's display over the VNC websocket (`vncproxy` with `websocket=1`, then `vncwebsocket`), the same path the web console uses. backroom speaks RFB itself, in-process: no browser, no `vncviewer`, no window on your machine, so your focus and pointer are never touched. Each command opens its own one-shot console session. The guest must be running and have the default VGA display (backroom creates guests with `vga: std`) and, for pointer input, the default USB tablet (the VM option `tablet`, on by default). Pointer coordinates are guest display pixels. The API token needs `VM.Console` on the guest.
 
+## Kernel-only images
+
+A bundle with a kernel and initramfs but no disk, such as `images/minimal`, is refused at `up` with a `not_supported` error, and `backroom doctor` says the same on every Proxmox host (the `kernel-boot` check) and `doctor --config` on a definition that names one. Proxmox can boot a bare kernel only through the VM option `args` (`-kernel`, `-initrd`, `-append`), and Proxmox lets only a `root@pam` login set `args`. An API token cannot, whatever privileges its role has, and backroom never takes a root password, so there is no setting that turns this on. The kernel file would also be on your machine, not the hypervisor's.
+
+The supported route is a disk image: build the [amd64 Linux disk image](../images/linux-amd64-disk.md), which carries its own kernel and boots from `scsi0`. To run another kernel-only image here, put the same kernel, initramfs and agent into a disk image of your own with a bootloader and import that. The [libvirt backend](libvirt.md#kernel-only-images) does boot kernel-only images.
+
 ## What is not supported
 
 These return a `not_supported` error (exit code 1); nothing is silently ignored. `screenshot` and `input` are supported (see above), except that a guest whose display was changed to `serial0` has none and fails with the Proxmox error:
@@ -86,6 +92,17 @@ backroom input type web 'hello'
 backroom input move web 100 100 && backroom input click web 100 100
 scripts/verify-no-host-focus.sh web   # PASS: host focus and pointer unchanged
 ```
+
+### Verify the amd64 disk image on your cluster
+
+With the settings above exported, from a checkout of this repository:
+
+```sh
+make build linux-amd64-disk-image
+sh images/linux-amd64-disk/verify-remote.sh proxmox bin/linux-amd64-disk-image.tar.gz
+```
+
+The script imports the bundle into a throwaway `BACKROOM_HOME`, runs `doctor`, uploads the disk to the import storage (about 4 GiB the first time), boots a guest, checks `exec`, stdin, `cp`, the root device, that the kernel console is off `ttyS0`, that the root grew to the VM's disk, and snapshot, restore and branch, and deletes everything it made. It prints `PASS` per step and `all checks passed`, or `FAILED` with the owner label to search for leaks: `backroom reap --dry-run --owner <owner>`. A guest that boots but never answers means the agent did not reach `ttyS0`; open the VM's console in the web UI to read what the guest printed.
 
 To check the API calls, the serial relay and the display without an image, run the live test, which boots a 512-byte boot sector that echoes the serial port and checks a screenshot and input:
 

@@ -448,6 +448,9 @@ func (c *Proxmox) upload(ctx context.Context, path, file string) error {
 
 // Create implements Host.
 func (c *Proxmox) Create(ctx context.Context, spec CreateSpec) error {
+	if spec.Kernel != "" {
+		return c.KernelBoot()
+	}
 	if _, err := c.find(ctx, spec.Name); err == nil {
 		return fmt.Errorf("%w: %q", ErrExists, spec.Name)
 	} else if !errors.Is(err, ErrNotFound) {
@@ -789,6 +792,16 @@ func (c *Proxmox) Clone(ctx context.Context, name, newName string, labels Labels
 		return fmt.Errorf("label clone %q: %w", newName, err)
 	}
 	return nil
+}
+
+// ProxmoxKernelBootReason is why a bare kernel cannot boot on Proxmox, and what
+// to use instead. The doctor shows it too.
+const ProxmoxKernelBootReason = "Proxmox boots a bare kernel only through the VM option `args` (-kernel, -initrd, -append), and Proxmox lets only a root@pam login set `args`, never an API token; " +
+	"use a disk image instead (make linux-amd64-disk-image builds one)"
+
+// KernelBoot implements KernelBooter: it never can.
+func (*Proxmox) KernelBoot() error {
+	return fmt.Errorf("proxmox cannot boot a bare kernel and initramfs: %s: %w", ProxmoxKernelBootReason, ErrUnsupported)
 }
 
 // DialAgent implements Host. It asks termproxy for a relay of serial0, then

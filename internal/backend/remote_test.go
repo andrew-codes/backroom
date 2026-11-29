@@ -34,12 +34,17 @@ type fakeRemoteHost struct {
 	inputs    []remote.InputEvent
 	shot      []byte
 	noScreen  bool
+	// kernelErr is what KernelBoot answers; nil means the host boots a kernel.
+	kernelErr error
 }
 
 func newFakeRemoteHost() *fakeRemoteHost {
 	return &fakeRemoteHost{kind: remote.KindProxmox, guests: map[string]*remote.Guest{}, snaps: map[string][]remote.Snapshot{},
-		fail: map[string]error{}, agentUp: true, shot: []byte("\x89PNG")}
+		fail: map[string]error{}, agentUp: true, shot: []byte("\x89PNG"),
+		kernelErr: fmt.Errorf("fake cannot boot a bare kernel and initramfs: %w", remote.ErrUnsupported)}
 }
+
+func (f *fakeRemoteHost) KernelBoot() error { return f.kernelErr }
 
 func (f *fakeRemoteHost) do(op, name string) error {
 	f.mu.Lock()
@@ -304,6 +309,98 @@ func TestRemoteCreateLabelsAndUploadsOnce(t *testing.T) {
 	}
 }
 
+func TestRemoteKernelOnlyBoot(t *testing.T) {
+	ctx := context.Background()
+	dir := qcowImage(t, `{"schema":1,"arch":"amd64","kernel":"vmlinuz","initrd":"initrd.img","cmdline":"console=tty0 rdinit=/init"}`)
+	if err := os.WriteFile(filepath.Join(dir, "initrd.img"), []byte("initrd"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := rSpec(t, "kern")
+	spec.ImagePath = dir
+
+	t.Run("a host that can boot a kernel gets both files and the command line", func(t *testing.T) {
+		b, fake := newTestRemote(t)
+		fake.kernelErr = nil
+		if _, err := b.Create(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		got := fake.created[0]
+		if got.Kernel != filepath.Join(dir, "vmlinuz") || got.Initrd != filepath.Join(dir, "initrd.img") || got.Cmdline != "console=tty0 rdinit=/init" {
+			t.Errorf("boot = %q %q %q", got.Kernel, got.Initrd, got.Cmdline)
+		}
+		if len(got.KernelSHA256) != 64 || len(got.InitrdSHA256) != 64 || got.KernelSHA256 == got.InitrdSHA256 {
+			t.Errorf("digests = %q %q", got.KernelSHA256, got.InitrdSHA256)
+		}
+		if got.Disk != "" || got.DiskFormat != "" || got.DiskSHA256 != "" {
+			t.Errorf("a kernel-only bundle has no disk: %+v", got)
+		}
+	})
+	t.Run("a console on the agent's port is refused", func(t *testing.T) {
+		b, fake := newTestRemote(t)
+		fake.kernelErr = nil
+		s := rSpec(t, "con")
+		s.ImagePath = qcowImage(t, `{"schema":1,"arch":"amd64","kernel":"vmlinuz","cmdline":"console=ttyS0"}`)
+		if _, err := b.Create(ctx, s); err == nil || !strings.Contains(err.Error(), "console=tty0") {
+			t.Fatalf("err = %v", err)
+		}
+		if len(fake.created) != 0 {
+			t.Error("host called")
+		}
+	})
+	t.Run("a kernel without an initramfs boots too", func(t *testing.T) {
+		b, fake := newTestRemote(t)
+		fake.kernelErr = nil
+		s := rSpec(t, "bare")
+		s.ImagePath = qcowImage(t, `{"schema":1,"arch":"amd64","kernel":"vmlinuz"}`)
+		if _, err := b.Create(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		if got := fake.created[0]; got.Kernel == "" || got.Initrd != "" || got.InitrdSHA256 != "" {
+			t.Errorf("spec = %+v", got)
+		}
+	})
+	t.Run("a host that cannot says why, as not supported", func(t *testing.T) {
+		b, fake := newTestRemote(t)
+		_, err := b.Create(ctx, spec)
+		if !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "bare kernel") {
+			t.Fatalf("err = %v", err)
+		}
+		if len(fake.created) != 0 {
+			t.Error("a refused create must not touch the hypervisor")
+		}
+	})
+	t.Run("a host without the capability cannot", func(t *testing.T) {
+		b, _ := newTestRemote(t)
+		b.host = struct{ remote.Host }{b.host}
+		_, err := b.Create(ctx, spec)
+		if !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "bare kernel") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("an unreadable kernel fails before the host is called", func(t *testing.T) {
+		b, fake := newTestRemote(t)
+		fake.kernelErr = nil
+		b.hashDisk = func(string) (string, error) { return "", errors.New("read failed") }
+		if _, err := b.Create(ctx, spec); err == nil || !strings.Contains(err.Error(), "kernel") {
+			t.Fatalf("err = %v", err)
+		}
+		n := 0
+		b.hashDisk = func(string) (string, error) {
+			n++
+			if n == 2 {
+				return "", errors.New("read failed")
+			}
+			return strings.Repeat("a", 64), nil
+		}
+		if _, err := b.Create(ctx, spec); err == nil || !strings.Contains(err.Error(), "initrd") {
+			t.Fatalf("err = %v", err)
+		}
+		if len(fake.created) != 0 {
+			t.Error("host called")
+		}
+	})
+}
+
 func TestRemoteCachedDigest(t *testing.T) {
 	b, _ := newTestRemote(t)
 	disk := filepath.Join(t.TempDir(), "d.qcow2")
@@ -344,7 +441,8 @@ func TestRemoteCreateRejects(t *testing.T) {
 		"no mfst":  {mut(func(s *CreateSpec) { s.ImagePath = t.TempDir() }), "manifest", false},
 		"kernel only": {mut(func(s *CreateSpec) {
 			s.ImagePath = qcowImage(t, `{"schema":1,"arch":"amd64","kernel":"vmlinuz"}`)
-		}), "bootable disk", false},
+		}), "bare kernel", true},
+
 		"vhdx": {mut(func(s *CreateSpec) {
 			s.ImagePath = qcowImage(t, `{"schema":1,"arch":"amd64","disk":"base.qcow2","disk_format":"vhdx"}`)
 		}), "qcow2 or raw", false},

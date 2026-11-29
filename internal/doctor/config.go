@@ -302,7 +302,7 @@ func bundleProblem(h Host, backend string, m *image.Manifest) string {
 			return fmt.Sprintf("a WSL 2 distro runs on the host kernel; this image is %s and the host is %s", m.Arch, h.Arch())
 		}
 	case config.BackendProxmox, config.BackendLibvirt:
-		return remoteBundleProblem(backend, m.Disk, m.DiskFormat, m.Arch)
+		return remoteBundleProblem(backend, m)
 	}
 	return ""
 }
@@ -337,7 +337,10 @@ func bundleHint(backend string, m *image.Manifest) string {
 		return "use a Linux bundle with a qcow2 or raw disk that boots under UEFI and no kernel, or set backend: qemu"
 	}
 	if isRemote(backend) {
-		return "use an amd64 bundle with a qcow2 or raw disk; a kernel-only bundle cannot run on " + backend
+		if backend == config.BackendProxmox {
+			return "use an amd64 bundle with a qcow2 or raw disk: make linux-amd64-disk-image builds one; a kernel-only bundle cannot run on proxmox"
+		}
+		return "use an amd64 bundle with a qcow2 or raw disk (make linux-amd64-disk-image), or a kernel and initramfs"
 	}
 	return "use a bundle with disk_format qcow2 or raw, or set backend: hyperv or wsl2 on a Windows host"
 }

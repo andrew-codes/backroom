@@ -6,6 +6,7 @@ E2E_IMAGE           := $(BIN_DIR)/e2e-image.tar.gz
 LINUX_ARM64_IMAGE   := $(BIN_DIR)/linux-arm64-image.tar.gz
 FIRECRACKER_IMAGE   := $(BIN_DIR)/firecracker-image.tar.gz
 LINUX_ARM64_DISK_IMAGE := $(BIN_DIR)/linux-arm64-disk-image.tar.gz
+LINUX_AMD64_DISK_IMAGE := $(BIN_DIR)/linux-amd64-disk-image.tar.gz
 E2E_COVER           := e2e-coverage.out
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -103,6 +104,15 @@ linux-arm64-disk-image: ## Build the disk-backed arm64 Linux guest image with a 
 
 e2e-arm64-disk: linux-arm64-disk-image ## Boot the disk-backed arm64 Linux image on qemu and check snapshot, restore and branch keep guest files (needs qemu-system-aarch64)
 	BACKROOM_E2E_ARM64_DISK_IMAGE=$(abspath $(LINUX_ARM64_DISK_IMAGE)) go test -count=1 -timeout 20m -run E2EArm64Disk -v ./internal/cli
+
+.PHONY: linux-amd64-disk-image e2e-amd64-disk
+
+linux-amd64-disk-image: ## Build the bootable amd64 Linux disk image for the remote drivers (needs Docker running linux/amd64 containers, Go)
+	@mkdir -p $(BIN_DIR)
+	sh images/linux-amd64-disk/build.sh $(LINUX_AMD64_DISK_IMAGE)
+
+e2e-amd64-disk: linux-amd64-disk-image ## Boot the amd64 Linux disk image on the local qemu driver (software emulation on a Mac) and drive it through the CLI (needs qemu-system-x86_64)
+	BACKROOM_E2E_AMD64_DISK_IMAGE=$(abspath $(LINUX_AMD64_DISK_IMAGE)) go test -count=1 -timeout 30m -run E2EAmd64Disk -v ./internal/cli
 
 test-vz-linux-disk-integration: build linux-arm64-disk-image ## Boot the disk-backed arm64 Linux image on vz: state across snapshot, restore and branch, and a screenshot of the X display (darwin/arm64 only)
 	BACKROOM_VZ_LINUX_DISK_IMAGE=$(abspath $(LINUX_ARM64_DISK_IMAGE)) BACKROOM_VZHOST=$(CURDIR)/$(BIN_DIR)/backroom-vzhost go test -count=1 -timeout 20m -run TestVZLinuxDiskIntegration -v ./internal/backend

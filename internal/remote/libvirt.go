@@ -192,8 +192,18 @@ func libvirtConnHint(uri string) string {
 	return ""
 }
 
+// libvirtBoot is the direct-kernel-boot part of a definition: pool paths of the
+// kernel and initramfs the hypervisor reads, and the kernel command line. The
+// zero value boots the disk.
+type libvirtBoot struct {
+	kernel, initrd, cmdline string
+}
+
+// KernelBoot implements KernelBooter: libvirt can, through pool volumes.
+func (*Libvirt) KernelBoot() error { return nil }
+
 // libvirtDomainXML renders the guest definition.
-func libvirtDomainXML(domainType, name string, spec CreateSpec, diskPath, network, tags string) string {
+func libvirtDomainXML(domainType, name string, spec CreateSpec, diskPath, network, tags string, boot libvirtBoot) string {
 	esc := func(s string) string {
 		var b bytes.Buffer
 		_ = xml.EscapeText(&b, []byte(s))
@@ -204,7 +214,18 @@ func libvirtDomainXML(domainType, name string, spec CreateSpec, diskPath, networ
 	fmt.Fprintf(&b, "  <name>%s</name>\n", esc(libvirtDomain(name)))
 	fmt.Fprintf(&b, "  <description>%s%s</description>\n", libvirtTagsPrefix, esc(tags))
 	fmt.Fprintf(&b, "  <memory unit='MiB'>%d</memory>\n  <vcpu>%d</vcpu>\n", spec.MemoryMiB, spec.CPUs)
-	b.WriteString("  <os><type arch='x86_64' machine='q35'>hvm</type><boot dev='hd'/></os>\n")
+	if boot.kernel != "" {
+		fmt.Fprintf(&b, "  <os><type arch='x86_64' machine='q35'>hvm</type><kernel>%s</kernel>", esc(boot.kernel))
+		if boot.initrd != "" {
+			fmt.Fprintf(&b, "<initrd>%s</initrd>", esc(boot.initrd))
+		}
+		if boot.cmdline != "" {
+			fmt.Fprintf(&b, "<cmdline>%s</cmdline>", esc(boot.cmdline))
+		}
+		b.WriteString("</os>\n")
+	} else {
+		b.WriteString("  <os><type arch='x86_64' machine='q35'>hvm</type><boot dev='hd'/></os>\n")
+	}
 	b.WriteString("  <features><acpi/><apic/></features>\n")
 	if domainType != "qemu" {
 		b.WriteString("  <cpu mode='host-passthrough'/>\n")
@@ -295,22 +316,19 @@ func (l *Libvirt) lockImage(ctx context.Context, lock string) error {
 	}
 }
 
-// ensureImage uploads the base disk into the pool once and returns its volume.
-// The upload runs under a lock so a concurrent create never sees, or backs a
-// guest with, a half-uploaded volume.
-func (l *Libvirt) ensureImage(ctx context.Context, spec CreateSpec) (string, error) {
-	digest := spec.DiskSHA256
+// ensureVolume uploads a host file into the pool once and returns its volume
+// name, keyed by the file's content digest and kind (a disk's format, or
+// "kernel" or "initrd"). The upload runs under a lock so a concurrent create
+// never sees, or boots from, a half-uploaded volume.
+func (l *Libvirt) ensureVolume(ctx context.Context, path, sha, kind, format string) (string, error) {
+	digest := sha
 	if len(digest) > 16 {
 		digest = digest[:16]
 	}
 	if err := libvirtCheckName("image digest", digest); err != nil {
 		return "", err
 	}
-	format := spec.DiskFormat
-	if format != "qcow2" && format != "raw" {
-		return "", fmt.Errorf("disk format %q is not supported (want qcow2 or raw)", format)
-	}
-	vol := libvirtPrefix + digest + "." + format
+	vol := libvirtPrefix + digest + "." + kind
 	lock := vol + ".lock"
 	if err := l.lockImage(ctx, lock); err != nil {
 		return "", err
@@ -323,18 +341,52 @@ func (l *Libvirt) ensureImage(ctx context.Context, spec CreateSpec) (string, err
 	} else if !libvirtNoVol(err) {
 		return "", err
 	}
-	fi, err := os.Stat(spec.Disk)
+	fi, err := os.Stat(path)
 	if err != nil {
 		return "", err
 	}
 	if _, err := l.virsh(ctx, "vol-create-as", l.pool, vol, strconv.FormatInt(fi.Size(), 10)+"B", "--format", format); err != nil {
-		return "", fmt.Errorf("create image volume: %w", err)
+		return "", fmt.Errorf("create %s volume: %w", kind, err)
 	}
-	if _, err := l.virsh(ctx, "vol-upload", "--pool", l.pool, vol, spec.Disk); err != nil {
+	if _, err := l.virsh(ctx, "vol-upload", "--pool", l.pool, vol, path); err != nil {
 		_, _ = l.virsh(context.WithoutCancel(ctx), "vol-delete", "--pool", l.pool, vol)
-		return "", fmt.Errorf("upload image: %w", err)
+		return "", fmt.Errorf("upload %s: %w", kind, err)
 	}
 	return vol, nil
+}
+
+// ensureImage uploads the base disk into the pool once and returns its volume.
+func (l *Libvirt) ensureImage(ctx context.Context, spec CreateSpec) (string, error) {
+	format := spec.DiskFormat
+	if format != "qcow2" && format != "raw" {
+		return "", fmt.Errorf("disk format %q is not supported (want qcow2 or raw)", format)
+	}
+	return l.ensureVolume(ctx, spec.Disk, spec.DiskSHA256, format, format)
+}
+
+// ensureKernel uploads the kernel and initramfs into the pool, once each, and
+// returns the host paths libvirt hands to QEMU. A pool volume is a plain file
+// in a directory pool, which is what direct kernel boot needs.
+func (l *Libvirt) ensureKernel(ctx context.Context, spec CreateSpec) (libvirtBoot, error) {
+	boot := libvirtBoot{cmdline: spec.Cmdline}
+	for _, f := range []struct {
+		src, sha, kind string
+		dst            *string
+	}{{spec.Kernel, spec.KernelSHA256, "kernel", &boot.kernel}, {spec.Initrd, spec.InitrdSHA256, "initrd", &boot.initrd}} {
+		if f.src == "" {
+			continue
+		}
+		vol, err := l.ensureVolume(ctx, f.src, f.sha, f.kind, "raw")
+		if err != nil {
+			return libvirtBoot{}, err
+		}
+		path, err := l.virsh(ctx, "vol-path", "--pool", l.pool, vol)
+		if err != nil {
+			return libvirtBoot{}, fmt.Errorf("locate %s volume: %w", f.kind, err)
+		}
+		*f.dst = strings.TrimSpace(string(path))
+	}
+	return boot, nil
 }
 
 // Create implements Host.
@@ -350,19 +402,31 @@ func (l *Libvirt) Create(ctx context.Context, spec CreateSpec) error {
 	if exists {
 		return fmt.Errorf("%w: %q", ErrExists, spec.Name)
 	}
-	img, err := l.ensureImage(ctx, spec)
-	if err != nil {
-		return err
-	}
-	size := spec.DiskBytes
-	if size == 0 {
-		if fi, err := os.Stat(spec.Disk); err == nil {
-			size = uint64(fi.Size()) //nolint:gosec // file sizes are not negative
+	var boot libvirtBoot
+	if spec.Kernel != "" {
+		if boot, err = l.ensureKernel(ctx, spec); err != nil {
+			return err
 		}
 	}
+	size := spec.DiskBytes
+	diskArgs := []string{"--format", "qcow2"}
+	if spec.Disk != "" {
+		img, err := l.ensureImage(ctx, spec)
+		if err != nil {
+			return err
+		}
+		diskArgs = append(diskArgs, "--backing-vol", img, "--backing-vol-format", spec.DiskFormat)
+		if size == 0 {
+			if fi, err := os.Stat(spec.Disk); err == nil {
+				size = uint64(fi.Size()) //nolint:gosec // file sizes are not negative
+			}
+		}
+	}
+	if size == 0 {
+		return errors.New("create disk: the guest disk size is zero")
+	}
 	vol := libvirtGuestVol(spec.Name)
-	if _, err := l.virsh(ctx, "vol-create-as", l.pool, vol, strconv.FormatUint(size, 10)+"B",
-		"--format", "qcow2", "--backing-vol", img, "--backing-vol-format", spec.DiskFormat); err != nil {
+	if _, err := l.virsh(ctx, append([]string{"vol-create-as", l.pool, vol, strconv.FormatUint(size, 10) + "B"}, diskArgs...)...); err != nil {
 		return fmt.Errorf("create disk: %w", err)
 	}
 	cleanup := func() {
@@ -373,7 +437,7 @@ func (l *Libvirt) Create(ctx context.Context, spec CreateSpec) error {
 		cleanup()
 		return err
 	}
-	xmlDoc := libvirtDomainXML(l.domainType, spec.Name, spec, strings.TrimSpace(string(path)), l.network, strings.Join(spec.Labels.Tags(), " "))
+	xmlDoc := libvirtDomainXML(l.domainType, spec.Name, spec, strings.TrimSpace(string(path)), l.network, strings.Join(spec.Labels.Tags(), " "), boot)
 	if err := l.withTemp(xmlDoc, func(p string) error {
 		_, err := l.virsh(ctx, "define", p)
 		return err

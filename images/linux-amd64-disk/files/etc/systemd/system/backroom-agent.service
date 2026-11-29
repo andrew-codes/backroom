@@ -1,0 +1,15 @@
+[Unit]
+Description=backroom guest agent on the first serial port
+After=systemd-udevd.service
+# The serial port belongs to the agent: no login prompt and no kernel console
+# may share it, or their bytes corrupt the protocol.
+Conflicts=serial-getty@ttyS0.service
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/local/bin/backroom-agent -dev /dev/ttyS0
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
