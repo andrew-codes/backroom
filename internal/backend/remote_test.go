@@ -1,0 +1,854 @@
+package backend
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/input"
+	"github.com/andrew-codes/backroom/internal/remote"
+)
+
+// fakeRemoteHost is an in-memory hypervisor behind remote.Host.
+type fakeRemoteHost struct {
+	mu      sync.Mutex
+	kind    string
+	guests  map[string]*remote.Guest
+	snaps   map[string][]remote.Snapshot
+	created []remote.CreateSpec
+	calls   []string
+	fail    map[string]error
+	// onStart simulates the guest booting; nil leaves the agent reachable.
+	agentUp   bool
+	dialCount int
+	inputs    []remote.InputEvent
+	shot      []byte
+	noScreen  bool
+}
+
+func newFakeRemoteHost() *fakeRemoteHost {
+	return &fakeRemoteHost{kind: remote.KindProxmox, guests: map[string]*remote.Guest{}, snaps: map[string][]remote.Snapshot{},
+		fail: map[string]error{}, agentUp: true, shot: []byte("\x89PNG")}
+}
+
+func (f *fakeRemoteHost) do(op, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, op+" "+name)
+	return f.fail[op]
+}
+
+func (f *fakeRemoteHost) count(call string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeRemoteHost) Kind() string                { return f.kind }
+func (f *fakeRemoteHost) Check(context.Context) error { return f.do("check", "") }
+
+func (f *fakeRemoteHost) Create(_ context.Context, s remote.CreateSpec) error {
+	if err := f.do("create", s.Name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.created = append(f.created, s)
+	f.guests[s.Name] = &remote.Guest{Name: s.Name, State: remote.StateStopped, Labels: s.Labels}
+	return nil
+}
+
+func (f *fakeRemoteHost) setState(name string, st remote.State) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if g, ok := f.guests[name]; ok {
+		g.State = st
+	}
+}
+
+func (f *fakeRemoteHost) Start(_ context.Context, name string) error {
+	if err := f.do("start", name); err != nil {
+		return err
+	}
+	f.setState(name, remote.StateRunning)
+	return nil
+}
+
+func (f *fakeRemoteHost) Stop(_ context.Context, name string) error {
+	if err := f.do("stop", name); err != nil {
+		return err
+	}
+	f.setState(name, remote.StateStopped)
+	return nil
+}
+
+func (f *fakeRemoteHost) Shutdown(_ context.Context, name string, _ time.Duration) error {
+	if err := f.do("shutdown", name); err != nil {
+		return err
+	}
+	f.setState(name, remote.StateStopped)
+	return nil
+}
+
+func (f *fakeRemoteHost) Delete(_ context.Context, name string) error {
+	if err := f.do("delete", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.guests[name]; !ok {
+		return remote.ErrNotFound
+	}
+	delete(f.guests, name)
+	return nil
+}
+
+func (f *fakeRemoteHost) Get(_ context.Context, name string) (remote.Guest, error) {
+	if err := f.do("get", name); err != nil {
+		return remote.Guest{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	g, ok := f.guests[name]
+	if !ok {
+		return remote.Guest{}, remote.ErrNotFound
+	}
+	return *g, nil
+}
+
+func (f *fakeRemoteHost) List(context.Context) ([]remote.Guest, error) {
+	if err := f.do("list", ""); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []remote.Guest
+	for _, g := range f.guests {
+		out = append(out, *g)
+	}
+	return out, nil
+}
+
+func (f *fakeRemoteHost) Snapshot(_ context.Context, name, snap string) error {
+	if err := f.do("snapshot", name+" "+snap); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.snaps[name] {
+		if s.Name == snap {
+			return remote.ErrSnapshotExists
+		}
+	}
+	f.snaps[name] = append(f.snaps[name], remote.Snapshot{Name: snap, Created: time.Unix(int64(100+len(f.snaps[name])), 0)})
+	return nil
+}
+
+func (f *fakeRemoteHost) Snapshots(_ context.Context, name string) ([]remote.Snapshot, error) {
+	if err := f.do("snapshots", name); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]remote.Snapshot(nil), f.snaps[name]...), nil
+}
+
+func (f *fakeRemoteHost) Restore(_ context.Context, name, snap string) error {
+	if err := f.do("restore", name+" "+snap); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.snaps[name] {
+		if s.Name == snap {
+			return nil
+		}
+	}
+	return remote.ErrSnapshotNotFound
+}
+
+func (f *fakeRemoteHost) DeleteSnapshot(_ context.Context, name, snap string) error {
+	if err := f.do("delsnap", name+" "+snap); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, s := range f.snaps[name] {
+		if s.Name == snap {
+			f.snaps[name] = append(f.snaps[name][:i], f.snaps[name][i+1:]...)
+			return nil
+		}
+	}
+	return remote.ErrSnapshotNotFound
+}
+
+func (f *fakeRemoteHost) Clone(_ context.Context, name, newName string, labels remote.Labels) error {
+	if err := f.do("clone", name+" "+newName); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.guests[newName] = &remote.Guest{Name: newName, State: remote.StateStopped, Labels: labels}
+	return nil
+}
+
+func (f *fakeRemoteHost) DialAgent(ctx context.Context, name string) (io.ReadWriteCloser, error) {
+	f.mu.Lock()
+	f.dialCount++
+	up := f.agentUp
+	f.mu.Unlock()
+	if !up {
+		return nil, errors.New("serial console not reachable")
+	}
+	return agentDial(ctx, name)
+}
+
+func (f *fakeRemoteHost) Screenshot(context.Context, string) ([]byte, error) {
+	if f.noScreen {
+		return nil, fmt.Errorf("screenshot: %w", remote.ErrUnsupported)
+	}
+	return f.shot, f.do("screenshot", "")
+}
+
+func (f *fakeRemoteHost) Input(_ context.Context, _ string, ev remote.InputEvent) error {
+	f.mu.Lock()
+	f.inputs = append(f.inputs, ev)
+	f.mu.Unlock()
+	return f.do("input", ev.Kind)
+}
+
+// qcowImage writes a bundle with a qcow2 base disk.
+func qcowImage(t *testing.T, manifest string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"base.qcow2", "vmlinuz"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+const qcowManifest = `{"schema":1,"arch":"amd64","disk":"base.qcow2","disk_format":"qcow2"}`
+
+func rSpec(t *testing.T, name string) CreateSpec {
+	t.Helper()
+	return CreateSpec{
+		ImagePath: qcowImage(t, qcowManifest),
+		Config: config.Config{
+			Name:      name,
+			Resources: config.Resources{CPUs: 2, Memory: 512 * config.MiB, Disk: 4 * config.GiB},
+		},
+	}
+}
+
+func newTestRemote(t *testing.T) (*remoteBackend, *fakeRemoteHost) {
+	t.Helper()
+	fake := newFakeRemoteHost()
+	b := newRemote(t.TempDir(), fake, "ann", time.Hour)
+	b.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
+	return b, fake
+}
+
+func TestRemoteCreateLabelsAndUploadsOnce(t *testing.T) {
+	b, fake := newTestRemote(t)
+	ctx := context.Background()
+	spec := rSpec(t, "web")
+	vm, err := b.Create(ctx, spec)
+	if err != nil || vm.ID != "web" || b.Name() != "proxmox" {
+		t.Fatalf("Create = %+v, %v (name %q)", vm, err, b.Name())
+	}
+	got := fake.created[0]
+	if got.CPUs != 2 || got.MemoryMiB != 512 || got.DiskBytes != uint64(4*config.GiB) || !got.Network || got.DiskFormat != "qcow2" {
+		t.Errorf("host spec = %+v", got)
+	}
+	if got.Labels.Owner != "ann" || got.Labels.Expires.Sub(got.Labels.Created) != time.Hour {
+		t.Errorf("labels = %+v", got.Labels)
+	}
+	if len(got.DiskSHA256) != 64 {
+		t.Errorf("digest = %q", got.DiskSHA256)
+	}
+	// The digest is cached, so a second create from the same image does not
+	// read the disk again: remove the disk and it still works.
+	if err := os.Remove(filepath.Join(spec.ImagePath, "base.qcow2")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.hashDisk(filepath.Join(spec.ImagePath, "base.qcow2")); err == nil {
+		t.Error("hash of a missing disk should fail")
+	}
+	st, err := b.Status(ctx, "web")
+	if err != nil || st.State != StateStopped {
+		t.Errorf("Status = %+v, %v", st, err)
+	}
+	if _, err := b.Create(ctx, rSpec(t, "web")); !errors.Is(err, ErrExists) {
+		t.Errorf("duplicate create err = %v", err)
+	}
+}
+
+func TestRemoteCachedDigest(t *testing.T) {
+	b, _ := newTestRemote(t)
+	disk := filepath.Join(t.TempDir(), "d.qcow2")
+	if err := os.WriteFile(disk, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := b.cachedDiskSHA256(disk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Same size and mtime: the cached value is returned without reading.
+	info, _ := os.Stat(disk)
+	if err := os.WriteFile(disk, []byte("HELLO"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(disk, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	second, err := b.cachedDiskSHA256(disk)
+	if err != nil || second != first {
+		t.Errorf("cached digest = %q, %v; want %q", second, err, first)
+	}
+	if _, err := b.cachedDiskSHA256(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Error("missing disk should fail")
+	}
+}
+
+func TestRemoteCreateRejects(t *testing.T) {
+	ctx := context.Background()
+	mut := func(f func(*CreateSpec)) CreateSpec { s := rSpec(t, "vm"); f(&s); return s }
+	cases := map[string]struct {
+		spec    CreateSpec
+		want    string
+		support bool
+	}{
+		"bad name": {mut(func(s *CreateSpec) { s.Config.Name = "Bad_Name" }), "invalid vm name", false},
+		"no image": {mut(func(s *CreateSpec) { s.ImagePath = "" }), "no image path", false},
+		"no mfst":  {mut(func(s *CreateSpec) { s.ImagePath = t.TempDir() }), "manifest", false},
+		"kernel only": {mut(func(s *CreateSpec) {
+			s.ImagePath = qcowImage(t, `{"schema":1,"arch":"amd64","kernel":"vmlinuz"}`)
+		}), "bootable disk", false},
+		"vhdx": {mut(func(s *CreateSpec) {
+			s.ImagePath = qcowImage(t, `{"schema":1,"arch":"amd64","disk":"base.qcow2","disk_format":"vhdx"}`)
+		}), "qcow2 or raw", false},
+		"arm64": {mut(func(s *CreateSpec) {
+			s.ImagePath = qcowImage(t, `{"schema":1,"arch":"arm64","disk":"base.qcow2","disk_format":"qcow2"}`)
+		}), "amd64 guests only", false},
+		"share mount": {mut(func(s *CreateSpec) {
+			s.Config.Mounts = []config.Mount{{Source: t.TempDir(), Target: "/src", Mode: config.MountShare}}
+		}), "mode: copy", true},
+		"ports": {mut(func(s *CreateSpec) {
+			s.Config.Ports = []config.Port{{Host: config.Single(8080), Guest: config.Single(80)}}
+		}), "ports", true},
+		"bad shell": {mut(func(s *CreateSpec) {
+			s.Config.Provision = []config.Provision{{Name: "x", Run: "y", Shell: "cmd"}}
+		}), "shell", false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			b, fake := newTestRemote(t)
+			_, err := b.Create(ctx, tc.spec)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+			if tc.support && !errors.Is(err, ErrNotSupported) {
+				t.Errorf("err = %v, want ErrNotSupported", err)
+			}
+			if len(fake.created) != 0 {
+				t.Error("a rejected create must not touch the hypervisor")
+			}
+		})
+	}
+}
+
+func TestRemoteCreateHostErrors(t *testing.T) {
+	ctx := context.Background()
+	b, fake := newTestRemote(t)
+	fake.fail["get"] = errors.New("api down")
+	if _, err := b.Create(ctx, rSpec(t, "a")); err == nil || !strings.Contains(err.Error(), "api down") {
+		t.Errorf("get error = %v", err)
+	}
+	delete(fake.fail, "get")
+	fake.fail["create"] = remote.ErrExists
+	if _, err := b.Create(ctx, rSpec(t, "a")); !errors.Is(err, ErrExists) {
+		t.Errorf("create exists = %v", err)
+	}
+	fake.fail["create"] = errors.New("quota")
+	if _, err := b.Create(ctx, rSpec(t, "a")); err == nil || !strings.Contains(err.Error(), "quota") {
+		t.Errorf("create error = %v", err)
+	}
+	delete(fake.fail, "create")
+	spec := rSpec(t, "a")
+	b.hashDisk = func(string) (string, error) { return "", errors.New("read error") }
+	if _, err := b.Create(ctx, spec); err == nil || !strings.Contains(err.Error(), "read error") {
+		t.Errorf("hash error = %v", err)
+	}
+	// An existing guest of another owner is still a collision.
+	fake.guests["taken"] = &remote.Guest{Name: "taken", Labels: remote.Labels{Owner: "bob"}}
+	b.hashDisk = fileSHA256
+	if _, err := b.Create(ctx, rSpec(t, "taken")); !errors.Is(err, ErrExists) || !strings.Contains(err.Error(), "bob") {
+		t.Errorf("collision = %v", err)
+	}
+	// A record that cannot be saved takes the guest down again.
+	b2, fake2 := newTestRemote(t)
+	if err := os.MkdirAll(filepath.Join(b2.home, "remote"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b2.home, "remote", "proxmox"), []byte("file in the way"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b2.Create(ctx, rSpec(t, "z")); err == nil {
+		t.Error("an unwritable record should fail create")
+	}
+	if len(fake2.guests) != 0 {
+		t.Error("the guest must be deleted when its record cannot be saved")
+	}
+}
+
+func TestRemoteLifecycleExecCopy(t *testing.T) {
+	b, fake := newTestRemote(t)
+	ctx := context.Background()
+	if _, err := b.Create(ctx, rSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Exec(ctx, "web", ExecRequest{Command: []string{"true"}}); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("exec on a stopped guest = %v", err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := b.Start(ctx, "web"); err != nil || fake.count("start web") != 1 {
+		t.Errorf("second Start = %v, starts = %d", err, fake.count("start web"))
+	}
+	res, err := b.Exec(ctx, "web", ExecRequest{Command: []string{"echo", "hi"}})
+	if err != nil || res.ExitCode != 0 || !bytes.Contains(res.Stdout, []byte("hi")) {
+		t.Fatalf("Exec = %+v, %v", res, err)
+	}
+	var out, errb bytes.Buffer
+	code, err := b.ExecStream(ctx, "web", ExecRequest{Command: []string{"sh", "-c", "echo out; echo err >&2; exit 3"}, Stdin: strings.NewReader("")}, &out, &errb)
+	if err != nil || code != 3 || !strings.Contains(out.String(), "out") || !strings.Contains(errb.String(), "err") {
+		t.Errorf("ExecStream = %d, %v, %q, %q", code, err, out.String(), errb.String())
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "in.txt")
+	if err := os.WriteFile(src, []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	guestPath := filepath.Join(dir, "guest.txt")
+	if err := b.Copy(ctx, "web", CopyRequest{HostPath: src, GuestPath: guestPath, ToGuest: true}); err != nil {
+		t.Fatalf("Copy to guest: %v", err)
+	}
+	back := filepath.Join(dir, "back.txt")
+	if err := b.Copy(ctx, "web", CopyRequest{HostPath: back, GuestPath: guestPath}); err != nil {
+		t.Fatalf("Copy from guest: %v", err)
+	}
+	if data, _ := os.ReadFile(back); string(data) != "payload" {
+		t.Errorf("round trip = %q", data)
+	}
+	st, err := b.Status(ctx, "web")
+	if err != nil || st.State != StateRunning {
+		t.Errorf("Status = %+v, %v", st, err)
+	}
+	if err := b.Stop(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.StopGraceful(ctx, "web", time.Second); err != nil || fake.count("shutdown web") != 1 {
+		t.Errorf("StopGraceful = %v", err)
+	}
+	if err := b.Delete(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(b.dir("web")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("record not removed: %v", err)
+	}
+	if _, err := b.Status(ctx, "web"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Status after delete = %v", err)
+	}
+}
+
+func TestRemoteStartFailures(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv(EnvBootTimeout, "300ms")
+	b, fake := newTestRemote(t)
+	if _, err := b.Create(ctx, rSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	fake.fail["start"] = errors.New("no capacity")
+	if err := b.Start(ctx, "web"); err == nil || !strings.Contains(err.Error(), "no capacity") {
+		t.Errorf("start error = %v", err)
+	}
+	delete(fake.fail, "start")
+	fake.agentUp = false
+	err := b.Start(ctx, "web")
+	if err == nil || !strings.Contains(err.Error(), "did not become ready") || !strings.Contains(err.Error(), "docs/backends/proxmox.md") {
+		t.Errorf("agent never answers = %v", err)
+	}
+	if st, _ := b.Status(ctx, "web"); st.State != StateStopped {
+		t.Errorf("a guest that never became ready must be stopped, got %s", st.State)
+	}
+	for _, op := range []string{"Start", "Stop", "StopGraceful", "Delete", "Status"} {
+		var err error
+		switch op {
+		case "Start":
+			err = b.Start(ctx, "ghost")
+		case "Stop":
+			err = b.Stop(ctx, "ghost")
+		case "StopGraceful":
+			err = b.StopGraceful(ctx, "ghost", time.Second)
+		case "Delete":
+			err = b.Delete(ctx, "ghost")
+		case "Status":
+			_, err = b.Status(ctx, "ghost")
+		}
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s on a missing guest = %v", op, err)
+		}
+	}
+	if _, err := b.Status(ctx, "Bad_Name"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("invalid id = %v", err)
+	}
+	fake.fail["stop"] = errors.New("busy")
+	if err := b.Stop(ctx, "web"); err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Errorf("stop error = %v", err)
+	}
+	delete(fake.fail, "stop")
+	fake.fail["shutdown"] = errors.New("busy")
+	if err := b.StopGraceful(ctx, "web", time.Second); err == nil {
+		t.Error("shutdown error should surface")
+	}
+	delete(fake.fail, "shutdown")
+	fake.fail["delete"] = errors.New("locked")
+	if err := b.Delete(ctx, "web"); err == nil || !strings.Contains(err.Error(), "locked") {
+		t.Errorf("delete error = %v", err)
+	}
+	delete(fake.fail, "delete")
+}
+
+func TestRemoteDeleteAlreadyGone(t *testing.T) {
+	ctx := context.Background()
+	b, fake := newTestRemote(t)
+	if _, err := b.Create(ctx, rSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	// The guest disappears between the lookup and the delete.
+	fake.fail["delete"] = remote.ErrNotFound
+	if err := b.Delete(ctx, "web"); err != nil {
+		t.Errorf("Delete of a vanished guest = %v", err)
+	}
+	if _, err := os.Stat(b.dir("web")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the record must be removed anyway")
+	}
+}
+
+func TestRemoteOwnerIsolation(t *testing.T) {
+	ctx := context.Background()
+	b, fake := newTestRemote(t)
+	fake.guests["theirs"] = &remote.Guest{Name: "theirs", State: remote.StateRunning, Labels: remote.Labels{Owner: "bob"}}
+	fake.guests["mine"] = &remote.Guest{Name: "mine", State: remote.StateStopped, Labels: remote.Labels{Owner: "ann"}}
+	if _, err := b.Status(ctx, "theirs"); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "bob") {
+		t.Errorf("another owner's guest = %v", err)
+	}
+	if _, err := b.Exec(ctx, "theirs", ExecRequest{Command: []string{"id"}}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("exec in another owner's guest = %v", err)
+	}
+	list, err := b.List(ctx)
+	if err != nil || len(list) != 1 || list[0].VM.Name != "mine" {
+		t.Errorf("List = %+v, %v", list, err)
+	}
+	fake.fail["list"] = errors.New("api down")
+	if _, err := b.List(ctx); err == nil {
+		t.Error("list error should surface")
+	}
+}
+
+func TestRemoteSnapshotsAndClone(t *testing.T) {
+	ctx := context.Background()
+	b, fake := newTestRemote(t)
+	if _, err := b.Create(ctx, rSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	s1, err := b.Snapshot(ctx, "web", "one")
+	if err != nil || s1.Name != "one" || s1.Created.IsZero() {
+		t.Fatalf("Snapshot = %+v, %v", s1, err)
+	}
+	if _, err := b.Snapshot(ctx, "web", "one"); !errors.Is(err, ErrSnapshotExists) {
+		t.Errorf("duplicate snapshot = %v", err)
+	}
+	if _, err := b.Snapshot(ctx, "web", "two"); err != nil {
+		t.Fatal(err)
+	}
+	snaps, err := b.Snapshots(ctx, "web")
+	if err != nil || len(snaps) != 2 || snaps[0].Name != "one" {
+		t.Errorf("Snapshots = %+v, %v", snaps, err)
+	}
+	if err := b.Restore(ctx, "web", "one"); err != nil {
+		t.Error(err)
+	}
+	if err := b.Restore(ctx, "web", "nope"); !errors.Is(err, ErrSnapshotNotFound) {
+		t.Errorf("restore missing = %v", err)
+	}
+	if err := b.DeleteSnapshot(ctx, "web", "two"); err != nil {
+		t.Error(err)
+	}
+	if err := b.DeleteSnapshot(ctx, "web", "two"); !errors.Is(err, ErrSnapshotNotFound) {
+		t.Errorf("delete missing snapshot = %v", err)
+	}
+	child, err := b.Clone(ctx, "web", "web2")
+	if err != nil || child.ID != "web2" {
+		t.Fatalf("Clone = %+v, %v", child, err)
+	}
+	if _, err := os.Stat(filepath.Join(b.dir("web2"), "vm.json")); err != nil {
+		t.Errorf("clone record: %v", err)
+	}
+	if _, err := b.Clone(ctx, "web", "web2"); !errors.Is(err, ErrExists) {
+		t.Errorf("clone onto an existing guest = %v", err)
+	}
+	if _, err := b.Clone(ctx, "web", "Bad_Name"); err == nil {
+		t.Error("bad clone name should fail")
+	}
+	fake.fail["get"] = errors.New("api down")
+	if _, err := b.Snapshots(ctx, "web"); err == nil {
+		t.Error("lookup error should surface")
+	}
+	delete(fake.fail, "get")
+	fake.fail["snapshots"] = errors.New("boom")
+	if _, err := b.Snapshots(ctx, "web"); err == nil {
+		t.Error("snapshots error should surface")
+	}
+	if _, err := b.Snapshot(ctx, "web", "three"); err == nil {
+		t.Error("snapshot-list error should surface")
+	}
+	delete(fake.fail, "snapshots")
+	fake.fail["clone"] = errors.New("storage full")
+	if _, err := b.Clone(ctx, "web", "web3"); err == nil || !strings.Contains(err.Error(), "storage full") {
+		t.Errorf("clone error = %v", err)
+	}
+	delete(fake.fail, "clone")
+	fake.fail["delsnap"] = errors.New("busy")
+	if err := b.DeleteSnapshot(ctx, "web", "one"); err == nil {
+		t.Error("delete snapshot error should surface")
+	}
+
+	// Running guests refuse disk operations.
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Snapshot(ctx, "web", "x"); !errors.Is(err, ErrRunning) {
+		t.Errorf("snapshot while running = %v", err)
+	}
+	if err := b.Restore(ctx, "web", "one"); !errors.Is(err, ErrRunning) {
+		t.Errorf("restore while running = %v", err)
+	}
+	if _, err := b.Clone(ctx, "web", "web4"); !errors.Is(err, ErrRunning) {
+		t.Errorf("clone while running = %v", err)
+	}
+}
+
+func TestRemoteScreenshotAndInput(t *testing.T) {
+	ctx := context.Background()
+	b, fake := newTestRemote(t)
+	if _, err := b.Create(ctx, rSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Screenshot(ctx, "web"); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("screenshot of a stopped guest = %v", err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	png, err := b.Screenshot(ctx, "web")
+	if err != nil || !bytes.HasPrefix(png, []byte("\x89PNG")) {
+		t.Errorf("Screenshot = %q, %v", png, err)
+	}
+	if err := b.Input(ctx, "web", InputEvent{Kind: input.KindClick, X: 1, Y: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if fake.inputs[0].Button != input.ButtonLeft || fake.inputs[0].X != 1 {
+		t.Errorf("input = %+v", fake.inputs)
+	}
+	if err := b.Input(ctx, "web", InputEvent{Kind: "bogus"}); err == nil {
+		t.Error("an unknown kind should fail")
+	}
+	fake.fail["input"] = errors.New("monitor down")
+	if err := b.Input(ctx, "web", InputEvent{Kind: input.KindKey, Keys: "enter"}); err == nil {
+		t.Error("input error should surface")
+	}
+	fake.noScreen = true
+	if _, err := b.Screenshot(ctx, "web"); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("unsupported screenshot = %v", err)
+	}
+	delete(fake.fail, "input")
+	if err := b.Stop(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Input(ctx, "web", InputEvent{Kind: input.KindMove}); err == nil {
+		t.Error("input to a stopped guest should fail")
+	}
+}
+
+func TestRemoteSetupCopyAndProvisionOnce(t *testing.T) {
+	ctx := context.Background()
+	b, fake := newTestRemote(t)
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "f.txt"), []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "work")
+	spec := rSpec(t, "web")
+	spec.Config.Mounts = []config.Mount{{Source: src, Target: target, Mode: config.MountCopy}}
+	spec.Config.Provision = []config.Provision{{Name: "mark", Run: "echo ran >> " + filepath.Join(filepath.Dir(target), "marker")}}
+	if _, err := b.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(target, "f.txt")); err != nil || string(data) != "data" {
+		t.Errorf("copy mount = %q, %v", data, err)
+	}
+	if err := b.Stop(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	marker, _ := os.ReadFile(filepath.Join(filepath.Dir(target), "marker"))
+	if strings.Count(string(marker), "ran") != 1 {
+		t.Errorf("provision ran %d times, want once", strings.Count(string(marker), "ran"))
+	}
+	if fake.count("start web") != 2 {
+		t.Errorf("starts = %d", fake.count("start web"))
+	}
+
+	// A failing provision step stops the guest and fails Start.
+	bad := rSpec(t, "bad")
+	bad.Config.Provision = []config.Provision{{Name: "boom", Run: "exit 7"}}
+	if _, err := b.Create(ctx, bad); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "bad"); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Errorf("failing provision = %v", err)
+	}
+	if st, _ := b.Status(ctx, "bad"); st.State != StateStopped {
+		t.Errorf("state after a failed provision = %s", st.State)
+	}
+	// A failing copy mount fails Start.
+	missing := rSpec(t, "nocopy")
+	missing.Config.Mounts = []config.Mount{{Source: filepath.Join(src, "gone"), Target: filepath.Join(t.TempDir(), "w"), Mode: config.MountCopy}}
+	if _, err := b.Create(ctx, missing); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "nocopy"); err == nil || !strings.Contains(err.Error(), "copy") {
+		t.Errorf("failing copy = %v", err)
+	}
+}
+
+func TestRemoteExecDefaultsFromRecord(t *testing.T) {
+	ctx := context.Background()
+	b, _ := newTestRemote(t)
+	spec := rSpec(t, "web")
+	spec.Config.Env = map[string]string{"GREETING": "hello"}
+	if _, err := b.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := b.Exec(ctx, "web", ExecRequest{Command: []string{"sh", "-c", "echo $GREETING"}})
+	if err != nil || !strings.Contains(string(res.Stdout), "hello") {
+		t.Errorf("exec defaults = %q, %v", res.Stdout, err)
+	}
+	// A guest another machine created has no record: exec still works.
+	if err := os.RemoveAll(b.dir("web")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Exec(ctx, "web", ExecRequest{Command: []string{"true"}}); err != nil {
+		t.Errorf("exec without a record = %v", err)
+	}
+	// A corrupt record is an error, not silently ignored.
+	if err := os.MkdirAll(b.dir("web"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.dir("web"), "vm.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Exec(ctx, "web", ExecRequest{Command: []string{"true"}}); err == nil {
+		t.Error("a corrupt record should fail exec")
+	}
+	if _, err := b.ExecStream(ctx, "web", ExecRequest{Command: []string{"true"}}, io.Discard, io.Discard); err == nil {
+		t.Error("a corrupt record should fail exec-stream")
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Log("running guest start is a no-op:", err)
+	}
+	if b.OwnsImages(config.Config{}) {
+		t.Error("remote drivers use the shared bundle store")
+	}
+}
+
+func TestRemoteReap(t *testing.T) {
+	ctx := context.Background()
+	b, fake := newTestRemote(t)
+	now := b.now()
+	add := func(name, owner string, exp time.Time) {
+		fake.guests[name] = &remote.Guest{Name: name, Labels: remote.Labels{Owner: owner, Created: now.Add(-3 * time.Hour), Expires: exp}}
+	}
+	add("old-ann", "ann", now.Add(-time.Hour))
+	add("old-bob", "bob", now.Add(-time.Minute))
+	add("live-bob", "bob", now.Add(time.Hour))
+	add("forever", "bob", time.Time{})
+	if err := b.save(&remoteRecord{ID: "old-ann"}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := b.Reap(ctx, ReapOptions{DryRun: true})
+	if err != nil || len(got) != 2 || got[0].Name != "old-ann" || got[0].Deleted || !got[0].Expired || got[0].Driver != "proxmox" {
+		t.Fatalf("dry run = %+v, %v", got, err)
+	}
+	if len(fake.guests) != 4 {
+		t.Fatal("a dry run must delete nothing")
+	}
+	got, err = b.Reap(ctx, ReapOptions{})
+	if err != nil || len(got) != 2 || !got[0].Deleted || !got[1].Deleted {
+		t.Fatalf("reap = %+v, %v", got, err)
+	}
+	if _, ok := fake.guests["old-ann"]; ok || len(fake.guests) != 2 {
+		t.Errorf("guests left = %v", fake.guests)
+	}
+	if _, err := os.Stat(b.dir("old-ann")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the local record of a reaped guest must go")
+	}
+	got, err = b.Reap(ctx, ReapOptions{All: true, Owner: "bob"})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("reap --all --owner = %+v, %v", got, err)
+	}
+	fake.guests["stuck"] = &remote.Guest{Name: "stuck", Labels: remote.Labels{Owner: "ann", Expires: now.Add(-time.Hour)}}
+	fake.fail["delete"] = errors.New("locked")
+	got, err = b.Reap(ctx, ReapOptions{Owner: "ann"})
+	if err != nil || len(got) != 1 || got[0].Deleted || !strings.Contains(got[0].Error, "locked") {
+		t.Errorf("failed delete = %+v, %v", got, err)
+	}
+	fake.fail["list"] = errors.New("api down")
+	if _, err := b.Reap(ctx, ReapOptions{}); err == nil || !strings.Contains(err.Error(), "api down") {
+		t.Errorf("list failure = %v", err)
+	}
+}

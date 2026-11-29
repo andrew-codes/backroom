@@ -9,7 +9,7 @@ description: Use when you must write or fix a backroom.yaml - the VM definition 
 
 ## Which backend and guest
 
-The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox`, `vmware` or `utm` (virtualbox and vmware are fallbacks for hosts without a native hypervisor and need a vdi, vmdk or vhd image; see docs/backends). Leave it out for the host default.
+The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` or `libvirt` (`virtualbox` and `vmware` are fallbacks for hosts without a native hypervisor and need a vdi, vmdk or vhd image; see docs/backends). Leave it out for the host default. `proxmox` and `libvirt` run the guest on a remote hypervisor: they need a bootable amd64 Linux image with a qcow2 or raw disk, and where the hypervisor is and how to log in come from `BACKROOM_PROXMOX_*` or `BACKROOM_LIBVIRT_*` environment variables, never from the file (see `docs/backends/proxmox.md` and `docs/backends/libvirt.md`).
 
 | Host | Guest | Backend | Default |
 | --- | --- | --- | --- |
@@ -64,7 +64,7 @@ Verified live for this guide: the fields below against an arm64 Linux guest on `
 | --- | --- | --- |
 | `version` | schema version, `1` | required |
 | `name` | VM name: lowercase letters, digits, dashes | required |
-| `backend` | `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox`, `vmware` or `utm` | host default |
+| `backend` | `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` or `libvirt` | host default |
 | `image` | `name`, plus `tag` and/or `digest` (one is required; with both, the digest wins) | required |
 | `resources` | `cpus` 1 to 256, `memory` (min `256MiB`), `disk` (min `1GiB`) | 2, `2GiB`, `20GiB` |
 | `mounts` | `source`, `target`, `mode`, `readonly`, `owner` | none |

@@ -33,6 +33,7 @@ Each `SKILL.md` has `name` and `description` front matter, so any agent that rea
 | Linux | amd64 and arm64 Linux | QEMU |
 | Windows | Windows and Linux, x86-64 | Hyper-V |
 | Windows | Linux, host architecture | WSL 2 (`backend: wsl2`), headless with no display: no `screenshot` or `input` |
+| any | amd64 Linux disk images on a Proxmox or libvirt host you reach over the network | `proxmox`, `libvirt` (`backend: proxmox` or `libvirt`, settings from the environment) |
 
 Known limits: backroom ships no images (you build or import them); `cp` works only on the `qemu` backend; at most two macOS guests run at once; Hyper-V input, snapshots and share mounts have not been run against a real Windows host. The disk-backed image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` and `TestE2EArm64DiskImageStateOnQEMU`, which skip without their image variable. The rest comes from `docs/`.
 

@@ -9,7 +9,7 @@ backroom guests are ephemeral, but they only go away when you delete them. A gue
 
 ## Which backend and guest
 
-`down`, `ls` and `snapshot rm` work on every backend: `vz` (macOS and arm64 Linux guests on a Mac), `qemu` (Linux host, and Windows 11 ARM64 or arm64 Linux on a Mac), `firecracker` (Linux host with KVM), `hyperv` (Windows host) and `wsl2` (Linux guests on a Windows host). Verified live on a Linux guest on `vz`; the others are from the project docs. `ls` finds VMs of every backend.
+`down`, `ls` and `snapshot rm` work on every backend: `vz` (macOS and arm64 Linux guests on a Mac), `qemu` (Linux host, and Windows 11 ARM64 or arm64 Linux on a Mac), `firecracker` (Linux host with KVM), `hyperv` (Windows host) and `wsl2` (Linux guests on a Windows host). Verified live on a Linux guest on `vz`; the others are from the project docs. `ls` finds VMs of every backend. The remote backends `proxmox` and `libvirt` also work with `down`, `ls` and `snapshot rm`; a guest they leaked (a job killed before `down`) is removed by TTL with `backroom reap --dry-run`, then `backroom reap`.
 
 ## Prerequisites
 
@@ -97,6 +97,10 @@ The `|| true` in `cleanup` makes a `not_found` (the VM was never created) harmle
 | exit 1, code `not_found` | no such VM (already gone) |
 | exit 1, other | the delete failed; the message names the VM; retry `down <name>` |
 | exit 2 | the driver cannot honour `stop_timeout`; remove the setting or use a driver that can |
+
+## Leaked remote guests
+
+A guest on a remote hypervisor (`backend: proxmox` or `libvirt`) outlives your process if it is killed before `down`. Every one carries an owner and an expiry (`BACKROOM_REMOTE_TTL`, 8 hours by default). `backroom reap --dry-run` lists the expired guests of every owner, `backroom reap` deletes them, and `backroom reap --owner <name> --all` deletes every guest of one owner, expired or not. Exit 2 means no remote backend is configured.
 
 ## Never take the host's focus
 

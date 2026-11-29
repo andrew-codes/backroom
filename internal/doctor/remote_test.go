@@ -1,0 +1,187 @@
+package doctor
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/remote"
+)
+
+func linuxHost() *fakeHost {
+	return &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img", "virsh"), remotes: map[string]RemoteProbe{}}
+}
+
+func goodProbe() RemoteProbe {
+	return RemoteProbe{Configured: true, Origin: "environment", Now: time.Unix(1000, 0)}
+}
+
+func TestRunOmitsUnconfiguredRemoteBackends(t *testing.T) {
+	r := Run(context.Background(), linuxHost())
+	if len(r.Backends) != 1 || r.Backends[0].Name != "qemu" {
+		t.Fatalf("backends = %+v", r.Backends)
+	}
+}
+
+func TestRunReportsConfiguredRemoteBackends(t *testing.T) {
+	h := linuxHost()
+	p := goodProbe()
+	p.Guests = []remote.Guest{
+		{Name: "a", Labels: remote.Labels{Expires: time.Unix(10, 0)}},
+		{Name: "b", Labels: remote.Labels{Expires: time.Unix(5000, 0)}},
+	}
+	h.remotes[config.BackendProxmox] = p
+	h.remotes[config.BackendLibvirt] = RemoteProbe{Err: errors.New("BACKROOM_LIBVIRT_URI is missing")}
+	r := Run(context.Background(), h)
+	if len(r.Backends) != 3 {
+		t.Fatalf("backends = %+v", r.Backends)
+	}
+	px := r.Backends[1]
+	if px.Name != "proxmox" || !px.Ready || px.Default {
+		t.Errorf("proxmox = %+v", px)
+	}
+	leak := find(t, px, "leaked-guests")
+	if leak.Status != StatusWarn || leak.Required || !strings.Contains(leak.Detail, "a") || !strings.Contains(leak.Hint, "reap") {
+		t.Errorf("leak = %+v", leak)
+	}
+	lv := r.Backends[2]
+	if lv.Ready || find(t, lv, "settings").Status != StatusFail {
+		t.Errorf("libvirt = %+v", lv)
+	}
+}
+
+func TestRemoteChecks(t *testing.T) {
+	cases := map[string]struct {
+		kind   string
+		probe  func(*RemoteProbe)
+		check  string
+		status string
+		in     string
+	}{
+		"verified":       {config.BackendProxmox, func(*RemoteProbe) {}, "tls", StatusOK, "system roots"},
+		"pinned":         {config.BackendProxmox, func(p *RemoteProbe) { p.Pinned = true }, "tls", StatusOK, "pinned"},
+		"ca":             {config.BackendProxmox, func(p *RemoteProbe) { p.CAFile = true }, "tls", StatusOK, "CA file"},
+		"insecure":       {config.BackendProxmox, func(p *RemoteProbe) { p.Insecure = true }, "tls", StatusWarn, "OFF"},
+		"down":           {config.BackendProxmox, func(p *RemoteProbe) { p.CheckErr = errors.New("401 unauthorized") }, "control-plane", StatusFail, "401"},
+		"libvirt down":   {config.BackendLibvirt, func(p *RemoteProbe) { p.CheckErr = errors.New("ssh: denied") }, "control-plane", StatusFail, "ssh"},
+		"list failed":    {config.BackendProxmox, func(p *RemoteProbe) { p.ListErr = errors.New("403") }, "leaked-guests", StatusWarn, "403"},
+		"none leaked":    {config.BackendProxmox, func(p *RemoteProbe) { p.Guests = []remote.Guest{{Name: "x"}} }, "leaked-guests", StatusOK, "none past"},
+		"many leaked":    {config.BackendProxmox, func(p *RemoteProbe) { p.Guests = manyExpired(7) }, "leaked-guests", StatusWarn, "and 2 more"},
+		"zero time":      {config.BackendProxmox, func(p *RemoteProbe) { p.Now = time.Time{}; p.Guests = manyExpired(1) }, "leaked-guests", StatusWarn, "g0"},
+		"libvirt leaked": {config.BackendLibvirt, func(p *RemoteProbe) { p.Guests = manyExpired(1) }, "leaked-guests", StatusWarn, "g0"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := linuxHost()
+			p := goodProbe()
+			tc.probe(&p)
+			c := find(t, finish(tc.kind, false, checkRemote(h, tc.kind, p)), tc.check)
+			if c.Status != tc.status || !strings.Contains(c.Detail, tc.in) {
+				t.Errorf("%s = %+v", tc.check, c)
+			}
+		})
+	}
+}
+
+func manyExpired(n int) []remote.Guest {
+	var gs []remote.Guest
+	for i := range n {
+		gs = append(gs, remote.Guest{Name: "g" + string(rune('0'+i)), Labels: remote.Labels{Expires: time.Unix(1, 0)}})
+	}
+	return gs
+}
+
+func TestRemoteLibvirtNeedsVirshAndUnix(t *testing.T) {
+	h := &fakeHost{os: "darwin", arch: "arm64", tools: tools()}
+	b := finish("libvirt", false, checkRemote(h, "libvirt", goodProbe()))
+	c := find(t, b, "virsh")
+	if c.Status != StatusFail || !strings.Contains(c.Hint, "brew install libvirt") {
+		t.Errorf("virsh = %+v", c)
+	}
+	h = &fakeHost{os: "linux", arch: "amd64", tools: tools()}
+	if c := find(t, finish("libvirt", false, checkRemote(h, "libvirt", goodProbe())), "virsh"); !strings.Contains(c.Hint, "libvirt-clients") {
+		t.Errorf("linux hint = %+v", c)
+	}
+	h = &fakeHost{os: "windows", arch: "amd64", tools: tools("virsh")}
+	if c := find(t, finish("libvirt", false, checkRemote(h, "libvirt", goodProbe())), "host-os"); c.Status != StatusFail {
+		t.Errorf("host-os = %+v", c)
+	}
+}
+
+func TestRemoteNotConfiguredHints(t *testing.T) {
+	for kind, want := range map[string]string{config.BackendProxmox: "BACKROOM_PROXMOX_URL", config.BackendLibvirt: "BACKROOM_LIBVIRT_URI"} {
+		b := finish(kind, false, checkRemote(linuxHost(), kind, RemoteProbe{}))
+		c := find(t, b, "settings")
+		if b.Ready || !strings.Contains(c.Hint, want) {
+			t.Errorf("%s: %+v", kind, c)
+		}
+	}
+}
+
+func TestConfigRemoteBackend(t *testing.T) {
+	h := linuxHost()
+	h.remotes[config.BackendProxmox] = goodProbe()
+	c := cfgFor("proxmox")
+	r := RunConfig(context.Background(), h, c, bundle("linux", "amd64", "qcow2", false))
+	if !r.Ready || r.Backends[0].Name != "proxmox" || r.Config.BackendFrom != "config" {
+		t.Fatalf("%+v", r)
+	}
+	if ib := find(t, r.Backends[0], "image-backend"); ib.Status != StatusOK {
+		t.Errorf("image-backend = %+v", ib)
+	}
+	// The remote drivers are offered on every OS, even one with no local backend.
+	h = &fakeHost{os: "plan9", arch: "amd64", tools: tools(), remotes: map[string]RemoteProbe{config.BackendProxmox: goodProbe()}}
+	if r := RunConfig(context.Background(), h, c, bundle("linux", "amd64", "qcow2", false)); !r.Ready {
+		t.Errorf("proxmox on an OS with no local backend: %+v", r)
+	}
+	for name, img := range map[string]ImageInfo{
+		"kernel only": bundle("linux", "amd64", "", false),
+		"vhdx":        bundle("linux", "amd64", "vhdx", false),
+		"arm64":       bundle("linux", "arm64", "qcow2", false),
+	} {
+		if name == "kernel only" {
+			img.Manifest.Disk = ""
+		}
+		r := RunConfig(context.Background(), h, c, img)
+		if r.Ready {
+			t.Errorf("%s: should not be ready: %+v", name, r.Backends[0].Checks)
+		}
+		if ib := find(t, r.Backends[0], "image-backend"); ib.Status != StatusFail || !strings.Contains(ib.Hint, "qcow2 or raw") {
+			t.Errorf("%s: image-backend = %+v", name, ib)
+		}
+	}
+}
+
+func TestSystemHostRemoteNotConfigured(t *testing.T) {
+	for _, k := range []string{"BACKROOM_PROXMOX_URL", "BACKROOM_LIBVIRT_URI", remote.EnvCredentials} {
+		t.Setenv(k, "")
+	}
+	for _, kind := range []string{config.BackendProxmox, config.BackendLibvirt} {
+		if p := (SystemHost{}).Remote(context.Background(), kind); p.Configured || p.Err != nil {
+			t.Errorf("%s probe = %+v", kind, p)
+		}
+	}
+	t.Setenv("BACKROOM_PROXMOX_URL", "https://pve.invalid:8006")
+	if p := (SystemHost{}).Remote(context.Background(), config.BackendProxmox); p.Err == nil || p.Configured {
+		t.Errorf("incomplete settings = %+v", p)
+	}
+}
+
+func TestSystemHostRemoteUnreachable(t *testing.T) {
+	t.Setenv("BACKROOM_PROXMOX_URL", "https://127.0.0.1:1")
+	t.Setenv("BACKROOM_PROXMOX_TOKEN_ID", "u@pve!t")
+	t.Setenv("BACKROOM_PROXMOX_TOKEN_SECRET", "s3cret-value")
+	t.Setenv("BACKROOM_PROXMOX_NODE", "pve")
+	t.Setenv("BACKROOM_PROXMOX_STORAGE", "local-lvm")
+	t.Setenv(remote.EnvCredentials, "")
+	p := (SystemHost{}).Remote(context.Background(), config.BackendProxmox)
+	if !p.Configured || p.CheckErr == nil || p.Origin != "environment" {
+		t.Fatalf("probe = %+v", p)
+	}
+	if strings.Contains(p.CheckErr.Error(), "s3cret-value") {
+		t.Errorf("the secret leaked into %v", p.CheckErr)
+	}
+}

@@ -102,6 +102,7 @@ func Run(ctx context.Context, h Host) Report {
 			Reason: fmt.Sprintf("backroom has no backend for %s", h.OS()),
 		}}
 	}
+	r.Backends = append(r.Backends, remoteBackends(ctx, h)...)
 	for _, b := range r.Backends {
 		r.Ready = r.Ready || b.Ready
 	}

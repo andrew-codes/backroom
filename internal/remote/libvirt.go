@@ -1,0 +1,848 @@
+package remote
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"image"
+	_ "image/png" // registers the PNG decoder for display sizes
+	"io"
+	"os"
+	"os/exec"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/andrew-codes/backroom/internal/input"
+	"github.com/andrew-codes/backroom/internal/qemu"
+)
+
+// libvirtPrefix starts every libvirt domain and volume name backroom creates.
+const libvirtPrefix = "backroom-"
+
+// libvirtTagsPrefix starts the domain description that carries the labels.
+const libvirtTagsPrefix = "backroom-tags: "
+
+// VirshRunner runs one virsh command. args are everything after the program
+// name, including the leading `-c <uri>`. stdin may be nil.
+type VirshRunner interface {
+	Run(ctx context.Context, args []string, stdin io.Reader) ([]byte, error)
+}
+
+// execVirsh runs the real virsh binary.
+type execVirsh struct{}
+
+// ExecVirsh returns the runner that executes the virsh program on PATH.
+func ExecVirsh() VirshRunner { return execVirsh{} }
+
+// Run implements VirshRunner. The error carries virsh's stderr and the
+// subcommand, never the connection URI, which may name a user.
+func (execVirsh) Run(ctx context.Context, args []string, stdin io.Reader) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "virsh", args...) //nolint:gosec // fixed program, argv never goes through a shell
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Stdin = stdin
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return stdout.Bytes(), ctx.Err()
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return stdout.Bytes(), fmt.Errorf("virsh %s: %s", virshSubcommand(args), msg)
+	}
+	return stdout.Bytes(), nil
+}
+
+func virshSubcommand(args []string) string {
+	if len(args) > 2 && args[0] == "-c" {
+		return args[2]
+	}
+	if len(args) > 0 {
+		return args[0]
+	}
+	return ""
+}
+
+// Libvirt is a Host that drives a libvirt daemon through virsh.
+type Libvirt struct {
+	uri     string
+	pool    string
+	network string
+	// domainType is the libvirt domain type: kvm (the default), hvf or qemu
+	// (software emulation).
+	domainType string
+	run        VirshRunner
+	// consoleCmd builds the virsh console command; tests replace it.
+	consoleCmd func(args []string) *exec.Cmd
+	// attachWait is how long DialAgent waits for virsh console to attach.
+	attachWait time.Duration
+	// pollEvery is how often Shutdown reads the domain state.
+	pollEvery time.Duration
+	// typePause separates typed characters, as on the qemu driver.
+	typePause time.Duration
+}
+
+var _ Host = (*Libvirt)(nil)
+
+// NewLibvirt returns a Host over the libvirt daemon the profile names.
+func NewLibvirt(p Profile, run VirshRunner) *Libvirt {
+	return &Libvirt{
+		uri: p.Get(SetURI), pool: p.Or(SetPool, "default"), network: p.Or(SetNetwork, "default"),
+		domainType: p.Or(SetDomainType, "kvm"),
+		run:        run, attachWait: consoleAttachWait, pollEvery: time.Second, typePause: 30 * time.Millisecond,
+		consoleCmd: func(args []string) *exec.Cmd {
+			c := exec.Command("virsh", args...) //nolint:gosec // fixed program, argv never goes through a shell
+			c.Env = append(os.Environ(), "LC_ALL=C")
+			return c
+		},
+	}
+}
+
+// Kind implements Host.
+func (l *Libvirt) Kind() string { return KindLibvirt }
+
+var (
+	libvirtPassword = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*://[^/@?]*:[^/@?]*@`)
+	libvirtSafeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+)
+
+func (l *Libvirt) virsh(ctx context.Context, args ...string) ([]byte, error) {
+	if libvirtPassword.MatchString(l.uri) {
+		return nil, errors.New("the libvirt URI carries a password; remove it and use ssh keys, or the libvirt auth file (auth.conf), so no secret sits in the environment")
+	}
+	return l.run.Run(ctx, append([]string{"-c", l.uri}, args...), nil)
+}
+
+func libvirtDomain(name string) string { return libvirtPrefix + name }
+
+func libvirtGuestVol(name string) string { return libvirtPrefix + name + ".qcow2" }
+
+func libvirtErrIs(err error, needles ...string) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	for _, n := range needles {
+		if strings.Contains(low, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func libvirtNoDomain(err error) bool {
+	return libvirtErrIs(err, "domain not found", "failed to get domain")
+}
+
+func libvirtNoVol(err error) bool {
+	return libvirtErrIs(err, "storage volume not found", "failed to get vol")
+}
+
+func libvirtNotRunning(err error) bool {
+	return libvirtErrIs(err, "domain is not running", "not running")
+}
+
+func libvirtCheckName(kind, s string) error {
+	if !libvirtSafeName.MatchString(s) {
+		return fmt.Errorf("%s %q is not a valid name", kind, s)
+	}
+	return nil
+}
+
+// consoleAttachWait is how long DialAgent waits for virsh to attach to the console.
+const consoleAttachWait = 30 * time.Second
+
+// LibvirtUserNetwork is the BACKROOM_LIBVIRT_NETWORK value that gives guests
+// user-mode (slirp) networking instead of a libvirt network. A qemu:///session
+// connection has no libvirt networks, so it needs this.
+const LibvirtUserNetwork = "user"
+
+// Check implements Host.
+func (l *Libvirt) Check(ctx context.Context) error {
+	if _, err := l.virsh(ctx, "version"); err != nil {
+		return fmt.Errorf("reach libvirt: %w%s", err, libvirtConnHint(l.uri))
+	}
+	if _, err := l.virsh(ctx, "pool-info", l.pool); err != nil {
+		return fmt.Errorf("storage pool %q (BACKROOM_LIBVIRT_POOL): %w", l.pool, err)
+	}
+	if l.network == LibvirtUserNetwork {
+		return nil
+	}
+	if _, err := l.virsh(ctx, "net-info", l.network); err != nil {
+		return fmt.Errorf("network %q (BACKROOM_LIBVIRT_NETWORK): %w", l.network, err)
+	}
+	return nil
+}
+
+func libvirtConnHint(uri string) string {
+	switch {
+	case strings.Contains(uri, "+ssh"):
+		return "; for qemu+ssh check that ssh to the host works without a prompt and its key is in known_hosts"
+	case strings.Contains(uri, "+tls"):
+		return "; for qemu+tls check the CA and client certificates (add ?pkipath=/dir to the URI) and that the server name matches its certificate"
+	}
+	return ""
+}
+
+// libvirtDomainXML renders the guest definition.
+func libvirtDomainXML(domainType, name string, spec CreateSpec, diskPath, network, tags string) string {
+	esc := func(s string) string {
+		var b bytes.Buffer
+		_ = xml.EscapeText(&b, []byte(s))
+		return b.String()
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "<domain type='%s'>\n", esc(domainType))
+	fmt.Fprintf(&b, "  <name>%s</name>\n", esc(libvirtDomain(name)))
+	fmt.Fprintf(&b, "  <description>%s%s</description>\n", libvirtTagsPrefix, esc(tags))
+	fmt.Fprintf(&b, "  <memory unit='MiB'>%d</memory>\n  <vcpu>%d</vcpu>\n", spec.MemoryMiB, spec.CPUs)
+	b.WriteString("  <os><type arch='x86_64' machine='q35'>hvm</type><boot dev='hd'/></os>\n")
+	b.WriteString("  <features><acpi/><apic/></features>\n")
+	if domainType != "qemu" {
+		b.WriteString("  <cpu mode='host-passthrough'/>\n")
+	}
+	b.WriteString("  <on_poweroff>destroy</on_poweroff>\n  <on_reboot>restart</on_reboot>\n  <on_crash>destroy</on_crash>\n")
+	b.WriteString("  <devices>\n")
+	fmt.Fprintf(&b, "    <disk type='file' device='disk'><driver name='qemu' type='qcow2'/><source file='%s'/><target dev='vda' bus='virtio'/></disk>\n", esc(diskPath))
+	if spec.Network {
+		if network == LibvirtUserNetwork {
+			b.WriteString("    <interface type='user'><model type='virtio'/></interface>\n")
+		} else {
+			fmt.Fprintf(&b, "    <interface type='network'><source network='%s'/><model type='virtio'/></interface>\n", esc(network))
+		}
+	}
+	b.WriteString("    <serial type='pty'><target port='0'/></serial>\n")
+	b.WriteString("    <console type='pty'><target type='serial' port='0'/></console>\n")
+	b.WriteString("    <input type='tablet' bus='usb'/>\n    <input type='keyboard' bus='usb'/>\n")
+	b.WriteString("    <graphics type='vnc' autoport='yes' listen='127.0.0.1'><listen type='address' address='127.0.0.1'/></graphics>\n")
+	b.WriteString("    <video><model type='vga'/></video>\n")
+	b.WriteString("  </devices>\n</domain>\n")
+	return b.String()
+}
+
+func (l *Libvirt) withTemp(content string, fn func(path string) error) error {
+	f, err := os.CreateTemp("", "backroom-virsh-*.xml")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	if _, err := f.WriteString(content); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return fn(f.Name())
+}
+
+func (l *Libvirt) exists(ctx context.Context, dom string) (bool, error) {
+	out, err := l.virsh(ctx, "list", "--all", "--name")
+	if err != nil {
+		return false, err
+	}
+	for _, n := range libvirtLines(out) {
+		if n == dom {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func libvirtLines(out []byte) []string {
+	var r []string
+	for _, ln := range strings.Split(string(out), "\n") {
+		if ln = strings.TrimSpace(ln); ln != "" {
+			r = append(r, ln)
+		}
+	}
+	return r
+}
+
+// ensureImage uploads the base disk into the pool once and returns its volume.
+func (l *Libvirt) ensureImage(ctx context.Context, spec CreateSpec) (string, error) {
+	digest := spec.DiskSHA256
+	if len(digest) > 16 {
+		digest = digest[:16]
+	}
+	if err := libvirtCheckName("image digest", digest); err != nil {
+		return "", err
+	}
+	format := spec.DiskFormat
+	if format != "qcow2" && format != "raw" {
+		return "", fmt.Errorf("disk format %q is not supported (want qcow2 or raw)", format)
+	}
+	vol := libvirtPrefix + digest + "." + format
+	if _, err := l.virsh(ctx, "vol-info", "--pool", l.pool, vol); err == nil {
+		return vol, nil
+	} else if !libvirtNoVol(err) {
+		return "", err
+	}
+	fi, err := os.Stat(spec.Disk)
+	if err != nil {
+		return "", err
+	}
+	if _, err := l.virsh(ctx, "vol-create-as", l.pool, vol, strconv.FormatInt(fi.Size(), 10)+"B", "--format", format); err != nil {
+		return "", fmt.Errorf("create image volume: %w", err)
+	}
+	if _, err := l.virsh(ctx, "vol-upload", "--pool", l.pool, vol, spec.Disk); err != nil {
+		// Never leave a half-uploaded volume that a later create would trust.
+		_, _ = l.virsh(context.WithoutCancel(ctx), "vol-delete", "--pool", l.pool, vol)
+		return "", fmt.Errorf("upload image: %w", err)
+	}
+	return vol, nil
+}
+
+// Create implements Host.
+func (l *Libvirt) Create(ctx context.Context, spec CreateSpec) error {
+	if err := libvirtCheckName("guest", spec.Name); err != nil {
+		return err
+	}
+	dom := libvirtDomain(spec.Name)
+	exists, err := l.exists(ctx, dom)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return fmt.Errorf("%w: %q", ErrExists, spec.Name)
+	}
+	img, err := l.ensureImage(ctx, spec)
+	if err != nil {
+		return err
+	}
+	size := spec.DiskBytes
+	if size == 0 {
+		if fi, err := os.Stat(spec.Disk); err == nil {
+			size = uint64(fi.Size()) //nolint:gosec // file sizes are not negative
+		}
+	}
+	vol := libvirtGuestVol(spec.Name)
+	if _, err := l.virsh(ctx, "vol-create-as", l.pool, vol, strconv.FormatUint(size, 10)+"B",
+		"--format", "qcow2", "--backing-vol", img, "--backing-vol-format", spec.DiskFormat); err != nil {
+		return fmt.Errorf("create disk: %w", err)
+	}
+	cleanup := func() {
+		_, _ = l.virsh(context.WithoutCancel(ctx), "vol-delete", "--pool", l.pool, vol)
+	}
+	path, err := l.virsh(ctx, "vol-path", "--pool", l.pool, vol)
+	if err != nil {
+		cleanup()
+		return err
+	}
+	xmlDoc := libvirtDomainXML(l.domainType, spec.Name, spec, strings.TrimSpace(string(path)), l.network, strings.Join(spec.Labels.Tags(), " "))
+	if err := l.withTemp(xmlDoc, func(p string) error {
+		_, err := l.virsh(ctx, "define", p)
+		return err
+	}); err != nil {
+		cleanup()
+		return fmt.Errorf("define guest: %w", err)
+	}
+	return nil
+}
+
+func (l *Libvirt) guestDomain(ctx context.Context, name string) (string, error) {
+	if err := libvirtCheckName("guest", name); err != nil {
+		return "", err
+	}
+	g, err := l.Get(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	return libvirtDomain(g.Name), nil
+}
+
+// Start implements Host.
+func (l *Libvirt) Start(ctx context.Context, name string) error {
+	dom, err := l.guestDomain(ctx, name)
+	if err != nil {
+		return err
+	}
+	_, err = l.virsh(ctx, "start", dom)
+	return err
+}
+
+// Stop implements Host.
+func (l *Libvirt) Stop(ctx context.Context, name string) error {
+	dom, err := l.guestDomain(ctx, name)
+	if err != nil {
+		return err
+	}
+	return l.destroy(ctx, dom)
+}
+
+func (l *Libvirt) destroy(ctx context.Context, dom string) error {
+	if _, err := l.virsh(ctx, "destroy", dom); err != nil && !libvirtNotRunning(err) {
+		return err
+	}
+	return nil
+}
+
+// Shutdown implements Host.
+func (l *Libvirt) Shutdown(ctx context.Context, name string, grace time.Duration) error {
+	dom, err := l.guestDomain(ctx, name)
+	if err != nil {
+		return err
+	}
+	if _, err := l.virsh(ctx, "shutdown", dom); err != nil {
+		if libvirtNotRunning(err) {
+			return nil
+		}
+		return err
+	}
+	deadline := time.Now().Add(grace)
+	for {
+		st, err := l.state(ctx, dom)
+		if err != nil {
+			return err
+		}
+		if st != StateRunning {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return l.destroy(ctx, dom)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(l.pollEvery):
+		}
+	}
+}
+
+// Delete implements Host.
+func (l *Libvirt) Delete(ctx context.Context, name string) error {
+	dom, err := l.guestDomain(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := l.destroy(ctx, dom); err != nil {
+		return err
+	}
+	if _, err := l.virsh(ctx, "undefine", dom, "--nvram", "--snapshots-metadata"); err != nil {
+		return err
+	}
+	if _, err := l.virsh(ctx, "vol-delete", "--pool", l.pool, libvirtGuestVol(name)); err != nil && !libvirtNoVol(err) {
+		return err
+	}
+	return nil
+}
+
+func (l *Libvirt) state(ctx context.Context, dom string) (State, error) {
+	out, err := l.virsh(ctx, "domstate", dom)
+	if err != nil {
+		if libvirtNoDomain(err) {
+			return StateUnknown, fmt.Errorf("%w: %q", ErrNotFound, strings.TrimPrefix(dom, libvirtPrefix))
+		}
+		return StateUnknown, err
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "running", "idle", "in shutdown":
+		return StateRunning, nil
+	case "shut off", "crashed":
+		return StateStopped, nil
+	}
+	return StateUnknown, nil
+}
+
+func (l *Libvirt) labels(ctx context.Context, dom string) (Labels, bool, error) {
+	out, err := l.virsh(ctx, "desc", dom)
+	if err != nil {
+		if libvirtNoDomain(err) {
+			return Labels{}, false, fmt.Errorf("%w: %q", ErrNotFound, strings.TrimPrefix(dom, libvirtPrefix))
+		}
+		return Labels{}, false, err
+	}
+	d := strings.TrimSpace(string(out))
+	if !strings.HasPrefix(d, strings.TrimSpace(libvirtTagsPrefix)) {
+		return Labels{}, false, nil
+	}
+	lab, ok := ParseTags(strings.Fields(strings.TrimPrefix(d, strings.TrimSpace(libvirtTagsPrefix))))
+	return lab, ok, nil
+}
+
+// Get implements Host.
+func (l *Libvirt) Get(ctx context.Context, name string) (Guest, error) {
+	if err := libvirtCheckName("guest", name); err != nil {
+		return Guest{}, err
+	}
+	return l.guest(ctx, libvirtDomain(name))
+}
+
+func (l *Libvirt) guest(ctx context.Context, dom string) (Guest, error) {
+	name := strings.TrimPrefix(dom, libvirtPrefix)
+	lab, managed, err := l.labels(ctx, dom)
+	if err != nil {
+		return Guest{}, err
+	}
+	if !managed {
+		return Guest{}, fmt.Errorf("%w: %q", ErrNotFound, name)
+	}
+	st, err := l.state(ctx, dom)
+	if err != nil {
+		return Guest{}, err
+	}
+	g := Guest{Name: name, State: st, Labels: lab}
+	if st == StateRunning {
+		if out, err := l.virsh(ctx, "domifaddr", dom, "--source", "lease"); err == nil {
+			g.Addr = libvirtAddr(out)
+		}
+	}
+	return g, nil
+}
+
+// libvirtAddr picks the first IPv4 address from domifaddr output.
+func libvirtAddr(out []byte) string {
+	for _, ln := range libvirtLines(out) {
+		f := strings.Fields(ln)
+		if len(f) >= 4 && f[2] == "ipv4" {
+			return strings.SplitN(f[3], "/", 2)[0]
+		}
+	}
+	return ""
+}
+
+// List implements Host.
+func (l *Libvirt) List(ctx context.Context) ([]Guest, error) {
+	out, err := l.virsh(ctx, "list", "--all", "--name")
+	if err != nil {
+		return nil, err
+	}
+	var gs []Guest
+	for _, dom := range libvirtLines(out) {
+		if !strings.HasPrefix(dom, libvirtPrefix) {
+			continue
+		}
+		g, err := l.guest(ctx, dom)
+		if errors.Is(err, ErrNotFound) {
+			continue // not ours, or removed while we listed
+		}
+		if err != nil {
+			return nil, err
+		}
+		gs = append(gs, g)
+	}
+	sort.Slice(gs, func(i, j int) bool { return gs[i].Name < gs[j].Name })
+	return gs, nil
+}
+
+func (l *Libvirt) snapNames(ctx context.Context, dom string) ([]string, error) {
+	out, err := l.virsh(ctx, "snapshot-list", dom, "--name")
+	if err != nil {
+		return nil, err
+	}
+	return libvirtLines(out), nil
+}
+
+// Snapshot implements Host. The snapshot is internal to the qcow2 disk, so the
+// guest must be stopped.
+func (l *Libvirt) Snapshot(ctx context.Context, name, snap string) error {
+	dom, err := l.guestDomain(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := libvirtCheckName("snapshot", snap); err != nil {
+		return err
+	}
+	names, err := l.snapNames(ctx, dom)
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if n == snap {
+			return fmt.Errorf("%w: %q", ErrSnapshotExists, snap)
+		}
+	}
+	_, err = l.virsh(ctx, "snapshot-create-as", dom, "--name", snap)
+	return err
+}
+
+// Snapshots implements Host, oldest first.
+func (l *Libvirt) Snapshots(ctx context.Context, name string) ([]Snapshot, error) {
+	dom, err := l.guestDomain(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	names, err := l.snapNames(ctx, dom)
+	if err != nil {
+		return nil, err
+	}
+	snaps := make([]Snapshot, 0, len(names))
+	for _, n := range names {
+		s := Snapshot{Name: n}
+		if out, err := l.virsh(ctx, "snapshot-dumpxml", dom, n); err == nil {
+			s.Created = libvirtCreated(out)
+		}
+		snaps = append(snaps, s)
+	}
+	sort.SliceStable(snaps, func(i, j int) bool { return snaps[i].Created.Before(snaps[j].Created) })
+	return snaps, nil
+}
+
+var libvirtCreationTime = regexp.MustCompile(`<creationTime>\s*(\d+)\s*</creationTime>`)
+
+// libvirtCreated reads the creation time, in epoch seconds, out of the
+// snapshot's XML (`snapshot-info` of libvirt 12 has no such line).
+func libvirtCreated(xml []byte) time.Time {
+	m := libvirtCreationTime.FindSubmatch(xml)
+	if m == nil {
+		return time.Time{}
+	}
+	n, err := strconv.ParseInt(string(m[1]), 10, 64)
+	if err != nil || n <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(n, 0).UTC()
+}
+
+func (l *Libvirt) requireSnap(ctx context.Context, dom, snap string) error {
+	if err := libvirtCheckName("snapshot", snap); err != nil {
+		return err
+	}
+	names, err := l.snapNames(ctx, dom)
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if n == snap {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %q", ErrSnapshotNotFound, snap)
+}
+
+// Restore implements Host.
+func (l *Libvirt) Restore(ctx context.Context, name, snap string) error {
+	dom, err := l.guestDomain(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := l.requireSnap(ctx, dom, snap); err != nil {
+		return err
+	}
+	_, err = l.virsh(ctx, "snapshot-revert", dom, snap)
+	return err
+}
+
+// DeleteSnapshot implements Host.
+func (l *Libvirt) DeleteSnapshot(ctx context.Context, name, snap string) error {
+	dom, err := l.guestDomain(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := l.requireSnap(ctx, dom, snap); err != nil {
+		return err
+	}
+	_, err = l.virsh(ctx, "snapshot-delete", dom, snap)
+	return err
+}
+
+var (
+	libvirtUUIDRe = regexp.MustCompile(`(?s)\s*<uuid>.*?</uuid>`)
+	libvirtMACRe  = regexp.MustCompile(`(?s)\s*<mac\b[^>]*/>`)
+	libvirtDescRe = regexp.MustCompile(`(?s)\s*<description>.*?</description>`)
+	libvirtNameRe = regexp.MustCompile(`<name>[^<]*</name>`)
+)
+
+// libvirtCloneXML rewrites the dumpxml of a guest into the definition of its
+// clone: a new name, labels and disk path, and no uuid or MAC address, so
+// libvirt assigns fresh ones.
+func libvirtCloneXML(src, newName, oldPath, newPath, tags string) string {
+	esc := func(s string) string {
+		var b bytes.Buffer
+		_ = xml.EscapeText(&b, []byte(s))
+		return b.String()
+	}
+	x := libvirtUUIDRe.ReplaceAllString(src, "")
+	x = libvirtMACRe.ReplaceAllString(x, "")
+	x = libvirtDescRe.ReplaceAllString(x, "")
+	named := false
+	x = libvirtNameRe.ReplaceAllStringFunc(x, func(m string) string {
+		if named {
+			return m // only the domain's own name changes, not a device's
+		}
+		named = true
+		return "<name>" + esc(libvirtDomain(newName)) + "</name>\n  <description>" + libvirtTagsPrefix + esc(tags) + "</description>"
+	})
+	return strings.ReplaceAll(x, esc(oldPath), esc(newPath))
+}
+
+// Clone implements Host. The new disk is a full copy made by libvirt.
+func (l *Libvirt) Clone(ctx context.Context, name, newName string, labels Labels) error {
+	src, err := l.guestDomain(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := libvirtCheckName("guest", newName); err != nil {
+		return err
+	}
+	dst := libvirtDomain(newName)
+	exists, err := l.exists(ctx, dst)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return fmt.Errorf("%w: %q", ErrExists, newName)
+	}
+	xmlOut, err := l.virsh(ctx, "dumpxml", src, "--inactive")
+	if err != nil {
+		return err
+	}
+	oldPath, err := l.virsh(ctx, "vol-path", "--pool", l.pool, libvirtGuestVol(name))
+	if err != nil {
+		return err
+	}
+	newVol := libvirtGuestVol(newName)
+	if _, err := l.virsh(ctx, "vol-clone", "--pool", l.pool, libvirtGuestVol(name), newVol); err != nil {
+		return fmt.Errorf("copy disk: %w", err)
+	}
+	cleanup := func() {
+		_, _ = l.virsh(context.WithoutCancel(ctx), "vol-delete", "--pool", l.pool, newVol)
+	}
+	newPath, err := l.virsh(ctx, "vol-path", "--pool", l.pool, newVol)
+	if err != nil {
+		cleanup()
+		return err
+	}
+	doc := libvirtCloneXML(string(xmlOut), newName, strings.TrimSpace(string(oldPath)), strings.TrimSpace(string(newPath)), strings.Join(labels.Tags(), " "))
+	if err := l.withTemp(doc, func(p string) error {
+		_, err := l.virsh(ctx, "define", p)
+		return err
+	}); err != nil {
+		cleanup()
+		return fmt.Errorf("define clone: %w", err)
+	}
+	return nil
+}
+
+// DialAgent implements Host: the guest's first serial port through
+// `virsh console`, which libvirt relays over the connection (ssh or TLS).
+func (l *Libvirt) DialAgent(ctx context.Context, name string) (io.ReadWriteCloser, error) {
+	dom, err := l.guestDomain(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if libvirtPassword.MatchString(l.uri) {
+		return nil, errors.New("the libvirt URI carries a password; use ssh keys or the libvirt auth file")
+	}
+	return libvirtDialConsole(ctx, l, []string{"-c", l.uri, "console", dom, "--force"})
+}
+
+// Screenshot implements Host.
+func (l *Libvirt) Screenshot(ctx context.Context, name string) ([]byte, error) {
+	dom, err := l.guestDomain(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	data, err := l.grab(ctx, dom)
+	if err != nil {
+		return nil, err
+	}
+	if bytes.HasPrefix(data, []byte("\x89PNG")) {
+		return data, nil
+	}
+	return qemu.PPMToPNG(bytes.NewReader(data))
+}
+
+func (l *Libvirt) grab(ctx context.Context, dom string) ([]byte, error) {
+	f, err := os.CreateTemp("", "backroom-shot-*")
+	if err != nil {
+		return nil, err
+	}
+	path := f.Name()
+	_ = f.Close()
+	defer func() { _ = os.Remove(path) }()
+	if _, err := l.virsh(ctx, "screenshot", dom, path); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path) //nolint:gosec // our own temp file
+}
+
+// libvirtDisplaySize reads the pixel size from a PPM or PNG screenshot.
+func libvirtDisplaySize(data []byte) (w, h int, err error) {
+	if bytes.HasPrefix(data, []byte("\x89PNG")) {
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+		return cfg.Width, cfg.Height, err
+	}
+	return qemu.PPMSize(bytes.NewReader(data))
+}
+
+// libvirtQMP runs QMP commands through virsh qemu-monitor-command.
+type libvirtQMP struct {
+	ctx context.Context //nolint:containedctx // adapts the context-free qemu.Executor interface
+	l   *Libvirt
+	dom string
+}
+
+var _ qemu.Executor = libvirtQMP{}
+
+// Execute implements qemu.Executor.
+func (q libvirtQMP) Execute(command string, args any) (json.RawMessage, error) {
+	req := map[string]any{"execute": command}
+	if args != nil {
+		req["arguments"] = args
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	out, err := q.l.virsh(q.ctx, "qemu-monitor-command", q.dom, string(body))
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Return json.RawMessage `json:"return"`
+		Error  *struct {
+			Desc string `json:"desc"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("qemu monitor reply: %w", err)
+	}
+	if resp.Error != nil {
+		return nil, fmt.Errorf("qemu %s: %s", command, resp.Error.Desc)
+	}
+	return resp.Return, nil
+}
+
+// Input implements Host through QMP, so it reaches the guest's own keyboard
+// and tablet and never the host's.
+func (l *Libvirt) Input(ctx context.Context, name string, ev InputEvent) error {
+	dom, err := l.guestDomain(ctx, name)
+	if err != nil {
+		return err
+	}
+	q := libvirtQMP{ctx: ctx, l: l, dom: dom}
+	switch ev.Kind {
+	case input.KindKey:
+		return qemu.SendKeySpec(q, ev.Keys)
+	case input.KindType:
+		return qemu.SendText(q, ev.Keys, l.typePause)
+	case input.KindClick, input.KindMove:
+	default:
+		return fmt.Errorf("unknown input kind %q", ev.Kind)
+	}
+	data, err := l.grab(ctx, dom)
+	if err != nil {
+		return err
+	}
+	w, h, err := libvirtDisplaySize(data)
+	if err != nil {
+		return err
+	}
+	button := ""
+	if ev.Kind == input.KindClick {
+		button = ev.Button
+		if button == "" {
+			button = input.ButtonLeft
+		}
+	}
+	return qemu.SendPointer(q, ev.X, ev.Y, w, h, button)
+}

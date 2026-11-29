@@ -116,6 +116,7 @@ func newRoot(d Deps) (*cobra.Command, *options) {
 		newDoctorCmd(d, opts),
 		newInputCmd(d, opts),
 		newPortfwdCmd(d, opts),
+		newReapCmd(d, opts),
 	)
 	return root, opts
 }

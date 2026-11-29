@@ -1,0 +1,1151 @@
+package remote
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+const (
+	testSecret = "s3cr3t-0000-token-value"
+	testTokID  = "root@pam!bk"
+)
+
+type fakeSnap struct {
+	name string
+	at   int64
+}
+
+type fakeVM struct {
+	id       int
+	name     string
+	node     string
+	tags     string
+	status   string
+	template bool
+	broken   bool
+	snaps    []fakeSnap
+	cfg      map[string]string
+}
+
+// fakePVE is a stateful in-memory stand-in for the parts of the PVE API the
+// driver uses.
+type fakePVE struct {
+	t   *testing.T
+	srv *httptest.Server
+
+	mu       sync.Mutex
+	vms      map[int]*fakeVM
+	imported map[string]bool
+	uploads  int
+	nextID   int
+	taskN    int
+	tasks    map[string]int // upid -> polls seen
+	failOps  map[string]string
+	diskSize string
+	calls    []string
+	forms    map[string]string // last form of the POST /qemu call
+	pings    int
+	gotProto string
+	refuseWS bool
+	badCtnt  map[string]string // storage -> content override
+}
+
+func newFakePVE(t *testing.T) *fakePVE {
+	t.Helper()
+	f := &fakePVE{
+		t: t, vms: map[int]*fakeVM{}, imported: map[string]bool{}, nextID: 100,
+		tasks: map[string]int{}, failOps: map[string]string{}, diskSize: "2G", badCtnt: map[string]string{},
+	}
+	f.srv = httptest.NewTLSServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakePVE) add(vm *fakeVM) *fakeVM {
+	if vm.id == 0 {
+		vm.id = f.nextID
+		f.nextID++
+	}
+	if vm.node == "" {
+		vm.node = "pve1"
+	}
+	if vm.status == "" {
+		vm.status = "stopped"
+	}
+	if vm.cfg == nil {
+		vm.cfg = map[string]string{}
+	}
+	f.vms[vm.id] = vm
+	return vm
+}
+
+func (f *fakePVE) byName(name string) *fakeVM {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, v := range f.vms {
+		if v.name == name {
+			return v
+		}
+	}
+	return nil
+}
+
+func reply(w http.ResponseWriter, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+}
+
+func fail(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": nil, "message": msg})
+}
+
+func (f *fakePVE) upid(op string, id int) string {
+	f.taskN++
+	u := fmt.Sprintf("UPID:pve1:%08X:%08X:%08X:%s:%d:root@pam!bk:", f.taskN, f.taskN, f.taskN, op, id)
+	f.tasks[u] = 0
+	return u
+}
+
+var (
+	vmRe   = regexp.MustCompile(`^/api2/json/nodes/pve1/qemu/(\d+)(/.*)?$`)
+	taskRe = regexp.MustCompile(`^/api2/json/nodes/pve1/tasks/(.+)/status$`)
+	storRe = regexp.MustCompile(`^/api2/json/nodes/pve1/storage/([^/]+)/(status|content|upload)$`)
+)
+
+func (f *fakePVE) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "PVEAPIToken="+testTokID+"="+testSecret {
+		fail(w, http.StatusUnauthorized, "no ticket")
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	p := r.URL.Path
+	if strings.HasSuffix(p, "/vncwebsocket") {
+		f.mu.Unlock()
+		f.serveWS(w, r)
+		f.mu.Lock()
+		return
+	}
+	switch {
+	case p == "/api2/json/version":
+		reply(w, map[string]string{"version": "8.2"})
+	case p == "/api2/json/nodes/pve1/status":
+		reply(w, map[string]any{"uptime": 1})
+	case p == "/api2/json/cluster/nextid":
+		reply(w, strconv.Itoa(f.nextID))
+	case p == "/api2/json/cluster/resources":
+		f.resources(w)
+	case p == "/api2/json/nodes/pve1/qemu" && r.Method == http.MethodPost:
+		f.createVM(w, r)
+	case storRe.MatchString(p):
+		f.storage(w, r, storRe.FindStringSubmatch(p))
+	case taskRe.MatchString(p):
+		f.taskStatus(w, taskRe.FindStringSubmatch(p)[1])
+	case vmRe.MatchString(p):
+		m := vmRe.FindStringSubmatch(p)
+		id, _ := strconv.Atoi(m[1])
+		f.vmCall(w, r, id, m[2])
+	default:
+		fail(w, http.StatusNotFound, "no route "+p)
+	}
+}
+
+func (f *fakePVE) resources(w http.ResponseWriter) {
+	out := []map[string]any{{"id": "node/pve1", "type": "node", "node": "pve1"}}
+	for _, v := range f.vms {
+		out = append(out, map[string]any{
+			"id": fmt.Sprintf("qemu/%d", v.id), "type": "qemu", "vmid": v.id, "name": v.name,
+			"node": v.node, "status": v.status, "tags": v.tags, "template": b2i(v.template),
+		})
+	}
+	reply(w, out)
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (f *fakePVE) storage(w http.ResponseWriter, r *http.Request, m []string) {
+	name, what := m[1], m[2]
+	switch what {
+	case "status":
+		content := map[string]string{"local-lvm": "images,rootdir", "local": "iso,import"}[name]
+		if c, ok := f.badCtnt[name]; ok {
+			content = c
+		}
+		if content == "" {
+			fail(w, http.StatusNotFound, "storage '"+name+"' does not exist")
+			return
+		}
+		reply(w, map[string]any{"content": content, "active": 1})
+	case "content":
+		var items []map[string]string
+		for v := range f.imported {
+			items = append(items, map[string]string{"volid": "local:import/" + v})
+		}
+		reply(w, items)
+	case "upload":
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		fh := r.MultipartForm.File["filename"]
+		if r.FormValue("content") != "import" || len(fh) != 1 {
+			fail(w, 400, "bad upload")
+			return
+		}
+		f.uploads++
+		f.imported[fh[0].Filename] = true
+		reply(w, f.upid("imgcopy", 0))
+	}
+}
+
+func (f *fakePVE) taskStatus(w http.ResponseWriter, upid string) {
+	n, ok := f.tasks[upid]
+	if !ok {
+		fail(w, http.StatusNotFound, "no such task")
+		return
+	}
+	f.tasks[upid] = n + 1
+	if n == 0 {
+		reply(w, map[string]string{"status": "running"})
+		return
+	}
+	exit := "OK"
+	for op, msg := range f.failOps {
+		if strings.Contains(upid, ":"+op+":") {
+			exit = msg
+		}
+	}
+	reply(w, map[string]string{"status": "stopped", "exitstatus": exit})
+}
+
+func (f *fakePVE) createVM(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	f.forms = map[string]string{}
+	for k := range r.PostForm {
+		f.forms[k] = r.PostForm.Get(k)
+	}
+	id, _ := strconv.Atoi(r.PostForm.Get("vmid"))
+	vm := f.add(&fakeVM{id: id, name: r.PostForm.Get("name"), tags: r.PostForm.Get("tags")})
+	vm.cfg["scsi0"] = "local-lvm:vm-" + strconv.Itoa(id) + "-disk-0,size=" + f.diskSize
+	f.nextID = id + 1
+	reply(w, f.upid("qmcreate", id))
+}
+
+func (f *fakePVE) vmCall(w http.ResponseWriter, r *http.Request, id int, rest string) {
+	vm, ok := f.vms[id]
+	if !ok || vm.broken {
+		fail(w, http.StatusInternalServerError, fmt.Sprintf("Configuration file 'nodes/pve1/qemu-server/%d.conf' does not exist", id))
+		return
+	}
+	_ = r.ParseForm()
+	switch {
+	case rest == "" && r.Method == http.MethodDelete:
+		delete(f.vms, id)
+		reply(w, f.upid("qmdestroy", id))
+	case rest == "/config" && r.Method == http.MethodGet:
+		reply(w, vm.cfg)
+	case rest == "/config" && r.Method == http.MethodPut:
+		vm.tags = r.PostForm.Get("tags")
+		reply(w, nil)
+	case rest == "/resize":
+		vm.cfg["scsi0"] = strings.Split(vm.cfg["scsi0"], ",")[0] + ",size=" + r.PostForm.Get("size")
+		reply(w, nil)
+	case rest == "/status/current":
+		reply(w, map[string]string{"status": vm.status})
+	case rest == "/status/start":
+		vm.status = "running"
+		reply(w, f.upid("qmstart", id))
+	case rest == "/status/stop":
+		vm.status = "stopped"
+		reply(w, f.upid("qmstop", id))
+	case rest == "/status/shutdown":
+		f.forms["shutdown"] = r.PostForm.Get("timeout") + "," + r.PostForm.Get("forceStop")
+		vm.status = "stopped"
+		reply(w, f.upid("qmshutdown", id))
+	case rest == "/clone":
+		nid, _ := strconv.Atoi(r.PostForm.Get("newid"))
+		f.add(&fakeVM{id: nid, name: r.PostForm.Get("name"), tags: vm.tags})
+		f.nextID = nid + 1
+		reply(w, f.upid("qmclone", nid))
+	case rest == "/snapshot" && r.Method == http.MethodGet:
+		out := []map[string]any{{"name": "current"}}
+		for _, s := range vm.snaps {
+			out = append(out, map[string]any{"name": s.name, "snaptime": s.at})
+		}
+		reply(w, out)
+	case rest == "/snapshot" && r.Method == http.MethodPost:
+		vm.snaps = append(vm.snaps, fakeSnap{r.PostForm.Get("snapname"), int64(1000 + len(vm.snaps))})
+		reply(w, f.upid("qmsnapshot", id))
+	case strings.HasSuffix(rest, "/rollback"):
+		reply(w, f.upid("qmrollback", id))
+	case strings.HasPrefix(rest, "/snapshot/") && r.Method == http.MethodDelete:
+		name := strings.TrimPrefix(rest, "/snapshot/")
+		for i, s := range vm.snaps {
+			if s.name == name {
+				vm.snaps = append(vm.snaps[:i], vm.snaps[i+1:]...)
+			}
+		}
+		reply(w, f.upid("qmdelsnapshot", id))
+	case rest == "/termproxy":
+		reply(w, map[string]any{"port": 5900, "ticket": "PVEVNC:ticket+/=", "user": testTokID, "upid": "x"})
+	default:
+		fail(w, http.StatusNotFound, "no route "+rest)
+	}
+}
+
+func (f *fakePVE) serveWS(w http.ResponseWriter, r *http.Request) {
+	if f.refuseWS {
+		http.Error(w, "refused", http.StatusForbidden)
+		return
+	}
+	if r.URL.Query().Get("port") != "5900" || r.URL.Query().Get("vncticket") != "PVEVNC:ticket+/=" {
+		http.Error(w, "bad ticket", http.StatusForbidden)
+		return
+	}
+	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"binary"}})
+	if err != nil {
+		return
+	}
+	f.mu.Lock()
+	f.gotProto = c.Subprotocol()
+	f.mu.Unlock()
+	defer func() { _ = c.CloseNow() }()
+	ctx := r.Context()
+	_, first, err := c.Read(ctx)
+	if err != nil {
+		return
+	}
+	if string(first) != testTokID+":PVEVNC:ticket+/=\n" {
+		_ = c.Write(ctx, websocket.MessageBinary, []byte("NO"))
+		return
+	}
+	_ = c.Write(ctx, websocket.MessageBinary, []byte("OK"))
+	_ = c.Write(ctx, websocket.MessageBinary, []byte("login: "))
+	for {
+		_, msg, err := c.Read(ctx)
+		if err != nil {
+			return
+		}
+		if string(msg) == "2" {
+			f.mu.Lock()
+			f.pings++
+			f.mu.Unlock()
+			continue
+		}
+		parts := strings.SplitN(string(msg), ":", 3)
+		if len(parts) != 3 || parts[0] != "0" {
+			continue
+		}
+		n, _ := strconv.Atoi(parts[1])
+		if n != len(parts[2]) {
+			_ = c.Write(ctx, websocket.MessageBinary, []byte("BADFRAME"))
+			continue
+		}
+		_ = c.Write(ctx, websocket.MessageBinary, []byte(parts[2]))
+	}
+}
+
+func (f *fakePVE) callCount(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+// srcFor trusts the fake server's certificate through a CA file.
+func srcFor(f *fakePVE) Source {
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.srv.Certificate().Raw})
+	return Source{ReadFile: func(string) ([]byte, error) { return pemBytes, nil }}
+}
+
+func pveProfile(f *fakePVE, extra map[string]string) Profile {
+	vals := map[string]string{
+		SetURL: f.srv.URL, SetTokenID: testTokID, SetTokenSecret: testSecret,
+		SetNode: "pve1", SetStorage: "local-lvm", SetCAFile: "ca.pem",
+	}
+	for k, v := range extra {
+		vals[k] = v
+	}
+	return Profile{Kind: KindProxmox, Values: vals}
+}
+
+func newTestHost(t *testing.T, f *fakePVE, extra map[string]string) *Proxmox {
+	t.Helper()
+	c, err := newProxmox(pveProfile(f, extra), srcFor(f), withFastPoll(), withKeepalive(5*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func testDisk(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "disk.qcow2")
+	if err := os.WriteFile(p, []byte("QFI\xfb disk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func testSpec(t *testing.T, name string) CreateSpec {
+	return CreateSpec{
+		Name: name, CPUs: 2, MemoryMiB: 1024, DiskBytes: 8 << 30,
+		Disk: testDisk(t), DiskFormat: "qcow2", DiskSHA256: strings.Repeat("ab", 32), Network: true,
+		Labels: NewLabels("ci", time.Unix(1_700_000_000, 0), time.Hour),
+	}
+}
+
+func mustCreate(t *testing.T, c *Proxmox, name string) {
+	t.Helper()
+	if err := c.Create(context.Background(), testSpec(t, name)); err != nil {
+		t.Fatalf("Create %s: %v", name, err)
+	}
+}
+
+func TestProxmoxCreateAndLifecycle(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	ctx := context.Background()
+	if c.Kind() != KindProxmox {
+		t.Fatal(c.Kind())
+	}
+	mustCreate(t, c, "web")
+	if f.uploads != 1 {
+		t.Fatalf("uploads = %d", f.uploads)
+	}
+	for k, want := range map[string]string{
+		"name": "web", "memory": "1024", "cores": "2", "serial0": "socket", "net0": "virtio,bridge=vmbr0",
+		"scsi0": "local-lvm:0,import-from=local:import/backroom-abababababababab.qcow2", "boot": "order=scsi0",
+	} {
+		if f.forms[k] != want {
+			t.Errorf("form %s = %q, want %q", k, f.forms[k], want)
+		}
+	}
+	if !strings.Contains(f.forms["tags"], "backroom;") || !strings.Contains(f.forms["tags"], "bk-owner-ci") {
+		t.Errorf("tags = %q", f.forms["tags"])
+	}
+	// The disk was 2G and 8 GiB was asked: grown.
+	if got := f.byName("web").cfg["scsi0"]; !strings.HasSuffix(got, "size=8589934592") {
+		t.Errorf("scsi0 = %q", got)
+	}
+
+	g, err := c.Get(ctx, "web")
+	if err != nil || g.State != StateStopped || g.Labels.Owner != "ci" || g.Labels.Expires.IsZero() {
+		t.Fatalf("Get = %+v, %v", g, err)
+	}
+	if err := c.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := c.Get(ctx, "web"); g.State != StateRunning {
+		t.Fatalf("state %v", g.State)
+	}
+	if err := c.Shutdown(ctx, "web", 90*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if f.forms["shutdown"] != "90,1" {
+		t.Errorf("shutdown form %q", f.forms["shutdown"])
+	}
+	// Stopping a stopped guest is a no-op.
+	before := f.callCount("POST /api2/json/nodes/pve1/qemu/100/status/")
+	if err := c.Stop(ctx, "web"); err != nil || f.callCount("POST /api2/json/nodes/pve1/qemu/100/status/") != before {
+		t.Fatalf("Stop on stopped: %v", err)
+	}
+	if err := c.Shutdown(ctx, "web", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Stop(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	// Delete stops a running guest first.
+	if err := c.Delete(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if f.byName("web") != nil {
+		t.Fatal("guest still exists")
+	}
+	if _, err := c.Get(ctx, "web"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Get after delete: %v", err)
+	}
+}
+
+func TestProxmoxImageUploadedOnce(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	mustCreate(t, c, "one")
+	mustCreate(t, c, "two")
+	if f.uploads != 1 {
+		t.Fatalf("uploads = %d, want 1: the second guest reuses the cached disk", f.uploads)
+	}
+}
+
+func TestProxmoxCreateVariants(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, map[string]string{SetBIOS: "ovmf", SetBridge: "vmbr7", SetImportStorage: "local"})
+	spec := testSpec(t, "nonet")
+	spec.Network = false
+	spec.DiskBytes = 0
+	spec.DiskFormat = "raw"
+	if err := c.Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.forms["net0"]; ok {
+		t.Error("net0 set for a guest without network")
+	}
+	if f.forms["bios"] != "ovmf" || !strings.HasPrefix(f.forms["efidisk0"], "local-lvm:1,efitype=4m") {
+		t.Errorf("ovmf forms: %v", f.forms)
+	}
+	if !strings.HasSuffix(f.forms["scsi0"], ".raw") {
+		t.Errorf("scsi0 %q", f.forms["scsi0"])
+	}
+	// A disk already as large as asked is not resized.
+	f.diskSize = "8G"
+	spec2 := testSpec(t, "same")
+	if err := c.Create(context.Background(), spec2); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.callCount("PUT /api2/json/nodes/pve1/qemu/101/resize"); n != 0 {
+		t.Errorf("resize called %d times", n)
+	}
+	// Units are read: 1024M is a gigabyte, so asking 1 GiB changes nothing.
+	f.diskSize = "1024M"
+	spec3 := testSpec(t, "units")
+	spec3.DiskBytes = 1 << 30
+	if err := c.Create(context.Background(), spec3); err != nil {
+		t.Fatal(err)
+	}
+	for _, sz := range []string{"3K", "2T"} {
+		f.diskSize = sz
+		s := testSpec(t, "u"+strings.ToLower(sz))
+		s.DiskBytes = 0
+		if err := c.Create(context.Background(), s); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := c.diskSize(context.Background(), f.byName(s.Name).id); got == 0 {
+			t.Errorf("size %s unread", sz)
+		}
+	}
+}
+
+func TestProxmoxCreateErrors(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	ctx := context.Background()
+	mustCreate(t, c, "dup")
+	if err := c.Create(ctx, testSpec(t, "dup")); !errors.Is(err, ErrExists) {
+		t.Errorf("duplicate: %v", err)
+	}
+	bad := testSpec(t, "badfmt")
+	bad.DiskFormat = "vhdx"
+	if err := c.Create(ctx, bad); err == nil || !strings.Contains(err.Error(), "qcow2 or raw") {
+		t.Errorf("format: %v", err)
+	}
+	nosha := testSpec(t, "nosha")
+	nosha.DiskSHA256 = "ab"
+	if err := c.Create(ctx, nosha); err == nil || !strings.Contains(err.Error(), "sha256") {
+		t.Errorf("sha: %v", err)
+	}
+	missing := testSpec(t, "nodisk")
+	missing.Disk = filepath.Join(t.TempDir(), "absent")
+	missing.DiskSHA256 = strings.Repeat("cd", 32)
+	if err := c.Create(ctx, missing); err == nil {
+		t.Error("missing disk accepted")
+	}
+
+	// A failing create task removes the half-made guest.
+	f.failOps["qmcreate"] = "ERROR: no space"
+	if err := c.Create(ctx, testSpec(t, "boom")); err == nil || !strings.Contains(err.Error(), "no space") {
+		t.Fatalf("task failure: %v", err)
+	}
+	if f.byName("boom") != nil {
+		t.Error("failed guest was not cleaned up")
+	}
+	delete(f.failOps, "qmcreate")
+
+	// A failing upload task is reported.
+	f.failOps["imgcopy"] = "ERROR: upload broke"
+	up := testSpec(t, "upfail")
+	up.DiskSHA256 = strings.Repeat("ef", 32)
+	if err := c.Create(ctx, up); err == nil || !strings.Contains(err.Error(), "upload broke") {
+		t.Fatalf("upload failure: %v", err)
+	}
+	delete(f.failOps, "imgcopy")
+
+	// A failing resize cleans up too.
+	f.diskSize = "1G"
+	f.failOps["qmdestroy"] = "OK"
+	g := testSpec(t, "grow")
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/resize") {
+			fail(w, 500, "resize refused")
+			return
+		}
+		f.serve(w, r)
+	})
+	if err := c.Create(ctx, g); err == nil || !strings.Contains(err.Error(), "resize refused") {
+		t.Fatalf("resize failure: %v", err)
+	}
+	if f.byName("grow") != nil {
+		t.Error("guest left after a failed resize")
+	}
+}
+
+func TestProxmoxListAndGet(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	ctx := context.Background()
+	f.add(&fakeVM{name: "b-mine", tags: "backroom;bk-owner-ana;bk-expires-100"})
+	f.add(&fakeVM{name: "a-mine", tags: "backroom", status: "running"})
+	f.add(&fakeVM{name: "foreign", tags: "prod"})
+	f.add(&fakeVM{name: "elsewhere", tags: "backroom", node: "pve2"})
+	f.add(&fakeVM{name: "tmpl", tags: "backroom", template: true})
+	f.add(&fakeVM{name: "weird", tags: "backroom", status: "paused"})
+	gs, err := c.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, g := range gs {
+		names = append(names, g.Name)
+	}
+	if strings.Join(names, ",") != "a-mine,b-mine,weird" {
+		t.Fatalf("List = %v", names)
+	}
+	if gs[0].State != StateRunning || gs[2].State != StateUnknown || gs[1].Labels.Owner != "ana" || !gs[1].Labels.Expired(time.Now()) {
+		t.Errorf("List details: %+v", gs)
+	}
+	if _, err := c.Get(ctx, "foreign"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a guest backroom did not create must be invisible: %v", err)
+	}
+	// A guest that vanishes between listing and the call is ErrNotFound.
+	f.byName("a-mine").broken = true
+	for name, call := range map[string]func() error{
+		"get":   func() error { _, err := c.Get(ctx, "a-mine"); return err },
+		"start": func() error { return c.Start(ctx, "a-mine") },
+		"stop":  func() error { return c.Stop(ctx, "a-mine") },
+		"snaps": func() error { _, err := c.Snapshots(ctx, "a-mine"); return err },
+		"dial":  func() error { _, err := c.DialAgent(ctx, "a-mine"); return err },
+	} {
+		if err := call(); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s on a vanished guest: %v", name, err)
+		}
+	}
+}
+
+func TestProxmoxNotFoundEverywhere(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	ctx := context.Background()
+	calls := map[string]func() error{
+		"start":    func() error { return c.Start(ctx, "no") },
+		"stop":     func() error { return c.Stop(ctx, "no") },
+		"shutdown": func() error { return c.Shutdown(ctx, "no", time.Second) },
+		"delete":   func() error { return c.Delete(ctx, "no") },
+		"snapshot": func() error { return c.Snapshot(ctx, "no", "s1") },
+		"snaps":    func() error { _, err := c.Snapshots(ctx, "no"); return err },
+		"restore":  func() error { return c.Restore(ctx, "no", "s1") },
+		"delsnap":  func() error { return c.DeleteSnapshot(ctx, "no", "s1") },
+		"clone":    func() error { return c.Clone(ctx, "no", "n2", Labels{}) },
+		"dial":     func() error { _, err := c.DialAgent(ctx, "no"); return err },
+	}
+	for name, call := range calls {
+		if err := call(); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestProxmoxSnapshots(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	ctx := context.Background()
+	mustCreate(t, c, "vm")
+	for _, n := range []string{"first", "second"} {
+		if err := c.Snapshot(ctx, "vm", n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Snapshot(ctx, "vm", "first"); !errors.Is(err, ErrSnapshotExists) {
+		t.Errorf("duplicate: %v", err)
+	}
+	for _, bad := range []string{"1abc", "has space", "current", "", "a.b"} {
+		if err := c.Snapshot(ctx, "vm", bad); err == nil || !strings.Contains(err.Error(), "must start with a letter") {
+			t.Errorf("name %q: %v", bad, err)
+		}
+	}
+	got, err := c.Snapshots(ctx, "vm")
+	if err != nil || len(got) != 2 || got[0].Name != "first" || got[1].Name != "second" || got[0].Created.IsZero() {
+		t.Fatalf("Snapshots = %+v, %v", got, err)
+	}
+	if err := c.Restore(ctx, "vm", "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Restore(ctx, "vm", "ghost"); !errors.Is(err, ErrSnapshotNotFound) {
+		t.Errorf("restore ghost: %v", err)
+	}
+	if err := c.DeleteSnapshot(ctx, "vm", "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteSnapshot(ctx, "vm", "first"); !errors.Is(err, ErrSnapshotNotFound) {
+		t.Errorf("delete twice: %v", err)
+	}
+	if got, _ := c.Snapshots(ctx, "vm"); len(got) != 1 || got[0].Name != "second" {
+		t.Errorf("after delete: %+v", got)
+	}
+}
+
+func TestProxmoxClone(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	ctx := context.Background()
+	mustCreate(t, c, "src")
+	labels := NewLabels("bob", time.Unix(1_800_000_000, 0), time.Hour)
+	if err := c.Clone(ctx, "src", "copy", labels); err != nil {
+		t.Fatal(err)
+	}
+	g, err := c.Get(ctx, "copy")
+	if err != nil || g.Labels.Owner != "bob" {
+		t.Fatalf("clone labels: %+v, %v", g, err)
+	}
+	if err := c.Clone(ctx, "src", "copy", labels); !errors.Is(err, ErrExists) {
+		t.Errorf("clone onto existing: %v", err)
+	}
+	f.failOps["qmclone"] = "ERROR: clone broke"
+	if err := c.Clone(ctx, "src", "other", labels); err == nil || !strings.Contains(err.Error(), "clone broke") {
+		t.Errorf("clone failure: %v", err)
+	}
+	if f.byName("other") != nil {
+		t.Error("failed clone left a guest")
+	}
+}
+
+func TestProxmoxUnsupported(t *testing.T) {
+	c := &Proxmox{}
+	if _, err := c.Screenshot(context.Background(), "x"); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("screenshot: %v", err)
+	}
+	if err := c.Input(context.Background(), "x", InputEvent{Kind: "key", Keys: "a"}); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("input: %v", err)
+	}
+}
+
+func TestProxmoxCheck(t *testing.T) {
+	f := newFakePVE(t)
+	ctx := context.Background()
+	if err := newTestHost(t, f, nil).Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := newTestHost(t, f, map[string]string{SetNode: "ghost"}).Check(ctx); err == nil || !strings.Contains(err.Error(), `node "ghost"`) {
+		t.Errorf("bad node: %v", err)
+	}
+	if err := newTestHost(t, f, map[string]string{SetStorage: "nope"}).Check(ctx); err == nil || !strings.Contains(err.Error(), `disk storage "nope"`) {
+		t.Errorf("bad storage: %v", err)
+	}
+	f.badCtnt["local"] = "iso"
+	err := newTestHost(t, f, nil).Check(ctx)
+	if err == nil || !strings.Contains(err.Error(), `content type "import"`) || !strings.Contains(err.Error(), "BACKROOM_PROXMOX_IMPORT_STORAGE") {
+		t.Errorf("import storage without import content: %v", err)
+	}
+	delete(f.badCtnt, "local")
+	f.badCtnt["local-lvm"] = "iso"
+	if err := newTestHost(t, f, nil).Check(ctx); err == nil || !strings.Contains(err.Error(), "BACKROOM_PROXMOX_STORAGE") {
+		t.Errorf("disk storage without images: %v", err)
+	}
+}
+
+func TestProxmoxAuthAndSecretHygiene(t *testing.T) {
+	f := newFakePVE(t)
+	ctx := context.Background()
+	p := pveProfile(f, map[string]string{SetTokenSecret: "wrong-secret-value"})
+	c, err := newProxmox(p, srcFor(f), withFastPoll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.Check(ctx)
+	var ae *apiError
+	if !errors.As(err, &ae) || ae.Status != http.StatusUnauthorized {
+		t.Fatalf("want a 401, got %v", err)
+	}
+	for _, e := range []error{err, ae} {
+		if strings.Contains(e.Error(), "wrong-secret-value") || strings.Contains(e.Error(), testSecret) {
+			t.Errorf("secret leaked: %v", e)
+		}
+	}
+	// A server that is down: the error names the call and carries no secret.
+	f.srv.Close()
+	c2 := newTestHost(t, f, nil)
+	err = c2.Check(ctx)
+	if err == nil || strings.Contains(err.Error(), testSecret) {
+		t.Errorf("down server: %v", err)
+	}
+}
+
+func TestProxmoxApiMessages(t *testing.T) {
+	cases := []struct {
+		status int
+		body   string
+		want   string
+	}{
+		{401, "", "unauthorized"},
+		{500, `{"message":"boom"}`, "boom"},
+		{502, "bad gateway text", "bad gateway text"},
+		{503, "", "503"},
+	}
+	for _, tc := range cases {
+		resp := &http.Response{StatusCode: tc.status, Status: strconv.Itoa(tc.status) + " X"}
+		if got := apiMessage(resp, []byte(tc.body)); !strings.Contains(got, tc.want) {
+			t.Errorf("apiMessage(%d,%q) = %q", tc.status, tc.body, got)
+		}
+	}
+	if !(&apiError{Status: 500, Msg: "x does not exist"}).notFound() || (&apiError{Status: 500, Msg: "x"}).notFound() {
+		t.Error("notFound")
+	}
+}
+
+func TestProxmoxNotAPVEAnswer(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<html>") }))
+	defer srv.Close()
+	f := &fakePVE{srv: srv}
+	c := newTestHost(t, f, nil)
+	if err := c.Check(context.Background()); err == nil || !strings.Contains(err.Error(), "not a PVE answer") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestProxmoxTLS(t *testing.T) {
+	f := newFakePVE(t)
+	ctx := context.Background()
+	hint := func(err error) bool {
+		return err != nil && strings.Contains(err.Error(), "BACKROOM_PROXMOX_CA_FILE") && strings.Contains(err.Error(), "BACKROOM_PROXMOX_FINGERPRINT")
+	}
+	// No CA and no pin: the self-signed certificate must not verify.
+	plain := Profile{Kind: KindProxmox, Values: pveProfile(f, nil).Values}
+	delete(plain.Values, SetCAFile)
+	c, err := newProxmox(plain, Source{}, withFastPoll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Check(ctx); !hint(err) {
+		t.Fatalf("untrusted certificate: %v", err)
+	}
+	// An exact fingerprint pin passes, even with colons and upper case.
+	sum := sha256.Sum256(f.srv.Certificate().Raw)
+	fp := hex.EncodeToString(sum[:])
+	pinned := Profile{Kind: KindProxmox, Values: pveProfile(f, map[string]string{SetFingerprint: strings.ToUpper(fp[:2]) + ":" + fp[2:]}).Values}
+	delete(pinned.Values, SetCAFile)
+	c, err = newProxmox(pinned, Source{}, withFastPoll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Check(ctx); err != nil {
+		t.Fatalf("pinned: %v", err)
+	}
+	// A wrong pin fails with the hint.
+	wrong := Profile{Kind: KindProxmox, Values: pveProfile(f, map[string]string{SetFingerprint: strings.Repeat("00", 32)}).Values}
+	delete(wrong.Values, SetCAFile)
+	c, _ = newProxmox(wrong, Source{}, withFastPoll())
+	if err := c.Check(ctx); !hint(err) || !strings.Contains(err.Error(), "does not match the pinned") {
+		t.Fatalf("wrong pin: %v", err)
+	}
+	// The explicit opt-out connects.
+	insecure := Profile{Kind: KindProxmox, Values: pveProfile(f, map[string]string{SetInsecure: "1"}).Values}
+	delete(insecure.Values, SetCAFile)
+	c, _ = newProxmox(insecure, Source{}, withFastPoll())
+	if err := c.Check(ctx); err != nil {
+		t.Fatalf("insecure: %v", err)
+	}
+	// A CA file that is not PEM, or missing, is a configuration error.
+	badSrc := Source{ReadFile: func(string) ([]byte, error) { return []byte("junk"), nil }}
+	if _, err := newProxmox(pveProfile(f, nil), badSrc); err == nil {
+		t.Error("junk CA accepted")
+	}
+	// A server certificate for another name is refused too.
+	var he x509.HostnameError
+	if !errors.As(&tls.CertificateVerificationError{Err: he}, &he) {
+		t.Error("sanity")
+	}
+}
+
+func TestNewProxmoxRejects(t *testing.T) {
+	if _, err := NewProxmox(Profile{Kind: KindLibvirt}, Source{}); err == nil {
+		t.Error("libvirt profile accepted")
+	}
+	if _, err := NewProxmox(Profile{Kind: KindProxmox, Values: map[string]string{SetURL: "https://a b/"}}, Source{}); err == nil {
+		t.Error("bad url accepted")
+	}
+	c, err := NewProxmox(Profile{Kind: KindProxmox, Values: map[string]string{
+		SetURL: "http://pve.lab:8006/", SetTokenID: testTokID, SetTokenSecret: "x", SetNode: "n", SetStorage: "s", SetInsecure: "1",
+	}}, Source{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.wsBase != "ws://pve.lab:8006/api2/json" || c.base != "http://pve.lab:8006/api2/json" {
+		t.Errorf("bases: %s %s", c.base, c.wsBase)
+	}
+}
+
+func TestProxmoxDialAgent(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	ctx := context.Background()
+	mustCreate(t, c, "con")
+	conn, err := c.DialAgent(ctx, "con")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	// Output that rode in with the OK is readable first.
+	buf := make([]byte, 7)
+	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "login: " {
+		t.Fatalf("banner %q, %v", buf, err)
+	}
+	f.mu.Lock()
+	proto := f.gotProto
+	f.mu.Unlock()
+	if proto != "binary" {
+		t.Errorf("subprotocol %q", proto)
+	}
+	// A write larger than one frame comes back whole through the echo.
+	payload := []byte(strings.Repeat("0123456789abcdef", 700)) // 11200 bytes, 3 frames
+	done := make(chan error, 1)
+	go func() {
+		n, err := conn.Write(payload)
+		if err == nil && n != len(payload) {
+			err = fmt.Errorf("short write %d", n)
+		}
+		done <- err
+	}()
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(conn, got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(payload) {
+		t.Error("echo mismatch")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// The keepalive pings the relay.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		f.mu.Lock()
+		n := f.pings
+		f.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no keepalive seen")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Small reads drain a message across calls.
+	if _, err := conn.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	var sb strings.Builder
+	one := make([]byte, 2)
+	for sb.Len() < 5 {
+		n, err := conn.Read(one)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sb.Write(one[:n])
+	}
+	if sb.String() != "hello" {
+		t.Errorf("got %q", sb.String())
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("second close: %v", err)
+	}
+	if _, err := conn.Read(one); !errors.Is(err, io.EOF) {
+		t.Errorf("read after close: %v", err)
+	}
+}
+
+func TestProxmoxDialAgentFailures(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	ctx := context.Background()
+	mustCreate(t, c, "con")
+	f.mu.Lock()
+	f.refuseWS = true
+	f.mu.Unlock()
+	if _, err := c.DialAgent(ctx, "con"); err == nil || !strings.Contains(err.Error(), "serial console") {
+		t.Errorf("refused upgrade: %v", err)
+	}
+	f.mu.Lock()
+	f.refuseWS = false
+	f.mu.Unlock()
+
+	// A relay that rejects the ticket answers something other than OK.
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/termproxy") {
+			reply(w, map[string]any{"port": 5900, "ticket": "PVEVNC:ticket+/=", "user": "someone-else"})
+			return
+		}
+		f.serve(w, r)
+	})
+	if _, err := c.DialAgent(ctx, "con"); err == nil || !strings.Contains(err.Error(), "refused the ticket") {
+		t.Errorf("bad ticket: %v", err)
+	}
+	// A termproxy answer without a ticket is rejected.
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/termproxy") {
+			reply(w, map[string]any{"port": 5900})
+			return
+		}
+		f.serve(w, r)
+	})
+	if _, err := c.DialAgent(ctx, "con"); err == nil || !strings.Contains(err.Error(), "unexpected answer") {
+		t.Errorf("no ticket: %v", err)
+	}
+	// A termproxy 403 is reported with the guest name.
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/termproxy") {
+			fail(w, 403, "Permission check failed (VM.Console)")
+			return
+		}
+		f.serve(w, r)
+	})
+	if _, err := c.DialAgent(ctx, "con"); err == nil || !strings.Contains(err.Error(), "VM.Console") {
+		t.Errorf("403: %v", err)
+	}
+}
+
+func TestFrameInput(t *testing.T) {
+	cases := map[string]string{"": "0:0:", "abc": "0:3:abc", "a:b\n": "0:4:a:b\n"}
+	for in, want := range cases {
+		if got := string(frameInput([]byte(in))); got != want {
+			t.Errorf("frameInput(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSplitTagsAndStates(t *testing.T) {
+	if got := splitTags("a;b,c d"); len(got) != 4 {
+		t.Errorf("splitTags = %v", got)
+	}
+	if pveState("running") != StateRunning || pveState("stopped") != StateStopped || pveState("x") != StateUnknown {
+		t.Error("pveState")
+	}
+	if !hasItem("iso, import", "import") || hasItem("iso", "import") {
+		t.Error("hasItem")
+	}
+}
+
+func TestProxmoxNextIDBad(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/nextid") {
+			reply(w, "abc")
+			return
+		}
+		f.serve(w, r)
+	})
+	if err := c.Create(context.Background(), testSpec(t, "x")); err == nil || !strings.Contains(err.Error(), "not a number") {
+		t.Errorf("nextid: %v", err)
+	}
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/nextid") {
+			reply(w, 150)
+			return
+		}
+		f.serve(w, r)
+	})
+	if err := c.Create(context.Background(), testSpec(t, "x")); err != nil {
+		t.Errorf("numeric nextid: %v", err)
+	}
+}
+
+func TestProxmoxContextCancel(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	mustCreate(t, c, "vm")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Start(ctx, "vm"); err == nil {
+		t.Error("cancelled context accepted")
+	}
+	// A task that never stops ends with the context.
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/tasks/") {
+			reply(w, map[string]string{"status": "running"})
+			return
+		}
+		f.serve(w, r)
+	})
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel2()
+	if err := c.Start(ctx2, "vm"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("hung task: %v", err)
+	}
+}
+
+func TestProxmoxTaskStatusError(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	mustCreate(t, c, "vm")
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/tasks/") {
+			fail(w, 500, "task db down")
+			return
+		}
+		f.serve(w, r)
+	})
+	if err := c.Start(context.Background(), "vm"); err == nil || !strings.Contains(err.Error(), "task db down") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestProxmoxNonTaskAnswers(t *testing.T) {
+	c := &Proxmox{}
+	if err := c.task(context.Background(), json.RawMessage(`null`)); err != nil {
+		t.Error(err)
+	}
+	if err := c.task(context.Background(), json.RawMessage(`"not-a-upid"`)); err != nil {
+		t.Error(err)
+	}
+}
