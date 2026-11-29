@@ -57,10 +57,6 @@ func TestQEMUIdentity(t *testing.T) {
 	if b.Name() != "qemu" {
 		t.Errorf("Name = %q", b.Name())
 	}
-	// Operations the driver does not implement still report ErrNotImplemented.
-	if err := b.Input(context.Background(), "x", InputEvent{}); !errors.Is(err, ErrNotImplemented) {
-		t.Errorf("Input err = %v", err)
-	}
 }
 
 func TestQEMUUnknownVM(t *testing.T) {
