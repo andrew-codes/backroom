@@ -47,9 +47,9 @@ The server certificate is verified against the system roots by default. A fresh 
 ## How it works
 
 - `up` uploads the image's base disk to the import storage once (named after its digest, so the next `up` from the same image uploads nothing), creates a VM with a `scsi0` disk imported from it and grown to `resources.disk`, a virtio NIC on the bridge (none with `network.mode: none`) and `serial0` as a socket. VM ids come from the cluster's next free id.
-- The guest agent protocol runs on the guest's first serial port. backroom opens it through the API: a `termproxy` ticket for `serial0` and a websocket to `vncwebsocket`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput (about 100 KB/s). Each request opens one connection.
+- The guest agent protocol runs on the guest's first serial port. backroom opens it through the API: a `termproxy` ticket for `serial0` and a websocket to `vncwebsocket`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput (about 100 KB/s). Each request opens one connection, or all of them share one while the guest has [forwarded ports](#forwarding-ports).
 - Each guest carries tags with its owner and expiry (`backroom`, `bk-owner-...`, `bk-expires-...`). `ls`, `status`, `exec` and the other commands see only the guests of your owner. See [reaping leaked guests](#reaping-leaked-guests).
-- Proxmox allows two guests with one name, which two simultaneous creates of the same name can produce. backroom then refuses to act on that name (including `reap`, which reports the error) rather than guess; remove the extra guest by hand.
+- Proxmox allows two guests with one name, which two simultaneous creates of the same name can produce. backroom then refuses to act on that name rather than guess, with one exception: `backroom reap` lists each of the guests by vmid and deletes the expired ones by vmid, so a same-named pair that outlived its TTL is cleaned up. A pair that has not expired is left for `--owner <name> --all` or for you to remove.
 - `snapshot` and `restore` use Proxmox snapshots without RAM state; `branch` is a full clone (copy-on-write only when the storage does that). The guest must be stopped.
 - `down` powers the guest off and destroys it with its disks; with `stop_timeout` set it asks the guest to shut down first.
 - `mounts` with `mode: copy` and `provision` work, over the agent.
@@ -65,7 +65,8 @@ The supported route is a disk image: build the [amd64 Linux disk image](../image
 
 These return a `not_supported` error (exit code 1); nothing is silently ignored. `screenshot` and `input` are supported (see above), except that a guest whose display was changed to `serial0` has none and fails with the Proxmox error:
 
-- `ports` and `mounts` with `mode: share`: a remote guest has no host loopback to forward to and no shared directory with your machine. Reach the guest on the lab network, or use `mode: copy`.
+- `mounts` with `mode: share`: a remote guest has no shared directory with your machine. Use `mode: copy`.
+- `ports` on a Windows backroom host only; everywhere else it works, see [forwarding ports](#forwarding-ports).
 
 - arm64 guests: Proxmox VE runs amd64 guests. An arm64 image is refused at `up` with `not_supported`; use the [libvirt backend](libvirt.md) on an arm64 host (or with emulation).
 
@@ -87,6 +88,18 @@ A bundle with `"os": "windows"` and `"arch": "amd64"` boots as a Windows 11 gues
 - `snapshot`, `restore` and `branch` carry the EFI and TPM disks with the VM. A snapshot of a VM with a TPM needs a storage that can snapshot it (LVM-thin, ZFS, Ceph, or a directory storage with qcow2); if Proxmox refuses, the error says which storage.
 - `screenshot` and `input` are not supported, as for Linux guests.
 - `backroom doctor --config backroom.yaml` asks the node whether it offers the `q35` machine type and tells you if the image or the settings cannot work.
+
+## Forwarding ports
+
+A `ports` entry works on this backend. A remote guest has no address on this machine's loopback, so backroom carries each connection through the same serial channel as `exec`: `up` starts a small helper process (`backroom __remotechan`, hidden) that binds the host side on `127.0.0.1`, and every connection to it is a tunnel that the guest agent ends at `127.0.0.1:<guest port>` inside the guest. TCP and UDP both work, and `host: 8000-8010` ranges expand as everywhere else.
+
+- The service in the guest must listen on the guest's loopback or on all addresses. One that listens only on the guest's NIC address is not reached.
+- The helper owns the guest's console while forwards are in use and shares it with every other command, so `exec`, `cp` and a forwarded connection work at the same time. It lets go of the console 20 seconds after the last request ends, ends when the guest stops or is deleted (`down`, `reap` or a poweroff inside the guest), and `up` on a running guest starts it again if the host rebooted or it was killed.
+- The guest image's agent must be recent enough to carry tunnels. An older image fails `up` with a message to rebuild it, and the guest is stopped.
+- The host port must be free: a port another process holds fails `up` and names it. A `branch` of the guest gets no forwards, as on the other drivers.
+- It needs a Linux or macOS backroom host (a helper process and a unix socket). On a Windows host a `ports` entry returns `not_supported`, and `doctor --config` says so before `up`. The socket lives in the guest's record directory, or under the temp directory when that path is too long for a unix socket.
+
+Throughput is that of one UART shared by everything that talks to the guest: measured on a libvirt console (software emulation, `qemu:///session`) about 150 KB/s in each direction for one connection, and that capacity is shared by every connection and command at once, so a forward suits an HTTP service, a database client or a debugger, not bulk transfer. Opening a connection costs one round trip through the guest agent over the helper's console, a fraction of a second at most. Bytes are carried as JSON frames, so they cost about a third more on the wire than they carry. Each connection may have at most 256 KiB unacknowledged in each direction, so a slow reader slows its own tunnel and does not stall the others, and a UDP datagram is at most 32 KiB.
 
 ## Reaping leaked guests
 

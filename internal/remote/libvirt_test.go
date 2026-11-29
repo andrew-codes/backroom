@@ -914,7 +914,6 @@ func TestLibvirtDomainTypes(t *testing.T) {
 	}
 }
 
-<<<<<<< HEAD
 func kernelSpec(t *testing.T, name string) CreateSpec {
 	t.Helper()
 	dir := t.TempDir()
@@ -1087,7 +1086,7 @@ func TestLibvirtVolumeCreateFailures(t *testing.T) {
 		}
 	})
 }
-=======
+
 func TestLibvirtDeleteGuest(t *testing.T) {
 	l, f := newTestLibvirt(t)
 	ctx := t.Context()
@@ -1114,4 +1113,3 @@ func TestLibvirtDeleteGuest(t *testing.T) {
 		t.Errorf("second delete = %v", err)
 	}
 }
->>>>>>> 86e717d (Reap removes same-named Proxmox guests by vmid)

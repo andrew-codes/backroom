@@ -116,7 +116,7 @@ func checkHyperVPorts(ports []config.Port) error {
 
 // checkRemotePorts refuses ports where the remote drivers cannot forward them:
 // the helper that carries them through the agent channel runs only on Linux and
-// macOS hosts (decision 0034).
+// macOS hosts (decision 0036).
 func checkRemotePorts(driver string, ports []config.Port) error {
 	if len(ports) > 0 && !remotePortsAvailable {
 		return fmt.Errorf("%w: ports: forwarding to a %s guest needs a Linux or macOS backroom host, because it runs a helper process and a unix socket", ErrNotSupported, driver)

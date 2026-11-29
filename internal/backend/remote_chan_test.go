@@ -303,8 +303,8 @@ func TestExecChannelStartsAndStopsTheHelper(t *testing.T) {
 	if channelAlive(dir) {
 		t.Error("the helper survived stopChannel")
 	}
-	for _, f := range []string{chanSockFile, chanPIDFile, chanReadyFile} {
-		if _, err := os.Stat(filepath.Join(dir, f)); !errors.Is(err, os.ErrNotExist) {
+	for _, f := range []string{chanSockPath(dir), filepath.Join(dir, chanPIDFile), filepath.Join(dir, chanReadyFile)} {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s left behind", f)
 		}
 	}
@@ -347,8 +347,12 @@ func TestExecChannelStartFailures(t *testing.T) {
 	if _, err := (execChannel{exe: filepath.Join(dir, "nope")}).Start(context.Background(), dir, "libvirt", "web", nil); err == nil {
 		t.Error("a missing helper was accepted")
 	}
-	// A directory whose socket path is too long for a unix socket.
+	// A TMPDIR too long for a unix socket is refused with its length.
 	long := filepath.Join(dir, strings.Repeat("d", 120))
+	if err := os.MkdirAll(long, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", filepath.Join(dir, strings.Repeat("t", 120)))
 	if _, err := ch.Start(context.Background(), long, "libvirt", "web", nil); err == nil || !strings.Contains(err.Error(), "unix socket limit") {
 		t.Errorf("long path = %v", err)
 	}
@@ -409,5 +413,40 @@ func TestRemoteCommandsUseTheHelperAndStopEndsIt(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Error("the record must go")
+	}
+}
+
+// A record directory too deep for a unix socket gets a short socket path under
+// the temp directory, and the helper works from there.
+func TestExecChannelUsesAShortSocketForALongRecordDirectory(t *testing.T) {
+	dir := filepath.Join(shortDir(t), strings.Repeat("d", 120))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock := chanSockPath(dir)
+	if len(sock) >= maxChanSockPath || filepath.Dir(sock) != filepath.Clean(os.TempDir()) {
+		t.Fatalf("socket path = %q (%d bytes)", sock, len(sock))
+	}
+	if chanSockPath(dir) != sock || chanSockPath(dir+"x") == sock {
+		t.Error("the fallback path must be stable per directory and differ between directories")
+	}
+	ch := execChannel{exe: os.Args[0], env: []string{envFakeRemoteChan + "=1"}}
+	if _, err := ch.Start(context.Background(), dir, "libvirt", "web", []config.Forward{{Host: freeTCPPort(t), Guest: echoListener(t)}}); err != nil {
+		t.Fatal(err)
+	}
+	if !channelAlive(dir) {
+		t.Fatal("the helper does not answer on the fallback socket")
+	}
+	if c, ok := dialChannel(context.Background(), dir); !ok {
+		t.Error("dialChannel cannot find the helper")
+	} else {
+		_ = c.Close()
+	}
+	stopChannel(dir)
+	if channelAlive(dir) {
+		t.Error("the helper survived")
+	}
+	if _, err := os.Stat(sock); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the fallback socket is left behind")
 	}
 }

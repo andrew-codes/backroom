@@ -4,6 +4,8 @@ package backend
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -26,7 +28,7 @@ import (
 
 // remotePortsAvailable says whether this build can forward ports to remote
 // guests. It needs a detached helper process and a unix socket, so Windows
-// hosts get a typed not-supported error instead (decision 0034). A variable so
+// hosts get a typed not-supported error instead (decision 0036). A variable so
 // a test can cover the refusal on every OS.
 var remotePortsAvailable = true
 
@@ -71,11 +73,23 @@ var _ remoteChannel = execChannel{}
 // maxChanSockPath is the shortest sun_path limit, less the NUL.
 const maxChanSockPath = 100
 
+// chanSockPath is where the helper of the guest in dir listens: in dir, unless
+// that path is too long for a unix socket (a long home, user or guest name),
+// then a short name under the temp directory derived from dir. The socket is
+// mode 0600 either way.
+func chanSockPath(dir string) string {
+	if p := filepath.Join(dir, chanSockFile); len(p) < maxChanSockPath {
+		return p
+	}
+	sum := sha256.Sum256([]byte(dir))
+	return filepath.Join(os.TempDir(), "bkc-"+hex.EncodeToString(sum[:8])+".sock")
+}
+
 // Start implements remoteChannel.
 func (c execChannel) Start(ctx context.Context, dir, kind, name string, forwards []config.Forward) (int, error) {
-	sock := filepath.Join(dir, chanSockFile)
+	sock := chanSockPath(dir)
 	if len(sock) >= maxChanSockPath {
-		return 0, fmt.Errorf("socket path %q is %d bytes, over the %d-byte unix socket limit; use a shorter vm name or BACKROOM_HOME", sock, len(sock), maxChanSockPath)
+		return 0, fmt.Errorf("socket path %q is %d bytes, over the %d-byte unix socket limit; set TMPDIR to a shorter directory", sock, len(sock), maxChanSockPath)
 	}
 	exe := c.exe
 	if exe == "" {
@@ -126,7 +140,7 @@ func (c execChannel) Start(ctx context.Context, dir, kind, name string, forwards
 
 // channelAlive reports whether the helper of the guest in dir answers.
 func channelAlive(dir string) bool {
-	c, err := net.DialTimeout("unix", filepath.Join(dir, chanSockFile), time.Second)
+	c, err := net.DialTimeout("unix", chanSockPath(dir), time.Second)
 	if err != nil {
 		return false
 	}
@@ -136,7 +150,7 @@ func channelAlive(dir string) bool {
 
 // dialChannel connects to the helper's socket, if there is a live helper.
 func dialChannel(ctx context.Context, dir string) (net.Conn, bool) {
-	sock := filepath.Join(dir, chanSockFile)
+	sock := chanSockPath(dir)
 	if _, err := os.Stat(sock); err != nil {
 		return nil, false
 	}
@@ -168,7 +182,8 @@ func stopChannel(dir string) {
 			}
 		}
 	}
-	for _, f := range []string{chanSockFile, chanPIDFile, chanReadyFile} {
+	_ = os.Remove(chanSockPath(dir))
+	for _, f := range []string{chanPIDFile, chanReadyFile} {
 		_ = os.Remove(filepath.Join(dir, f))
 	}
 }

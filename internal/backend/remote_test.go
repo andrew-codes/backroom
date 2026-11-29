@@ -1015,7 +1015,6 @@ func TestRemoteReap(t *testing.T) {
 	}
 }
 
-<<<<<<< HEAD
 const (
 	winManifest   = `{"schema":1,"arch":"amd64","os":"windows","disk":"base.qcow2","disk_format":"qcow2"}`
 	armManifest   = `{"schema":1,"arch":"arm64","disk":"base.qcow2","disk_format":"raw"}`
@@ -1093,7 +1092,9 @@ func TestRemoteWindowsProvisionAndBootTimeout(t *testing.T) {
 	t.Setenv(EnvBootTimeout, "42s")
 	if got := bootTimeoutFor("windows"); got != 42*time.Second {
 		t.Errorf("override ignored: %s", got)
-=======
+	}
+}
+
 // Two guests that share a name (two creates raced past the name check) cannot
 // be reached by name, but reap removes them by ID, and keeps the one that has
 // not expired.
@@ -1145,7 +1146,6 @@ func TestRemoteReapKeepsRecordWhileADuplicateRemains(t *testing.T) {
 	}
 	if _, err := os.Stat(b.dir("dup")); err != nil {
 		t.Errorf("the record of a name that still has a guest must stay: %v", err)
->>>>>>> 9edba1c (Reap removes same-named Proxmox guests by vmid)
 	}
 }
 

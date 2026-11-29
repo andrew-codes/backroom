@@ -13,7 +13,7 @@ import (
 
 // remotePortsAvailable is false off Linux and macOS: forwarding ports to a
 // remote guest needs a detached helper process and a unix socket (decision
-// 0034), so a Windows host gets ErrNotSupported at create.
+// 0036), so a Windows host gets ErrNotSupported at create.
 var remotePortsAvailable = false
 
 // RemoteChannelCommand is the hidden helper command; it only exists to give
