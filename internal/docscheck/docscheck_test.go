@@ -1,0 +1,116 @@
+// Package docscheck holds test-only checks over the installable agent guides.
+package docscheck
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+var (
+	repoRoot = filepath.Join("..", "..")
+	skills   = []string{"test-desktop-app", "parallel-guests", "teardown", "author-config"}
+	// Only inline links are checked; reference-style links are not.
+	inlineLink = regexp.MustCompile(`\]\(([^)\s]+)\)`)
+)
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(string(b), "\r\n", "\n")
+}
+
+func withoutFences(s string) string {
+	var out []string
+	in := false
+	for _, line := range strings.Split(s, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			in = !in
+			continue
+		}
+		if !in {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func guideFiles(t *testing.T) []string {
+	t.Helper()
+	files := []string{filepath.Join(repoRoot, "llms.txt")}
+	err := filepath.WalkDir(filepath.Join(repoRoot, "installable_skills"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".md") {
+			files = append(files, p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func TestGuideLinksResolve(t *testing.T) {
+	for _, f := range guideFiles(t) {
+		for _, m := range inlineLink.FindAllStringSubmatch(withoutFences(read(t, f)), -1) {
+			u := m[1]
+			if strings.Contains(u, "://") || strings.HasPrefix(u, "#") || strings.HasPrefix(u, "mailto:") {
+				continue
+			}
+			target := strings.SplitN(u, "#", 2)[0]
+			if _, err := os.Stat(filepath.Join(filepath.Dir(f), target)); err != nil {
+				t.Errorf("%s links to %q, which does not resolve", f, target)
+			}
+		}
+	}
+}
+
+func TestGuidesHaveNoEmDash(t *testing.T) {
+	for _, f := range guideFiles(t) {
+		if strings.Contains(read(t, f), "—") {
+			t.Errorf("%s contains an em dash", f)
+		}
+	}
+}
+
+func TestSkillsAreComplete(t *testing.T) {
+	for _, name := range skills {
+		dir := filepath.Join(repoRoot, "installable_skills", name)
+		if _, err := os.Stat(filepath.Join(dir, "README.md")); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		s := read(t, filepath.Join(dir, "SKILL.md"))
+		rest, ok := strings.CutPrefix(s, "---\n")
+		if !ok {
+			t.Errorf("%s/SKILL.md: missing front matter", name)
+			continue
+		}
+		fm, _, ok := bytes.Cut([]byte(rest), []byte("\n---"))
+		if !ok {
+			t.Errorf("%s/SKILL.md: unterminated front matter", name)
+			continue
+		}
+		var meta struct {
+			Name        string `yaml:"name"`
+			Description string `yaml:"description"`
+		}
+		if err := yaml.Unmarshal(fm, &meta); err != nil {
+			t.Errorf("%s/SKILL.md: front matter is not valid YAML: %v", name, err)
+			continue
+		}
+		if meta.Name != "backroom-"+name {
+			t.Errorf("%s/SKILL.md: name = %q, want backroom-%s", name, meta.Name, name)
+		}
+		if strings.TrimSpace(meta.Description) == "" {
+			t.Errorf("%s/SKILL.md: description is empty", name)
+		}
+	}
+}

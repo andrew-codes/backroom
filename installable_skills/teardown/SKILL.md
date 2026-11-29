@@ -1,0 +1,104 @@
+---
+name: backroom-teardown
+description: Use at the end of any backroom work, and whenever a run was interrupted or failed, to delete every guest, snapshot and leftover VM so nothing leaks disk, memory or ports. Includes a safe cleanup pattern for scripts.
+---
+
+# Tear down backroom guests
+
+backroom guests are ephemeral, but they only go away when you delete them. A guest you leave running holds its memory, CPUs, disk and forwarded host ports. Delete what you started, verify the list is empty, and never delete a guest you did not start.
+
+## Which backend and guest
+
+`down`, `ls` and `snapshot rm` work on every backend: `vz` (macOS and arm64 Linux guests on a Mac), `qemu` (Linux host, and Windows 11 ARM64 or arm64 Linux on a Mac), and `hyperv` (Windows host). Verified live on a Linux guest on `vz`; the others are from the project docs. `ls` finds VMs of every backend.
+
+## Prerequisites
+
+None beyond a working `backroom`. `backroom doctor` is not needed to delete.
+
+## Steps
+
+1. See what exists:
+
+   ```sh
+   backroom --output json ls
+   ```
+
+   `{"vms": [{"vm": {"id", "name"}, "state": "created|running|stopped"}]}`. An empty list is `{"vms": []}`.
+
+2. Delete each guest you own:
+
+   ```sh
+   backroom --output json down <name>
+   ```
+
+   Prints `{"deleted": true, "name": "<name>"}`, exit 0. It stops the guest and removes its files. A name that does not exist exits 1 with `{"error": {"code": "not_found"}}`, so treat `not_found` as already cleaned.
+
+   `down` with no name deletes the VM named in the definition file (`-c backroom.yaml`). It never deletes other VMs.
+
+3. Delete saved disk snapshots you no longer need:
+
+   ```sh
+   backroom snapshot ls <vm>
+   backroom snapshot rm <snapshot> <vm>
+   ```
+
+   They go away with the VM on `vz`. On `qemu` and `hyperv` shared layers are removed once no VM, snapshot or branch uses them, so deleting a VM never breaks a branch.
+
+4. Verify:
+
+   ```sh
+   backroom ls          # prints only the header "NAME  STATE" when empty
+   ```
+
+   Verified live: after `down`, `ls` was empty.
+
+## How `down` stops a guest
+
+- By default it powers off right away, like pulling the plug. The guest does not flush.
+- With `stop_timeout: 30s` in the definition, `down` first asks the guest to shut down and waits up to that long, then forces it off. That setting is read only when the VM you remove is the one the `-c` definition names. A `down` of a different VM uses the driver default (`vz` waits 5 seconds). A driver that cannot ask a guest to stop fails with exit 2 and leaves the VM alone.
+
+## Leaks to look for
+
+| Source | What leaks | Fix |
+| --- | --- | --- |
+| `run --keep` | the guest named in `kept <vm>; remove it with: backroom down <vm>` on stderr | `backroom down <vm>` |
+| `run` killed hard (SIGKILL) | a `<name>-run-xxxxxx` guest | `backroom ls`, then `down` it. Ctrl-C and SIGTERM clean up themselves (exit 130, verified) |
+| `up --wait` probe failure | the VM stays running on purpose so you can look at it | inspect, then `down` |
+| `branch` and `snapshot` | stopped branch VMs and snapshots | `down` each branch, `snapshot rm` each snapshot |
+| failed `provision` | the VM is stopped, not deleted | `down` it |
+
+## A cleanup pattern for scripts
+
+Delete only the guests this script started. Do not blanket-delete everything in `ls` on a machine other agents or people also use.
+
+```sh
+set -u
+VMS=""
+cleanup() {
+  for v in $VMS; do backroom down "$v" >/dev/null 2>&1 || true; done
+}
+trap cleanup EXIT INT TERM
+
+VMS="lx1"          # register before `up`: it can fail after creating the VM
+backroom up --wait
+backroom --output json exec lx1 -- ./run-tests
+```
+
+The `|| true` in `cleanup` makes a `not_found` (the VM was never created) harmless.
+
+## Exit codes
+
+| Result | Meaning |
+| --- | --- |
+| `down` exit 0 | deleted |
+| exit 1, code `not_found` | no such VM (already gone) |
+| exit 1, other | the delete failed; the message names the VM; retry `down <name>` |
+| exit 2 | the driver cannot honour `stop_timeout`; remove the setting or use a driver that can |
+
+## Never take the host's focus
+
+`down` is headless like everything else. Do not open a hypervisor console to check on a guest.
+
+## State on disk
+
+Guest files live under the state directory: `$BACKROOM_HOME`, else `~/Library/Application Support/backroom` (macOS), `$XDG_DATA_HOME/backroom` or `~/.local/share/backroom` (Linux), `%AppData%\backroom` (Windows). Do not delete files by hand while a guest runs. After `down` the VM directory is gone; the image store stays, so no re-import is needed.

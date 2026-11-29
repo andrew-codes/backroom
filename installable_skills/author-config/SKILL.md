@@ -1,0 +1,161 @@
+---
+name: backroom-author-config
+description: Use when you must write or fix a backroom.yaml - the VM definition - for a project. Covers every field, how to point at an image without putting image data in the config, validating it, and checking it can run on this host before booting anything.
+---
+
+# Author a backroom.yaml
+
+`backroom.yaml` describes how to run a VM. It lives in the project repo and is reviewed like code. The image (the bootable disk) is separate: it lives in a local store and the config only names it. Never put image contents, disk paths or build steps in the config.
+
+## Which backend and guest
+
+The `backend` field picks the driver per guest: `vz`, `hyperv` or `qemu`. Leave it out for the host default.
+
+| Host | Guest | Backend | Default |
+| --- | --- | --- | --- |
+| macOS (Apple silicon) | macOS, arm64 Linux | `vz` | yes |
+| macOS (Apple silicon) | arm64 Linux, Windows 11 ARM64 | `qemu` | set `backend: qemu` |
+| Linux | amd64 or arm64 Linux | `qemu` | yes |
+| Windows | Windows or Linux x86-64 (vhdx image) | `hyperv` | yes |
+
+Verified live for this guide: the fields below against an arm64 Linux guest on `vz` on a Mac (validate, `doctor --config`, `up`, `exec` with env, workdir and secrets, copy mount, provision, `network: none`, ports, ready probe). macOS guests, Windows guests and Hyper-V were not run. Their field limits come from the project docs and are marked.
+
+## Prerequisites
+
+1. Know the image name and tag: `backroom image ls`. If it is not there, `backroom image import <file|url> <name>:<tag>` (add `--digest sha256:<hex>` to pin it).
+2. `backroom doctor` exits 0.
+
+## Steps
+
+1. Start from the smallest definition:
+
+   ```yaml
+   version: 1
+   name: lx1
+   image: {name: linux, tag: arm64}
+   resources: {cpus: 2, memory: 1GiB, disk: 4GiB}
+   ```
+
+2. Validate the file. It rejects unknown fields, so typos fail loudly:
+
+   ```sh
+   backroom --output json config validate backroom.yaml
+   ```
+
+   Valid: exit 0, `{"config": {...}, "file": "backroom.yaml", "valid": true}`. Invalid: exit 1 and `{"error": {"code": "invalid_config", "message": ..., "details": [...]}}` on stderr, for example `field bogus not found in type config.Config`.
+
+3. Check it can run on this host (image present, backend can boot it, tools installed):
+
+   ```sh
+   backroom doctor --config backroom.yaml
+   ```
+
+   Exit 0: `this definition can run on this host`. Exit 1 lists `FAIL` checks each with a `fix:`; for a missing image the fix is the exact `backroom image import` command.
+
+4. Boot it only after both pass: `backroom --output json up --wait`.
+
+## Field reference
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `version` | schema version, `1` | required |
+| `name` | VM name: lowercase letters, digits, dashes | required |
+| `backend` | `vz`, `hyperv` or `qemu` | host default |
+| `image` | `name`, plus `tag` and/or `digest` (one is required; with both, the digest wins) | required |
+| `resources` | `cpus` 1 to 256, `memory` (min `256MiB`), `disk` (min `1GiB`) | 2, `2GiB`, `20GiB` |
+| `mounts` | `source`, `target`, `mode`, `readonly`, `owner` | none |
+| `ports` | `host`, `guest`, `protocol` (`tcp` or `udp`) | none |
+| `network.mode` | `nat` or `none` | `nat` |
+| `provision` | ordered steps: `name`, `run`, `shell`, `user`, `env`, `timeout` | none |
+| `env` | variables `exec` sets in the guest | none |
+| `workdir` | absolute guest directory `exec` runs in | agent's own |
+| `user` | guest user `exec` runs as (Linux and macOS guests) | agent's own (root) |
+| `secrets` | `name` plus `from_env` or `from_file` | none |
+| `ready` | probe `up --wait` runs: `command` (argv), `interval`, `timeout`, `retries` | none |
+| `stop_timeout` | how long `down` lets the guest shut down cleanly | driver's own |
+
+### mounts
+
+```yaml
+mounts:
+  - {source: ./seed, target: /seed, mode: copy}
+  - {source: ., target: /work, readonly: true}      # mode: share is the default
+```
+
+- `mode: copy` copies the host directory into `target` once on first boot over the guest agent. It then diverges. Verified live on `vz` (`/seed/f.txt` was readable). `readonly` is not allowed with copy. A symlink in the tree fails `up`. `owner: <user>` hands the copy to a guest account (Linux guests, copy only).
+- `mode: share` shows the host directory live. `qemu` mounts it at `target` over 9p (guest kernel needs `9p`, `9pnet_virtio`). Hyper-V needs a Linux guest, an elevated session and the `cifs` kernel module. On `vz` it is attached as virtio-fs tag `backroom` and not mounted for you: run `mount -t virtiofs backroom /mnt` in the guest. Windows guests allow only `copy`.
+- `source` may use `$VAR` or `${VAR}` from the host environment (`$$` is a literal `$`). An unset variable fails with its name. Never use a variable a `secrets` entry uses.
+- A relative `source` resolves against the directory you run `backroom` from.
+
+### ports
+
+```yaml
+ports:
+  - {host: 8080, guest: 80}
+  - {host: 9000-9009, guest: 9000-9009}   # range: same length, at most 1024
+```
+
+Forwards bind to `127.0.0.1`. Verified live on `vz`: host `18080` reached a listener in the guest. Hyper-V ports are TCP only and need an elevated session. `ports` together with `network.mode: none` is rejected: `ports: port forwards need a network`.
+
+### network
+
+`mode: none` gives the guest no network device. `exec`, `cp` and `screenshot` still work because the guest agent talks over serial or vsock, not the network. Verified live: a `none` guest saw only `lo`. The mode is fixed when the VM is created; change it with `down` then `up`.
+
+### provision
+
+```yaml
+provision:
+  - {name: hello, run: "echo provisioned > /tmp/p"}
+  - name: warm-cache
+    shell: bash          # sh (default on Linux), bash, powershell, cmd (Windows only)
+    user: builder        # Linux guests
+    timeout: 10m
+    run: |
+      set -euo pipefail
+      ./warm.sh
+```
+
+Steps run once, on the first boot after mounts, in order. A step that exits non-zero or times out fails `up`, stops the VM and reports the step name and output tail. The next `up` reruns every step, so write them to be repeatable. The top-level `env`, `workdir` and `user` do not apply to provision steps. Verified live.
+
+### env, workdir, user, secrets
+
+```yaml
+env: {CI: "true"}
+workdir: /tmp
+secrets:
+  - {name: API_TOKEN, from_env: HOST_API_TOKEN}
+  - {name: DEPLOY_KEY, from_file: secrets/deploy-key}
+```
+
+A secret is a reference, never a value. `exec` and `run` read the host variable or file each time and pass it to the guest command as `API_TOKEN`. It is never written to the definition, VM files or logs. An unset variable or missing file fails `exec`, `run` and `up --wait` (the ready probe also resolves secrets) and names it. A `secrets[].name` must not also be in `env`. A relative `from_file` is relative to the definition file. Precedence, lowest first: `env`, `secrets`, `exec --env KEY=VALUE`; `--dir` and `--user` override `workdir` and `user`. Verified live. Windows guests reject `user`.
+
+### ready and stop_timeout
+
+```yaml
+ready:
+  command: [systemctl, is-system-running, --wait]   # argv, no shell; use [sh, -c, "..."] for one
+  interval: 2s
+  timeout: 10s
+  retries: 30
+stop_timeout: 30s
+```
+
+`up --wait` runs the probe until it exits 0 and prints `ready` and `attempts` in JSON. After `retries` failures it exits 1 and leaves the VM running. `stop_timeout` is used by `down` only for the VM the definition names.
+
+## Rules that save you a round trip
+
+- Keep config and image apart. To use a newer image, change `image.tag` or `digest` and nothing else.
+- Commit `backroom.yaml`. Commit no secret value; commit only the reference.
+- The steps and mounts are stored when the VM is created, so a changed definition applies after `down` and `up`.
+- Use `--output json` for everything you parse.
+
+## Common failures
+
+| Symptom | Fix |
+| --- | --- |
+| `invalid_config ... field X not found` | a typo or unsupported field; fix the name |
+| `doctor --config` says `image: image not found` | run the `fix:` line, `backroom image import ...` |
+| `image-backend` fails | the backend cannot boot that image: `hyperv` needs `vhdx`, `qemu` refuses `vhdx`, `vz` needs an arm64 Linux bundle with a raw disk or a macOS base image |
+| `ports ... need a network` | remove `ports` or set `network.mode: nat` |
+| `provision` shell not found | the guest lacks it; use `sh` |
+| `up` fails after `provision` error | read the step name and tail in the error, fix the step, `down`, `up` |
