@@ -50,3 +50,9 @@ func TestHomeLinuxFallbackToHomeDir(t *testing.T) {
 		t.Error("Home with no HOME: want error")
 	}
 }
+
+func TestDriverIsNotVMs(t *testing.T) {
+	if got := Driver("/h", "virtualbox"); got != filepath.Join("/h", "virtualbox") || got == VMs("/h") {
+		t.Errorf("Driver = %q", got)
+	}
+}

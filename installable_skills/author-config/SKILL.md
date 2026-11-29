@@ -9,7 +9,7 @@ description: Use when you must write or fix a backroom.yaml - the VM definition 
 
 ## Which backend and guest
 
-The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `container` or `firecracker`. Leave it out for the host default.
+The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `virtualbox` or `vmware` (the last two are fallbacks for hosts without a native hypervisor and need a vdi, vmdk or vhd image; see docs/backends). Leave it out for the host default.
 
 | Host | Guest | Backend | Default |
 | --- | --- | --- | --- |
@@ -62,7 +62,7 @@ Verified live for this guide: the fields below against an arm64 Linux guest on `
 | --- | --- | --- |
 | `version` | schema version, `1` | required |
 | `name` | VM name: lowercase letters, digits, dashes | required |
-| `backend` | `vz`, `hyperv`, `qemu` or `firecracker` | host default |
+| `backend` | `vz`, `hyperv`, `qemu`, `firecracker`, `virtualbox` or `vmware` | host default |
 | `image` | `name`, plus `tag` and/or `digest` (one is required; with both, the digest wins) | required |
 | `resources` | `cpus` 1 to 256, `memory` (min `256MiB`), `disk` (min `1GiB`) | 2, `2GiB`, `20GiB` |
 | `mounts` | `source`, `target`, `mode`, `readonly`, `owner` | none |

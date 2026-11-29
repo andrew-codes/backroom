@@ -80,14 +80,17 @@ func Run(ctx context.Context, h Host) Report {
 			finish(config.BackendQEMU, true, checkQEMU(h)),
 			finish(config.BackendFirecracker, false, checkFirecracker(ctx, h, true)),
 		}
+		r.Backends = append(r.Backends, desktopBackends(ctx, h)...)
 	case "darwin":
 		r.Backends = []Backend{
 			finish(config.BackendVZ, true, checkVZ(ctx, h)),
 			finish(config.BackendQEMU, false, checkQEMU(h)),
 			finish(config.BackendContainer, false, checkContainer(ctx, h)),
 		}
+		r.Backends = append(r.Backends, desktopBackends(ctx, h)...)
 	case "windows":
 		r.Backends = []Backend{finish(config.BackendHyperV, true, checkHyperV(ctx, h))}
+		r.Backends = append(r.Backends, desktopBackends(ctx, h)...)
 	default:
 		r.Backends = []Backend{{
 			Name: "none", Default: true, Checks: []Check{},
@@ -98,6 +101,15 @@ func Run(ctx context.Context, h Host) Report {
 		r.Ready = r.Ready || b.Ready
 	}
 	return r
+}
+
+// desktopBackends are the VirtualBox and VMware verdicts. They are never the
+// default: they are the fallback where the native hypervisor is unavailable.
+func desktopBackends(ctx context.Context, h Host) []Backend {
+	return []Backend{
+		finish(config.BackendVirtualBox, false, checkVirtualBox(ctx, h, nil)),
+		finish(config.BackendVMware, false, checkVMware(h, nil)),
+	}
 }
 
 // finish derives Ready and Reason from the checks.

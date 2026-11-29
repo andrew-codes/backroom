@@ -3,4 +3,4 @@
 package backend
 
 // optionalDrivers is empty: only the platform default exists here.
-func optionalDrivers() map[string]Factory { return nil }
+func optionalDrivers() map[string]Factory { return map[string]Factory{} }

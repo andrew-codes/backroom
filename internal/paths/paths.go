@@ -43,3 +43,8 @@ func Layers(home string) string { return filepath.Join(home, "layers") }
 
 // VMs is the directory holding one subdirectory per VM under home.
 func VMs(home string) string { return filepath.Join(home, "vms") }
+
+// Driver is the directory that holds the VMs of a desktop hypervisor driver
+// (virtualbox or vmware): one directory per VM. It is separate from VMs, which
+// the qemu driver reads as its own.
+func Driver(home, driver string) string { return filepath.Join(home, driver) }

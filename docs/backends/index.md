@@ -5,7 +5,7 @@ order: 5
 
 # Backends
 
-backroom talks directly to the hypervisor built into each operating system. Each OS has a default backend, and a guest can choose another with the `backend` field of its `backroom.yaml`.
+backroom talks directly to the hypervisor built into each operating system. Each OS has a default backend, and a guest can choose another with the `backend` field of its `backroom.yaml`. Where the native hypervisor is not available (an older Intel Mac, Windows Home), the desktop hypervisors VirtualBox and VMware are a fallback on every OS.
 
 | OS | Backend | Name | Status |
 | --- | --- | --- | --- |
@@ -16,8 +16,10 @@ backroom talks directly to the hypervisor built into each operating system. Each
 | Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot, input; mounts, provision and ports (see below) |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, cp, screenshot, input, mounts, provision, ports; amd64 and arm64 guests |
 | Linux | Firecracker microVMs, controlled over its API | `firecracker` | works: up, down, status, list, exec, cp, provision, copy mounts, ports, snapshot, restore, branch. No screenshot, input or share mounts (`not_supported`); needs KVM and a matching-architecture image. See [Firecracker microVMs](firecracker.md) |
+| Any | VirtualBox, controlled through `VBoxManage` | `virtualbox` | works, not yet run on a live host: up, down, status, list, exec, cp, screenshot, keyboard input, snapshots, ports, copy mounts, provision; no pointer input; see [VirtualBox](virtualbox.md) |
+| Any | VMware Fusion and Workstation, controlled through `vmrun` | `vmware` | works, not yet run on a live host: up, down, status, list, exec, cp, snapshots, copy mounts, provision; no screenshot, input or ports; see [VMware](vmware.md) |
 
-All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, restore, branch (copy-on-write), status, screenshot and input. The exceptions are the `container` and `firecracker` backends, which have no display and answer screenshot and input with a `not_supported` error. Snapshot, restore and branch are disk-level on every backend; see [Snapshots and branches](../concepts/snapshots-and-branches.md).
+All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, restore, branch (copy-on-write), status, screenshot and input. The exceptions are the `container` and `firecracker` backends, which have no display and answer screenshot and input with a `not_supported` error, and the `virtualbox` and `vmware` desktop hypervisors, which cannot do some of them (pointer input, screenshot, input and ports respectively) and say so with exit code 1 and the error code `not_supported`; their pages list each case, and a branch there is a full copy. Snapshot, restore and branch are disk-level on every backend; see [Snapshots and branches](../concepts/snapshots-and-branches.md).
 
 Each backend must keep the host usable: input and screenshots target the guest only and never move the host cursor or take focus.
 

@@ -392,6 +392,8 @@ func TestErrorClassification(t *testing.T) {
 		{fmt.Errorf("x: %w", backend.ErrNotSupported), codeNotSupported, ExitError},
 		{fmt.Errorf("x: %w", backend.ErrNotImplemented), codeNotImplemented, ExitNotImplemented},
 		{fmt.Errorf("x: %w", image.ErrNotFound), codeNotFound, ExitError},
+		{fmt.Errorf("x: %w", backend.ErrNotSupported), codeNotSupported, ExitError},
+		{fmt.Errorf("x: %w", backend.ErrNotImplemented), codeNotImplemented, ExitNotImplemented},
 		{errors.New("other"), codeError, ExitError},
 	} {
 		if code, _, exit := classify(tc.err); code != tc.code || exit != tc.exit {

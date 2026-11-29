@@ -194,7 +194,7 @@ func TestConfigBackendNotOnThisHost(t *testing.T) {
 	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
 	r := RunConfig(context.Background(), h, cfgFor("hyperv"), bundle("windows", "arm64", "vhdx", false))
 	b := r.Backends[0]
-	if r.Ready || b.Name != "hyperv" || find(t, b, "backend-available").Hint != "remove backend from backroom.yaml or set it to one of: qemu, firecracker" {
+	if r.Ready || b.Name != "hyperv" || find(t, b, "backend-available").Hint != "remove backend from backroom.yaml or set it to one of: qemu, firecracker, virtualbox, vmware" {
 		t.Fatalf("%+v", r)
 	}
 	r = RunConfig(context.Background(), &fakeHost{os: "plan9"}, cfgFor(""), ImageInfo{})

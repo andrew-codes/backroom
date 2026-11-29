@@ -10,6 +10,8 @@ backroom ships as a single Go binary with no scripting runtime. It talks directl
 | Windows | Hyper-V (`hyperv`)             |
 | Linux   | QEMU/KVM, controlled over QMP  |
 
+VirtualBox (`virtualbox`) and VMware (`vmware`) are available on every OS as a fallback where the native hypervisor is not.
+
 The tool and the VM definition are separate from the VM image. A small `backroom.yaml` lives in your repository and references a base image by name and tag or digest. The image is built or fetched separately into a local store, so you can version the configuration without versioning or distributing the image. This is the same idea as [hobo](https://hobo.gsquared.app/getting-started/), which is macOS only.
 
 ## Status

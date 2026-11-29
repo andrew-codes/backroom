@@ -1,0 +1,64 @@
+---
+title: VirtualBox
+order: 6
+---
+
+# VirtualBox
+
+The `virtualbox` backend runs guests on [VirtualBox](https://www.virtualbox.org/) through its `VBoxManage` command line. It is a fallback for hosts where the native hypervisor is not available: an older Intel Mac, Windows Home, or a Linux host without KVM. Pick it with `backend: virtualbox` in `backroom.yaml`; it is never a default.
+
+This backend was written against the `VBoxManage` documentation and a fake command runner. It has not been run against a live VirtualBox yet, see [Verifying on your host](#verifying-on-your-host).
+
+## Requirements
+
+- VirtualBox 7.0 or newer. `VBoxManage` is looked up in `BACKROOM_VBOXMANAGE`, then on `PATH`, then in the usual install location (`C:\Program Files\Oracle\VirtualBox` on Windows, `/usr/local/bin` on macOS). Install with `brew install --cask virtualbox`, `winget install Oracle.VirtualBox` or your Linux package manager.
+- An [image](../images/index.md) with a `vdi`, `vmdk` or `vhd` disk (`disk_format` in the manifest) that runs the backroom guest agent on the first serial port (`ttyS0` on Linux, COM1 on Windows). A bare kernel and initramfs is not bootable here; use `qemu` for those. Convert a disk with `qemu-img convert -O vmdk disk.qcow2 disk.vmdk`.
+- A guest of the host's own architecture. VirtualBox virtualizes and does not emulate: on an Apple silicon Mac or an Arm Windows machine it runs arm64 guests, elsewhere amd64 guests. `backroom doctor --config` fails `guest-arch` for a mismatch.
+
+## What works
+
+| Operation | Status |
+| --- | --- |
+| `up`, `down`, `status`, `ls` | works |
+| `exec` (buffered and streaming), stdin, `--tty`, `cp`, `run` | works, through the guest agent |
+| `screenshot` | works (`controlvm screenshotpng`) |
+| `input key`, `input type` | works (`controlvm keyboardputscancode`) |
+| `input click`, `input move` | not supported: exits 1 with `not_supported` |
+| `snapshot`, `restore`, `branch` | works; a branch is a full copy, see below |
+| `ports` | works, TCP and UDP, NAT port forwards bound to `127.0.0.1` |
+| `mounts` | `mode: copy` only; a `mode: share` mount is refused at `up` with `not_supported` |
+| `provision`, `network.mode`, `stop_timeout` | works |
+
+## How it works
+
+- Each VM is registered in VirtualBox as `backroom-<name>`, with its files under `<state dir>/virtualbox/<name>/` (`vm.json`, `disk.<fmt>`, `vbox/`). `up` starts it with `--type headless`, so no window opens and no host focus is taken. backroom never touches a VirtualBox VM whose name does not start with `backroom-`.
+- The disk is a full copy of the image's base disk made with `VBoxManage clonemedium`. `resources.disk` is not applied: the guest sees the base disk's size.
+- The guest agent rides on COM1, which VirtualBox exposes to the host as a unix socket `<state dir>/virtualbox/<name>/agent.sock` (a named pipe `\\.\pipe\backroom-virtualbox-<name>` on Windows). No Guest Additions and no guest network are needed for `exec`, `cp` or `provision`. Keep the state directory path short: unix socket paths are limited to about 100 characters.
+- A VM gets one NAT adapter, or none with `network.mode: none`. `ports` become NAT port forward rules `bk0`, `bk1`, ... on `127.0.0.1`.
+- Arm64 guests and Windows guests use EFI (Windows also gets a TPM 2.0); amd64 Linux guests use BIOS.
+- `snapshot` uses VirtualBox snapshots of a stopped VM, which hold disk state only. `restore` goes back to one and keeps it; `snapshot rm` merges it away. `branch` runs `clonevm` for the current state: a full copy with its own disk and no snapshots, not a copy-on-write layer, so a branch costs the disk's size.
+- `down` powers the VM off, unregisters it and deletes its files. With `stop_timeout` it sends the ACPI power button first and waits that long.
+- Set `BACKROOM_BOOT_TIMEOUT` to change how long `up` waits for the guest (default 2 minutes).
+
+## Limits
+
+- Pointer input has no `VBoxManage` command, and the alternatives would use the host's own pointer. `input click` and `input move` fail with exit code 1 and the code `not_supported`.
+- A `mode: share` mount needs Guest Additions in the image; use `mode: copy`.
+- No copy-on-write disk and no resize. Both are tracked as follow-up issues.
+
+## Verifying on your host
+
+Nothing here has run against a real VirtualBox. With VirtualBox 7 installed and an image whose manifest has `disk_format` set to `vmdk` and the agent on `ttyS0`:
+
+```sh
+backroom doctor
+backroom image import ./bundle.tar.gz demo:1
+backroom doctor --config backroom.yaml        # backend: virtualbox
+backroom up --config backroom.yaml
+backroom exec demo -- uname -a
+backroom screenshot demo -o shot.png
+backroom input type demo "echo hi" && backroom input key demo enter
+backroom down demo
+```
+
+If `up` fails inside VirtualBox, `VBoxManage list vms` and `VBoxManage showvminfo backroom-<name>` show what backroom created.
