@@ -109,6 +109,7 @@ func provisionCommand(guestOS, shell, script string) ([]string, error) {
 }
 
 func runProvisionStep(ctx context.Context, client agent.Client, guestOS string, step config.Provision) error {
+	parent := ctx
 	if step.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(step.Timeout))
@@ -120,7 +121,7 @@ func runProvisionStep(ctx context.Context, client agent.Client, guestOS string, 
 	}
 	resp, err := client.Exec(ctx, cmd, step.Env, "", step.User)
 	if err != nil {
-		if ctx.Err() != nil && step.Timeout > 0 {
+		if step.Timeout > 0 && parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return fmt.Errorf("provision step %q timed out after %s", step.Name, step.Timeout)
 		}
 		return fmt.Errorf("provision step %q: %w", step.Name, err)

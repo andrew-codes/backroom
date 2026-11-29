@@ -37,7 +37,7 @@ const (
 type Forwarder struct {
 	resolve Resolver
 	mu      sync.Mutex
-	closers []io.Closer
+	closers map[io.Closer]struct{}
 	closed  bool
 	wg      sync.WaitGroup
 }
@@ -72,7 +72,7 @@ func (f *Forwarder) Close() {
 	cs := f.closers
 	f.closers = nil
 	f.mu.Unlock()
-	for _, c := range cs {
+	for c := range cs {
 		_ = c.Close()
 	}
 	f.wg.Wait()
@@ -85,8 +85,17 @@ func (f *Forwarder) track(c io.Closer) bool {
 	if f.closed {
 		return false
 	}
-	f.closers = append(f.closers, c)
+	if f.closers == nil {
+		f.closers = map[io.Closer]struct{}{}
+	}
+	f.closers[c] = struct{}{}
 	return true
+}
+
+func (f *Forwarder) untrack(c io.Closer) {
+	f.mu.Lock()
+	delete(f.closers, c)
+	f.mu.Unlock()
 }
 
 func (f *Forwarder) target(port int) (string, error) {
@@ -132,9 +141,14 @@ func (f *Forwarder) relayTCP(c net.Conn, guestPort int) {
 		return
 	}
 	defer func() { _ = g.Close() }()
-	if !f.track(c) || !f.track(g) {
+	if !f.track(c) {
 		return
 	}
+	defer f.untrack(c)
+	if !f.track(g) {
+		return
+	}
+	defer f.untrack(g)
 	done := make(chan struct{}, 2)
 	pipe := func(dst, src net.Conn) {
 		_, _ = io.Copy(dst, src)
@@ -203,6 +217,7 @@ func (f *Forwarder) serveUDP(pc net.PacketConn, guestPort int) {
 					mu.Lock()
 					delete(sessions, key)
 					mu.Unlock()
+					f.untrack(g)
 					_ = g.Close()
 				}()
 				reply := make([]byte, maxDatagram)
