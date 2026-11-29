@@ -317,11 +317,6 @@ func runExecStream(ctx context.Context, st *execStream, req Request, send func(R
 		_ = send(final)
 		return
 	}
-	if req.TTY && !ttySupported {
-		final.Error, final.ExitCode = "exec: a terminal is not supported by this guest agent", 127
-		_ = send(final)
-		return
-	}
 	cmd, err := command(ctx, req)
 	if err != nil {
 		final.Error, final.ExitCode = err.Error(), 127
@@ -331,7 +326,7 @@ func runExecStream(ctx context.Context, st *execStream, req Request, send func(R
 	ack := func(n int) { _ = send(Response{ID: req.ID, Ack: n}) }
 	stdout := frameWriter{id: req.ID, stream: StreamStdout, send: send, stop: st.cancel}
 	if req.TTY {
-		final.ExitCode, final.Error = runOnTerminal(cmd, st, req, stdout, ack)
+		final.ExitCode, final.Error = runOnTerminal(ctx, cmd, st, req, stdout, ack)
 		_ = send(final)
 		return
 	}
