@@ -49,6 +49,7 @@ var (
 	_ Backend         = (*remoteBackend)(nil)
 	_ GracefulStopper = (*remoteBackend)(nil)
 	_ Reaper          = (*remoteBackend)(nil)
+	_ Reconciler      = (*remoteBackend)(nil)
 )
 
 func newRemote(home string, host remote.Host, owner string, ttl time.Duration) *remoteBackend {
@@ -348,6 +349,20 @@ func (b *remoteBackend) forwardPorts(ctx context.Context, rec *remoteRecord) err
 		return fmt.Errorf("port forwards: %w", err)
 	}
 	return nil
+}
+
+// Reconcile brings back the port forwarding helper of a guest that runs, as it
+// stops with the host while the guest stays up on the hypervisor.
+func (b *remoteBackend) Reconcile(ctx context.Context, id string) error {
+	g, err := b.guest(ctx, id)
+	if err != nil || g.State != remote.StateRunning {
+		return err
+	}
+	rec, err := b.load(id)
+	if err != nil {
+		return err
+	}
+	return b.forwardPorts(ctx, rec)
 }
 
 // setup copies the copy mounts and runs the provision steps, each once.

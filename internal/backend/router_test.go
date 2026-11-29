@@ -626,3 +626,34 @@ func TestRoutedOffersConfiguredRemoteDrivers(t *testing.T) {
 		t.Errorf("get = %v, %v", got, err)
 	}
 }
+
+type reconcileFake struct {
+	*fake
+	got []string
+	err error
+}
+
+func (r *reconcileFake) Reconcile(_ context.Context, id string) error {
+	r.got = append(r.got, id)
+	return r.err
+}
+
+func TestRouterReconcileGoesToTheOwningDriver(t *testing.T) {
+	local := newFake("qemu", "box")
+	rem := &reconcileFake{fake: newFake("libvirt", "lab"), err: nil}
+	r, _ := remoteRouter(t, local, &remoteFake{fake: rem.fake})
+	// A driver without the hook has nothing to restore.
+	if err := r.Reconcile(context.Background(), "box"); err != nil {
+		t.Errorf("driver without Reconcile = %v", err)
+	}
+	r2, _ := remoteRouter(t, local, struct {
+		Backend
+		Reconciler
+	}{rem, rem})
+	if err := r2.Reconcile(context.Background(), "lab"); err != nil || len(rem.got) != 1 || rem.got[0] != "lab" {
+		t.Errorf("Reconcile = %v, calls %v", err, rem.got)
+	}
+	if err := r2.Reconcile(context.Background(), "nowhere"); err == nil {
+		t.Error("an unknown VM must fail")
+	}
+}

@@ -191,6 +191,17 @@ type GracefulStopper interface {
 	StopGraceful(ctx context.Context, id string, grace time.Duration) error
 }
 
+// Reconciler is implemented by drivers whose guest keeps running without this
+// process, while a helper on this host (a port forwarder) may not: a reboot of
+// the host ends the helper, not the guest. `up` calls Reconcile on a guest that
+// already runs, so repeating `up` brings the helper back instead of reporting
+// "already running" over dead forwards.
+type Reconciler interface {
+	// Reconcile restores what the definition needs on this host for a guest
+	// that runs. It does nothing when everything is in place.
+	Reconcile(ctx context.Context, id string) error
+}
+
 // Backend drives one virtualization platform. Implementations must be safe
 // to use from a single goroutine; callers serialize access per VM.
 type Backend interface {

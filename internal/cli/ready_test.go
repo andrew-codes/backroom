@@ -65,7 +65,7 @@ func noSleep(t *testing.T) *[]time.Duration {
 
 const readyYAML = validYAML + "ready: {command: [check], interval: 3s, timeout: 50ms, retries: 3}\n"
 
-func upDeps(t *testing.T, p *probeBackend) Deps {
+func upDeps(t *testing.T, p backend.Backend) Deps {
 	t.Helper()
 	store := image.Store{Root: t.TempDir()}
 	if _, err := store.ImportFile(context.Background(), bundle(t), "base", "latest", ""); err != nil {
@@ -245,5 +245,41 @@ func TestUpOnRunningVMIsIdempotent(t *testing.T) {
 	}
 	if code, out, _ = execWith(t, d, "--config", cfg, "up", "demo"); code != ExitOK || !strings.Contains(out, "already running") {
 		t.Errorf("up by name: %d %q", code, out)
+	}
+}
+
+// reconcileBackend is a fake backend that also restores host-side helpers.
+type reconcileBackend struct {
+	*probeBackend
+	reconciled []string
+	err        error
+}
+
+func (r *reconcileBackend) Reconcile(_ context.Context, id string) error {
+	r.reconciled = append(r.reconciled, id)
+	return r.err
+}
+
+// `up` on a running VM lets a driver with a host-side helper bring it back, so
+// forwards that died with the host are restored by repeating it.
+func TestUpOnRunningVMReconciles(t *testing.T) {
+	r := &reconcileBackend{probeBackend: &probeBackend{fakeBackend: newFake()}}
+	d := upDeps(t, r)
+	cfg := writeConfig(t, readyYAML)
+	if code, _, errText := execWith(t, d, "--config", cfg, "up"); code != ExitOK {
+		t.Fatalf("first up: %d %q", code, errText)
+	}
+	if len(r.reconciled) != 0 {
+		t.Fatalf("a fresh start must not reconcile: %v", r.reconciled)
+	}
+	if code, _, errText := execWith(t, d, "--config", cfg, "up"); code != ExitOK || len(r.reconciled) != 1 || r.reconciled[0] != "demo" {
+		t.Fatalf("second up: %d %q reconciled=%v", code, errText, r.reconciled)
+	}
+	if code, _, _ := execWith(t, d, "--config", cfg, "up", "demo"); code != ExitOK || len(r.reconciled) != 2 {
+		t.Errorf("up by name: reconciled=%v", r.reconciled)
+	}
+	r.err = errors.New("port forwards: address already in use")
+	if code, _, errText := execWith(t, d, "--config", cfg, "up"); code == ExitOK || !strings.Contains(errText, "address already in use") {
+		t.Errorf("a failed reconcile must fail up: %d %q", code, errText)
 	}
 }

@@ -1268,3 +1268,36 @@ func TestRemotePortsRefusedWhereTheHelperCannotRun(t *testing.T) {
 		t.Error("a refused definition must not reach the hypervisor")
 	}
 }
+
+func TestRemoteReconcileRestartsTheHelperOfARunningGuest(t *testing.T) {
+	b, fake := newTestRemote(t)
+	ch := &fakeChannel{}
+	b.chans = ch
+	ctx := context.Background()
+	if _, err := b.Create(ctx, portsSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	// A stopped guest has nothing to restore.
+	if err := b.Reconcile(ctx, "web"); err != nil || len(ch.calls) != 0 {
+		t.Fatalf("stopped: %v, helper starts %d", err, len(ch.calls))
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	ch.calls = nil
+	if err := b.Reconcile(ctx, "web"); err != nil || len(ch.calls) != 1 {
+		t.Fatalf("running: %v, helper starts %d", err, len(ch.calls))
+	}
+	ch.err = errors.New("no console")
+	if err := b.Reconcile(ctx, "web"); err == nil || !strings.Contains(err.Error(), "no console") {
+		t.Errorf("failure = %v", err)
+	}
+	// Another owner's guest, a missing one and a failing hypervisor are errors.
+	fake.guests["theirs"] = &remote.Guest{Name: "theirs", State: remote.StateRunning, Labels: remote.Labels{Owner: "bob"}}
+	if err := b.Reconcile(ctx, "theirs"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another owner's guest = %v", err)
+	}
+	if err := b.Reconcile(ctx, "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing guest = %v", err)
+	}
+}

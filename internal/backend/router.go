@@ -37,6 +37,7 @@ var (
 	_ ImagePuller = (*Router)(nil)
 
 	_ GracefulStopper = (*Router)(nil)
+	_ Reconciler      = (*Router)(nil)
 	_ Reaper          = (*Router)(nil)
 )
 
@@ -251,6 +252,19 @@ func (r *Router) StopGraceful(ctx context.Context, id string, grace time.Duratio
 		return fmt.Errorf("stop_timeout: the %s driver cannot shut a guest down cleanly: %w", b.Name(), ErrNotImplemented)
 	}
 	return g.StopGraceful(ctx, id, grace)
+}
+
+// Reconcile forwards to the owning driver; one without host-side helpers has
+// nothing to restore.
+func (r *Router) Reconcile(ctx context.Context, id string) error {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rc, ok := b.(Reconciler); ok {
+		return rc.Reconcile(ctx, id)
+	}
+	return nil
 }
 
 // Delete forwards to the owning driver.

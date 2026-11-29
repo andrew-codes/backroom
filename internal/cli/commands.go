@@ -179,10 +179,8 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 				return err
 			}
 			already := before.State == backend.StateRunning
-			if !already {
-				if err := b.Start(ctx, c.Name); err != nil {
-					return err
-				}
+			if err := startOrReconcile(ctx, b, c.Name, already); err != nil {
+				return err
 			}
 			st, err := b.Status(ctx, c.Name)
 			if err != nil {
@@ -230,6 +228,18 @@ func writeUpStatus(d Deps, opts *options, st backend.Status, already bool) error
 	return err
 }
 
+// startOrReconcile starts the VM, or, when it already runs, lets a driver that
+// keeps a helper on this host bring it back.
+func startOrReconcile(ctx context.Context, b backend.Backend, name string, running bool) error {
+	if !running {
+		return b.Start(ctx, name)
+	}
+	if rc, ok := b.(backend.Reconciler); ok {
+		return rc.Reconcile(ctx, name)
+	}
+	return nil
+}
+
 // startExisting starts the VM called name, which must exist.
 func startExisting(ctx context.Context, d Deps, opts *options, b backend.Backend, name string) error {
 	before, err := b.Status(ctx, name)
@@ -237,10 +247,8 @@ func startExisting(ctx context.Context, d Deps, opts *options, b backend.Backend
 		return err
 	}
 	already := before.State == backend.StateRunning
-	if !already {
-		if err := b.Start(ctx, name); err != nil {
-			return err
-		}
+	if err := startOrReconcile(ctx, b, name, already); err != nil {
+		return err
 	}
 	st, err := b.Status(ctx, name)
 	if err != nil {
