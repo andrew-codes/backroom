@@ -690,3 +690,32 @@ func TestHyperVCreateNetworkMode(t *testing.T) {
 		}
 	}
 }
+
+func TestHyperVStopGraceful(t *testing.T) {
+	b, fake := newTestHyperV(t, agentDial)
+	ctx := context.Background()
+	if err := b.StopGraceful(ctx, "nope", time.Second); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown vm: %v", err)
+	}
+	if _, err := b.Create(ctx, hvSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.StopGraceful(ctx, "web", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Join(fake.calls, ",")
+	if !strings.Contains(calls, "shutdown web") || !strings.Contains(calls, "stop web") {
+		t.Errorf("want a clean shutdown request, then the forced stop: %s", calls)
+	}
+	if st, _ := b.Status(ctx, "web"); st.State != StateStopped {
+		t.Errorf("state = %s", st.State)
+	}
+	// A guest that cannot shut down cleanly is still turned off.
+	fake.setFail("shutdown", errors.New("no integration service"))
+	if err := b.StopGraceful(ctx, "web", time.Second); err != nil {
+		t.Fatalf("fallback: %v", err)
+	}
+}
