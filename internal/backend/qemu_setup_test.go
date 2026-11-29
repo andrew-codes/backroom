@@ -644,6 +644,8 @@ func TestCreateExpandsMountSourceAndRecordsMode(t *testing.T) {
 func TestCreateChecksProvisionAgainstGuest(t *testing.T) {
 	b := newTestBackend(t)
 	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
+	fakeBin(t, "qemu-system-aarch64", `exit 0`)
+	fakeFirmware(t)
 	mk := func(name string, steps ...config.Provision) config.Config {
 		return config.Config{
 			Name:      name,

@@ -205,6 +205,8 @@ func TestDurationJSONRoundTrip(t *testing.T) {
 }
 
 func TestExampleIsValid(t *testing.T) {
+	// The example mounts $HOME, which Windows hosts do not define.
+	t.Setenv("HOME", t.TempDir())
 	if _, err := Load(filepath.Join("..", "..", "examples", DefaultFile)); err != nil {
 		t.Fatalf("examples/backroom.yaml: %v", err)
 	}

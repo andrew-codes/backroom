@@ -173,8 +173,9 @@ func TestMountSourceValidation(t *testing.T) {
 
 func TestResolveSource(t *testing.T) {
 	fakeEnv(t, map[string]string{"SRC": "/data"})
+	want, _ := filepath.Abs("/data/x")
 	got, err := Mount{Source: "$SRC/x"}.ResolveSource()
-	if err != nil || got != filepath.Clean("/data/x") {
+	if err != nil || got != want {
 		t.Errorf("ResolveSource = %q, %v", got, err)
 	}
 	rel, err := Mount{Source: "rel"}.ResolveSource()
