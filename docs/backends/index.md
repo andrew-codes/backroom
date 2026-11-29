@@ -53,7 +53,7 @@ How it works:
 
 ## Windows (Hyper-V)
 
-Implemented today: create, start, stop, delete, exec, status, list, screenshot, input, snapshot, restore and branch. Copy still return "not implemented", as do `mounts` (share and copy), `provision` and `ports` in the config (the VM is not created if the config uses them).
+Implemented today: create, start, stop, delete, exec, status, list, screenshot, input, snapshot, restore and branch. Copy still returns "not implemented", as do `mounts` (share and copy), `provision` and `ports` in the config (the VM is not created if the config uses them).
 
 Requirements:
 
