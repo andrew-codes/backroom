@@ -17,7 +17,7 @@ make lint vet test docs-lint tidy-check
 
 If you changed Go code, also run `make codeql` to see CodeQL results before CI does. It needs the CodeQL CLI (`brew install --cask codeql` on macOS; on Apple silicon also `softwareupdate --install-rosetta --agree-to-license`), downloads the Go query pack on first use, writes SARIF to `.codeql/results.sarif` and exits non-zero on any alert. It uses the same query suite as the CodeQL workflow but analyzes your host OS, so CI stays the gate.
 
-`make lint-changed`, `make vet-changed`, `make test-changed` and `make codeql-changed` run the same checks on only the packages and files your branch changed, and skip when no Go changed. The repo's `.no-mistakes.yaml` uses them for the [no-mistakes](https://github.com/kunchenguid/no-mistakes) pipeline.
+`make fmt-changed` rewrites only the Go files your branch changed with the configured formatters (gofmt and goimports); `make fmt-check-changed` prints the diff and fails instead. `make lint-changed`, `make vet-changed`, `make test-changed` and `make codeql-changed` run the same checks on only the packages and files your branch changed, and skip when no Go changed. The repo's `.no-mistakes.yaml` uses them for the [no-mistakes](https://github.com/kunchenguid/no-mistakes) pipeline.
 
 `make e2e` builds the minimal guest image and boots a real VM through the CLI. It needs Linux with QEMU, `apt-get` and `cpio` (see [Images](../images/index.md)), and uses KVM when `/dev/kvm` is usable. Plain `make test` skips that test when the image or QEMU is missing.
 
