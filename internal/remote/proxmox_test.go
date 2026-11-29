@@ -763,6 +763,29 @@ func TestProxmoxClone(t *testing.T) {
 	}
 }
 
+func TestProxmoxDuplicateNamesAreNeverGuessed(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	tags := strings.Join(NewLabels("ann", time.Unix(1_800_000_000, 0), time.Hour).Tags(), ";")
+	f.add(&fakeVM{name: "twin", tags: tags})
+	f.add(&fakeVM{name: "twin", tags: tags})
+	if err := c.Delete(t.Context(), "twin"); err == nil || !strings.Contains(err.Error(), "twin") {
+		t.Fatalf("delete picked a guest among duplicates: %v", err)
+	}
+	if _, err := c.Get(t.Context(), "twin"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("get on duplicates = %v", err)
+	}
+	n := 0
+	for _, v := range f.vms {
+		if v.name == "twin" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d guests left, want both untouched", n)
+	}
+}
+
 func TestProxmoxRejectedCreateSparesConcurrentGuest(t *testing.T) {
 	f := newFakePVE(t)
 	c := newTestHost(t, f, nil)

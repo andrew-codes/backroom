@@ -297,12 +297,19 @@ func (c *Proxmox) find(ctx context.Context, name string) (resource, error) {
 	if err != nil {
 		return resource{}, err
 	}
+	var found []resource
 	for _, r := range rs {
 		if r.Name == name {
-			return r, nil
+			found = append(found, r)
 		}
 	}
-	return resource{}, fmt.Errorf("%w: %q", ErrNotFound, name)
+	switch len(found) {
+	case 0:
+		return resource{}, fmt.Errorf("%w: %q", ErrNotFound, name)
+	case 1:
+		return found[0], nil
+	}
+	return resource{}, fmt.Errorf("%d guests are named %q on this host (a concurrent create raced); refusing to pick one, remove the extra by hand", len(found), name)
 }
 
 func (c *Proxmox) vmPath(vmid int, rest string) string {
