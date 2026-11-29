@@ -49,7 +49,7 @@ The config never contains image data, and this repository distributes no images.
 | `resources.disk` | Disk size, such as `20GiB` (min `1GiB`) | `20GiB` |
 | `mounts` | Host directories shared into or copied into the guest (`source` with `$VAR`, `target`, `mode`, `readonly`) | none |
 | `ports` | Host to guest forwards (`host`, `guest`, `protocol` of `tcp` or `udp`) | none |
-| `provision` | Ordered steps run after first boot (`name`, `run`, `env`, `timeout`) | none |
+| `provision` | Ordered steps run after first boot (`name`, `run`, `shell`, `user`, `env`, `timeout`) | none |
 | `env` | Environment variables `exec` sets in the guest | none |
 | `workdir` | Absolute guest directory `exec` runs in | the agent's own |
 | `user` | Guest user `exec` runs as (Linux and macOS guests) | the agent's own |
