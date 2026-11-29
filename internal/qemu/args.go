@@ -70,6 +70,8 @@ type Machine struct {
 	AgentSocket string
 	PIDFile     string
 	Ports       []config.Port
+	// NoNetwork omits the network device, so the guest has no NIC at all.
+	NoNetwork bool
 	// Shares are host directories exported to the guest over virtio-9p.
 	Shares []Share
 }
@@ -120,11 +122,10 @@ func (m Machine) Args() []string {
 		"-mon", "chardev=qmp,mode=control",
 		"-chardev", "socket,id=agent,path=" + escape(m.AgentSocket) + ",server=on,wait=off",
 		"-serial", "chardev:agent",
-		"-netdev", "user,id=net0" + m.hostFwds(),
-		"-device", "virtio-net-pci,netdev=net0,romfile=",
 		"-daemonize",
 		"-pidfile", m.PIDFile,
 	}
+	args = append(args, m.netArgs()...)
 	if m.Disk != "" {
 		args = append(args,
 			"-drive", fmt.Sprintf("if=none,id=disk0,file=%s,format=%s", escape(m.Disk), m.DiskFormat),
@@ -199,11 +200,10 @@ func (m Machine) argsARM64() []string {
 		"-device", "virtio-serial-pci",
 		"-chardev", "socket,id=agent,path=" + escape(m.AgentSocket) + ",server=on,wait=off",
 		"-device", "virtserialport,chardev=agent,name=" + AgentPortName,
-		"-netdev", "user,id=net0" + m.hostFwds(),
-		"-device", "virtio-net-pci,netdev=net0,romfile=",
 		"-daemonize",
 		"-pidfile", m.PIDFile,
 	}
+	args = append(args, m.netArgs()...)
 	if m.Disk != "" {
 		args = append(args,
 			"-drive", fmt.Sprintf("if=none,id=disk0,file=%s,format=%s", escape(m.Disk), m.DiskFormat),
@@ -246,11 +246,10 @@ func (m Machine) argsARM64Linux() []string {
 		"-chardev", "socket,id=agent,path=" + escape(m.AgentSocket) + ",server=on,wait=off",
 		"-device", "virtio-serial-pci",
 		"-device", "virtserialport,chardev=agent,name=" + AgentPortName,
-		"-netdev", "user,id=net0" + m.hostFwds(),
-		"-device", "virtio-net-pci,netdev=net0,romfile=",
 		"-daemonize",
 		"-pidfile", m.PIDFile,
 	}
+	args = append(args, m.netArgs()...)
 	if m.UEFICode != "" {
 		args = append(args,
 			"-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+escape(m.UEFICode),
@@ -291,3 +290,15 @@ func (m Machine) hostFwds() string {
 
 // escape doubles commas, which QEMU option parsing treats as separators.
 func escape(s string) string { return strings.ReplaceAll(s, ",", ",,") }
+
+// netArgs is the guest NIC on QEMU user-mode (NAT) networking with the
+// definition's host forwards, or nothing when the guest has no network.
+func (m Machine) netArgs() []string {
+	if m.NoNetwork {
+		return nil
+	}
+	return []string{
+		"-netdev", "user,id=net0" + m.hostFwds(),
+		"-device", "virtio-net-pci,netdev=net0,romfile=",
+	}
+}

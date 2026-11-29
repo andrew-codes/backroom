@@ -10,6 +10,7 @@ import (
 
 	"github.com/Code-Hex/vz/v3"
 
+	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/vzhost"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
@@ -78,18 +79,9 @@ func buildConfig(dir string, sp vzstore.Spec) (*vz.VirtualMachineConfiguration, 
 	}
 	cfg.SetStorageDevicesVirtualMachineConfiguration([]vz.StorageDeviceConfiguration{blk})
 
-	nat, err := vz.NewNATNetworkDeviceAttachment()
-	if err != nil {
+	if err := configureNetwork(cfg, sp); err != nil {
 		return nil, err
 	}
-	nic, err := vz.NewVirtioNetworkDeviceConfiguration(nat)
-	if err != nil {
-		return nil, err
-	}
-	if err := setMAC(nic, sp.MAC); err != nil {
-		return nil, err
-	}
-	cfg.SetNetworkDevicesVirtualMachineConfiguration([]*vz.VirtioNetworkDeviceConfiguration{nic})
 
 	kb, err := vz.NewMacKeyboardConfiguration()
 	if err != nil {
@@ -183,5 +175,28 @@ func setMAC(nic *vz.VirtioNetworkDeviceConfiguration, mac string) error {
 		return err
 	}
 	nic.SetMACAddress(addr)
+	return nil
+}
+
+// configureNetwork gives the guest one NAT network device, or none at all when
+// the definition sets network.mode to none. The guest agent runs over vsock, so
+// a guest without a device still takes exec.
+func configureNetwork(cfg *vz.VirtualMachineConfiguration, sp vzstore.Spec) error {
+	if sp.Network == config.NetworkNone {
+		cfg.SetNetworkDevicesVirtualMachineConfiguration(nil)
+		return nil
+	}
+	nat, err := vz.NewNATNetworkDeviceAttachment()
+	if err != nil {
+		return err
+	}
+	nic, err := vz.NewVirtioNetworkDeviceConfiguration(nat)
+	if err != nil {
+		return err
+	}
+	if err := setMAC(nic, sp.MAC); err != nil {
+		return err
+	}
+	cfg.SetNetworkDevicesVirtualMachineConfiguration([]*vz.VirtioNetworkDeviceConfiguration{nic})
 	return nil
 }

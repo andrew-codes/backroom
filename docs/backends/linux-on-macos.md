@@ -66,7 +66,7 @@ The image also runs on the `qemu` backend (`backend: qemu`), which on Apple sili
 
 ## What it uses
 
-A virtio block device for the disk, virtio network with NAT, virtio GPU, USB keyboard and pointer, virtio entropy, virtio socket and a virtio console that backroom logs to `console.log` in the VM directory. The guest agent speaks to the host over the virtio socket; the host proxies it to `agent.sock`, so `exec` needs no guest network.
+A virtio block device for the disk, virtio network with NAT (omitted for `network.mode: none`), virtio GPU, USB keyboard and pointer, virtio entropy, virtio socket and a virtio console that backroom logs to `console.log` in the VM directory. The guest agent speaks to the host over the virtio socket; the host proxies it to `agent.sock`, so `exec` needs no guest network.
 
 ## Shutdown
 
@@ -78,7 +78,7 @@ A virtio block device for the disk, virtio network with NAT, virtio GPU, USB key
 
 ## Limits
 
-`provision`, `ports` and `mode: copy` mounts work on `vz` the same way as for [macOS guests](macos.md): steps and copies go through the guest agent on the first boot, and ports are forwarded from `127.0.0.1` to the guest's NAT address. A `mode: share` mount is attached as a virtio-fs device under the tag `backroom` and not mounted at `target` for you. Rosetta, audio and bridged networking are not set up. The guest display is fixed at 1280 by 800.
+`network.mode: none` works on `vz` (no network device). `provision`, `ports` and `mode: copy` mounts work on `vz` the same way as for [macOS guests](macos.md): steps and copies go through the guest agent on the first boot, and ports are forwarded from `127.0.0.1` to the guest's NAT address. A `mode: share` mount is attached as a virtio-fs device under the tag `backroom` and not mounted at `target` for you. Rosetta, audio and bridged networking are not set up. The guest display is fixed at 1280 by 800.
 
 ## Verify on this Mac
 

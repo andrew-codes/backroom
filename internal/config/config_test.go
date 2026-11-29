@@ -224,3 +224,45 @@ func TestParseBackend(t *testing.T) {
 		t.Errorf("default backend must stay empty: %+v, %v", c, err)
 	}
 }
+
+func TestParseNetworkMode(t *testing.T) {
+	for _, tc := range []struct{ yaml, want string }{
+		{"", "nat"},
+		{"network: {mode: nat}\n", "nat"},
+		{"network: {mode: none}\n", "none"},
+	} {
+		c, err := Parse([]byte("version: 1\nname: a\nimage: {name: w, tag: t}\n" + tc.yaml))
+		if err != nil {
+			t.Fatalf("%q: %v", tc.yaml, err)
+		}
+		if got := c.Network.EffectiveMode(); got != tc.want {
+			t.Errorf("%q: mode = %q, want %q", tc.yaml, got, tc.want)
+		}
+	}
+}
+
+func TestParseNetworkErrors(t *testing.T) {
+	base := "version: 1\nname: a\nimage: {name: w, tag: t}\n"
+	for yaml, want := range map[string]string{
+		"network: {mode: bridged}\n":                              "network.mode",
+		"network: {mod: none}\n":                                  "field mod not found",
+		"network: {mode: none}\nports: [{host: 80, guest: 80}]\n": "port forwards need a network",
+	} {
+		_, err := Parse([]byte(base + yaml))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want %q", yaml, err, want)
+		}
+	}
+}
+
+func TestNetworkOmittedWhenUnset(t *testing.T) {
+	c := Config{Version: 1, Name: "a"}
+	out, err := yaml.Marshal(c)
+	if err != nil || strings.Contains(string(out), "network") {
+		t.Errorf("unset network must not be written: %s %v", out, err)
+	}
+	c.Network.Mode = NetworkNone
+	if out, _ = yaml.Marshal(c); !strings.Contains(string(out), "mode: none") {
+		t.Errorf("none must round trip: %s", out)
+	}
+}

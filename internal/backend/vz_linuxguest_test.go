@@ -357,3 +357,16 @@ func TestVZCreateMissingImageExplainsBothSources(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+func TestVZCreateLinuxRecordsNetworkMode(t *testing.T) {
+	v, _ := fixture(t, true)
+	dir := bundle(t, directManifest, map[string]string{"vmlinux": "K", "initrd.img": "I"})
+	cs := linuxSpec("lx", dir)
+	cs.Config.Network.Mode = "none"
+	if _, err := v.Create(context.Background(), cs); err != nil {
+		t.Fatal(err)
+	}
+	if sp, err := v.store.LoadSpec("lx"); err != nil || sp.Network != "none" {
+		t.Errorf("spec network = %q, %v", sp.Network, err)
+	}
+}

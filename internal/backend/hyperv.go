@@ -184,6 +184,7 @@ func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	vm := hyperv.VMSpec{
 		Name: c.Name, Dir: filepath.Join(dir, "hv"), DiskPath: disk, CPUs: c.Resources.CPUs,
 		MemoryBytes: uint64(c.Resources.Memory), Switch: b.vmSwitch,
+		NoNetwork: c.Network.Mode == config.NetworkNone,
 	}
 	if err := b.ctl.CreateVM(ctx, vm); err != nil {
 		return VM{}, fmt.Errorf("create vm: %w", err)

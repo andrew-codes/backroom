@@ -28,6 +28,8 @@ ports:
   # A range forwards each host port to the guest port at the same offset.
   - host: 9000-9009
     guest: 9000-9009
+network:
+  mode: nat
 env:
   CI: "true"
 workdir: /work

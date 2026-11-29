@@ -395,3 +395,23 @@ func TestArgsPortRangeExpandsToOneForwardPerPort(t *testing.T) {
 		t.Errorf("args missing %q:\n%s", want, a)
 	}
 }
+
+func TestArgsNoNetwork(t *testing.T) {
+	for name, m := range map[string]Machine{
+		"amd64":         {Name: "d", Accel: AccelKVM, CPUs: 1, MemoryMiB: 256},
+		"arm64 windows": {Name: "d", Arch: ArchARM64, Accel: AccelHVF, CPUs: 1, MemoryMiB: 256},
+		"arm64 linux":   {Name: "d", Arch: ArchARM64, OS: OSLinux, Accel: AccelHVF, CPUs: 1, MemoryMiB: 256},
+	} {
+		if a := strings.Join(m.Args(), " "); !strings.Contains(a, "-netdev user,id=net0") || !strings.Contains(a, "virtio-net-pci") {
+			t.Errorf("%s: default must have a NAT NIC:\n%s", name, a)
+		}
+		m.NoNetwork = true
+		a := strings.Join(m.Args(), " ")
+		if strings.Contains(a, "-netdev") || strings.Contains(a, "net") && strings.Contains(a, "virtio-net") {
+			t.Errorf("%s: network none must have no NIC:\n%s", name, a)
+		}
+		if !strings.Contains(a, "-daemonize") {
+			t.Errorf("%s: other args lost:\n%s", name, a)
+		}
+	}
+}

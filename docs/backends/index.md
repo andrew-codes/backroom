@@ -66,7 +66,7 @@ How it works:
 
 - Each VM is a generation 2 Hyper-V VM named `backroom-<name>`, with static memory, no checkpoints and Secure Boot off (images are not signed for it). It has no console window: nothing appears on your desktop and no focus is taken. Its files live in `<state dir>/vms/<name>/`. The state directory is `$BACKROOM_HOME`, else `%AppData%\backroom`.
 - The guest disk is a differencing VHDX over the image's base disk. Hyper-V cannot grow a differencing disk, so `resources.disk` must not be larger than the base disk, and the guest sees the base disk's size.
-- The guest connects to the `Default Switch` when the host has one (Windows 10 and 11 do, Server does not), else it has no network. Set `BACKROOM_HYPERV_SWITCH` to use another virtual switch.
+- The guest connects to the `Default Switch` when the host has one (Windows 10 and 11 do, Server does not), else it has no network. Set `BACKROOM_HYPERV_SWITCH` to use another virtual switch. `network.mode: none` removes the adapter instead.
 - `exec` talks to the backroom guest agent over the guest's COM1, which Hyper-V exposes to the host as the named pipe `\\.\pipe\backroom-<name>`. No guest network is needed, and it works for Windows and Linux guests alike. `up` returns once the agent answers.
 - `screenshot` asks Hyper-V for a frame of the guest's video console (`GetVirtualSystemThumbnailImage`), so it captures the guest display only and never opens `vmconnect`.
 - `input` uses the hypervisor's virtual keyboard and mouse (`Msvm_Keyboard` and `Msvm_SyntheticMouse`), not a console window, so no `vmconnect` opens and the host cursor stays put. It has been unit-tested against a fake host; it has not yet been run against a real Hyper-V guest.

@@ -30,6 +30,7 @@ type fakeHyperV struct {
 	thumb    hyperv.Thumbnail
 	keys     []hyperv.KeyAction
 	pointer  [3]int
+	specs    []hyperv.VMSpec
 	// onStart runs when StartVM is called, to simulate the guest.
 	onStart func(name string)
 }
@@ -67,6 +68,9 @@ func (f *fakeHyperV) CreateVM(_ context.Context, s hyperv.VMSpec) error {
 	if err := f.do("create", s.Name); err != nil {
 		return err
 	}
+	f.mu.Lock()
+	f.specs = append(f.specs, s)
+	f.mu.Unlock()
 	f.set(s.Name, "Off")
 	return nil
 }
@@ -670,5 +674,19 @@ func TestHyperVStopGraceful(t *testing.T) {
 	fake.setFail("shutdown", errors.New("no integration service"))
 	if err := b.StopGraceful(ctx, "web", time.Second); err != nil {
 		t.Fatalf("fallback: %v", err)
+	}
+}
+
+func TestHyperVCreateNetworkMode(t *testing.T) {
+	for mode, wantNone := range map[string]bool{"": false, "nat": false, "none": true} {
+		b, ctl := newTestHyperV(t, deadDial)
+		s := hvSpec(t, "vm")
+		s.Config.Network.Mode = mode
+		if _, err := b.Create(context.Background(), s); err != nil {
+			t.Fatalf("%q: %v", mode, err)
+		}
+		if got := ctl.specs[0].NoNetwork; got != wantNone {
+			t.Errorf("mode %q: NoNetwork = %v, want %v", mode, got, wantNone)
+		}
 	}
 }

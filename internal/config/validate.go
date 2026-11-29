@@ -65,6 +65,15 @@ func (c *Config) Validate() error {
 		add("backend: %q must be one of vz, hyperv or qemu", c.Backend)
 	}
 
+	switch c.Network.Mode {
+	case "", NetworkNAT, NetworkNone:
+	default:
+		add("network.mode: %q must be none or nat", c.Network.Mode)
+	}
+	if c.Network.Mode == NetworkNone && len(c.Ports) > 0 {
+		add("ports: port forwards need a network; remove them or set network.mode to nat")
+	}
+
 	p = append(p, c.Image.Validate()...)
 
 	if c.Resources.CPUs < 1 || c.Resources.CPUs > 256 {

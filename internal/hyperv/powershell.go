@@ -142,6 +142,8 @@ type VMSpec struct {
 	// Switch is the virtual switch to connect. Empty means the "Default Switch"
 	// when the host has one, else no network.
 	Switch string
+	// NoNetwork leaves the VM with no network adapter at all.
+	NoNetwork bool
 }
 
 // DiskSpec describes one VHDX to create.
@@ -165,13 +167,22 @@ New-VM @p | Out-Null
 try {
   Set-VM -Name %s -ProcessorCount %d -StaticMemory -CheckpointType Disabled -AutomaticStopAction TurnOff
   Set-VMFirmware -VMName %s -EnableSecureBoot Off
-  Set-VMComPort -VMName %s -Number 1 -Path %s
+  Set-VMComPort -VMName %s -Number 1 -Path %s%s
 } catch {
   Remove-VM -Name %s -Force -ErrorAction SilentlyContinue
   throw
-}`, quote(s.Switch), n, s.MemoryBytes, quote(s.DiskPath), quote(s.Dir), n, s.CPUs, n, n, quote(PipePath(s.Name)), n)
+}`, quote(s.Switch), n, s.MemoryBytes, quote(s.DiskPath), quote(s.Dir), n, s.CPUs, n, n, quote(PipePath(s.Name)), dropNICs(s, n), n)
 	_, err := p.Runner.Run(ctx, script)
 	return err
+}
+
+// dropNICs is the script line that removes every network adapter when the spec
+// asks for no network. The agent talks over COM1, so the guest does not need one.
+func dropNICs(s VMSpec, quotedName string) string {
+	if !s.NoNetwork {
+		return ""
+	}
+	return "\n  Get-VMNetworkAdapter -VMName " + quotedName + " | Remove-VMNetworkAdapter"
 }
 
 // NewDisk creates a VHDX, a differencing disk when spec.Parent is set.

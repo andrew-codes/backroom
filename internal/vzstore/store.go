@@ -123,6 +123,8 @@ type Spec struct {
 	CPUs   uint    `json:"cpus"`
 	Memory uint64  `json:"memory_bytes"`
 	Mounts []Mount `json:"mounts,omitempty"`
+	// Network is the definition's network mode; empty means nat.
+	Network string `json:"network,omitempty"`
 	// Exec holds the definition's exec defaults: secret references, not values.
 	Exec config.ExecDefaults `json:"exec,omitzero"`
 	// Display is the guest framebuffer.

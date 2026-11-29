@@ -70,6 +70,8 @@ type vmRecord struct {
 	CPUs      int           `json:"cpus"`
 	MemoryMiB uint64        `json:"memory_mib"`
 	Ports     []config.Port `json:"ports,omitempty"`
+	// Network is the definition's network mode; empty means nat.
+	Network string `json:"network,omitempty"`
 	// Exec holds the definition's exec defaults: secret references, not values.
 	Exec config.ExecDefaults `json:"exec,omitzero"`
 	// Mounts are the host directories brought into the guest, with absolute
@@ -204,6 +206,7 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		CPUs:      c.Resources.CPUs,
 		MemoryMiB: uint64(c.Resources.Memory / config.MiB),
 		Ports:     c.Ports,
+		Network:   c.Network.Mode,
 		Exec:      c.ExecDefaults(),
 		Mounts:    mounts,
 		Provision: c.Provision,
@@ -249,6 +252,7 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 		AgentSocket: filepath.Join(dir, "agent.sock"),
 		PIDFile:     filepath.Join(dir, "qemu.pid"),
 		Ports:       rec.Ports,
+		NoNetwork:   rec.Network == config.NetworkNone,
 		OS:          manifest.GuestOS(),
 	}
 	for i, mt := range rec.Mounts {
