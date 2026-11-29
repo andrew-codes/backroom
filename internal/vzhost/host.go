@@ -17,6 +17,7 @@ import (
 // Guest states reported by Machine.State.
 const (
 	StateRunning = "running"
+	StatePaused  = "paused"
 	StateStopped = "stopped"
 	StateError   = "error"
 )
@@ -38,6 +39,9 @@ type Machine interface {
 	Key(k vzctl.Key, flags uint64) error
 	// Stopped is closed when the guest has stopped or failed.
 	Stopped() <-chan struct{}
+	// Pause freezes the guest, keeping its memory. Resume continues it.
+	Pause() error
+	Resume() error
 	// Pointer moves (click false) or clicks (click true) at guest pixel x, y.
 	Pointer(click bool, x, y int) error
 }
@@ -105,9 +109,35 @@ func (h *Host) Dispatch(req vzctl.Request) vzctl.Response {
 		return vzctl.Response{OK: true, PNG: png}
 	case vzctl.OpInput:
 		return h.input(req)
+	case vzctl.OpPause:
+		return h.setPaused(true)
+	case vzctl.OpResume:
+		return h.setPaused(false)
 	default:
 		return vzctl.Response{Error: "unsupported op " + req.Op}
 	}
+}
+
+// setPaused pauses or resumes the guest. Doing either twice is a no-op, so the
+// verbs are safe to repeat; a guest in any other state cannot do either.
+func (h *Host) setPaused(pause bool) vzctl.Response {
+	state := h.M.State()
+	switch {
+	case pause && state == StatePaused, !pause && state == StateRunning:
+		return vzctl.Response{OK: true, State: state}
+	case pause && state != StateRunning:
+		return vzctl.Response{Error: "cannot pause a guest that is " + state}
+	case !pause && state != StatePaused:
+		return vzctl.Response{Error: "cannot resume a guest that is " + state}
+	}
+	op, do := "resume", h.M.Resume
+	if pause {
+		op, do = "pause", h.M.Pause
+	}
+	if err := do(); err != nil {
+		return vzctl.Response{Error: op + ": " + err.Error()}
+	}
+	return vzctl.Response{OK: true, State: h.M.State()}
 }
 
 // ServeAgent proxies every connection accepted on l to the guest agent's vsock
@@ -190,6 +220,9 @@ func (h *Host) Stop() { h.StopWithin(h.Grace) }
 // StopWithin is Stop with a caller-chosen grace period.
 func (h *Host) StopWithin(grace time.Duration) {
 	defer h.Finish()
+	if h.M.State() == StatePaused {
+		_ = h.M.Resume() // a frozen guest cannot act on a shutdown request
+	}
 	if ok, _ := h.M.RequestStop(); ok {
 		deadline := time.Now().Add(grace)
 		for time.Now().Before(deadline) {

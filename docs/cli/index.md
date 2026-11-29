@@ -34,7 +34,7 @@ Errors go to stderr. With `--output json` they look like this:
 {"error": {"code": "invalid_config", "message": "invalid config: name: ...", "details": ["name: ..."]}}
 ```
 
-`code` is one of `error`, `invalid_config`, `not_implemented` (planned, not built yet), `not_supported` (the backend cannot do it by design or on its platform, for example `screenshot` on `firecracker` or on a WSL 2 distro; it exits 1), `not_found` (unknown VM or image) or `exists`.
+`code` is one of `error`, `invalid_config`, `not_implemented` (planned, not built yet), `not_supported` (the backend cannot do it by design or on its platform, for example `screenshot` on `firecracker` or on a WSL 2 distro; it exits 1), `not_found` (unknown VM or image) or `exists`, `running` or `paused` (the VM is paused and the command needs it running). See [Pause, resume and display](../backends/pause-display.md) for what `not_supported` covers.
 
 ## Commands
 
@@ -49,6 +49,8 @@ Errors go to stderr. With `--output json` they look like this:
 | `up [name]` | works on Linux | Create (if needed), start and wait for the VM from the definition |
 | `down [name]` | works on Linux | Stop and delete a VM |
 | `status [name]` | works on Linux | Show the state of a VM |
+| `pause [name]` | works on `qemu`, `vz`, `firecracker` and `hyperv` | Freeze a running VM, keeping its memory |
+| `resume [name]` | works on `qemu`, `vz`, `firecracker` and `hyperv` | Continue a paused VM |
 | `ls`, `list` | works on Linux | List VMs |
 | `exec <name> -- <cmd...>` | works on Linux | Run a command in a VM |
 | `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
@@ -61,7 +63,7 @@ Errors go to stderr. With `--output json` they look like this:
 
 Commands marked stub validate their arguments and then return exit code 2.
 
-`name` defaults to the `name` in the definition file for `down` and `status`. VM states are `created`, `running` and `stopped`.
+`name` defaults to the `name` in the definition file for `down` and `status`. VM states are `created`, `running`, `paused` and `stopped`.
 
 ### up
 
@@ -74,6 +76,19 @@ With `--wait`, `up` then runs the definition's [`ready` probe](../concepts/confi
 ### down
 
 Stops and deletes the VM. When the definition sets `stop_timeout` and names this VM, `down` first asks the guest OS to shut down and waits up to that long, then forces it off. The setting is read from `--config` only when the VM being removed is the one the definition names; otherwise each driver's own stop behavior applies. A driver that cannot ask a guest to shut down fails with exit code 2 and leaves the VM alone instead of ignoring the setting. The `qemu` driver sends an ACPI power-down, `vz` asks the guest to stop, and `hyperv` uses the shutdown integration service; the guest must act on the request (a minimal image without an init that handles ACPI power-down is forced off after the timeout).
+
+### pause and resume
+
+```sh
+backroom pause [name]
+backroom resume [name]
+```
+
+`pause` freezes a running VM: its CPUs stop and its memory stays where it is, so `resume` continues exactly where the guest left off, with every process still running. Nothing is written to disk and nothing survives `down`, a host reboot or the VM's process dying. Both print the resulting status, `demo: paused` or `demo: running`, and both are safe to repeat. `name` defaults to the definition file's.
+
+A paused VM is still a live VM: it keeps its memory and its name. `exec`, `run`, `cp`, `input` and `up` refuse it with the `paused` error and tell you to `resume`. `status` and `ls` show `paused`, `down` removes it, and `snapshot`, `restore` and `branch` refuse it like a running one (they need a stopped VM). `screenshot` still works on `qemu` and returns the last frame. The guest's clock does not advance while paused, so it runs behind real time after `resume` until the guest corrects it.
+
+A VM that is not running (`created` or `stopped`) cannot be paused. The drivers use QMP `stop` and `cont` (`qemu`), the Virtualization framework's pause and resume (`vz`), the Firecracker API (`firecracker`) and `Suspend-VM` and `Resume-VM` (`hyperv`). The `container` backend cannot freeze a container and returns `not_supported`. Saving the guest to disk so it survives a restart is not part of these verbs.
 
 ### cp
 

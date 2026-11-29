@@ -178,6 +178,7 @@ func (b *hypervBackend) Clone(ctx context.Context, id, name string) (VM, error) 
 	spec := hyperv.VMSpec{
 		Name: name, Dir: filepath.Join(childDir, "hv"), DiskPath: disk, CPUs: rec.CPUs,
 		MemoryBytes: rec.MemoryMiB << 20, Switch: b.vmSwitch,
+		Width: rec.Display.Width, Height: rec.Display.Height,
 	}
 	if err := b.ctl.CreateVM(ctx, spec); err != nil {
 		return VM{}, fmt.Errorf("create vm: %w", err)

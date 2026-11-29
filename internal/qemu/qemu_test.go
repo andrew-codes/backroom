@@ -415,3 +415,29 @@ func TestArgsNoNetwork(t *testing.T) {
 		}
 	}
 }
+
+func TestArgsDisplaySize(t *testing.T) {
+	amd := Machine{Name: "a", Accel: AccelKVM, CPUs: 1, MemoryMiB: 256, QMPSocket: "/q", AgentSocket: "/a", PIDFile: "/p"}
+	if a := strings.Join(amd.Args(), " "); !strings.Contains(a, "-vga std") || strings.Contains(a, "xres") {
+		t.Errorf("default amd64 display must stay the std VGA card:\n%s", a)
+	}
+	amd.Width, amd.Height = 1024, 600
+	a := strings.Join(amd.Args(), " ")
+	if !strings.Contains(a, "-device virtio-vga,edid=on,xres=1024,yres=600") || strings.Contains(a, " -vga ") {
+		t.Errorf("sized amd64 display:\n%s", a)
+	}
+
+	arm := Machine{Name: "l", Arch: ArchARM64, OS: OSLinux, Accel: AccelHVF, CPUs: 1, MemoryMiB: 256, QMPSocket: "/q", AgentSocket: "/a", PIDFile: "/p"}
+	if a = strings.Join(arm.Args(), " "); !strings.Contains(a, "-device virtio-gpu-pci ") || strings.Contains(a, "xres") {
+		t.Errorf("default arm64 display:\n%s", a)
+	}
+	arm.Width, arm.Height = 1024, 600
+	if a = strings.Join(arm.Args(), " "); !strings.Contains(a, "-device virtio-gpu-pci,edid=on,xres=1024,yres=600") {
+		t.Errorf("sized arm64 display:\n%s", a)
+	}
+	// One dimension alone is not a size.
+	arm.Height = 0
+	if a = strings.Join(arm.Args(), " "); strings.Contains(a, "xres") {
+		t.Errorf("half a size must be ignored:\n%s", a)
+	}
+}

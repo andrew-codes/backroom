@@ -144,6 +144,8 @@ type VMSpec struct {
 	Switch string
 	// NoNetwork leaves the VM with no network adapter at all.
 	NoNetwork bool
+	// Width and Height set the video resolution; zero keeps Hyper-V's default.
+	Width, Height int
 }
 
 // DiskSpec describes one VHDX to create.
@@ -167,13 +169,22 @@ New-VM @p | Out-Null
 try {
   Set-VM -Name %s -ProcessorCount %d -StaticMemory -CheckpointType Disabled -AutomaticStopAction TurnOff
   Set-VMFirmware -VMName %s -EnableSecureBoot Off
-  Set-VMComPort -VMName %s -Number 1 -Path %s%s
+  Set-VMComPort -VMName %s -Number 1 -Path %s%s%s
 } catch {
   Remove-VM -Name %s -Force -ErrorAction SilentlyContinue
   throw
-}`, quote(s.Switch), n, s.MemoryBytes, quote(s.DiskPath), quote(s.Dir), n, s.CPUs, n, n, quote(PipePath(s.Name)), dropNICs(s, n), n)
+}`, quote(s.Switch), n, s.MemoryBytes, quote(s.DiskPath), quote(s.Dir), n, s.CPUs, n, n, quote(PipePath(s.Name)), dropNICs(s, n), setVideo(s, n), n)
 	_, err := p.Runner.Run(ctx, script)
 	return err
+}
+
+// setVideo is the script line that sets a fixed video resolution when the spec
+// asks for one.
+func setVideo(s VMSpec, quotedName string) string {
+	if s.Width <= 0 || s.Height <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n  Set-VMVideo -VMName %s -HorizontalResolution %d -VerticalResolution %d -ResolutionType Single", quotedName, s.Width, s.Height)
 }
 
 // dropNICs is the script line that removes every network adapter when the spec
@@ -225,6 +236,20 @@ if ($v -and $v.State -ne 'Off') { Stop-VM -Name %s -TurnOff -Force }
 func (p PowerShell) StopVM(ctx context.Context, name string) error {
 	n := quote(HostName(name))
 	_, err := p.Runner.Run(ctx, fmt.Sprintf(turnOff, n, n))
+	return err
+}
+
+// PauseVM suspends a running VM with Suspend-VM: the vCPUs stop and the host
+// keeps the guest's memory. ResumeVM continues it. Both fail when the VM is not
+// in the state the cmdlet needs, which the caller checks first.
+func (p PowerShell) PauseVM(ctx context.Context, name string) error {
+	_, err := p.Runner.Run(ctx, fmt.Sprintf("Suspend-VM -Name %s", quote(HostName(name))))
+	return err
+}
+
+// ResumeVM continues a VM that PauseVM suspended.
+func (p PowerShell) ResumeVM(ctx context.Context, name string) error {
+	_, err := p.Runner.Run(ctx, fmt.Sprintf("Resume-VM -Name %s", quote(HostName(name))))
 	return err
 }
 

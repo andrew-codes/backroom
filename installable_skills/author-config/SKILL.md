@@ -69,6 +69,7 @@ Verified live for this guide: the fields below against an arm64 Linux guest on `
 | `mounts` | `source`, `target`, `mode`, `readonly`, `owner` | none |
 | `ports` | `host`, `guest`, `protocol` (`tcp` or `udp`) | none |
 | `network.mode` | `nat` or `none` | `nat` |
+| `display` | `width` and `height` (set both, 640x480 to 7680x4320) and `scale` (`1` or `2`) | driver's own |
 | `provision` | ordered steps: `name`, `run`, `shell`, `user`, `env`, `timeout` | none |
 | `env` | variables `exec` sets in the guest | none |
 | `workdir` | absolute guest directory `exec` runs in | agent's own |
@@ -103,6 +104,16 @@ Forwards bind to `127.0.0.1`. Verified live on `vz`: host `18080` reached a list
 ### network
 
 `mode: none` gives the guest no network device. `exec`, `cp` and `screenshot` still work because the guest agent talks over serial or vsock, not the network. Verified live: a `none` guest saw only `lo`. The mode is fixed when the VM is created; change it with `down` then `up`.
+
+### display
+
+```yaml
+display: {width: 1280, height: 720}
+```
+
+`width` and `height` set the guest screen in pixels, so `screenshot` and `input click` use them. Verified live: a Linux guest on `qemu` and one on `vz` each returned a 1024x600 screenshot for `{width: 1024, height: 600}`, against 1280x800 without it. Not run: macOS guests, Windows guests and Hyper-V.
+
+A driver that cannot apply a field fails `up` before it creates anything: exit 1, code `not_supported`, for example `the qemu driver cannot apply display.scale 2, only up to 1`. `scale: 2` works only on `vz` with a macOS guest; `qemu` with a Windows 11 ARM64 guest cannot set a size. The size is fixed when the VM is created; change it with `down` then `up`.
 
 ### provision
 
@@ -160,5 +171,6 @@ stop_timeout: 30s
 | `doctor --config` says `image: image not found` | run the `fix:` line, `backroom image import ...` |
 | `image-backend` fails | the backend cannot boot that image: `hyperv` needs `vhdx`, `qemu` refuses `vhdx` and `rootfs`, `wsl2` needs a `rootfs` archive of the host architecture, `vz` needs an arm64 Linux bundle with a raw disk or a macOS base image, `firecracker` needs a bundle with a kernel, a raw disk or none, and the host's architecture |
 | `ports ... need a network` | remove `ports` or set `network.mode: nat` |
+| `not_supported ... display` | the driver cannot apply that `display` field; drop it or pick a driver that can (see `display` above) |
 | `provision` shell not found | the guest lacks it; use `sh` |
 | `up` fails after `provision` error | read the step name and tail in the error, fix the step, `down`, `up` |

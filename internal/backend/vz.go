@@ -127,6 +127,9 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, fmt.Errorf("read image metadata in %s: %w", imgDir, err)
 	}
 
+	if err := checkVZDisplay(c, guestMacOS); err != nil {
+		return VM{}, err
+	}
 	if err := FirstDefinitionError(config.BackendVZ, Guest{OS: guestMacOS, AgentReady: img.AgentReady}, c); err != nil {
 		return VM{}, err
 	}
@@ -217,6 +220,9 @@ func (v *vz) Start(ctx context.Context, id string) error {
 		return err
 	}
 	if v.store.PIDAlive(id, v.sys.PIDAlive) {
+		if v.paused(id) {
+			return pausedErr(id)
+		}
 		return nil
 	}
 	if !sp.Linux() {
@@ -416,7 +422,7 @@ func (v *vz) agent(id string) agent.Client {
 
 // Exec runs a command in the guest through the guest agent.
 func (v *vz) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
-	if err := v.running(id); err != nil {
+	if err := v.active(id); err != nil {
 		return ExecResult{}, err
 	}
 	sp, err := v.store.LoadSpec(id)
@@ -435,7 +441,7 @@ func (v *vz) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, 
 
 // ExecStream runs a command in the guest through the guest agent and streams its output.
 func (v *vz) ExecStream(ctx context.Context, id string, req ExecRequest, stdout, stderr io.Writer) (int, error) {
-	if err := v.running(id); err != nil {
+	if err := v.active(id); err != nil {
 		return 0, err
 	}
 	sp, err := v.store.LoadSpec(id)
@@ -468,7 +474,7 @@ func (v *vz) Input(_ context.Context, id string, ev InputEvent) error {
 	if ev.Kind == "click" && ev.Button != "" && ev.Button != "left" {
 		return fmt.Errorf("vz backend: input: only the left button is supported, not %q", ev.Button)
 	}
-	if err := v.running(id); err != nil {
+	if err := v.active(id); err != nil {
 		return err
 	}
 	resp, err := v.call(id, vzctl.Request{Op: vzctl.OpInput, Kind: ev.Kind, Keys: ev.Keys, X: ev.X, Y: ev.Y})

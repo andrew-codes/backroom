@@ -76,6 +76,9 @@ func checkContainerDefinition(c config.Config) error {
 	if c.Network.EffectiveMode() == config.NetworkNone {
 		return fmt.Errorf("network.mode none is %w by the container backend: the tool always attaches a network; use nat, or the vz or qemu backend", ErrNotSupported)
 	}
+	if err := checkDisplay("the container backend", c.Display, "a container has no display", 1); err != nil {
+		return err
+	}
 	if err := checkMounts(image.OSLinux, c.Mounts, ""); err != nil {
 		return err
 	}
@@ -525,6 +528,16 @@ func (b *containerBackend) Screenshot(context.Context, string) ([]byte, error) {
 // Input implements Backend: a container has no keyboard or pointer.
 func (b *containerBackend) Input(context.Context, string, InputEvent) error {
 	return fmt.Errorf("input: %w: a container has no display, keyboard or pointer; use exec", ErrNotSupported)
+}
+
+// Pause implements Backend: the container tool has no way to freeze a container.
+func (b *containerBackend) Pause(context.Context, string) error {
+	return fmt.Errorf("pause: %w: the container tool cannot freeze a container; use stop, or the vz or qemu backend", ErrNotSupported)
+}
+
+// Resume implements Backend: see Pause.
+func (b *containerBackend) Resume(context.Context, string) error {
+	return fmt.Errorf("resume: %w: the container tool cannot freeze a container, so there is nothing to resume", ErrNotSupported)
 }
 
 // Exec implements Backend.

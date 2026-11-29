@@ -72,6 +72,8 @@ type vmRecord struct {
 	Ports     []config.Port `json:"ports,omitempty"`
 	// Network is the definition's network mode; empty means nat.
 	Network string `json:"network,omitempty"`
+	// Display is the definition's display size; zero keeps the device default.
+	Display config.Display `json:"display,omitzero"`
 	// Exec holds the definition's exec defaults: secret references, not values.
 	Exec config.ExecDefaults `json:"exec,omitzero"`
 	// Mounts are the host directories brought into the guest, with absolute
@@ -139,6 +141,9 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if manifest.Arch == qemu.ArchARM64 && manifest.GuestOS() == image.OSWindows && c.Resources.Memory < 2*config.GiB {
 		return VM{}, fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", c.Resources.Memory)
 	}
+	if err := checkDisplay("the qemu driver", c.Display, qemuDisplaySizeWhy(manifest), 1); err != nil {
+		return VM{}, err
+	}
 	if err := FirstDefinitionError(config.BackendQEMU, Guest{OS: manifest.GuestOS(), AgentReady: true}, c); err != nil {
 		return VM{}, err
 	}
@@ -195,6 +200,7 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		MemoryMiB: uint64(c.Resources.Memory / config.MiB),
 		Ports:     c.Ports,
 		Network:   c.Network.Mode,
+		Display:   c.Display,
 		Exec:      c.ExecDefaults(),
 		Mounts:    mounts,
 		Provision: c.Provision,
@@ -207,6 +213,16 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	return VM{ID: c.Name, Name: c.Name}, nil
 }
 
+// qemuDisplaySizeWhy says why a guest's screen size cannot be set, or "" when
+// it can. A Windows guest on arm64 uses ramfb, a fixed framebuffer whose mode
+// the firmware picks; every other guest has a display device with a size property.
+func qemuDisplaySizeWhy(m *image.Manifest) string {
+	if m.Arch == qemu.ArchARM64 && m.GuestOS() == image.OSWindows {
+		return "a Windows arm64 guest uses a ramfb framebuffer whose size the firmware picks"
+	}
+	return ""
+}
+
 // Start boots the VM and returns once the guest agent answers, so exec works
 // as soon as it returns. It is a no-op for a VM that is already running.
 func (b *qemuBackend) Start(ctx context.Context, id string) error {
@@ -215,6 +231,9 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 		return err
 	}
 	if _, running := b.livePID(dir); running {
+		if rec.State == StatePaused {
+			return pausedErr(id)
+		}
 		return nil
 	}
 	manifest, err := image.LoadManifest(rec.ImagePath)
@@ -241,6 +260,8 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 		PIDFile:     filepath.Join(dir, "qemu.pid"),
 		Ports:       rec.Ports,
 		NoNetwork:   rec.Network == config.NetworkNone,
+		Width:       rec.Display.Width,
+		Height:      rec.Display.Height,
 		OS:          manifest.GuestOS(),
 	}
 	for i, mt := range rec.Mounts {
@@ -342,12 +363,16 @@ func (b *qemuBackend) Stop(ctx context.Context, id string) error {
 // StopGraceful sends an ACPI power-down to the guest, waits up to grace for
 // qemu to exit on its own, then falls back to Stop.
 func (b *qemuBackend) StopGraceful(ctx context.Context, id string, grace time.Duration) error {
-	_, dir, err := b.load(id)
+	rec, dir, err := b.load(id)
 	if err != nil {
 		return err
 	}
 	if pid, running := b.livePID(dir); running {
 		if q, err := qemu.DialQMP(ctx, filepath.Join(dir, "qmp.sock")); err == nil {
+			if rec.State == StatePaused {
+				// A frozen guest cannot act on the power-down, so let it run first.
+				_, _ = q.Execute("cont", nil)
+			}
 			_, _ = q.Execute("system_powerdown", nil)
 			_ = q.Close()
 			waitGone(pid, dir, grace)
@@ -377,6 +402,9 @@ func (b *qemuBackend) Exec(ctx context.Context, id string, req ExecRequest) (Exe
 	if _, running := b.livePID(dir); !running {
 		return ExecResult{}, fmt.Errorf("vm %q is not running", id)
 	}
+	if rec.State == StatePaused {
+		return ExecResult{}, pausedErr(id)
+	}
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return ExecResult{}, err
 	}
@@ -390,12 +418,15 @@ func (b *qemuBackend) Exec(ctx context.Context, id string, req ExecRequest) (Exe
 // Copy copies a file or directory between the host and a running guest through
 // the agent, with the rules of cp.
 func (b *qemuBackend) Copy(ctx context.Context, id string, req CopyRequest) error {
-	_, dir, err := b.load(id)
+	rec, dir, err := b.load(id)
 	if err != nil {
 		return err
 	}
 	if _, running := b.livePID(dir); !running {
 		return fmt.Errorf("vm %q is not running", id)
+	}
+	if rec.State == StatePaused {
+		return pausedErr(id)
 	}
 	if req.ToGuest {
 		return b.agentClient(dir).Put(ctx, req.HostPath, req.GuestPath)
@@ -416,6 +447,9 @@ func (b *qemuBackend) ExecStream(ctx context.Context, id string, req ExecRequest
 	if _, running := b.livePID(dir); !running {
 		return 0, fmt.Errorf("vm %q is not running", id)
 	}
+	if rec.State == StatePaused {
+		return 0, pausedErr(id)
+	}
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return 0, err
 	}
@@ -429,8 +463,10 @@ func (b *qemuBackend) Status(_ context.Context, id string) (Status, error) {
 		return Status{}, err
 	}
 	if _, running := b.livePID(dir); running {
-		rec.State = StateRunning
-	} else if rec.State == StateRunning {
+		if rec.State != StatePaused {
+			rec.State = StateRunning
+		}
+	} else if rec.State == StateRunning || rec.State == StatePaused {
 		rec.State = StateStopped // qemu went away without a Stop
 		b.cleanRuntimeFiles(dir)
 		if err := b.save(dir, rec); err != nil {

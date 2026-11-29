@@ -28,6 +28,8 @@ type fakeMachine struct {
 	err         error
 	dial        func() (net.Conn, error)
 	requestedAt int
+	pauses      int
+	resumes     int
 	stoppedCh   chan struct{}
 	closeOnce   sync.Once
 }
@@ -68,6 +70,26 @@ func (f *fakeMachine) setDial(d func() (net.Conn, error)) {
 	f.mu.Lock()
 	f.dial = d
 	f.mu.Unlock()
+}
+func (f *fakeMachine) Pause() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.pauses++
+	f.state = StatePaused
+	return nil
+}
+func (f *fakeMachine) Resume() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.resumes++
+	f.state = StateRunning
+	return nil
 }
 func (f *fakeMachine) Screenshot() ([]byte, error) { return f.shot, f.err }
 func (f *fakeMachine) Key(k vzctl.Key, fl uint64) error {
@@ -257,5 +279,63 @@ func TestCheckPoint(t *testing.T) {
 		if (err == nil) != c.ok {
 			t.Errorf("CheckPoint(%d,%d) = %v, ok want %v", c.x, c.y, err, c.ok)
 		}
+	}
+}
+
+func TestPauseAndResume(t *testing.T) {
+	m := &fakeMachine{state: StateRunning}
+	h := newHost(m)
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpPause}); !r.OK || r.State != StatePaused || m.pauses != 1 {
+		t.Fatalf("pause: %+v pauses=%d", r, m.pauses)
+	}
+	// Repeating either verb changes nothing.
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpPause}); !r.OK || m.pauses != 1 {
+		t.Errorf("second pause: %+v pauses=%d", r, m.pauses)
+	}
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpResume}); !r.OK || r.State != StateRunning || m.resumes != 1 {
+		t.Fatalf("resume: %+v resumes=%d", r, m.resumes)
+	}
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpResume}); !r.OK || m.resumes != 1 {
+		t.Errorf("second resume: %+v resumes=%d", r, m.resumes)
+	}
+}
+
+func TestPauseResumeNeedTheRightState(t *testing.T) {
+	for _, tc := range []struct {
+		op, state, want string
+	}{
+		{vzctl.OpPause, StateStopped, "cannot pause a guest that is stopped"},
+		{vzctl.OpResume, StateStopped, "cannot resume a guest that is stopped"},
+		{vzctl.OpPause, "starting", "cannot pause a guest that is starting"},
+	} {
+		h := newHost(&fakeMachine{state: tc.state})
+		if r := h.Dispatch(vzctl.Request{Op: tc.op}); r.OK || r.Error != tc.want {
+			t.Errorf("%s while %s: %+v, want error %q", tc.op, tc.state, r, tc.want)
+		}
+	}
+}
+
+func TestPauseResumeReportFrameworkErrors(t *testing.T) {
+	h := newHost(&fakeMachine{state: StateRunning, err: errors.New("boom")})
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpPause}); r.OK || r.Error != "pause: boom" {
+		t.Errorf("pause: %+v", r)
+	}
+	h = newHost(&fakeMachine{state: StatePaused, err: errors.New("boom")})
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpResume}); r.OK || r.Error != "resume: boom" {
+		t.Errorf("resume: %+v", r)
+	}
+}
+
+// A stop request must work on a paused guest, which cannot act on a shutdown
+// request until it runs again.
+func TestStopResumesAPausedGuest(t *testing.T) {
+	m := &fakeMachine{state: StatePaused, canRequest: true, stopsOnReq: true}
+	h := newHost(m)
+	h.Stop()
+	if m.resumes != 1 {
+		t.Errorf("resumes = %d, want 1 before the shutdown request", m.resumes)
+	}
+	if m.forced {
+		t.Error("a clean stop must not force")
 	}
 }

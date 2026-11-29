@@ -12,6 +12,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 
@@ -25,8 +26,9 @@ var ErrNotImplemented = errors.New("not implemented")
 
 // ErrNotSupported is returned when a driver cannot do something by design, as
 // opposed to ErrNotImplemented, which means it has not been written yet. The
-// container and firecracker drivers have no display, so screenshot and input fail this way; the
-// docs of each driver list what it does not support.
+// container and firecracker drivers have no display, so screenshot and input fail this way, and a
+// driver rejects a display setting it has no way to apply; the docs of each driver list what it does not
+// support.
 var ErrNotSupported = desktop.ErrNotSupported
 
 // ErrNotFound is returned when a VM id is unknown to the backend.
@@ -45,8 +47,17 @@ var ErrSnapshotNotFound = errors.New("snapshot not found")
 // ErrSnapshotExists is returned by Snapshot when the VM already has one of that name.
 var ErrSnapshotExists = errors.New("snapshot already exists")
 
+// ErrPaused is returned by operations that need a running guest, such as exec,
+// cp and up, when the VM is paused. Resume it first.
+var ErrPaused = errors.New("vm is paused")
+
 // ErrUnsupportedPlatform is returned by Default on a GOOS with no driver.
 var ErrUnsupportedPlatform = errors.New("no backend for this platform")
+
+// pausedErr is the error for an operation that needs a running guest.
+func pausedErr(id string) error {
+	return fmt.Errorf("%w: %q; run `backroom resume %s` first", ErrPaused, id, id)
+}
 
 // VM identifies a virtual machine known to a backend.
 type VM struct {
@@ -61,6 +72,7 @@ type State string
 const (
 	StateCreated State = "created"
 	StateRunning State = "running"
+	StatePaused  State = "paused"
 	StateStopped State = "stopped"
 	StateUnknown State = "unknown"
 )
@@ -214,6 +226,14 @@ type Backend interface {
 	// an existing one (a branch). The source must be stopped (ErrRunning
 	// otherwise); the new VM is created stopped and the two then diverge.
 	Clone(ctx context.Context, id, name string) (VM, error)
+	// Pause freezes a running VM: its CPUs stop and its memory stays where it
+	// is, so Resume continues exactly where it left off. Pausing a paused VM
+	// is a no-op; a VM that is not running is an error. A driver that cannot
+	// pause returns an error wrapping ErrNotSupported.
+	Pause(ctx context.Context, id string) error
+	// Resume continues a paused VM. Resuming a running VM is a no-op; a VM
+	// that is neither paused nor running is an error.
+	Resume(ctx context.Context, id string) error
 	Status(ctx context.Context, id string) (Status, error)
 	// List returns every VM the backend knows, sorted by name.
 	List(ctx context.Context) ([]Status, error)

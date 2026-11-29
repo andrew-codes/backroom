@@ -31,6 +31,8 @@ const (
 	OpScreenshot = "screenshot"
 	OpStop       = "stop"
 	OpInput      = "input"
+	OpPause      = "pause"
+	OpResume     = "resume"
 )
 
 // Request is one command to the host process.

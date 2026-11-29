@@ -246,6 +246,16 @@ func (c *Client) Boot(ctx context.Context, cfg Config) error {
 	return nil
 }
 
+// SetPaused pauses the running guest (PATCH /vm state Paused), or resumes a
+// paused one (state Resumed). The monitor keeps the guest's memory either way.
+func (c *Client) SetPaused(ctx context.Context, paused bool) error {
+	state := "Resumed"
+	if paused {
+		state = "Paused"
+	}
+	return c.do(ctx, http.MethodPatch, "/vm", map[string]string{"state": state}, nil)
+}
+
 // CtrlAltDel sends Ctrl+Alt+Del to the guest, which Linux treats as a reboot
 // request. It is only implemented on amd64: Firecracker has no i8042 on arm64.
 func (c *Client) CtrlAltDel(ctx context.Context) error {
