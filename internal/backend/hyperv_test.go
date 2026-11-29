@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image/png"
 	"io"
 	"net"
@@ -33,11 +34,19 @@ type fakeHyperV struct {
 	specs    []hyperv.VMSpec
 	// onStart runs when StartVM is called, to simulate the guest.
 	onStart func(name string)
+	// guestAddr is what GuestAddr reports; polls counts the calls that found none.
+	guestAddr string
+	shared    []hyperv.ShareSpec
+	unshared  [][]string
+	// onShare sees the password of each Share call.
+	onShare   func(password string)
+	forwarded []hyperv.Forward
+	unfwd     []hyperv.Forward
 }
 
 func newFakeHyperV() *fakeHyperV {
 	return &fakeHyperV{states: map[string]string{}, diskSize: uint64(10 * config.GiB), fail: map[string]error{},
-		thumb: hyperv.Thumbnail{Width: 2, Height: 1, Data: []byte{0xff, 0xff, 0x00, 0xf8}}}
+		guestAddr: "172.20.0.5", thumb: hyperv.Thumbnail{Width: 2, Height: 1, Data: []byte{0xff, 0xff, 0x00, 0xf8}}}
 }
 
 func (f *fakeHyperV) setFail(op string, err error) {
@@ -135,6 +144,63 @@ func (f *fakeHyperV) VMStates(context.Context) (map[string]string, error) {
 
 func (f *fakeHyperV) Screenshot(context.Context, string) (hyperv.Thumbnail, error) {
 	return f.thumb, f.do("screenshot", "")
+}
+
+func (f *fakeHyperV) GuestAddr(context.Context, string) (string, error) {
+	if err := f.do("guestaddr", ""); err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.guestAddr, nil
+}
+
+func (f *fakeHyperV) HostAddr(context.Context, string) (string, error) {
+	return "172.20.0.1", f.do("hostaddr", "")
+}
+
+func (f *fakeHyperV) Share(_ context.Context, s hyperv.ShareSpec) error {
+	if f.onShare != nil {
+		f.onShare(s.Password)
+	}
+	if err := f.do("share", s.VM); err != nil {
+		// PowerShell error records echo the script line, password included.
+		return fmt.Errorf("%w: ConvertTo-SecureString '%s'", err, s.Password)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.shared = append(f.shared, s)
+	return nil
+}
+
+func (f *fakeHyperV) Unshare(_ context.Context, vm string, paths []string) error {
+	if err := f.do("unshare", vm); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unshared = append(f.unshared, paths)
+	return nil
+}
+
+func (f *fakeHyperV) Forward(_ context.Context, addr string, fwds []hyperv.Forward) error {
+	if err := f.do("forward", addr); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forwarded = append(f.forwarded, fwds...)
+	return nil
+}
+
+func (f *fakeHyperV) Unforward(_ context.Context, fwds []hyperv.Forward) error {
+	if err := f.do("unforward", ""); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unfwd = append(f.unfwd, fwds...)
+	return nil
 }
 
 func (f *fakeHyperV) set(name, state string) {
@@ -256,12 +322,9 @@ func TestHyperVCreateRejects(t *testing.T) {
 		wantNIE bool
 		want    string
 	}{
-		"mounts":    {mut(func(s *CreateSpec) { s.Config.Mounts = []config.Mount{{Source: "a", Target: "b"}} }), true, ""},
-		"provision": {mut(func(s *CreateSpec) { s.Config.Provision = []config.Provision{{Name: "a", Run: "b"}} }), true, ""},
-		"ports":     {mut(func(s *CreateSpec) { s.Config.Ports = []config.Port{{Host: config.Single(1), Guest: config.Single(2)}} }), true, ""},
-		"bad name":  {mut(func(s *CreateSpec) { s.Config.Name = "Bad_Name" }), false, "invalid vm name"},
-		"no image":  {mut(func(s *CreateSpec) { s.ImagePath = "" }), false, "no image path"},
-		"no mfst":   {mut(func(s *CreateSpec) { s.ImagePath = t.TempDir() }), false, "manifest"},
+		"bad name": {mut(func(s *CreateSpec) { s.Config.Name = "Bad_Name" }), false, "invalid vm name"},
+		"no image": {mut(func(s *CreateSpec) { s.ImagePath = "" }), false, "no image path"},
+		"no mfst":  {mut(func(s *CreateSpec) { s.ImagePath = t.TempDir() }), false, "manifest"},
 		"qcow2 disk": {mut(func(s *CreateSpec) {
 			s.ImagePath = vhdxImage(t, `{"schema":1,"arch":"amd64","disk":"base.vhdx","disk_format":"qcow2"}`)
 		}), false, "vhdx disk"},

@@ -87,18 +87,6 @@ type vmRecord struct {
 	diskChain
 }
 
-// vmMount is one host directory brought into the guest. Mode is share or
-// copy; records from before modes existed have none and are shares.
-type vmMount struct {
-	Source   string `json:"source"`
-	Target   string `json:"target"`
-	Mode     string `json:"mode,omitempty"`
-	ReadOnly bool   `json:"readonly,omitempty"`
-	Owner    string `json:"owner,omitempty"`
-}
-
-func (m vmMount) isCopy() bool { return m.Mode == config.MountCopy }
-
 func (b *qemuBackend) vmDir(id string) string { return filepath.Join(paths.VMs(b.home), id) }
 
 func (b *qemuBackend) load(id string) (*vmRecord, string, error) {
@@ -148,7 +136,7 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if manifest.Arch == qemu.ArchARM64 && manifest.GuestOS() == image.OSWindows && c.Resources.Memory < 2*config.GiB {
 		return VM{}, fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", c.Resources.Memory)
 	}
-	if err := checkMounts(manifest.GuestOS(), c.Mounts); err != nil {
+	if err := checkMounts(manifest.GuestOS(), c.Mounts, qemuShareWhy); err != nil {
 		return VM{}, err
 	}
 	if err := checkProvision(manifest.GuestOS(), c.Provision); err != nil {
