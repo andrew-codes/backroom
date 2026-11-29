@@ -120,12 +120,14 @@ func command(ctx context.Context, req Request) (*exec.Cmd, error) {
 
 // exitStatus maps the error of a finished command to the exit code and the
 // error text a Response carries.
-func exitStatus(err error) (code int, msg string) {
+func exitStatus(cmd *exec.Cmd, err error) (code int, msg string) {
 	var exitErr *exec.ExitError
+	ran := cmd.ProcessState != nil
 	switch {
-	case err == nil, errors.Is(err, exec.ErrWaitDelay),
-		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return 0, ""
+	case err == nil,
+		ran && (errors.Is(err, exec.ErrWaitDelay) ||
+			errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
+		return cmd.ProcessState.ExitCode() & 0xff, ""
 	case errors.As(err, &exitErr):
 		if code = exitErr.ExitCode(); code < 0 { // killed by a signal
 			code = 255
@@ -152,7 +154,7 @@ func runExec(ctx context.Context, req Request) Response {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
 	resp.Stdout, resp.Stderr = stdout.Bytes(), stderr.Bytes()
-	resp.ExitCode, resp.Error = exitStatus(err)
+	resp.ExitCode, resp.Error = exitStatus(cmd, err)
 	return resp
 }
 
@@ -211,7 +213,7 @@ func runExecStream(ctx context.Context, stop context.CancelFunc, req Request, se
 	stopOnCancel(cmd)
 	cmd.Stdout = frameWriter{id: req.ID, stream: StreamStdout, send: send, stop: stop}
 	cmd.Stderr = frameWriter{id: req.ID, stream: StreamStderr, send: send, stop: stop}
-	final.ExitCode, final.Error = exitStatus(cmd.Run())
+	final.ExitCode, final.Error = exitStatus(cmd, cmd.Run())
 	_ = send(final)
 }
 
