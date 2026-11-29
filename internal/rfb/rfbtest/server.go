@@ -256,9 +256,7 @@ func (s *Server) vncAuth(rw io.ReadWriter) (bool, error) {
 		return false, err
 	}
 	want := make([]byte, 16)
-	// codeql[go/weak-cryptographic-algorithm] same DES challenge.
 	block.Encrypt(want[0:8], challenge[0:8])
-	// codeql[go/weak-cryptographic-algorithm] same DES challenge.
 	block.Encrypt(want[8:16], challenge[8:16])
 	return string(got) == string(want), nil
 }

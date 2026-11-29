@@ -17,6 +17,7 @@ coverage:
 
 ignore:
   - "cmd/**"
+  - "internal/rfb/rfbtest/**" # in-memory RFB server used only by tests
 
 comment:
   layout: "condensed_header, diff, files"

@@ -275,7 +275,6 @@ func vncResponse(challenge []byte, password string) ([]byte, error) {
 	}
 	out := make([]byte, len(challenge))
 	for i := 0; i < len(challenge); i += 8 {
-		// codeql[go/weak-cryptographic-algorithm] RFB defines VNC authentication as DES; it is the wire protocol, not our choice of cipher.
 		block.Encrypt(out[i:i+8], challenge[i:i+8])
 	}
 	return out, nil

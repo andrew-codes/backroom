@@ -1,0 +1,7 @@
+# VNC authentication (RFB security type 2) is DES by protocol definition, used
+# in internal/rfb and its test server. GitHub code scanning ignores inline
+# suppression comments, so the one rule it trips is excluded here (decision 0034).
+name: backroom codeql config
+query-filters:
+  - exclude:
+      id: go/weak-cryptographic-algorithm

@@ -75,11 +75,15 @@ if [ "$changed_only" = 1 ]; then
 	scripts/changed.sh files >"$changed_list"
 fi
 
-python3 -I - "$sarif" "$changed_list" <<'PY'
+python3 -I - "$sarif" "$changed_list" .github/codeql/codeql-config.yml <<'PY'
 import json
 import sys
 
-sarif_path, changed_path = sys.argv[1], sys.argv[2]
+sarif_path, changed_path, config_path = sys.argv[1], sys.argv[2], sys.argv[3]
+# The CLI does not apply the config's query-filters (the GitHub action does), so
+# drop the rules it excludes here.
+with open(config_path) as f:
+    excluded = {l.split("id:", 1)[1].strip() for l in f if l.strip().startswith("id:")}
 changed = None
 if changed_path:
     with open(changed_path) as f:
@@ -87,18 +91,6 @@ if changed_path:
 
 with open(sarif_path) as f:
     sarif = json.load(f)
-
-def suppressed(path, line, rule):
-    # GitHub code scanning honours "// codeql[rule-id]" on the alert's line or
-    # the line above; the local CLI does not, so apply the same rule here.
-    try:
-        with open(path) as f:
-            lines = f.read().splitlines()
-    except OSError:
-        return False
-    tag = "codeql[" + rule + "]"
-    return any(0 <= i < len(lines) and tag in lines[i] for i in (line - 1, line - 2))
-
 
 alerts = []
 total = 0
@@ -108,10 +100,10 @@ for run in sarif.get("runs", []):
         loc = (res.get("locations") or [{}])[0].get("physicalLocation", {})
         path = loc.get("artifactLocation", {}).get("uri", "?")
         line = loc.get("region", {}).get("startLine", 0)
-        if changed is not None and path not in changed:
-            continue
-        if suppressed(path, line, res.get("ruleId", "?")):
+        if res.get("ruleId") in excluded:
             total -= 1
+            continue
+        if changed is not None and path not in changed:
             continue
         alerts.append((path, line, res.get("level", "warning"), res.get("ruleId", "?"), res.get("message", {}).get("text", "")))
 
