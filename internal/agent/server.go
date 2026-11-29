@@ -123,7 +123,8 @@ func command(ctx context.Context, req Request) (*exec.Cmd, error) {
 func exitStatus(err error) (code int, msg string) {
 	var exitErr *exec.ExitError
 	switch {
-	case err == nil, errors.Is(err, exec.ErrWaitDelay):
+	case err == nil, errors.Is(err, exec.ErrWaitDelay),
+		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return 0, ""
 	case errors.As(err, &exitErr):
 		if code = exitErr.ExitCode(); code < 0 { // killed by a signal
