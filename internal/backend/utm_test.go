@@ -869,6 +869,9 @@ func TestUTMInput(t *testing.T) {
 }
 
 func TestUTMSetupCopyAndProvision(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake guest is this machine and provision runs through /bin/sh")
+	}
 	b, _, _ := newTestUTM(t)
 	ctx := context.Background()
 	src := t.TempDir()
