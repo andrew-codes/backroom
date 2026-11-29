@@ -38,7 +38,9 @@ func TestE2EFirecrackerGuest(t *testing.T) {
 	}
 	img := os.Getenv(envE2EFirecrackerImage)
 	if img == "" {
-		unavailable("%s not set; build one with images/firecracker/build.sh", envE2EFirecrackerImage)
+		// No CI runner builds this image, so a missing one is always a skip,
+		// even with BACKROOM_E2E_REQUIRE set for the qemu test.
+		t.Skipf("%s not set; build one with images/firecracker/build.sh", envE2EFirecrackerImage)
 	}
 	if _, err := osexec.LookPath("firecracker"); err != nil && os.Getenv("BACKROOM_FIRECRACKER_BIN") == "" {
 		unavailable("firecracker not on PATH")

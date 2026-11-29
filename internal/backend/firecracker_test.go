@@ -1246,9 +1246,19 @@ func TestFirecrackerRealForwarderStopsWithTheVM(t *testing.T) {
 	if waitGone(pid, dir, 0) == false {
 		t.Error("the forwarder outlived the VM")
 	}
-	if c, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(host))); err == nil {
+	// The kernel drops a dead process's sockets just after its cmdline goes
+	// empty, which is what waitGone sees, so the close is polled.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(host)))
+		if err != nil {
+			return
+		}
 		_ = c.Close()
-		t.Error("the port is still bound after stop")
+		if time.Now().After(deadline) {
+			t.Fatal("the port is still bound after stop")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
