@@ -210,8 +210,8 @@ func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config
 			return fmt.Errorf("%w: mounts[%d]: a share mount cannot cross the network to a %s host; use mode: copy", ErrNotSupported, i, kind)
 		}
 	}
-	if len(c.Ports) > 0 && !remotePortsAvailable {
-		return fmt.Errorf("%w: ports: forwarding to a %s guest needs a Linux or macOS backroom host, because it runs a helper process and a unix socket; reach the guest on the lab network instead", ErrNotSupported, kind)
+	if err := checkRemotePorts(kind, c.Ports); err != nil {
+		return err
 	}
 	if err := checkMounts(m.GuestOS(), c.Mounts, ""); err != nil {
 		return err
