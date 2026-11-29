@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -469,7 +468,7 @@ func TestQEMUBranchDropsPortForwards(t *testing.T) {
 }
 
 func TestQEMURestoreFailureKeepsRecordInStep(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+	if os.Geteuid() == 0 {
 		t.Skip("needs permission checks")
 	}
 	ctx := context.Background()
