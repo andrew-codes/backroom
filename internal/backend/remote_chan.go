@@ -239,7 +239,7 @@ func runRemoteChannel(ctx context.Context, args []string, stderr io.Writer, open
 		return writeChanReady(o.Ready, err)
 	}
 	o.Watch = chanWatch
-	return serveChannel(ctx, host, o, stderr)
+	return serveChannel(ctx, host, o)
 }
 
 type forwardFlags []portfwd.Forward
@@ -274,7 +274,7 @@ func writeChanReady(path string, err error) error {
 
 // serveChannel holds the guest's console through a broker, serves the other
 // commands on o.Sock and forwards o.Forwards through tunnels.
-func serveChannel(ctx context.Context, host remote.Host, o chanOptions, stderr io.Writer) error {
+func serveChannel(ctx context.Context, host remote.Host, o chanOptions) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 

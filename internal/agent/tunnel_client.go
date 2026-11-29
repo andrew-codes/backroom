@@ -175,7 +175,7 @@ func (t *Tunnel) Read(p []byte) (int, error) {
 		t.queue[0] = head[n:]
 	}
 	t.rmu.Unlock()
-	t.send(Request{Op: OpTunnelAck, Length: consumed})
+	_ = t.send(Request{Op: OpTunnelAck, Length: consumed}) // a failed ack means the tunnel is ending
 	return n, nil
 }
 

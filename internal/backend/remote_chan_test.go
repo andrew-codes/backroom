@@ -59,7 +59,7 @@ func startServeChannel(t *testing.T, host remote.Host, o chanOptions) (done <-ch
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	res := make(chan error, 1)
-	go func() { res <- serveChannel(ctx, host, o, io.Discard) }()
+	go func() { res <- serveChannel(ctx, host, o) }()
 	return res, cancel
 }
 
@@ -190,7 +190,9 @@ func TestServeChannelReportsWhyItCannotServe(t *testing.T) {
 		if got := readReady(t, o.Ready); !strings.Contains(got, "reach the guest agent") || !strings.Contains(got, "serial console not reachable") {
 			t.Errorf("ready = %q", got)
 		}
-		<-done
+		if err := <-done; err == nil {
+			t.Error("serveChannel must fail")
+		}
 	})
 	t.Run("host port taken", func(t *testing.T) {
 		dir := shortDir(t)
@@ -206,7 +208,9 @@ func TestServeChannelReportsWhyItCannotServe(t *testing.T) {
 		if got := readReady(t, o.Ready); !strings.Contains(got, strconv.Itoa(busy)) {
 			t.Errorf("ready = %q, want the port named", got)
 		}
-		<-done
+		if err := <-done; err == nil {
+			t.Error("serveChannel must fail")
+		}
 	})
 	t.Run("socket path unusable", func(t *testing.T) {
 		dir := shortDir(t)
@@ -215,7 +219,9 @@ func TestServeChannelReportsWhyItCannotServe(t *testing.T) {
 		if got := readReady(t, o.Ready); !strings.Contains(got, "listen on") {
 			t.Errorf("ready = %q", got)
 		}
-		<-done
+		if err := <-done; err == nil {
+			t.Error("serveChannel must fail")
+		}
 	})
 }
 
