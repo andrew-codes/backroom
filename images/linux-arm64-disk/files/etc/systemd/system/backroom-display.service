@@ -1,0 +1,24 @@
+[Unit]
+Description=X display :0 with a session on the virtual GPU
+After=systemd-logind.service systemd-udevd.service
+Wants=systemd-logind.service
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+ConditionPathExists=/usr/bin/Xorg
+
+[Service]
+# The virtio GPU shows up shortly after udev starts; Xorg exits without it.
+ExecStartPre=/bin/sh -c 'n=0; while [ $n -lt 100 ]; do [ -e /dev/dri/card0 ] && exit 0; n=$((n+1)); sleep 0.1; done; exit 1'
+# Xorg's modesetting driver on the virtio GPU. -ac and no TCP: the display is
+# only reachable from inside the guest, where every local user may connect.
+ExecStart=/usr/bin/xinit /usr/local/bin/backroom-session -- /usr/bin/Xorg :0 vt1 -ac -nolisten tcp -noreset
+Restart=always
+RestartSec=2
+StandardInput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+
+[Install]
+WantedBy=multi-user.target

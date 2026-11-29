@@ -23,7 +23,7 @@ make linux-arm64-image                                   # writes bin/linux-arm6
 bin/backroom image import bin/linux-arm64-image.tar.gz linux:arm64
 ```
 
-`make linux-arm64-image` downloads the current Debian arm64 kernel and busybox, checks each against the SHA-256 in Debian's package index, and packs them with `backroom-agent` into a bundle. The guest boots the kernel and an initramfs directly: it loads the virtio modules, configures the network, starts a shell on the display and runs the agent. It has no persistent disk. It prints the archive's `sha256:` digest.
+`make linux-arm64-image` downloads the current Debian arm64 kernel and busybox, checks each against the SHA-256 in Debian's package index, and packs them with `backroom-agent` into a bundle. The guest boots the kernel and an initramfs directly: it loads the virtio modules, configures the network, starts a shell on the display and runs the agent. It has no persistent disk, so snapshot, restore and branch run but keep no guest state; for that and for a desktop, build the [disk-backed image](../images/linux-arm64-disk.md) instead. It prints the archive's `sha256:` digest.
 
 ## Use it
 

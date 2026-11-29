@@ -1,0 +1,6 @@
+#!/bin/sh
+# The X session: a flat background and an xterm, as the unprivileged user
+# "builder" so applications run the way a user would run them.
+export DISPLAY=:0
+xsetroot -solid '#2d4a6b'
+exec runuser -u builder -- env DISPLAY=:0 HOME=/home/builder xterm -geometry 100x30+40+40 -bg black -fg white  -fa Monospace -fs 11

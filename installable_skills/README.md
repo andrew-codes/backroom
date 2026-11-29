@@ -34,7 +34,7 @@ Each `SKILL.md` has `name` and `description` front matter, so any agent that rea
 | Windows | Windows and Linux, x86-64 | Hyper-V |
 | Windows | Linux, host architecture | WSL 2 (`backend: wsl2`), headless with no display: no `screenshot` or `input` |
 
-Known limits: backroom ships no images (you build or import them); `cp` works only on the `qemu` backend; at most two macOS guests run at once; Hyper-V input, snapshots and share mounts have not been run against a real Windows host. The guides were verified live against an arm64 Linux guest on `vz` on a Mac; the rest comes from `docs/`.
+Known limits: backroom ships no images (you build or import them); `cp` works only on the `qemu` backend; at most two macOS guests run at once; Hyper-V input, snapshots and share mounts have not been run against a real Windows host. The disk-backed image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` and `TestE2EArm64DiskImageStateOnQEMU`, which skip without their image variable. The rest comes from `docs/`.
 
 ## Every guide starts the same way
 

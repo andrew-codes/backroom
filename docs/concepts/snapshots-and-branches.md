@@ -46,6 +46,8 @@ On `qemu` and `hyperv`, layers live in `<state dir>/layers/` and are shared: del
 
 Deep chains cost a little read speed on `qemu` and `hyperv`, since a read may walk the layers. Delete snapshots you no longer need.
 
+An image with no persistent disk, such as the initramfs image from `make linux-arm64-image`, has nothing to snapshot: the commands run but guest files are gone after `restore` and absent in a branch. Use an image with a real disk, such as the [disk-backed arm64 Linux image](../images/linux-arm64-disk.md).
+
 On `qemu`, a guest's UEFI variables and TPM state (Windows guests, and arm64 guests that boot from UEFI) are small files next to the disk. A snapshot keeps a copy of them in the VM's directory, `restore` puts them back, and a branch gets its own copy.
 
 ## Not covered
