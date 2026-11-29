@@ -28,7 +28,7 @@ Do not use it for work a plain process can do. Use the host directly.
 
 Verified live for this guide: an arm64 Linux guest on `vz` on a Mac. macOS guests, Windows guests and Hyper-V were not run (they need images or a Windows host); their rows come from the project docs. Hyper-V `input` is unit-tested but has not been run against a real guest.
 
-Known limits: the image bundle comes from you (backroom ships none; the repo can build a minimal arm64 Linux console image with `make linux-arm64-image`, which has no desktop, so use a guest image that has the display stack your app needs). `input type` assumes a US layout. On `vz` only the left mouse button works. Windows guests have no `exec -t` and reject `user`. The guest display is fixed at 1280 by 800 on `vz` Linux guests.
+Known limits: the image bundle comes from you (backroom ships none; the repo can build a minimal arm64 Linux console image with `make linux-arm64-image`, which has no desktop, so use a guest image that has the display stack your app needs). `input type` assumes a US layout. On `vz` only the left mouse button works. Windows guests take `exec -t` (ConPTY, needs an image with a current agent) and reject `user`. The guest display is fixed at 1280 by 800 on `vz` Linux guests.
 
 ## Prerequisites
 

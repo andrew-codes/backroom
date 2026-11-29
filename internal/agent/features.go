@@ -1,10 +1,8 @@
 package agent
 
-// features lists what this agent supports beyond the original exec-stream.
+// features lists what this agent supports beyond the original exec-stream. The
+// terminal (tty) is there on every OS: pseudo-terminals on Linux and macOS,
+// ConPTY on Windows (decision 0023).
 func features() []string {
-	f := []string{FeatureStdin}
-	if ttySupported {
-		f = append(f, FeatureTTY)
-	}
-	return f
+	return []string{FeatureStdin, FeatureTTY}
 }
