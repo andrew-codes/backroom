@@ -1,4 +1,4 @@
-# 0018 - Network mode
+# 0019 - Network mode
 
 Status: accepted (captain intent for issue 10).
 
