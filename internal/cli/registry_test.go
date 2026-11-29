@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -143,5 +144,56 @@ func TestEnsureImageLeavesLocalNamesAlone(t *testing.T) {
 	t.Setenv(envInsecure, "true")
 	if o := registryOptions(Deps{Err: os.Stderr}, false, 0); !o.Insecure {
 		t.Fatal("env var ignored")
+	}
+}
+
+func TestEnsureImageResolvesNormalizedPulledName(t *testing.T) {
+	store := image.Store{Root: t.TempDir()}
+	d := newFake().deps(t, store)
+	if code, _, e := execWith(t, d, "image", "import", bundle(t), "base:latest"); code != ExitOK {
+		t.Fatalf("import: %s", e)
+	}
+	entries, err := store.List()
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("list: %v %v", entries, err)
+	}
+	for _, tc := range []struct{ repo, name string }{
+		{"index.docker.io/org/img", "docker.io/org/img"},
+		{"index.docker.io/library/img", "docker.io/img"},
+	} {
+		if _, err := store.Tag(tc.repo, "1", entries[0].Digest); err != nil {
+			t.Fatal(err)
+		}
+		// No registry is reachable: a hit must come from the store alone.
+		got, err := ensureImage(context.Background(), Deps{Registry: reg.New}, store, config.ImageRef{Name: tc.name, Tag: "1"})
+		if err != nil || got == "" {
+			t.Errorf("ensureImage(%s) = %q, %v", tc.name, got, err)
+		}
+	}
+}
+
+func TestAutoPullNeverSendsEnvCredentialsToOtherHost(t *testing.T) {
+	var sawAuth bool
+	inner := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			sawAuth = true
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	t.Setenv(reg.EnvPassword, "s3cret")
+	t.Setenv(reg.EnvToken, "tok")
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	for _, h := range []string{"", "other.example.com"} {
+		t.Setenv(reg.EnvHost, h)
+		_, err := ensureImage(context.Background(), Deps{Registry: reg.New}, image.Store{Root: t.TempDir()}, config.ImageRef{Name: host + "/team/base", Tag: "1"})
+		if err == nil {
+			t.Fatal("pull of a missing image succeeded")
+		}
+		if sawAuth {
+			t.Fatalf("credentials sent to %s with BACKROOM_REGISTRY_HOST=%q", host, h)
+		}
 	}
 }

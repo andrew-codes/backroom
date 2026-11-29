@@ -54,7 +54,7 @@ func pushCmd(d Deps, opts *options) *cobra.Command {
 		Short: "Push a local image to an OCI registry",
 		Long: "Push an image from the local store to an OCI registry as an artifact: the manifest plus each file, with large disks split into chunk layers. " +
 			"The image digest is printed; pin it as image.digest in backroom.yaml. " +
-			"Credentials come from the docker config and its credential helpers, or BACKROOM_REGISTRY_USERNAME and BACKROOM_REGISTRY_PASSWORD, BACKROOM_REGISTRY_TOKEN, or GITHUB_TOKEN for ghcr.io. " +
+			"Credentials come from the docker config and its credential helpers, GITHUB_TOKEN for ghcr.io, or BACKROOM_REGISTRY_USERNAME and BACKROOM_REGISTRY_PASSWORD or BACKROOM_REGISTRY_TOKEN for the one registry named in BACKROOM_REGISTRY_HOST. " +
 			"Windows images are not redistributable: push refuses a public-looking registry (ghcr.io, docker.io, quay.io and similar) unless --allow-public-windows is given, and the registry must be private.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -103,6 +103,14 @@ func ensureImage(ctx context.Context, d Deps, store image.Store, ref config.Imag
 	path, err := store.Resolve(ref)
 	if err == nil || !errors.Is(err, image.ErrNotFound) || !registry.LooksLikeRegistryRef(ref.Name) {
 		return path, err
+	}
+	stored, err := registry.RepoName(ref.Name)
+	if err != nil {
+		return "", err
+	}
+	ref.Name = stored
+	if path, err := store.Resolve(ref); err == nil {
+		return path, nil
 	}
 	target := ref.Name + ":" + ref.Tag
 	if ref.Digest != "" {

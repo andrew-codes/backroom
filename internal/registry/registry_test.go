@@ -331,7 +331,7 @@ func TestAuthAgainstPrivateRegistry(t *testing.T) {
 	if _, err := anon.Push(context.Background(), dir, host+"/p/img:1", PushOptions{}); err == nil {
 		t.Fatal("anonymous push to a private registry succeeded")
 	}
-	env := map[string]string{EnvUsername: "ci", EnvPassword: "s3cret"}
+	env := map[string]string{EnvUsername: "ci", EnvPassword: "s3cret", EnvHost: host}
 	authed := New(Options{Keychain: Keychain{Getenv: func(k string) string { return env[k] }}})
 	if _, err := authed.Push(context.Background(), dir, host+"/p/img:1", PushOptions{}); err != nil {
 		t.Fatal(err)
@@ -361,9 +361,13 @@ func TestKeychainOrder(t *testing.T) {
 		host string
 		want authn.AuthConfig
 	}{
-		{"token wins", map[string]string{EnvToken: "tok", EnvPassword: "pw", EnvGitHubToken: "gh"}, "ghcr.io", authn.AuthConfig{RegistryToken: "tok"}},
-		{"password with default user", map[string]string{EnvPassword: "pw"}, "reg.example.com", authn.AuthConfig{Username: "backroom", Password: "pw"}},
-		{"password with user", map[string]string{EnvPassword: "pw", EnvUsername: "me"}, "reg.example.com", authn.AuthConfig{Username: "me", Password: "pw"}},
+		{"token wins", map[string]string{EnvHost: "ghcr.io", EnvToken: "tok", EnvPassword: "pw", EnvGitHubToken: "gh"}, "ghcr.io", authn.AuthConfig{RegistryToken: "tok"}},
+		{"password with default user", map[string]string{EnvHost: "reg.example.com", EnvPassword: "pw"}, "reg.example.com", authn.AuthConfig{Username: "backroom", Password: "pw"}},
+		{"password with user", map[string]string{EnvHost: "REG.example.com", EnvPassword: "pw", EnvUsername: "me"}, "reg.example.com", authn.AuthConfig{Username: "me", Password: "pw"}},
+		{"host with port", map[string]string{EnvHost: "reg.example.com:8443", EnvToken: "tok"}, "reg.example.com:8443", authn.AuthConfig{RegistryToken: "tok"}},
+		{"unset host ignores credentials", map[string]string{EnvToken: "tok", EnvPassword: "pw"}, "reg.example.com", authn.AuthConfig{}},
+		{"other host ignores credentials", map[string]string{EnvHost: "reg.example.com", EnvToken: "tok", EnvPassword: "pw"}, "evil.example", authn.AuthConfig{}},
+		{"mismatched host still allows github token", map[string]string{EnvHost: "reg.example.com", EnvToken: "tok", EnvGitHubToken: "gh"}, "ghcr.io", authn.AuthConfig{Username: "backroom", Password: "gh"}},
 		{"github token on ghcr", map[string]string{EnvGitHubToken: "gh", envGitHubActor: "octo"}, "ghcr.io", authn.AuthConfig{Username: "octo", Password: "gh"}},
 		{"github token default user", map[string]string{EnvGitHubToken: "gh"}, "ghcr.io", authn.AuthConfig{Username: "backroom", Password: "gh"}},
 		{"github token ignored elsewhere", map[string]string{EnvGitHubToken: "gh"}, "reg.example.com", authn.AuthConfig{}},
@@ -387,6 +391,7 @@ func TestKeychainOrder(t *testing.T) {
 	}
 	// And the real environment is read when Getenv is nil.
 	t.Setenv(EnvToken, "envtok")
+	t.Setenv(EnvHost, "reg.example.com")
 	if got := cfg(Keychain{}, "reg.example.com"); got.RegistryToken != "envtok" {
 		t.Fatalf("os env token = %+v", got)
 	}
@@ -500,4 +505,19 @@ func TestReadDoneIgnoresTornLine(t *testing.T) {
 
 func refFor(e image.Entry) config.ImageRef {
 	return config.ImageRef{Name: e.Name, Digest: e.Digest}
+}
+
+func TestRepoName(t *testing.T) {
+	cases := map[string]string{
+		"docker.io/org/img:1": "index.docker.io/org/img",
+		"docker.io/img:1":     "index.docker.io/library/img",
+		"GHCR.io/org/img:1":   "ghcr.io/org/img",
+		"localhost:5000/a/b":  "localhost:5000/a/b",
+	}
+	for in, want := range cases {
+		got, err := RepoName(in)
+		if err != nil || got != want {
+			t.Errorf("RepoName(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
 }

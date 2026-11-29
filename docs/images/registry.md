@@ -66,13 +66,13 @@ Run one pull of an image at a time.
 
 backroom looks for credentials in this order:
 
-1. `BACKROOM_REGISTRY_TOKEN`: a bearer token sent as is.
-2. `BACKROOM_REGISTRY_PASSWORD` with `BACKROOM_REGISTRY_USERNAME` (default user `backroom`): basic authentication. A personal access token or robot-account secret goes in the password.
+1. `BACKROOM_REGISTRY_TOKEN`: a bearer token sent as is. Only used for the registry named in `BACKROOM_REGISTRY_HOST`.
+2. `BACKROOM_REGISTRY_PASSWORD` with `BACKROOM_REGISTRY_USERNAME` (default user `backroom`): basic authentication. A personal access token or robot-account secret goes in the password. Only used for the registry named in `BACKROOM_REGISTRY_HOST`.
 3. `GITHUB_TOKEN` for `ghcr.io` only, with `GITHUB_ACTOR` as the user (default `backroom`). The token needs `read:packages`, and `write:packages` to push.
 4. The Docker config: `$DOCKER_CONFIG/config.json` or `~/.docker/config.json`, including `credHelpers` and `credsStore`. `docker login harbor.example.com` is enough, and so is a credential helper such as `docker-credential-osxkeychain`.
 5. Anonymous, for a public registry.
 
-The first three variables apply to every registry in the command, so use the Docker config when you work with several. backroom never writes credentials anywhere.
+`BACKROOM_REGISTRY_TOKEN`, `BACKROOM_REGISTRY_PASSWORD` and `BACKROOM_REGISTRY_USERNAME` apply to the single host set in `BACKROOM_REGISTRY_HOST` (for example `harbor.example.com`). With it unset, or for any other host, they are ignored, so a `backroom.yaml` that names another registry never receives them. Use the Docker config when you work with several registries. backroom never writes credentials anywhere.
 
 ## Plain HTTP
 
