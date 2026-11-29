@@ -3,7 +3,6 @@ package doctor
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"strings"
 	"time"
 
@@ -80,7 +79,7 @@ func checkRemote(h Host, kind string, p RemoteProbe) []Check {
 	checks = append(checks, ok("settings", "read from the "+p.Origin+"; credentials are never written to backroom.yaml"))
 	if kind == config.BackendLibvirt {
 		checks = append(checks, tool(h, "virsh", virshHint(h)))
-		if runtime.GOOS == "windows" || h.OS() == "windows" {
+		if h.OS() == "windows" {
 			checks = append(checks, missing("host-os", "the libvirt driver reaches the guest agent through a pty, which Windows lacks", "run backroom on Linux or macOS for libvirt, or use the proxmox backend"))
 		}
 	}

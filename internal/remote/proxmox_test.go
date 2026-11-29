@@ -79,7 +79,7 @@ type fakePVE struct {
 	vncForms  []url.Values
 	// vncTicketless makes vncproxy answer without a ticket.
 	vncTicketless bool
-	machines []map[string]string
+	machines      []map[string]string
 }
 
 func newFakePVE(t *testing.T) *fakePVE {
