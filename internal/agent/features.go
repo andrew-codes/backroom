@@ -4,5 +4,5 @@ package agent
 // terminal (tty) is there on every OS: pseudo-terminals on Linux and macOS,
 // ConPTY on Windows (decision 0024).
 func features() []string {
-	return []string{FeatureStdin, FeatureTTY}
+	return []string{FeatureStdin, FeatureTTY, FeatureTunnel}
 }
