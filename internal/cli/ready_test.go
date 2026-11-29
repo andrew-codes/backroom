@@ -19,6 +19,8 @@ type probeBackend struct {
 	results []probeResult
 	calls   int
 	graces  []time.Duration
+	// skipSecrets records SkipSecrets of every probe attempt.
+	skipSecrets []bool
 }
 
 type probeResult struct {
@@ -28,7 +30,8 @@ type probeResult struct {
 	hang   bool
 }
 
-func (p *probeBackend) Exec(ctx context.Context, _ string, _ backend.ExecRequest) (backend.ExecResult, error) {
+func (p *probeBackend) Exec(ctx context.Context, _ string, req backend.ExecRequest) (backend.ExecResult, error) {
+	p.skipSecrets = append(p.skipSecrets, req.SkipSecrets)
 	r := probeResult{}
 	if p.calls < len(p.results) {
 		r = p.results[p.calls]
@@ -206,5 +209,41 @@ func TestDownStopTimeoutUnsupportedDriverFails(t *testing.T) {
 	}
 	if _, ok := f.vms["demo"]; !ok {
 		t.Error("the VM must not be deleted when stop_timeout cannot be honoured")
+	}
+}
+
+func TestUpWaitProbeSkipsSecrets(t *testing.T) {
+	p := &probeBackend{fakeBackend: newFake()}
+	cfg := writeConfig(t, readyYAML)
+	if code, out, errText := execWith(t, upDeps(t, p), "--config", cfg, "up", "--wait"); code != ExitOK {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errText)
+	}
+	if len(p.skipSecrets) != 1 || !p.skipSecrets[0] {
+		t.Errorf("probe must skip secrets, got %v", p.skipSecrets)
+	}
+}
+
+func TestUpOnRunningVMIsIdempotent(t *testing.T) {
+	p := &probeBackend{fakeBackend: newFake()}
+	d := upDeps(t, p)
+	cfg := writeConfig(t, readyYAML)
+	if code, _, errText := execWith(t, d, "--config", cfg, "up"); code != ExitOK {
+		t.Fatalf("first up: %d %q", code, errText)
+	}
+	code, out, errText := execWith(t, d, "--config", cfg, "up")
+	if code != ExitOK || out != "demo: running (already running, left alone)\n" {
+		t.Fatalf("second up: %d %q %q", code, out, errText)
+	}
+	code, out, _ = execWith(t, d, "--config", cfg, "up", "--wait")
+	if code != ExitOK || !strings.Contains(out, "demo: running (already running, left alone), ready after 1 attempt(s)") {
+		t.Fatalf("up --wait: %d %q", code, out)
+	}
+	code, out, _ = execWith(t, d, "--config", cfg, "-o", "json", "up")
+	var got map[string]any
+	if code != ExitOK || json.Unmarshal([]byte(out), &got) != nil || got["state"] != "running" {
+		t.Errorf("json up: %d %q", code, out)
+	}
+	if code, out, _ = execWith(t, d, "--config", cfg, "up", "demo"); code != ExitOK || !strings.Contains(out, "already running") {
+		t.Errorf("up by name: %d %q", code, out)
 	}
 }

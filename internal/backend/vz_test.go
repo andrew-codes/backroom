@@ -287,8 +287,8 @@ func TestVZLifecycle(t *testing.T) {
 	if err := v.Start(ctx, "t1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.Start(ctx, "t1"); err == nil || !strings.Contains(err.Error(), "already running") {
-		t.Errorf("double start: %v", err)
+	if err := v.Start(ctx, "t1"); err != nil {
+		t.Errorf("start of a running VM must be a no-op: %v", err)
 	}
 	if st, _ := v.Status(ctx, "t1"); st.State != StateRunning {
 		t.Errorf("state = %s", st.State)

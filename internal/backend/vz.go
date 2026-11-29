@@ -209,14 +209,15 @@ func orDefault(s string) string {
 	return s
 }
 
-// Start boots the VM headless and waits until the guest agent answers.
+// Start boots the VM headless and waits until the guest agent answers. It is a
+// no-op for a VM that is already running, like the other drivers.
 func (v *vz) Start(ctx context.Context, id string) error {
 	sp, err := v.load(id)
 	if err != nil {
 		return err
 	}
 	if v.store.PIDAlive(id, v.sys.PIDAlive) {
-		return fmt.Errorf("vm %q is already running", id)
+		return nil
 	}
 	if !sp.Linux() {
 		if err := v.store.CheckGuestLimit(id, v.sys.PIDAlive); err != nil {

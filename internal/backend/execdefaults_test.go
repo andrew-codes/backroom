@@ -72,3 +72,19 @@ func TestApplyExecDefaultsMissingSecret(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestApplyExecDefaultsSkipSecrets(t *testing.T) {
+	useSecrets(t, nil, nil)
+	d := config.ExecDefaults{
+		Env:     map[string]string{"A": "file"},
+		Workdir: "/srv", User: "builder",
+		Secrets: []config.Secret{{Name: "T", FromEnv: "UNSET"}},
+	}
+	got, err := applyExecDefaults(d, ExecRequest{Command: []string{"x"}, SkipSecrets: true})
+	if err != nil {
+		t.Fatalf("unset secret must not matter: %v", err)
+	}
+	if got.Env["A"] != "file" || len(got.Env) != 1 || got.Dir != "/srv" || got.User != "builder" {
+		t.Errorf("got %+v", got)
+	}
+}

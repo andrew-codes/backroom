@@ -128,7 +128,7 @@ secrets:
   - {name: DEPLOY_KEY, from_file: secrets/deploy-key}
 ```
 
-A secret is a reference, never a value. `exec` and `run` read the host variable or file each time and pass it to the guest command as `API_TOKEN`. It is never written to the definition, VM files or logs. An unset variable or missing file fails `exec`, `run` and `up --wait` (the ready probe also resolves secrets) and names it. A `secrets[].name` must not also be in `env`. A relative `from_file` is relative to the definition file. Precedence, lowest first: `env`, `secrets`, `exec --env KEY=VALUE`; `--dir` and `--user` override `workdir` and `user`. Verified live. Windows guests reject `user`.
+A secret is a reference, never a value. `exec` and `run` read the host variable or file each time and pass it to the guest command as `API_TOKEN`. It is never written to the definition, VM files or logs. An unset variable or missing file fails `exec` and `run` and names it. The ready probe never receives secrets, so `up --wait` does not need them. A `secrets[].name` must not also be in `env`. A relative `from_file` is relative to the definition file. Precedence, lowest first: `env`, `secrets`, `exec --env KEY=VALUE`; `--dir` and `--user` override `workdir` and `user`. Verified live. Windows guests reject `user`.
 
 ### ready and stop_timeout
 

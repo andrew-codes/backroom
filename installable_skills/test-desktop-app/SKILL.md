@@ -52,7 +52,7 @@ Use `--output json` everywhere you parse results. Take the VM name from `name:` 
    backroom --output json up --wait
    ```
 
-   It prints `{"vm": ..., "state": "running", "ready": true, "attempts": 1}`. `up` fails with exit 1 and leaves the VM running if the probe never passes. A VM that is already running makes `up` fail with `vm "<name>" is already running`; check with `backroom status <name>` first.
+   It prints `{"vm": ..., "state": "running", "ready": true, "attempts": 1}`. `up` fails with exit 1 and leaves the VM running if the probe never passes. Running `up` again on a VM that is already running is safe: it exits 0 and starts nothing, so no status check is needed first.
 
 2. Get the app in. Pick one:
 
@@ -125,8 +125,6 @@ For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one comma
 | --- | --- |
 | `image ... not_found` | `backroom image import` the bundle, or fix `image:` in the definition |
 | `the guest agent did not answer in time` | the image does not run `backroom-agent`, or its kernel lacks virtio vsock. The error ends with the guest console. Raise the wait with `BACKROOM_BOOT_TIMEOUT=5m` |
-| `up --wait` fails with `resolve secrets: ... is not set` | the `ready` probe also resolves `secrets`; export the host variable first |
 | screenshot is black | guest has not drawn yet, or has no virtio GPU driver; wait and retry |
 | `input` does nothing | guest kernel needs USB HID (`xhci_pci`, `usbhid`). A `qemu` VM created before input existed needs `down` then `up` |
-| `vm "<name>" is already running` | the VM exists; use it, or `backroom down <name>` first |
 | `backroom-vzhost not found` on a Mac | run `make build` from the backroom repo and keep `backroom-vzhost` next to `backroom` |

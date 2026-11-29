@@ -172,15 +172,22 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 			} else if err != nil {
 				return err
 			}
-			if err := b.Start(ctx, c.Name); err != nil {
+			before, err := b.Status(ctx, c.Name)
+			if err != nil {
 				return err
+			}
+			already := before.State == backend.StateRunning
+			if !already {
+				if err := b.Start(ctx, c.Name); err != nil {
+					return err
+				}
 			}
 			st, err := b.Status(ctx, c.Name)
 			if err != nil {
 				return err
 			}
 			if !wait {
-				return writeStatus(d, opts, st)
+				return writeUpStatus(d, opts, st, already)
 			}
 			res, err := waitReady(ctx, b, c.Name, c.Ready)
 			if err != nil {
@@ -193,9 +200,9 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 				}{st, res})
 			}
 			if c.Ready == nil {
-				_, err = fmt.Fprintf(d.Out, "%s: %s, ready\n", st.VM.Name, st.State)
+				_, err = fmt.Fprintf(d.Out, "%s: %s%s, ready\n", st.VM.Name, st.State, alreadyNote(already))
 			} else {
-				_, err = fmt.Fprintf(d.Out, "%s: %s, ready after %d attempt(s) in %s\n", st.VM.Name, st.State, res.Attempts, res.Elapsed.Round(time.Millisecond))
+				_, err = fmt.Fprintf(d.Out, "%s: %s%s, ready after %d attempt(s) in %s\n", st.VM.Name, st.State, alreadyNote(already), res.Attempts, res.Elapsed.Round(time.Millisecond))
 			}
 			return err
 		},
@@ -204,19 +211,40 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 	return cmd
 }
 
+// alreadyNote marks text output of an `up` that found the VM running.
+func alreadyNote(already bool) string {
+	if already {
+		return " (already running, left alone)"
+	}
+	return ""
+}
+
+// writeUpStatus prints the VM's status after `up`. JSON stays the plain status.
+func writeUpStatus(d Deps, opts *options, st backend.Status, already bool) error {
+	if opts.output == formatJSON {
+		return writeJSON(d.Out, st)
+	}
+	_, err := fmt.Fprintf(d.Out, "%s: %s%s\n", st.VM.Name, st.State, alreadyNote(already))
+	return err
+}
+
 // startExisting starts the VM called name, which must exist.
 func startExisting(ctx context.Context, d Deps, opts *options, b backend.Backend, name string) error {
-	if _, err := b.Status(ctx, name); err != nil {
+	before, err := b.Status(ctx, name)
+	if err != nil {
 		return err
 	}
-	if err := b.Start(ctx, name); err != nil {
-		return err
+	already := before.State == backend.StateRunning
+	if !already {
+		if err := b.Start(ctx, name); err != nil {
+			return err
+		}
 	}
 	st, err := b.Status(ctx, name)
 	if err != nil {
 		return err
 	}
-	return writeStatus(d, opts, st)
+	return writeUpStatus(d, opts, st, already)
 }
 
 // createVM resolves the image for c (unless the driver owns its images) and

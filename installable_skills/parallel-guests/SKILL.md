@@ -24,7 +24,7 @@ Verified live: Linux on `vz`. Others come from the project docs.
 
 1. `backroom doctor --config backroom.yaml` exits 0.
 2. The image is imported (`backroom image ls`).
-3. Every host environment variable named by `secrets[].from_env` is exported, in every process that starts a VM. `run` resolves secrets before it runs the command; with the variable unset `run` fails with `resolve secrets: secret NAME: host environment variable X is not set` and `up --wait` fails the same way.
+3. Every host environment variable named by `secrets[].from_env` is exported, in every process that runs `exec` or `run`. `run` resolves secrets before it runs the command; with the variable unset `run` fails with `resolve secrets: secret NAME: host environment variable X is not set`. `up --wait` does not need them.
 
 ## Pattern 1: many one-shot commands with `run`
 
@@ -79,7 +79,7 @@ backroom exec a -- ...
 backroom exec b -- ...
 ```
 
-Rules: names are unique across the state directory, host `ports` must not overlap for the same protocol, and `up` on an already running VM fails (`vm "a" is already running`), so check `backroom ls` first.
+Rules: names are unique across the state directory, host `ports` must not overlap for the same protocol, and `up` on an already running VM is a no-op that exits 0, so it is safe to repeat.
 
 ## Watch the whole fleet
 
@@ -101,7 +101,6 @@ trap 'for v in w1 w2; do backroom down "$v" >/dev/null 2>&1; done' EXIT INT TERM
 
 | Symptom | Fix |
 | --- | --- |
-| second `up` fails `already running` | use the running VM or `down` it |
 | `branch` fails with code `running` | add `--stop`, or `down`/stop the source first |
 | `snapshot create` fails `exists` | pick another name or `snapshot rm` it first |
 | host port already in use | change `ports[].host` for one definition (branches drop forwards) |
