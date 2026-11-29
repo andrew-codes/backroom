@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 
 	"github.com/spf13/cobra"
@@ -24,6 +25,9 @@ const (
 // Deps are the collaborators the commands use; tests substitute them.
 type Deps struct {
 	Out, Err io.Writer
+	// In is the command's standard input, forwarded to exec and run. Nil
+	// forwards nothing.
+	In io.Reader
 	// Backend returns the driver, or a router over the drivers of this
 	// platform. Nil means backend.Routed.
 	Backend func() (backend.Backend, error)
@@ -36,12 +40,14 @@ type Deps struct {
 type options struct {
 	output string
 	config string
+	// tty and interactive are the -t and -i flags of exec and run.
+	tty, interactive bool
 }
 
 // Execute runs the CLI with args (without the program name) and returns the
 // process exit code. Errors are rendered to stderr in the chosen format.
 func Execute(args []string, stdout, stderr io.Writer) int {
-	return run(args, Deps{Out: stdout, Err: stderr})
+	return run(args, Deps{Out: stdout, Err: stderr, In: os.Stdin})
 }
 
 func run(args []string, d Deps) int {

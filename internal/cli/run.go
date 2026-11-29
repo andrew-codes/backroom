@@ -51,10 +51,14 @@ func newRunCmd(d Deps, opts *options) *cobra.Command {
 		Long: "Create a throwaway VM from the definition file, start it, run one command in it and delete the VM again. " +
 			"The VM gets a unique name (<name>-run-<hex>), so it never collides with the VM that `up` manages. " +
 			"The command's stdout and stderr are streamed to backroom's own as the command produces them, kept separate, and backroom exits with the command's exit code. " +
+			"Stdin, -t and -i work as for exec. " +
 			"The VM is deleted whether the command succeeds, fails or is interrupted with Ctrl-C or SIGTERM (exit 130); an interrupt stops the command and keeps the output shown so far. " +
 			"With --keep the VM is left running and its name is printed on stderr.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkTTYOutput(opts); err != nil {
+				return err
+			}
 			command := args
 			if command[0] == "--" {
 				command = command[1:]
@@ -80,6 +84,8 @@ func newRunCmd(d Deps, opts *options) *cobra.Command {
 	}
 	// Flags after the command belong to the guest command.
 	cmd.Flags().SetInterspersed(false)
+	cmd.Flags().BoolVarP(&opts.tty, "tty", "t", false, "run the command on a pseudo-terminal, for interactive programs (shells, top)")
+	cmd.Flags().BoolVarP(&opts.interactive, "interactive", "i", false, "forward stdin even when it is a terminal")
 	cmd.Flags().StringArrayVar(&env, "env", nil, "environment variable for the command, KEY=VALUE (repeatable)")
 	cmd.Flags().StringVar(&dir, "dir", "", "working directory inside the guest")
 	cmd.Flags().BoolVar(&keep, "keep", false, "leave the VM running afterwards and print its name on stderr")

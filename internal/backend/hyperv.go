@@ -347,7 +347,7 @@ func (b *hypervBackend) ExecStream(ctx context.Context, id string, req ExecReque
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return 0, err
 	}
-	return b.agentClient(id).ExecStream(ctx, req.Command, req.Env, req.Dir, req.User, stdout, stderr)
+	return execStreamIO(ctx, b.agentClient(id), req, stdout, stderr)
 }
 
 // Status reports the VM's state, checking that a "running" VM still is.

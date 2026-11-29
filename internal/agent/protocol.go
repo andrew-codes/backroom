@@ -27,7 +27,26 @@ const (
 	// OpCancel stops the OpExecStream command with the same ID. It has no
 	// answer; the command's final frame follows once it has stopped.
 	OpCancel = "cancel"
+	// OpStdin carries one chunk of the standard input of the OpExecStream
+	// command with the same ID (Data), or its end (EOF). It has no answer of
+	// its own; the agent acknowledges consumed bytes with Ack frames.
+	OpStdin = "stdin"
+	// OpResize sets the window size (Rows, Cols) of the pseudo-terminal of the
+	// OpExecStream command with the same ID. It has no answer.
+	OpResize = "resize"
 )
+
+// Features an agent advertises in the answer to OpPing. An agent built before
+// a feature existed does not list it, which is how the host knows not to use it.
+const (
+	FeatureStdin = "stdin" // OpExecStream accepts Stdin, OpStdin and Ack frames
+	FeatureTTY   = "tty"   // OpExecStream accepts TTY and OpResize
+)
+
+// StdinWindow is how many stdin bytes the host may have sent that the agent has
+// not acknowledged yet. It bounds the agent's memory for a command that does
+// not read its stdin.
+const StdinWindow = 256 << 10
 
 // Stream names carried by output frames.
 const (
@@ -69,6 +88,18 @@ type Request struct {
 	FSType   string `json:"fstype,omitempty"`
 	Options  string `json:"options,omitempty"`
 	ReadOnly bool   `json:"readonly,omitempty"`
+
+	// Stdin on an OpExecStream request announces OpStdin frames: the command
+	// reads them as its standard input. Without it the command reads nothing.
+	Stdin bool `json:"stdin,omitempty"`
+	// EOF on an OpStdin request ends the command's standard input.
+	EOF bool `json:"eof,omitempty"`
+	// TTY on an OpExecStream request runs the command on a pseudo-terminal of
+	// Rows by Cols. Its output, stderr included, arrives as stdout frames and
+	// stdin carries the user's keystrokes. OpResize changes Rows and Cols.
+	TTY  bool   `json:"tty,omitempty"`
+	Rows uint16 `json:"rows,omitempty"`
+	Cols uint16 `json:"cols,omitempty"`
 }
 
 // Response is a guest to host message. Error reports a failure to run the
@@ -88,4 +119,8 @@ type Response struct {
 	// Data is the chunk a get returns and Done marks the end of the stream.
 	Data []byte `json:"data,omitempty"`
 	Done bool   `json:"done,omitempty"`
+	// Features answers OpPing. Ack answers OpStdin: it counts stdin bytes the
+	// command has consumed, so the host may send that many more.
+	Features []string `json:"features,omitempty"`
+	Ack      int      `json:"ack,omitempty"`
 }

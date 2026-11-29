@@ -421,7 +421,7 @@ func (b *qemuBackend) ExecStream(ctx context.Context, id string, req ExecRequest
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return 0, err
 	}
-	return agent.Client{Socket: filepath.Join(dir, "agent.sock")}.ExecStream(ctx, req.Command, req.Env, req.Dir, req.User, stdout, stderr)
+	return execStreamIO(ctx, agent.Client{Socket: filepath.Join(dir, "agent.sock")}, req, stdout, stderr)
 }
 
 // Status reports the VM's state, checking that a "running" VM still is.

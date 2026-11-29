@@ -461,7 +461,7 @@ func (v *vz) ExecStream(ctx context.Context, id string, req ExecRequest, stdout,
 	if req, err = applyExecDefaults(sp.Exec, req); err != nil {
 		return 0, err
 	}
-	return v.agent(id).ExecStream(ctx, req.Command, req.Env, req.Dir, req.User, stdout, stderr)
+	return execStreamIO(ctx, v.agent(id), req, stdout, stderr)
 }
 
 // Screenshot returns a PNG of the guest display, rendered offscreen.

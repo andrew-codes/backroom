@@ -31,7 +31,7 @@ func Serve(ctx context.Context, rw io.ReadWriter) error {
 	// first out).
 	sctx, cancelAll := context.WithCancel(ctx)
 	defer cancelAll()
-	var streams sync.Map // request ID to context.CancelFunc
+	var streams sync.Map // request ID to *execStream
 
 	write := func(resp Response) error {
 		data, err := json.Marshal(resp)
@@ -53,20 +53,32 @@ func Serve(ctx context.Context, rw io.ReadWriter) error {
 			if json.Unmarshal(line, &req) == nil && req.Op != "" {
 				switch req.Op {
 				case OpCancel:
-					if cancel, ok := streams.Load(req.ID); ok {
-						cancel.(context.CancelFunc)()
+					if st, ok := streams.Load(req.ID); ok {
+						st.(*execStream).cancel()
+					}
+				case OpStdin:
+					if st, ok := streams.Load(req.ID); ok && st.(*execStream).stdin != nil {
+						st.(*execStream).stdin.push(req.Data, req.EOF)
+					}
+				case OpResize:
+					if st, ok := streams.Load(req.ID); ok {
+						st.(*execStream).resizeTo(req.Rows, req.Cols)
 					}
 				case OpExecStream:
-					// Registered before the next line is read, so a cancel
-					// that follows always finds it.
+					// Registered before the next line is read, so a cancel,
+					// stdin or resize that follows always finds it.
 					rctx, cancel := context.WithCancel(sctx)
-					streams.Store(req.ID, cancel)
+					st := &execStream{cancel: cancel}
+					if req.Stdin {
+						st.stdin = newStdinPump()
+					}
+					streams.Store(req.ID, st)
 					wg.Add(1)
 					go func() {
 						defer wg.Done()
 						defer streams.Delete(req.ID)
 						defer cancel()
-						runExecStream(rctx, cancel, req, write)
+						runExecStream(rctx, st, req, write)
 					}()
 				default:
 					wg.Add(1)
@@ -89,7 +101,7 @@ func Serve(ctx context.Context, rw io.ReadWriter) error {
 func handle(ctx context.Context, req Request) Response {
 	switch req.Op {
 	case OpPing:
-		return Response{ID: req.ID}
+		return Response{ID: req.ID, Features: features()}
 	case OpExec:
 		return runExec(ctx, req)
 	case OpPut:
@@ -112,6 +124,9 @@ func command(ctx context.Context, req Request) (*exec.Cmd, error) {
 		return nil, err
 	}
 	cmd.Env = append(os.Environ(), userEnv...)
+	if req.TTY {
+		cmd.Env = append(cmd.Env, "TERM=xterm") // a default; the request's env wins below
+	}
 	for k, v := range req.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
@@ -194,13 +209,116 @@ func (w frameWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// execStream is what the server keeps of a running OpExecStream request, so
+// later cancel, stdin and resize requests with the same ID find it.
+type execStream struct {
+	cancel context.CancelFunc
+	stdin  *stdinPump // nil unless the request announced stdin
+
+	mu     sync.Mutex
+	resize func(rows, cols uint16) // set once the pseudo-terminal exists
+}
+
+func (s *execStream) setResize(f func(rows, cols uint16)) {
+	s.mu.Lock()
+	s.resize = f
+	s.mu.Unlock()
+}
+
+func (s *execStream) resizeTo(rows, cols uint16) {
+	s.mu.Lock()
+	f := s.resize
+	s.mu.Unlock()
+	if f != nil && rows > 0 && cols > 0 {
+		f(rows, cols)
+	}
+}
+
+// stdinPump hands the stdin frames of one command to its input, one chunk at a
+// time. push never blocks, so a command that does not read its stdin cannot
+// stall the request loop (and with it cancel and resize); the host's window
+// (StdinWindow) bounds what can pile up.
+type stdinPump struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	queue  [][]byte
+	eof    bool
+	closed bool
+}
+
+func newStdinPump() *stdinPump {
+	p := &stdinPump{}
+	p.cond = sync.NewCond(&p.mu)
+	return p
+}
+
+func (p *stdinPump) push(data []byte, eof bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	if len(data) > 0 {
+		p.queue = append(p.queue, data)
+	}
+	if eof {
+		p.eof = true
+	}
+	p.cond.Signal()
+}
+
+// close stops run; chunks still queued are dropped.
+func (p *stdinPump) close() {
+	p.mu.Lock()
+	p.closed = true
+	p.mu.Unlock()
+	p.cond.Broadcast()
+}
+
+// run writes the queued chunks to w and calls ack with the size of each one
+// once w took it. After the end marker and the last chunk it calls finish. A
+// failing w (the command closed its stdin) makes run discard the rest, still
+// acknowledging, so the host never stalls on a command that stopped reading.
+func (p *stdinPump) run(w io.Writer, finish func(), ack func(int)) {
+	broken := false
+	for {
+		p.mu.Lock()
+		for len(p.queue) == 0 && !p.eof && !p.closed {
+			p.cond.Wait()
+		}
+		if p.closed {
+			p.mu.Unlock()
+			return
+		}
+		if len(p.queue) == 0 { // the end marker, everything before it written
+			p.mu.Unlock()
+			finish()
+			return
+		}
+		chunk := p.queue[0]
+		p.queue = p.queue[1:]
+		p.mu.Unlock()
+		if !broken {
+			if _, err := w.Write(chunk); err != nil {
+				broken = true
+			}
+		}
+		ack(len(chunk))
+	}
+}
+
 // runExecStream runs an OpExecStream request and sends its output as frames,
-// ending with the Done frame. Cancelling ctx stops the command; the output it
-// produced up to then has already been sent.
-func runExecStream(ctx context.Context, stop context.CancelFunc, req Request, send func(Response) error) {
+// ending with the Done frame. Cancelling the stream's context stops the
+// command; the output it produced up to then has already been sent.
+func runExecStream(ctx context.Context, st *execStream, req Request, send func(Response) error) {
 	final := Response{ID: req.ID, Done: true}
 	if len(req.Command) == 0 {
 		final.Error = "exec: empty command"
+		_ = send(final)
+		return
+	}
+	if req.TTY && !ttySupported {
+		final.Error, final.ExitCode = "exec: a terminal is not supported by this guest agent", 127
 		_ = send(final)
 		return
 	}
@@ -210,9 +328,26 @@ func runExecStream(ctx context.Context, stop context.CancelFunc, req Request, se
 		_ = send(final)
 		return
 	}
+	ack := func(n int) { _ = send(Response{ID: req.ID, Ack: n}) }
+	stdout := frameWriter{id: req.ID, stream: StreamStdout, send: send, stop: st.cancel}
+	if req.TTY {
+		final.ExitCode, final.Error = runOnTerminal(cmd, st, req, stdout, ack)
+		_ = send(final)
+		return
+	}
 	stopOnCancel(cmd)
-	cmd.Stdout = frameWriter{id: req.ID, stream: StreamStdout, send: send, stop: stop}
-	cmd.Stderr = frameWriter{id: req.ID, stream: StreamStderr, send: send, stop: stop}
+	cmd.Stdout = stdout
+	cmd.Stderr = frameWriter{id: req.ID, stream: StreamStderr, send: send, stop: st.cancel}
+	if st.stdin != nil {
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			final.Error, final.ExitCode = err.Error(), 127
+			_ = send(final)
+			return
+		}
+		defer st.stdin.close()
+		go st.stdin.run(in, func() { _ = in.Close() }, ack)
+	}
 	final.ExitCode, final.Error = exitStatus(cmd, cmd.Run())
 	_ = send(final)
 }
