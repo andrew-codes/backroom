@@ -13,7 +13,7 @@ import (
 // Pause freezes the microVM with the Firecracker API (PATCH /vm, state Paused):
 // the vCPUs stop and the firecracker process keeps the guest's memory. The state
 // is recorded in vm.json, which is how exec, cp and up know to refuse while the
-// VM is paused (decision 0028).
+// VM is paused (decision 0029).
 func (b *firecrackerBackend) Pause(ctx context.Context, id string) error {
 	return b.setPaused(ctx, id, true)
 }

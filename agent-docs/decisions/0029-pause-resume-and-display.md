@@ -1,4 +1,4 @@
-# 0028 - Pause, resume and display
+# 0029 - Pause, resume and display
 
 Status: accepted (captain intent for issue 11).
 
