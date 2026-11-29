@@ -24,6 +24,9 @@ type fakeRemoteHost struct {
 	mu      sync.Mutex
 	kind    string
 	guests  map[string]*remote.Guest
+	// dups are extra guests that share a name with another one, as two creates
+	// that raced leave on Proxmox. By-name calls refuse them like the real host.
+	dups    []*remote.Guest
 	snaps   map[string][]remote.Snapshot
 	created []remote.CreateSpec
 	calls   []string
@@ -124,6 +127,26 @@ func (f *fakeRemoteHost) Delete(_ context.Context, name string) error {
 	return nil
 }
 
+// DeleteGuest removes the guest with g.ID, whatever else shares its name.
+func (f *fakeRemoteHost) DeleteGuest(_ context.Context, g remote.Guest) error {
+	if err := f.do("delete", g.Name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, d := range f.dups {
+		if d.ID == g.ID {
+			f.dups = append(f.dups[:i], f.dups[i+1:]...)
+			return nil
+		}
+	}
+	if m, ok := f.guests[g.Name]; ok && m.ID == g.ID {
+		delete(f.guests, g.Name)
+		return nil
+	}
+	return remote.ErrNotFound
+}
+
 func (f *fakeRemoteHost) Get(_ context.Context, name string) (remote.Guest, error) {
 	if err := f.do("get", name); err != nil {
 		return remote.Guest{}, err
@@ -133,6 +156,11 @@ func (f *fakeRemoteHost) Get(_ context.Context, name string) (remote.Guest, erro
 	g, ok := f.guests[name]
 	if !ok {
 		return remote.Guest{}, remote.ErrNotFound
+	}
+	for _, d := range f.dups {
+		if d.Name == name {
+			return remote.Guest{}, fmt.Errorf("2 guests are named %q on this host; refusing to pick one", name)
+		}
 	}
 	return *g, nil
 }
@@ -145,6 +173,9 @@ func (f *fakeRemoteHost) List(context.Context) ([]remote.Guest, error) {
 	defer f.mu.Unlock()
 	var out []remote.Guest
 	for _, g := range f.guests {
+		out = append(out, *g)
+	}
+	for _, g := range f.dups {
 		out = append(out, *g)
 	}
 	return out, nil
@@ -980,6 +1011,7 @@ func TestRemoteReap(t *testing.T) {
 	}
 }
 
+<<<<<<< HEAD
 const (
 	winManifest   = `{"schema":1,"arch":"amd64","os":"windows","disk":"base.qcow2","disk_format":"qcow2"}`
 	armManifest   = `{"schema":1,"arch":"arm64","disk":"base.qcow2","disk_format":"raw"}`
@@ -1057,5 +1089,58 @@ func TestRemoteWindowsProvisionAndBootTimeout(t *testing.T) {
 	t.Setenv(EnvBootTimeout, "42s")
 	if got := bootTimeoutFor("windows"); got != 42*time.Second {
 		t.Errorf("override ignored: %s", got)
+=======
+// Two guests that share a name (two creates raced past the name check) cannot
+// be reached by name, but reap removes them by ID, and keeps the one that has
+// not expired.
+func TestRemoteReapSameNamedDuplicates(t *testing.T) {
+	ctx := context.Background()
+	b, fake := newTestRemote(t)
+	now := b.now()
+	old := remote.Labels{Owner: "ann", Created: now.Add(-3 * time.Hour), Expires: now.Add(-time.Hour)}
+	fake.guests["dup"] = &remote.Guest{Name: "dup", ID: "101", Labels: old}
+	fake.dups = []*remote.Guest{{Name: "dup", ID: "102", Labels: old}}
+	if err := b.save(&remoteRecord{ID: "dup"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Delete(ctx, "dup"); err == nil || !strings.Contains(err.Error(), "refusing") {
+		t.Fatalf("by-name delete of a duplicated name = %v, want a refusal", err)
+	}
+
+	got, err := b.Reap(ctx, ReapOptions{DryRun: true})
+	if err != nil || len(got) != 2 || got[0].ID != "101" || got[1].ID != "102" || got[0].Deleted {
+		t.Fatalf("dry run = %+v, %v", got, err)
+	}
+	got, err = b.Reap(ctx, ReapOptions{})
+	if err != nil || len(got) != 2 || !got[0].Deleted || !got[1].Deleted || got[0].Error != "" || got[1].Error != "" {
+		t.Fatalf("reap = %+v, %v", got, err)
+	}
+	if len(fake.guests) != 0 || len(fake.dups) != 0 {
+		t.Errorf("guests left = %v %v", fake.guests, fake.dups)
+	}
+	if _, err := os.Stat(b.dir("dup")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the record goes once no guest of the name is left")
+	}
+}
+
+func TestRemoteReapKeepsRecordWhileADuplicateRemains(t *testing.T) {
+	ctx := context.Background()
+	b, fake := newTestRemote(t)
+	now := b.now()
+	fake.guests["dup"] = &remote.Guest{Name: "dup", ID: "101", Labels: remote.Labels{Owner: "ann", Expires: now.Add(-time.Hour)}}
+	fake.dups = []*remote.Guest{{Name: "dup", ID: "102", Labels: remote.Labels{Owner: "ann", Expires: now.Add(time.Hour)}}}
+	if err := b.save(&remoteRecord{ID: "dup"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.Reap(ctx, ReapOptions{})
+	if err != nil || len(got) != 1 || got[0].ID != "101" || !got[0].Deleted {
+		t.Fatalf("reap = %+v, %v", got, err)
+	}
+	if len(fake.dups) != 1 || fake.dups[0].ID != "102" {
+		t.Errorf("the unexpired duplicate must stay: %v", fake.dups)
+	}
+	if _, err := os.Stat(b.dir("dup")); err != nil {
+		t.Errorf("the record of a name that still has a guest must stay: %v", err)
+>>>>>>> 9edba1c (Reap removes same-named Proxmox guests by vmid)
 	}
 }

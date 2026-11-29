@@ -25,8 +25,11 @@ type ReapOptions struct {
 
 // Reaped is one guest a sweep found.
 type Reaped struct {
-	Driver  string    `json:"driver"`
-	Name    string    `json:"name"`
+	Driver string `json:"driver"`
+	Name   string `json:"name"`
+	// ID is the hypervisor's identifier for this one guest (the Proxmox vmid).
+	// It tells apart guests that share a name, which reap removes by ID.
+	ID      string    `json:"id,omitempty"`
 	Owner   string    `json:"owner,omitempty"`
 	Created time.Time `json:"created,omitzero"`
 	Expires time.Time `json:"expires,omitzero"`
@@ -56,6 +59,12 @@ func (b *remoteBackend) Reap(ctx context.Context, opts ReapOptions) ([]Reaped, e
 	}
 	now := b.now()
 	var out []Reaped
+	// total counts every guest of a name, gone counts the ones this sweep
+	// removed: the local record of a name goes only when none is left.
+	total, gone := map[string]int{}, map[string]int{}
+	for _, g := range gs {
+		total[g.Name]++
+	}
 	for _, g := range gs {
 		if opts.Owner != "" && g.Labels.Owner != opts.Owner {
 			continue
@@ -64,17 +73,27 @@ func (b *remoteBackend) Reap(ctx context.Context, opts ReapOptions) ([]Reaped, e
 		if !expired && !opts.All {
 			continue
 		}
-		r := Reaped{Driver: b.kind, Name: g.Name, Owner: g.Labels.Owner, Created: g.Labels.Created, Expires: g.Labels.Expires, Expired: expired}
+		r := Reaped{Driver: b.kind, Name: g.Name, ID: g.ID, Owner: g.Labels.Owner, Created: g.Labels.Created, Expires: g.Labels.Expires, Expired: expired}
 		if !opts.DryRun {
-			if err := b.host.Delete(ctx, g.Name); err != nil && !errors.Is(err, remote.ErrNotFound) {
+			// By ID, not by name: two guests may share one (two creates that
+			// raced past the name check), and a by-name delete refuses that.
+			if err := b.host.DeleteGuest(ctx, g); err != nil && !errors.Is(err, remote.ErrNotFound) {
 				r.Error = err.Error()
 			} else {
 				r.Deleted = true
-				_ = os.RemoveAll(b.dir(g.Name))
+				gone[g.Name]++
+				if gone[g.Name] == total[g.Name] {
+					_ = os.RemoveAll(b.dir(g.Name))
+				}
 			}
 		}
 		out = append(out, r)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
 }

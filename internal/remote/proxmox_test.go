@@ -1288,3 +1288,62 @@ func TestProxmoxNonTaskAnswers(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Delete refuses a name two guests share, but DeleteGuest addresses one by its
+// vmid, so reap can remove them; it checks the vmid still means that guest.
+func TestProxmoxDeleteGuestByVMID(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	ctx := t.Context()
+	tags := strings.Join(NewLabels("ann", time.Unix(1_800_000_000, 0), time.Hour).Tags(), ";")
+	first := f.add(&fakeVM{name: "twin", tags: tags})
+	second := f.add(&fakeVM{name: "twin", tags: tags, status: "running"})
+	other := f.add(&fakeVM{name: "keep", tags: tags})
+	foreign := f.add(&fakeVM{name: "twin"}) // no backroom tag
+
+	gs, err := c.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, g := range gs {
+		if g.Name == "twin" {
+			ids[g.ID] = true
+		}
+	}
+	if len(ids) != 2 || !ids[strconv.Itoa(first.id)] || !ids[strconv.Itoa(second.id)] {
+		t.Fatalf("List must carry each guest's vmid, got %v", gs)
+	}
+
+	for _, vm := range []*fakeVM{second, first} {
+		if err := c.DeleteGuest(ctx, Guest{Name: "twin", ID: strconv.Itoa(vm.id)}); err != nil {
+			t.Fatalf("DeleteGuest %d: %v", vm.id, err)
+		}
+	}
+	for _, id := range []int{first.id, second.id} {
+		if _, ok := f.vms[id]; ok {
+			t.Errorf("vmid %d survived", id)
+		}
+	}
+	if _, ok := f.vms[other.id]; !ok {
+		t.Error("an unrelated guest was removed")
+	}
+	if _, ok := f.vms[foreign.id]; !ok {
+		t.Error("a VM without the backroom tag was removed")
+	}
+	// Gone, wrong name, unlabelled and malformed ids are all refused.
+	if err := c.DeleteGuest(ctx, Guest{Name: "twin", ID: strconv.Itoa(first.id)}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("already gone = %v", err)
+	}
+	if err := c.DeleteGuest(ctx, Guest{Name: "other-name", ID: strconv.Itoa(other.id)}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a reused vmid with another name = %v", err)
+	}
+	if err := c.DeleteGuest(ctx, Guest{Name: "twin", ID: strconv.Itoa(foreign.id)}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an unlabelled VM = %v", err)
+	}
+	for _, id := range []string{"", "abc", "0"} {
+		if err := c.DeleteGuest(ctx, Guest{Name: "twin", ID: id}); err == nil || errors.Is(err, ErrNotFound) {
+			t.Errorf("id %q = %v, want a plain error", id, err)
+		}
+	}
+}
