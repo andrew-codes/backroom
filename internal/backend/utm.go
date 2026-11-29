@@ -760,6 +760,16 @@ func (b *utmBackend) Clone(ctx context.Context, id, name string) (VM, error) {
 	return VM{ID: name, Name: name}, nil
 }
 
+// Pause implements Backend: the utm driver does not drive UTM's suspend.
+func (b *utmBackend) Pause(context.Context, string) error {
+	return fmt.Errorf("pause: %w: the utm driver cannot freeze a guest; use stop, or the qemu or vz backend", ErrNotSupported)
+}
+
+// Resume implements Backend: see Pause.
+func (b *utmBackend) Resume(context.Context, string) error {
+	return fmt.Errorf("resume: %w: the utm driver cannot freeze a guest, so there is nothing to resume", ErrNotSupported)
+}
+
 // Status reports the VM's state as UTM sees it.
 func (b *utmBackend) Status(ctx context.Context, id string) (Status, error) {
 	rec, dir, err := b.load(id)
