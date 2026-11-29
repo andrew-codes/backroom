@@ -4,6 +4,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -24,9 +25,28 @@ func resolveMounts(in []config.Mount) ([]vmMount, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, vmMount{Source: abs, Target: m.Target, Mode: m.Mode, ReadOnly: m.ReadOnly})
+		out = append(out, vmMount{Source: abs, Target: m.Target, Mode: m.Mode, ReadOnly: m.ReadOnly, Owner: m.Owner})
 	}
 	return out, nil
+}
+
+// checkMounts rejects mounts the guest cannot take, so the mistake shows at
+// create. A Linux guest takes shares and copies at paths below /. A Windows
+// guest has no virtio-9p driver in the image, so it takes copies only, at a
+// drive path or a path below /, and cannot chown them.
+func checkMounts(guestOS string, mounts []config.Mount) error {
+	windows := guestOS == image.OSWindows
+	for i, m := range mounts {
+		switch {
+		case windows && m.Mode != config.MountCopy:
+			return fmt.Errorf("mounts[%d]: a share mount needs a Linux guest, Windows has no virtio-9p driver in the image; use mode: copy", i)
+		case windows && m.Owner != "":
+			return fmt.Errorf("mounts[%d]: owner is not supported on a Windows guest", i)
+		case !windows && config.IsWindowsPath(m.Target):
+			return fmt.Errorf("mounts[%d]: target %q is a Windows path, but the guest is %s", i, m.Target, guestOS)
+		}
+	}
+	return nil
 }
 
 // setup does what the definition asks for once the guest agent answers: mount
@@ -71,26 +91,21 @@ func (b *qemuBackend) copyMounts(ctx context.Context, rec *vmRecord, dir string,
 	if rec.Copied {
 		return nil
 	}
+	var guestOS string
 	copied := false
 	for _, mt := range rec.Mounts {
 		if !mt.isCopy() {
 			continue
 		}
+		if !copied {
+			manifest, err := image.LoadManifest(rec.ImagePath)
+			if err != nil {
+				return err
+			}
+			guestOS = manifest.GuestOS()
+		}
 		copied = true
-		target := path.Clean(mt.Target)
-		parent, name := path.Split(target)
-		if name == "" || parent == "" {
-			return fmt.Errorf("copy %s to %s: the target must be a directory below the root", mt.Source, mt.Target)
-		}
-		// PutAs needs the parent to exist, or the tree would land in it directly.
-		resp, err := client.Exec(ctx, []string{"mkdir", "-p", parent}, nil, "", "")
-		if err != nil {
-			return fmt.Errorf("copy %s to %s: %w", mt.Source, mt.Target, err)
-		}
-		if resp.ExitCode != 0 {
-			return fmt.Errorf("copy %s to %s: mkdir %s failed with exit code %d\n%s", mt.Source, mt.Target, parent, resp.ExitCode, stepOutput(resp))
-		}
-		if err := client.PutAs(ctx, mt.Source, parent, name); err != nil {
+		if err := copyMount(ctx, client, guestOS, mt); err != nil {
 			return fmt.Errorf("copy %s to %s: %w", mt.Source, mt.Target, err)
 		}
 	}
@@ -99,6 +114,58 @@ func (b *qemuBackend) copyMounts(ctx context.Context, rec *vmRecord, dir string,
 	}
 	rec.Copied = true
 	return b.save(dir, rec)
+}
+
+// copyMount puts one host directory at the mount's target and, when the mount
+// names an owner, hands the copied tree to that account.
+func copyMount(ctx context.Context, client agent.Client, guestOS string, mt vmMount) error {
+	windows := guestOS == image.OSWindows
+	target := mt.Target
+	if windows {
+		target = strings.ReplaceAll(target, `\`, "/")
+	}
+	target = path.Clean(target)
+	parent, name := path.Split(target)
+	if name == "" || parent == "" {
+		return errors.New("the target must be a directory below the root")
+	}
+	// PutAs needs the parent to exist, or the tree would land in it directly.
+	if err := guestRun(ctx, client, mkdirCommand(windows, parent)); err != nil {
+		return fmt.Errorf("create %s: %w", parent, err)
+	}
+	if err := client.PutAs(ctx, mt.Source, parent, name); err != nil {
+		return err
+	}
+	if mt.Owner == "" {
+		return nil
+	}
+	if err := guestRun(ctx, client, []string{"chown", "-R", "--", mt.Owner, target}); err != nil {
+		return fmt.Errorf("make %s the owner of %s: %w", mt.Owner, mt.Target, err)
+	}
+	return nil
+}
+
+// mkdirCommand creates dir and its parents, and succeeds when it exists.
+func mkdirCommand(windows bool, dir string) []string {
+	if !windows {
+		return []string{"mkdir", "-p", dir}
+	}
+	quoted := "'" + strings.ReplaceAll(dir, "'", "''") + "'"
+	return []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+		"$ErrorActionPreference = 'Stop'; New-Item -ItemType Directory -Force -LiteralPath " + quoted + " | Out-Null"}
+}
+
+// guestRun runs a command in the guest and turns a failure into an error that
+// carries the command and the tail of its output.
+func guestRun(ctx context.Context, client agent.Client, cmd []string) error {
+	resp, err := client.Exec(ctx, cmd, nil, "", "")
+	if err != nil {
+		return err
+	}
+	if resp.ExitCode != 0 {
+		return fmt.Errorf("%s failed with exit code %d\n%s", cmd[0], resp.ExitCode, stepOutput(resp))
+	}
+	return nil
 }
 
 // checkProvision rejects steps the guest cannot run, so the mistake shows at

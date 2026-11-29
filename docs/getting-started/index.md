@@ -79,7 +79,7 @@ The example config above also uses `mounts` and `provision`. They need a guest i
 
 ## What works today
 
-On Linux and Windows: `up`, `down`, `status`, `ls`, `exec`, `screenshot`, `image ls`, `image import`, `version` and `config validate`. `cp`, `mounts`, `ports` and `provision` work on the Linux `qemu` backend (`mounts` and `provision` on Linux guests only), `image pull` works only on macOS (it installs macOS from Apple's restore image), and on macOS the default `vz` backend runs macOS and arm64 Linux guests, and Windows 11 ARM64 guests on the `qemu` backend work (see [Backends](../backends/index.md)). Stubs exit with code 2 and a "not implemented" error. See the [CLI reference](../cli/index.md).
+On Linux and Windows: `up`, `down`, `status`, `ls`, `exec`, `screenshot`, `image ls`, `image import`, `version` and `config validate`. `cp`, `mounts`, `ports` and `provision` work on the `qemu` backend (`provision` and share `mounts` on Linux guests only; `mode: copy` mounts work on Windows guests too), `image pull` works only on macOS (it installs macOS from Apple's restore image), and on macOS the default `vz` backend runs macOS and arm64 Linux guests, and Windows 11 ARM64 guests on the `qemu` backend work (see [Backends](../backends/index.md)). Stubs exit with code 2 and a "not implemented" error. See the [CLI reference](../cli/index.md).
 
 ## Next
 

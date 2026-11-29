@@ -77,10 +77,16 @@ type Mount struct {
 	// Source is a host directory. It may use $VAR or ${VAR} for a defined host
 	// environment variable (never a secret); $$ is a literal dollar sign.
 	Source string `yaml:"source" json:"source"`
+	// Target is an absolute guest path: /dir on any guest, or C:\dir (C:/dir)
+	// on a Windows guest, where only copy mounts work.
 	Target string `yaml:"target" json:"target"`
 	// Mode is "share" (the default) or "copy".
 	Mode     string `yaml:"mode,omitempty" json:"mode,omitempty"`
 	ReadOnly bool   `yaml:"readonly,omitempty" json:"readonly,omitempty"`
+	// Owner makes the copied tree belong to this guest account, as `chown -R`
+	// reads it: a name, a numeric id, or user:group. Only for mode copy on a
+	// Linux guest; without it the copy belongs to the agent's account (root).
+	Owner string `yaml:"owner,omitempty" json:"owner,omitempty"`
 }
 
 // Port forwards host ports to guest ports. Host and Guest are each a port or

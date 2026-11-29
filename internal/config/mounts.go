@@ -142,12 +142,13 @@ func (c *Config) validateMounts() []string {
 				}
 			}
 		}
-		if !strings.HasPrefix(m.Target, "/") {
-			add("mounts[%d].target: %q must be an absolute guest path", i, m.Target)
-		} else if targets[m.Target] {
+		if !IsGuestPath(m.Target) {
+			add("mounts[%d].target: %q must be an absolute guest path (/dir, or C:\\dir for a Windows guest)", i, m.Target)
+		} else if key := targetKey(m.Target); targets[key] {
 			add("mounts[%d].target: duplicate target %q", i, m.Target)
+		} else {
+			targets[key] = true
 		}
-		targets[m.Target] = true
 		switch m.Mode {
 		case "", MountShare:
 		case MountCopy:
@@ -157,8 +158,58 @@ func (c *Config) validateMounts() []string {
 		default:
 			add("mounts[%d].mode: %q must be share or copy", i, m.Mode)
 		}
+		if m.Owner != "" {
+			if m.Mode != MountCopy {
+				add("mounts[%d].owner: only a copy mount can set an owner; a share belongs to the host user", i)
+			}
+			if err := checkOwner(m.Owner); err != nil {
+				add("mounts[%d].owner: %v", i, err)
+			}
+		}
 	}
 	return p
+}
+
+// IsGuestPath reports whether p is an absolute guest path: it starts with a
+// slash, or is a Windows drive path such as C:\work or C:/work.
+func IsGuestPath(p string) bool {
+	return strings.HasPrefix(p, "/") || IsWindowsPath(p)
+}
+
+// IsWindowsPath reports whether p starts with a drive letter, a colon and a
+// separator, which only a Windows guest has.
+func IsWindowsPath(p string) bool {
+	if len(p) < 3 || p[1] != ':' || (p[2] != '\\' && p[2] != '/') {
+		return false
+	}
+	c := p[0] | 0x20
+	return c >= 'a' && c <= 'z'
+}
+
+// targetKey is the form two targets are compared in: Windows paths ignore
+// case and the kind of separator.
+func targetKey(p string) string {
+	if IsWindowsPath(p) {
+		return strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
+	}
+	return p
+}
+
+// checkOwner accepts what chown takes as its owner argument, and nothing that
+// it could read as an option or split into several arguments.
+func checkOwner(o string) error {
+	if strings.HasPrefix(o, "-") {
+		return fmt.Errorf("%q must not start with a dash", o)
+	}
+	for _, r := range o {
+		if r <= ' ' || r == 0x7f {
+			return fmt.Errorf("%q must not contain spaces or control characters", o)
+		}
+	}
+	if strings.Count(o, ":") > 1 {
+		return fmt.Errorf("%q is not a user or user:group", o)
+	}
+	return nil
 }
 
 // validatePorts checks bounds, matching lengths and overlaps per protocol.
