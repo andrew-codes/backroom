@@ -66,6 +66,9 @@ func Routed() (Backend, error) {
 	for name, f := range optionalDrivers() {
 		extra[name] = f
 	}
+	for name, f := range desktopDrivers() {
+		extra[name] = f
+	}
 	for name, f := range extraDrivers {
 		extra[name] = f
 	}

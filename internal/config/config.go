@@ -58,6 +58,10 @@ const (
 	BackendContainer = "container"
 	// BackendFirecracker boots Linux microVMs on a Linux KVM host.
 	BackendFirecracker = "firecracker"
+	// BackendVirtualBox and BackendVMware drive the desktop hypervisors through
+	// VBoxManage and vmrun, on any host that has them.
+	BackendVirtualBox = "virtualbox"
+	BackendVMware     = "vmware"
 )
 
 // Network modes accepted by Network.Mode.

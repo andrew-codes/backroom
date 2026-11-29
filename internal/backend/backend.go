@@ -17,6 +17,7 @@ import (
 
 	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/desktop"
 )
 
 // ErrNotImplemented is returned by every stub driver method.
@@ -26,7 +27,7 @@ var ErrNotImplemented = errors.New("not implemented")
 // opposed to ErrNotImplemented, which means it has not been written yet. The
 // container and firecracker drivers have no display, so screenshot and input fail this way; the
 // docs of each driver list what it does not support.
-var ErrNotSupported = errors.New("not supported by this backend")
+var ErrNotSupported = desktop.ErrNotSupported
 
 // ErrNotFound is returned when a VM id is unknown to the backend.
 var ErrNotFound = errors.New("vm not found")

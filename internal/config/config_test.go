@@ -223,7 +223,7 @@ func TestFirecrackerExampleIsValid(t *testing.T) {
 }
 
 func TestParseBackend(t *testing.T) {
-	for _, b := range []string{"vz", "hyperv", "qemu", "container", "firecracker"} {
+	for _, b := range []string{"vz", "hyperv", "qemu", "container", "firecracker", "virtualbox", "vmware"} {
 		c, err := Parse([]byte("version: 1\nname: a\nbackend: " + b + "\nimage: {name: w, tag: t}\n"))
 		if err != nil || c.Backend != b {
 			t.Errorf("backend %s: %+v, %v", b, c, err)

@@ -53,11 +53,11 @@ Errors go to stderr. With `--output json` they look like this:
 | `exec <name> -- <cmd...>` | works on Linux | Run a command in a VM |
 | `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
 | `screenshot <name>` | works on Linux; `container` has no display and returns `not_supported` | Capture the guest display as a PNG |
-| `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz` and `hyperv`; `container` has no display and returns `not_supported` | Send keyboard and mouse input to the guest display |
-| `cp <src> <dst>` | works with the `qemu` and `container` backends | Copy files between host and VM |
-| `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz` and `container` | Save, list and delete disk snapshots of a VM |
-| `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz` and `container` | Return a VM's disk to a snapshot |
-| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz` and `container` | Create a VM from a copy-on-write copy of another |
+| `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz` and `hyperv`; keys and text only on `virtualbox`; `container` and `vmware` return `not_supported` | Send keyboard and mouse input to the guest display |
+| `cp <src> <dst>` | works with the `qemu`, `container`, `virtualbox` and `vmware` backends | Copy files between host and VM |
+| `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz`, `container`, `virtualbox` and `vmware` | Save, list and delete disk snapshots of a VM |
+| `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `virtualbox` and `vmware` | Return a VM's disk to a snapshot |
+| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `virtualbox` and `vmware` | Create a VM from a copy-on-write copy of another |
 
 Commands marked stub validate their arguments and then return exit code 2.
 
@@ -129,6 +129,7 @@ Checks every backend this OS offers and says whether it is ready, with the reaso
 - Linux: `qemu` (the `qemu-system` binary for the host architecture, `qemu-img`, access to `/dev/kvm`).
 - macOS: `vz` (Apple silicon, macOS 13 or newer, `backroom-vzhost` next to `backroom` and signed with the `com.apple.security.virtualization` entitlement, Rosetta) and `qemu` (`qemu-system-aarch64`, `qemu-img`).
 - Windows: `hyperv` (Windows PowerShell, the Hyper-V service, Administrator or Hyper-V Administrators rights).
+- Every OS also lists `virtualbox` (`VBoxManage`) and `vmware` (`vmrun`) as optional fallbacks that are never the default. They are ready when their tool is found.
 
 Each check is `required` or optional. A missing required check makes its backend `NOT READY`. A missing optional check only warns, and says what it is for: `/dev/kvm` (without it guests run under slow software emulation), `swtpm`, the arm64 UEFI firmware and `packer` (Windows guests and building their images), the other `qemu-system` architecture, and Rosetta.
 
@@ -167,7 +168,7 @@ backroom doctor -c backroom.yaml -o json
 Giving `--config` (or `-c`) with a file narrows the report to what that definition needs, so a script can gate `up` on it. The flag takes a path; a bare `--config` is not enough. `doctor` reads the file like `up` does (an invalid file is an `invalid_config` error), then checks:
 
 - Only the backend the definition selects: its `backend` field, else the host default. A backend this OS does not offer fails with `backend-available`.
-- The image: `image` fails when the image is not in the store (the hint is the `backroom image import` command) and `image-backend` fails when the backend cannot boot it. The Hyper-V backend needs a `vhdx` disk, the qemu backend refuses a `vhdx` disk, and the vz backend needs an arm64 Linux bundle with a raw disk or a macOS base image.
+- The image: `image` fails when the image is not in the store (the hint is the `backroom image import` command) and `image-backend` fails when the backend cannot boot it. The `virtualbox` backend needs a `vdi`, `vmdk` or `vhd` disk and the `vmware` backend a `vmdk` disk, and both need an image of the host's architecture (`guest-arch`), a `copy` mode for every mount (`mounts`) and, for `vmware`, no `ports`. The Hyper-V backend needs a `vhdx` disk, the qemu backend refuses a `vhdx` disk, and the vz backend needs an arm64 Linux bundle with a raw disk or a macOS base image.
 - The rest of the definition, as the `mounts`, `ports` and `provision` checks (shown once the image is readable). Each is the verdict of the same function the selected driver runs at create, so a check that passes here cannot be refused by `up` for that field, and a failing one carries the driver's own message and a fix:
   - `mounts`: a Windows guest takes `mode: copy` only (a share needs a Linux guest) and no `owner`; a Linux guest takes no Windows drive path as a target; on the vz backend a copy mount needs the guest agent, which a macOS base image built without it lacks.
   - `ports`: the Hyper-V backend forwards TCP only, so a `udp` port fails there.

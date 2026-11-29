@@ -23,8 +23,13 @@ type winHost struct {
 	pf hyperv.Preflight
 }
 
-func (winHost) OS() string                      { return "windows" }
-func (winHost) LookPath(string) (string, error) { return "powershell.exe", nil }
+func (winHost) OS() string { return "windows" }
+func (winHost) LookPath(name string) (string, error) {
+	if name == "powershell.exe" {
+		return name, nil
+	}
+	return "", errors.New("not found")
+}
 func (w winHost) HyperV(_ context.Context) (hyperv.Preflight, error) {
 	return w.pf, nil
 }
@@ -57,7 +62,7 @@ func TestDoctorJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Fatal(err, out)
 	}
-	if code != ExitError || rep.Ready || len(rep.Backends) != 1 || rep.Backends[0].Name != "hyperv" || rep.Backends[0].Reason == "" {
+	if code != ExitError || rep.Ready || len(rep.Backends) != 3 || rep.Backends[0].Name != "hyperv" || rep.Backends[0].Reason == "" {
 		t.Errorf("code=%d rep=%+v", code, rep)
 	}
 }

@@ -52,11 +52,11 @@ type Scope struct {
 func backendsOf(osName string) []string {
 	switch osName {
 	case "linux":
-		return []string{config.BackendQEMU, config.BackendFirecracker}
+		return []string{config.BackendQEMU, config.BackendFirecracker, config.BackendVirtualBox, config.BackendVMware}
 	case "darwin":
-		return []string{config.BackendVZ, config.BackendQEMU, config.BackendContainer}
+		return []string{config.BackendVZ, config.BackendQEMU, config.BackendContainer, config.BackendVirtualBox, config.BackendVMware}
 	case "windows":
-		return []string{config.BackendHyperV}
+		return []string{config.BackendHyperV, config.BackendVirtualBox, config.BackendVMware}
 	}
 	return nil
 }
@@ -107,6 +107,10 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 		checks = checkContainer(ctx, h)
 	case config.BackendFirecracker:
 		checks = checkFirecrackerFor(ctx, h, c, img.Manifest)
+	case config.BackendVirtualBox:
+		checks = append(checkVirtualBox(ctx, h, img.Manifest), desktopConfigChecks(name, c)...)
+	case config.BackendVMware:
+		checks = append(checkVMware(h, img.Manifest), desktopConfigChecks(name, c)...)
 	}
 	if name == config.BackendContainer {
 		// The image is an OCI reference the container tool pulls on first use,
@@ -244,6 +248,8 @@ func importHint(backend string, ref config.ImageRef) string {
 // bundleProblem mirrors what each driver refuses at create time.
 func bundleProblem(backend string, m *image.Manifest) string {
 	switch backend {
+	case config.BackendVirtualBox, config.BackendVMware:
+		return desktopBundleProblem(backend, m)
 	case config.BackendHyperV:
 		if m.Disk == "" || m.DiskFormat != "vhdx" {
 			return "Hyper-V boots a vhdx disk only; this image has " + diskOf(m)
@@ -281,6 +287,8 @@ func diskOf(m *image.Manifest) string {
 
 func bundleHint(backend string, m *image.Manifest) string {
 	switch backend {
+	case config.BackendVirtualBox, config.BackendVMware:
+		return desktopBundleHint(backend)
 	case config.BackendHyperV:
 		return "use a bundle with disk_format vhdx, or set backend: qemu on a Linux or macOS host"
 	case config.BackendFirecracker:

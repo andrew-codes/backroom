@@ -40,10 +40,15 @@ type Manifest struct {
 	Initrd  string `json:"initrd,omitempty"`
 	Cmdline string `json:"cmdline,omitempty"`
 	// Disk is an optional base disk; each VM gets a copy-on-write overlay.
-	// DiskFormat is qcow2 or raw for QEMU and vhdx for Hyper-V.
+	// DiskFormat is qcow2 or raw for QEMU, vhdx for Hyper-V, vdi, vmdk or vhd
+	// for VirtualBox and vmdk for VMware.
 	Disk       string `json:"disk,omitempty"`
 	DiskFormat string `json:"disk_format,omitempty"`
 }
+
+// desktopDiskFormats are the disk formats only the desktop hypervisor drivers
+// (virtualbox and vmware) boot.
+var desktopDiskFormats = map[string]bool{"vmdk": true, "vdi": true, "vhd": true}
 
 // OS names accepted in Manifest.OS.
 const (
@@ -100,8 +105,8 @@ func (m *Manifest) validate(dir string) error {
 	if m.Kernel == "" && (m.Initrd != "" || m.Cmdline != "") {
 		return errors.New("initrd and cmdline need a kernel")
 	}
-	if m.Disk != "" && m.DiskFormat != "qcow2" && m.DiskFormat != "raw" && m.DiskFormat != "vhdx" {
-		return fmt.Errorf("disk_format must be qcow2, raw or vhdx, got %q", m.DiskFormat)
+	if m.Disk != "" && m.DiskFormat != "qcow2" && m.DiskFormat != "raw" && m.DiskFormat != "vhdx" && !desktopDiskFormats[m.DiskFormat] {
+		return fmt.Errorf("disk_format must be qcow2, raw, vhdx, vmdk, vdi or vhd, got %q", m.DiskFormat)
 	}
 	for field, name := range map[string]string{"kernel": m.Kernel, "initrd": m.Initrd, "disk": m.Disk, "uefi_vars": m.UEFIVars} {
 		if name == "" {

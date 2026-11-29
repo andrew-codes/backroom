@@ -213,6 +213,13 @@ func TestManifestDiskImage(t *testing.T) {
 	if m, err := LoadManifest(dir); err != nil || m.Disk != "disk.qcow2" {
 		t.Fatalf("%+v, %v", m, err)
 	}
+	for _, f := range []string{"vmdk", "vdi", "vhd"} {
+		write("disk."+f, "d")
+		write(ManifestFile, `{"schema":1,"arch":"amd64","disk":"disk.`+f+`","disk_format":"`+f+`"}`)
+		if m, err := LoadManifest(dir); err != nil || m.DiskFormat != f {
+			t.Errorf("%s disk: %+v, %v", f, m, err)
+		}
+	}
 	write("base.vhdx", "d")
 	write(ManifestFile, `{"schema":1,"arch":"amd64","disk":"base.vhdx","disk_format":"vhdx"}`)
 	if m, err := LoadManifest(dir); err != nil || m.DiskFormat != "vhdx" {
@@ -222,7 +229,7 @@ func TestManifestDiskImage(t *testing.T) {
 		`{"schema":2,"arch":"amd64","kernel":"x"}`:                                         "schema",
 		`{"schema":1,"arch":"amd64"}`:                                                      "kernel or disk",
 		`{"schema":1,"arch":"amd64","initrd":"i","disk":"disk.qcow2","disk_format":"raw"}`: "need a kernel",
-		`{"schema":1,"arch":"amd64","disk":"disk.qcow2","disk_format":"vmdk"}`:             "disk_format",
+		`{"schema":1,"arch":"amd64","disk":"disk.qcow2","disk_format":"bogus"}`:            "disk_format",
 		`{"schema":1,"arch":"amd64","disk":"../disk.qcow2","disk_format":"raw"}`:           "without separators",
 		`not json`: "parse",
 	} {
