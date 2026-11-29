@@ -64,7 +64,7 @@ Because a container shares a lightweight VM with the tool's runtime, not a full 
 
 ## How it works
 
-backroom runs the tool as a subprocess (`container create`, `start`, `stop`, `exec`, `copy`, `commit`, `inspect`, `list`). It does not link the Containerization framework and ships no helper binary; see [decision 0021](../../agent-docs/decisions/0021-apple-container-driver.md) for why. Each backroom VM is one container named like the VM, labelled `backroom.vm`. What the tool does not hold (exec defaults, provision steps, copy mounts, snapshots) is a record at `<state dir>/container/<name>/spec.json`. A container the tool has that backroom did not create is never listed or touched, and a `name` that collides with one is refused. The state directory is `$BACKROOM_HOME`, else `~/Library/Application Support/backroom`.
+backroom runs the tool as a subprocess (`container create`, `start`, `stop`, `exec`, `copy`, `commit`, `inspect`, `list`). It does not link the Containerization framework and ships no helper binary, so the tool is the only thing to install and upgrading it needs no new backroom build. Each backroom VM is one container named like the VM, labelled `backroom.vm`. What the tool does not hold (exec defaults, provision steps, copy mounts, snapshots) is a record at `<state dir>/container/<name>/spec.json`. A container the tool has that backroom did not create is never listed or touched, and a `name` that collides with one is refused. The state directory is `$BACKROOM_HOME`, else `~/Library/Application Support/backroom`.
 
 ## Verify it on your Mac
 
