@@ -74,7 +74,7 @@ backroom image import bin/firecracker-image.tar.gz fc:latest
 - `up` starts the process, then configures it over the API in a fixed order (machine, boot source, root drive, network interface, vsock, start) and waits for the agent to answer on the vsock socket. Firecracker's own output goes to `firecracker.log` in the VM directory, and `up` prints its tail when boot fails.
 - The guest disk is a copy of the image's disk, grown to `resources.disk` if that is larger. backroom grows the block device, not the filesystem inside it: a root filesystem that should use the extra space has to be resized by the image (for example `resize2fs` in a `provision` step). A guest with no disk (the initramfs-only image above) has none.
 - `down` kills the process, like pulling the plug, and removes the tap. VMs are ephemeral, so the guest does not get to flush.
-- If the process dies on its own (a guest panic, an out-of-memory kill), the next `status` or `up` notices, stops the port helper, removes the tap and marks the VM stopped.
+- If the process dies on its own (a guest panic, an out-of-memory kill), the next `status` or `up` notices, stops the port helper, removes the tap and marks the VM stopped. If the tap cannot be removed (for example when `sudo` is not available), `status` and `ls` still report the VM as stopped, and the next `up` or `down` retries the removal.
 
 ### Networking
 
