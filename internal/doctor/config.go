@@ -342,7 +342,7 @@ func bundleHint(backend string, m *image.Manifest) string {
 	}
 	if isRemote(backend) {
 		if backend == config.BackendProxmox {
-			return "use an amd64 bundle (Linux or Windows) with a qcow2 or raw disk: a kernel-only bundle cannot run on proxmox"
+			return "use an amd64 bundle (Linux or Windows) with a qcow2 or raw disk: make linux-amd64-disk-image builds a Linux one; a kernel-only bundle cannot run on proxmox"
 		}
 		return "use an amd64 bundle (Linux or Windows) or an arm64 Linux one with a qcow2 or raw disk, or a kernel and initramfs"
 	}
