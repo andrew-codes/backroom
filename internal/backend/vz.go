@@ -127,7 +127,7 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, fmt.Errorf("read image metadata in %s: %w", imgDir, err)
 	}
 
-	if err := checkVZDefinition(c, guestMacOS, img.AgentReady); err != nil {
+	if err := FirstDefinitionError(config.BackendVZ, Guest{OS: guestMacOS, AgentReady: img.AgentReady}, c); err != nil {
 		return VM{}, err
 	}
 	if img.MinCPUs > 0 && c.Resources.CPUs >= 0 && uint64(c.Resources.CPUs) < img.MinCPUs {

@@ -3,11 +3,15 @@ package doctor
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
+	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
 func cfgFor(backend string) config.Config {
@@ -227,5 +231,37 @@ func TestSystemHostMacOSImage(t *testing.T) {
 	t.Setenv("BACKROOM_HOME", t.TempDir())
 	if (SystemHost{}).HasMacOSImage(config.ImageRef{Name: "nope", Tag: "x"}) {
 		t.Error("empty store reports an image")
+	}
+}
+
+func TestSystemHostMacOSAgentReady(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS base images exist on macOS only")
+	}
+	t.Setenv("BACKROOM_HOME", t.TempDir())
+	ref := config.ImageRef{Name: "mac", Tag: "1"}
+	h := SystemHost{}
+	if h.MacOSAgentReady(ref) {
+		t.Error("missing image.json must not count as agent ready, as in the vz driver")
+	}
+	st, err := vzstore.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := st.ImageDir("mac", "1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := vzstore.WriteJSON(filepath.Join(dir, vzstore.ImageFile), vzstore.Image{AgentReady: false}); err != nil {
+		t.Fatal(err)
+	}
+	if h.MacOSAgentReady(ref) {
+		t.Error("record says no agent")
+	}
+	if err := vzstore.WriteJSON(filepath.Join(dir, vzstore.ImageFile), vzstore.Image{AgentReady: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !h.MacOSAgentReady(ref) {
+		t.Error("record says agent")
 	}
 }

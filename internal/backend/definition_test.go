@@ -1,0 +1,86 @@
+package backend
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
+)
+
+func refusedFields(driver string, g Guest, c config.Config) map[string]bool {
+	out := map[string]bool{}
+	for _, ch := range CheckDefinition(driver, g, c) {
+		if ch.Err != nil {
+			out[ch.Field] = true
+			if ch.Hint == "" {
+				out[ch.Field+":nohint"] = true
+			}
+		} else if ch.Hint != "" {
+			out[ch.Field+":hintonok"] = true
+		}
+	}
+	return out
+}
+
+func TestCheckDefinition(t *testing.T) {
+	share := []config.Mount{{Source: "/a", Target: "/b", Mode: config.MountShare}}
+	cp := []config.Mount{{Source: "/a", Target: "/b", Mode: config.MountCopy}}
+	udp := []config.Port{{Protocol: "udp"}}
+	prov := []config.Provision{{Name: "p", Run: "true"}}
+	badShell := []config.Provision{{Name: "p", Run: "true", Shell: config.ShellCmd}}
+	linux := Guest{OS: image.OSLinux, AgentReady: true}
+	win := Guest{OS: image.OSWindows, AgentReady: true}
+	mac := Guest{OS: GuestMacOS}
+	macAgent := Guest{OS: GuestMacOS, AgentReady: true}
+	cases := []struct {
+		name   string
+		driver string
+		g      Guest
+		c      config.Config
+		want   []string
+	}{
+		{"qemu linux takes all", config.BackendQEMU, linux, config.Config{Mounts: share, Ports: udp, Provision: prov}, nil},
+		{"qemu windows share", config.BackendQEMU, win, config.Config{Mounts: share}, []string{FieldMounts}},
+		{"qemu windows copy", config.BackendQEMU, win, config.Config{Mounts: cp}, nil},
+		{"qemu bad shell", config.BackendQEMU, linux, config.Config{Provision: badShell}, []string{FieldProvision}},
+		{"hyperv udp", config.BackendHyperV, win, config.Config{Ports: udp}, []string{FieldPorts}},
+		{"hyperv windows share", config.BackendHyperV, win, config.Config{Mounts: share}, []string{FieldMounts}},
+		{"hyperv linux share", config.BackendHyperV, linux, config.Config{Mounts: share, Ports: []config.Port{{Protocol: "tcp"}}}, nil},
+		{"vz mac copy no agent", config.BackendVZ, mac, config.Config{Mounts: cp}, []string{FieldMounts}},
+		{"vz mac share no agent", config.BackendVZ, mac, config.Config{Mounts: share}, nil},
+		{"vz mac provision no agent", config.BackendVZ, mac, config.Config{Provision: prov}, []string{FieldProvision}},
+		{"vz mac all with agent", config.BackendVZ, macAgent, config.Config{Mounts: cp, Provision: prov, Ports: udp}, nil},
+		{"vz mac bad shell with agent", config.BackendVZ, macAgent, config.Config{Provision: badShell}, []string{FieldProvision}},
+		{"unknown driver", "other", win, config.Config{Mounts: share, Ports: udp}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := refusedFields(tc.driver, tc.g, tc.c)
+			for _, f := range tc.want {
+				if !got[f] {
+					t.Errorf("%s was not refused: %v", f, got)
+				}
+				delete(got, f)
+				delete(got, f+":nohint")
+			}
+			if len(got) != 0 {
+				t.Errorf("unexpected: %v", got)
+			}
+			err := FirstDefinitionError(tc.driver, tc.g, tc.c)
+			if (err != nil) != (len(tc.want) > 0) {
+				t.Errorf("FirstDefinitionError = %v, want refusal %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckDefinitionHints(t *testing.T) {
+	mac := Guest{OS: GuestMacOS}
+	c := config.Config{Provision: []config.Provision{{Name: "p", Run: "true"}}}
+	for _, ch := range CheckDefinition(config.BackendVZ, mac, c) {
+		if ch.Field == FieldProvision && !strings.Contains(ch.Hint, "guest-install.sh") {
+			t.Errorf("hint = %q", ch.Hint)
+		}
+	}
+}

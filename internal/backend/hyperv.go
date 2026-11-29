@@ -156,7 +156,7 @@ func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	if manifest.Disk == "" || manifest.DiskFormat != "vhdx" {
 		return VM{}, errors.New("hyper-v needs an image with a vhdx disk (disk_format \"vhdx\"); it cannot boot a bare kernel or a qcow2 or raw disk")
 	}
-	if err := checkHyperVSetup(manifest.GuestOS(), c); err != nil {
+	if err := FirstDefinitionError(config.BackendHyperV, Guest{OS: manifest.GuestOS(), AgentReady: true}, c); err != nil {
 		return VM{}, err
 	}
 	mounts, err := resolveMounts(c.Mounts)

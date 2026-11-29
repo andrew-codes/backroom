@@ -9,7 +9,7 @@
 - `internal/qemu` - platform-neutral QEMU pieces: QMP client, argv builder (amd64 q35 and arm64 virt), UEFI firmware lookup, PPM to PNG. No process management.
 - `internal/hyperv` - platform-neutral Hyper-V pieces: PowerShell script builders (`PowerShell`), the `Runner` that executes them, RGB565 to PNG, and `DialPipe` (Windows only). Nothing else may build PowerShell text.
 - `internal/backend/container*.go` - the `container` driver (Apple's container CLI, decision 0021): pure Go behind `containerCLI`, registered on darwin only by `drivers_container_darwin.go`. `container_spec.go` is its record store under `<home>/container/`.
-- `internal/doctor` - host preflight behind `backroom doctor`: per-backend checks over a `Host` interface, read-only, no driver imports; `RunConfig` scopes it to one definition. Depends on `config`, `image`, `hyperv`, `qemu` and `vzstore`.
+- `internal/doctor` - host preflight behind `backroom doctor`: per-backend checks over a `Host` interface, read-only, never starts a driver; `RunConfig` scopes it to one definition. Depends on `backend` only for `backend.CheckDefinition`, the pure create-time rules of the drivers (decision 0022), and on `config`, `image`, `hyperv`, `qemu` and `vzstore`.
 - `internal/paths` - state directory layout (`$BACKROOM_HOME`).
 - `internal/cli` - the only package that prints. Depends on `config`, `backend`, `doctor`, `image`, `paths`, `version`.
 - `cmd/backroom` - calls `cli.Execute`. Contains no logic.

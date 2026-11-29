@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/andrew-codes/backroom/internal/backend"
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/qemu"
@@ -27,6 +28,9 @@ type ImageInfo struct {
 	Kind string
 	// Manifest is the bundle's manifest; nil unless Kind is ImageBundle.
 	Manifest *image.Manifest
+	// AgentReady says the macOS base image carries the guest agent; set only
+	// when Kind is ImageMacOS.
+	AgentReady bool
 	// Err says why the image could not be used; set when Kind is empty.
 	Err error
 }
@@ -112,10 +116,45 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 	} else {
 		checks = append(checks, imageChecks(name, c.Image, ref, img)...)
 	}
+	checks = append(checks, definitionChecks(name, c, img)...)
 	b := finish(name, name == offered[0], checks)
 	r.Backends = []Backend{b}
 	r.Ready = b.Ready
 	return r
+}
+
+// definitionChecks judges the rest of the definition (mounts, ports and
+// provision) the way the selected driver will at create. The verdicts come
+// from backend.CheckDefinition, the function each driver's Create calls, so
+// doctor cannot drift from what `up` refuses. Without a readable image there
+// is no guest to judge against, and the image check has already failed.
+func definitionChecks(driver string, c config.Config, img ImageInfo) []Check {
+	var g backend.Guest
+	switch {
+	case img.Kind == ImageMacOS && driver == config.BackendVZ:
+		g = backend.Guest{OS: backend.GuestMacOS, AgentReady: img.AgentReady}
+	case img.Manifest != nil:
+		g = backend.Guest{OS: img.Manifest.GuestOS(), AgentReady: true}
+	default:
+		return nil
+	}
+	counts := map[string]int{
+		backend.FieldMounts:    len(c.Mounts),
+		backend.FieldPorts:     len(c.Ports),
+		backend.FieldProvision: len(c.Provision),
+	}
+	var out []Check
+	for _, d := range backend.CheckDefinition(driver, g, c) {
+		switch {
+		case d.Err != nil:
+			out = append(out, missing(d.Field, d.Err.Error(), d.Hint))
+		case counts[d.Field] == 0:
+			out = append(out, ok(d.Field, "the definition has no "+d.Field))
+		default:
+			out = append(out, ok(d.Field, fmt.Sprintf("the %s backend accepts the %s (%d)", driver, d.Field, counts[d.Field])))
+		}
+	}
+	return out
 }
 
 func orLatest(tag string) string {

@@ -71,6 +71,7 @@ Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh 
 4. Hyper-V is probed through `hyperv.RunPreflight`; keep PowerShell text in `internal/hyperv`.
 5. When a driver gains a new host requirement, add the check here in the same change.
 6. `doctor --config <file>` is `doctor.RunConfig` (`internal/doctor/config.go`). It reports one backend: the definition's `backend` or the host default. The CLI resolves the image (vz macOS store first through `Host.HasMacOSImage`, then the bundle store and `image.LoadManifest`) and passes it as `ImageInfo`; the doctor package never reads the stores. The `--config` flag is the existing persistent root flag, so config mode is `cmd.Flags().Changed("config")`. A part the image needs is a required check there, not an optional one; when a driver starts refusing an image, mirror its refusal in `bundleProblem`.
+7. The `mounts`, `ports` and `provision` checks of `doctor --config` come from `backend.CheckDefinition` (`internal/backend/definition.go`), which each driver's `Create` also calls through `FirstDefinitionError`. To make a driver refuse something new in those fields, change the function it dispatches to there; doctor follows with no edit. Do not add a refusal in a driver's `Create` that `CheckDefinition` does not see (decision 0022).
 
 ## Change input
 

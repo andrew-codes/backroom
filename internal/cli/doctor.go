@@ -17,7 +17,7 @@ func newDoctorCmd(d Deps, opts *options) *cobra.Command {
 		Short: "Check which backends are ready on this host, or what a definition needs",
 		Long: "Check each backend this host offers and report whether it is ready, with the reason and the exact fix when it is not. " +
 			"Exits 0 when at least one backend is ready and 1 when none is. " +
-			"With --config <file> (or -c) it reads that definition instead, checks only the backend it selects and what its image needs, and exits 1 when that backend or image cannot run. It only reads the host and changes nothing.",
+			"With --config <file> (or -c) it reads that definition instead, checks only the backend it selects, what its image needs, and whether that backend accepts its mounts, ports and provision, and exits 1 when that backend or image cannot run. It only reads the host and changes nothing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var h doctor.Host = doctor.SystemHost{}
@@ -54,7 +54,7 @@ func newDoctorCmd(d Deps, opts *options) *cobra.Command {
 // reported as a failed check, not as an error.
 func lookupImage(d Deps, h doctor.Host, c config.Config) doctor.ImageInfo {
 	if h.HasMacOSImage(c.Image) {
-		return doctor.ImageInfo{Kind: doctor.ImageMacOS}
+		return doctor.ImageInfo{Kind: doctor.ImageMacOS, AgentReady: h.MacOSAgentReady(c.Image)}
 	}
 	store, err := d.Images()
 	if err != nil {
