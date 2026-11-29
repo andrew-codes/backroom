@@ -511,6 +511,38 @@ func TestWSL2StopGraceful(t *testing.T) {
 	}
 }
 
+func TestWSL2StartSetsUpADistroStartedElsewhere(t *testing.T) {
+	b, fake, _ := newTestWSL2(t)
+	ctx := context.Background()
+	if _, err := b.Create(ctx, wslSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	fake.running["backroom-web"] = true
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if fake.count("keep backroom-web") != 1 {
+		t.Errorf("setup skipped for a distro started outside backroom: %v", fake.calls)
+	}
+	if rec, _, _ := b.load("web"); rec.State != StateRunning {
+		t.Errorf("record state = %q", rec.State)
+	}
+}
+
+func TestWSL2DeleteKeepsStateWhenListingFails(t *testing.T) {
+	b, fake, _ := startedWSL2(t, nil)
+	fake.fail["names"] = errors.New("wsl.exe failed")
+	if err := b.Delete(context.Background(), "web"); err == nil {
+		t.Fatal("Delete ignored a failing listing")
+	}
+	if _, err := os.Stat(b.vmDir("web")); err != nil {
+		t.Errorf("state dir removed: %v", err)
+	}
+	if fake.count("unregister backroom-web") != 0 {
+		t.Errorf("calls = %v", fake.calls)
+	}
+}
+
 func TestWSL2Delete(t *testing.T) {
 	b, fake, _ := startedWSL2(t, nil)
 	ctx := context.Background()

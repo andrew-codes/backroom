@@ -258,7 +258,7 @@ func (b *wsl2Backend) distroState(ctx context.Context, id string) (registered, r
 var errWSL2Missing = "vm %q is missing from WSL; delete it with `backroom down` and run `backroom up` again"
 
 // Start boots the distro and returns once commands run in it, then does the
-// definition's setup. It is a no-op for a distro that is running.
+// definition's setup. It is a no-op for a VM that is running and was set up.
 func (b *wsl2Backend) Start(ctx context.Context, id string) error {
 	rec, dir, err := b.load(id)
 	if err != nil {
@@ -271,7 +271,7 @@ func (b *wsl2Backend) Start(ctx context.Context, id string) error {
 	if !registered {
 		return fmt.Errorf(errWSL2Missing, id)
 	}
-	if running {
+	if running && rec.State == StateRunning {
 		return nil
 	}
 	distro := wsl.DistroName(id)

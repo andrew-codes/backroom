@@ -214,10 +214,18 @@ func TestListing(t *testing.T) {
 	if !reflect.DeepEqual(f.calls[1], []string{"--list", "--running", "--quiet"}) {
 		t.Errorf("args = %q", f.calls[1])
 	}
-	// A listing that fails but printed distros still returns them.
+	// A listing that fails but printed distros is not trusted.
 	f.replies["--list"] = reply{out: []byte("backroom-a\n"), err: &ExitError{Code: 1}}
-	if names, _ := c.Names(context.Background()); len(names) != 1 {
-		t.Errorf("Names = %v", names)
+	if _, err := c.Names(context.Background()); err == nil {
+		t.Error("Names trusted a failing listing")
+	}
+	// Any other failing exit is an error, not an empty list.
+	f.replies["--list"] = reply{out: utf16le("Wsl/Service/E_FAIL\r\n"), err: &ExitError{Code: 5}}
+	if _, err := c.Names(context.Background()); err == nil {
+		t.Error("Names turned a failing wsl.exe into an empty list")
+	}
+	if _, err := c.Running(context.Background()); err == nil {
+		t.Error("Running turned a failing wsl.exe into an empty list")
 	}
 	// wsl.exe that cannot run is an error.
 	f.replies["--list"] = reply{err: errors.New("no wsl.exe")}

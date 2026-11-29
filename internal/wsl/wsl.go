@@ -149,21 +149,25 @@ func (c Client) Running(ctx context.Context) ([]string, error) {
 	return c.list(ctx, "--list", "--running", "--quiet")
 }
 
-// list runs a listing. wsl.exe exits non-zero with a sentence (translated to
-// the user's language) when there is nothing to list, so a failure that
-// printed no backroom distro is an empty list; a wsl.exe that cannot run at
-// all is still an error.
+// emptyListExit is the exit code wsl.exe uses when a listing has nothing to
+// show ("There are no running distributions."). Any other failure is not an
+// empty list.
+const emptyListExit = 1
+
+// list runs a listing. An exit with emptyListExit that printed no backroom
+// distro is an empty list; every other failure is an error, so callers never
+// mistake a broken wsl.exe for "no distros".
 func (c Client) list(ctx context.Context, args ...string) ([]string, error) {
 	text, err := c.run(ctx, args...)
-	var ee *ExitError
-	if err != nil && !errors.As(err, &ee) {
-		return nil, err
-	}
 	names := ParseNames(text)
-	if err != nil && len(names) == 0 {
-		return []string{}, nil
+	if err == nil {
+		return names, nil
 	}
-	return names, nil
+	var ee *ExitError
+	if errors.As(err, &ee) && ee.Code == emptyListExit && len(names) == 0 {
+		return names, nil
+	}
+	return nil, wrap("list", err)
 }
 
 // ParseNames picks the backroom distro names out of `wsl --list --quiet`
