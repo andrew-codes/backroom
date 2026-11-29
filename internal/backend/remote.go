@@ -112,6 +112,9 @@ func (b *remoteBackend) save(rec *remoteRecord) error {
 // owner is reported as missing: bare names are not a shared namespace, so one
 // user's `exec` never lands in another's guest.
 func (b *remoteBackend) guest(ctx context.Context, id string) (remote.Guest, error) {
+	if err := b.requireOwner(); err != nil {
+		return remote.Guest{}, err
+	}
 	if !remoteNamePattern.MatchString(id) {
 		return remote.Guest{}, fmt.Errorf("%w: %q", ErrNotFound, id)
 	}
@@ -123,6 +126,15 @@ func (b *remoteBackend) guest(ctx context.Context, id string) (remote.Guest, err
 		return remote.Guest{}, fmt.Errorf("%w: %q belongs to owner %q on this %s host, not to you (%q)", ErrNotFound, id, g.Labels.Owner, b.kind, b.owner)
 	}
 	return g, nil
+}
+
+// requireOwner refuses work that acts on or labels guests when no owner is
+// known. Reap and doctor never need one.
+func (b *remoteBackend) requireOwner() error {
+	if b.owner == "" {
+		return fmt.Errorf("no owner label: set %s", remote.EnvOwner)
+	}
+	return nil
 }
 
 // mapErr turns a remote error into the backend error the CLI knows.
@@ -208,6 +220,9 @@ func (b *remoteBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	sum, err := b.hashDisk(diskPath)
 	if err != nil {
 		return VM{}, fmt.Errorf("read base disk: %w", err)
+	}
+	if err := b.requireOwner(); err != nil {
+		return VM{}, err
 	}
 	labels := remote.NewLabels(b.owner, b.now(), b.ttl)
 	err = b.host.Create(ctx, remote.CreateSpec{
@@ -478,6 +493,9 @@ func (b *remoteBackend) Clone(ctx context.Context, id, name string) (VM, error) 
 	if err != nil {
 		return VM{}, err
 	}
+	if err := b.requireOwner(); err != nil {
+		return VM{}, err
+	}
 	labels := remote.NewLabels(b.owner, b.now(), b.ttl)
 	if err := b.host.Clone(ctx, id, name, labels); err != nil {
 		return VM{}, fmt.Errorf("clone: %w", b.mapErr(err, id))
@@ -513,6 +531,9 @@ func statusOf(g remote.Guest) Status {
 
 // List returns this owner's guests on the hypervisor, sorted by name.
 func (b *remoteBackend) List(ctx context.Context) ([]Status, error) {
+	if err := b.requireOwner(); err != nil {
+		return nil, err
+	}
 	gs, err := b.host.List(ctx)
 	if err != nil {
 		return nil, b.mapErr(err, "")

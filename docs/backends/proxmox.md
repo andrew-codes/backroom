@@ -32,7 +32,7 @@ All settings come from the environment, or from the `proxmox:` section of a YAML
 | `BACKROOM_PROXMOX_FINGERPRINT` | `fingerprint` | SHA-256 fingerprint to pin the server certificate to |
 | `BACKROOM_PROXMOX_INSECURE` | `insecure` | `1` turns certificate verification off |
 | `BACKROOM_REMOTE_TTL` | | lifetime of a guest before `reap` may delete it, default `8h`, `0` for never |
-| `BACKROOM_REMOTE_OWNER` | | owner label, default the user name; required when no user name is set, as in most CI containers |
+| `BACKROOM_REMOTE_OWNER` | | owner label, default the user name; create, list and per-guest commands need it when no user name is set, as in most CI containers; reap and doctor do not |
 
 ## TLS
 

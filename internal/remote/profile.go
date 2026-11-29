@@ -184,9 +184,6 @@ func LoadProfile(src Source, kind string) (Profile, error) {
 	if p.Owner == "" && src.User != nil {
 		p.Owner = CleanOwner(src.User())
 	}
-	if p.Owner == "" {
-		return Profile{}, fmt.Errorf("no owner label: set %s", EnvOwner)
-	}
 	return p, p.validate()
 }
 

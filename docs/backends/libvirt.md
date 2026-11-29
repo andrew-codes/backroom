@@ -25,7 +25,7 @@ All settings come from the environment, or from the `libvirt:` section of a YAML
 | `BACKROOM_LIBVIRT_NETWORK` | `network` | libvirt network for guests, default `default`; `user` gives user-mode networking, which a `qemu:///session` connection needs |
 | `BACKROOM_LIBVIRT_DOMAIN_TYPE` | `domain_type` | `kvm` (default), `hvf` or `qemu` (software emulation, slow) |
 | `BACKROOM_REMOTE_TTL` | | lifetime of a guest before `reap` may delete it, default `8h`, `0` for never |
-| `BACKROOM_REMOTE_OWNER` | | owner label, default the user name; required when no user name is set, as in most CI containers |
+| `BACKROOM_REMOTE_OWNER` | | owner label, default the user name; create, list and per-guest commands need it when no user name is set, as in most CI containers; reap and doctor do not |
 
 ```yaml
 # $BACKROOM_REMOTE_CREDENTIALS (chmod 600)

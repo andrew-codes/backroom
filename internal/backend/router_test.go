@@ -572,8 +572,13 @@ func TestRemoteDriversFromEnvironment(t *testing.T) {
 	env["BACKROOM_PROXMOX_TOKEN_SECRET"] = "x"
 	env["BACKROOM_PROXMOX_NODE"] = "n"
 	env["BACKROOM_PROXMOX_STORAGE"] = "s"
-	if _, err := remoteDrivers(src)["proxmox"](); err == nil || !strings.Contains(err.Error(), "BACKROOM_REMOTE_OWNER") {
-		t.Errorf("a missing owner must be refused: %v", err)
+	t.Setenv("BACKROOM_HOME", t.TempDir())
+	nb, err := remoteDrivers(src)["proxmox"]()
+	if err != nil {
+		t.Fatalf("an ownerless profile must still build for reap and doctor: %v", err)
+	}
+	if _, err := nb.List(t.Context()); err == nil || !strings.Contains(err.Error(), "BACKROOM_REMOTE_OWNER") {
+		t.Errorf("an ownerless backend must refuse to list: %v", err)
 	}
 	env["BACKROOM_REMOTE_OWNER"] = "ci-1"
 	t.Setenv("BACKROOM_HOME", t.TempDir())
