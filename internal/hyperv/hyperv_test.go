@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/andrew-codes/backroom/internal/input"
 )
 
 // recorder is a Runner that returns canned output and remembers the scripts.
@@ -345,5 +347,61 @@ func TestShutdownVMIsGraceful(t *testing.T) {
 	}
 	if len(r.scripts) != 1 || !strings.Contains(r.scripts[0], "Stop-VM -Name 'backroom-web' -Force") || strings.Contains(r.scripts[0], "-TurnOff") {
 		t.Errorf("want a clean Stop-VM without -TurnOff:\n%v", r.scripts)
+	}
+}
+
+func TestVirtualKeyAndActions(t *testing.T) {
+	for key, want := range map[string]int{"a": 0x41, "z": 0x5A, "0": 0x30, "enter": 0x0D, "f1": 0x70, "f12": 0x7B, "/": 0xBF, "delete": 0x2E} {
+		if got, err := VirtualKey(key); err != nil || got != want {
+			t.Errorf("VirtualKey(%q) = %#x, %v; want %#x", key, got, err, want)
+		}
+	}
+	for _, key := range []string{"", "ab", "f13", "é"} {
+		if _, err := VirtualKey(key); err == nil {
+			t.Errorf("VirtualKey(%q) should fail", key)
+		}
+	}
+	if _, err := KeyActions(input.Press{Key: "nope"}); err == nil {
+		t.Error("KeyActions with an unknown key should fail")
+	}
+	for name, want := range map[string]int{"": 1, "left": 1, "right": 2, "middle": 3} {
+		if got, err := MouseButton(name); err != nil || got != want {
+			t.Errorf("MouseButton(%q) = %d, %v", name, got, err)
+		}
+	}
+	if _, err := MouseButton("back"); err == nil {
+		t.Error("MouseButton(back) should fail")
+	}
+}
+
+func TestSendKeysAndPointer(t *testing.T) {
+	ctx := context.Background()
+	r := &recorder{}
+	acts, _ := KeyActions(input.Press{Key: "c", Mods: []string{"ctrl"}})
+	if err := (PowerShell{r}).SendKeys(ctx, "web", acts); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Msvm_Keyboard", "('backroom-web')", "PressKey", "ReleaseKey", "[uint32]162", "[uint32]67"} {
+		if !strings.Contains(r.scripts[0], want) {
+			t.Errorf("keys script lacks %q:\n%s", want, r.scripts[0])
+		}
+	}
+	if err := (PowerShell{r}).SendPointer(ctx, "web", 10, 20, 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Msvm_SyntheticMouse", "Msvm_VideoHead", "$w = 1024; $h = 768", "-ge $w -or 20 -ge $h", "is outside the", "SetAbsolutePosition", "[int32]10", "[int32]20", "SetButtonState", "buttonIndex = [uint32]2", "isDown = $true", "isDown = $false"} {
+		if !strings.Contains(r.scripts[1], want) {
+			t.Errorf("pointer script lacks %q:\n%s", want, r.scripts[1])
+		}
+	}
+	if err := (PowerShell{r}).SendPointer(ctx, "web", 1, 2, 0); err != nil || strings.Contains(r.scripts[2], "SetButtonState") {
+		t.Errorf("move-only script clicks: %v", err)
+	}
+	r.err = errors.New("denied")
+	if err := (PowerShell{r}).SendKeys(ctx, "web", acts); err == nil {
+		t.Error("runner error should fail")
+	}
+	if err := (PowerShell{r}).SendPointer(ctx, "web", 1, 2, 0); err == nil {
+		t.Error("runner error should fail")
 	}
 }

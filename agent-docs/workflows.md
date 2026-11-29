@@ -71,3 +71,7 @@ Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh 
 4. Hyper-V is probed through `hyperv.RunPreflight`; keep PowerShell text in `internal/hyperv`.
 5. When a driver gains a new host requirement, add the check here in the same change.
 6. `doctor --config <file>` is `doctor.RunConfig` (`internal/doctor/config.go`). It reports one backend: the definition's `backend` or the host default. The CLI resolves the image (vz macOS store first through `Host.HasMacOSImage`, then the bundle store and `image.LoadManifest`) and passes it as `ImageInfo`; the doctor package never reads the stores. The `--config` flag is the existing persistent root flag, so config mode is `cmd.Flags().Changed("config")`. A part the image needs is a required check there, not an optional one; when a driver starts refusing an image, mirror its refusal in `bundleProblem`.
+
+## Change input
+
+1. Input changes on any backend: boot a guest, run `scripts/verify-no-host-focus.sh <name>` and expect PASS (exit 0). Exit 2 means the host probe could not run, which is not a pass. Also type into the guest and read the result back with `exec`; a QEMU guest needs a moment before the typed command has run.

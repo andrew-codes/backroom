@@ -28,6 +28,8 @@ type fakeHyperV struct {
 	diskSize uint64
 	fail     map[string]error
 	thumb    hyperv.Thumbnail
+	keys     []hyperv.KeyAction
+	pointer  [3]int
 	// onStart runs when StartVM is called, to simulate the guest.
 	onStart func(name string)
 }

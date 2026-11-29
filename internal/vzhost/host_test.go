@@ -247,3 +247,15 @@ func TestDispatchStopHonoursGrace(t *testing.T) {
 		t.Error("want ForceStop after the requested grace")
 	}
 }
+
+func TestCheckPoint(t *testing.T) {
+	for _, c := range []struct {
+		x, y int
+		ok   bool
+	}{{0, 0, true}, {1279, 799, true}, {1280, 0, false}, {0, 800, false}, {-1, 5, false}, {5, -1, false}} {
+		err := CheckPoint(c.x, c.y, 1280, 800)
+		if (err == nil) != c.ok {
+			t.Errorf("CheckPoint(%d,%d) = %v, ok want %v", c.x, c.y, err, c.ok)
+		}
+	}
+}

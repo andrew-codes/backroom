@@ -131,6 +131,7 @@ func (m Machine) Args() []string {
 			"-device", "virtio-blk-pci,drive=disk0",
 		)
 	}
+	args = append(args, m.inputArgs()...)
 	args = append(args, m.kernelArgs()...)
 	return append(args, m.shareArgs()...)
 }
@@ -209,6 +210,7 @@ func (m Machine) argsARM64() []string {
 			"-device", "virtio-blk-pci,drive=disk0,bootindex=0",
 		)
 	}
+	args = append(args, m.inputArgs()...)
 	if m.TPMSocket != "" {
 		args = append(args,
 			"-chardev", "socket,id=chrtpm,path="+escape(m.TPMSocket),
@@ -261,8 +263,20 @@ func (m Machine) argsARM64Linux() []string {
 			"-device", "virtio-blk-pci,drive=disk0,bootindex=0",
 		)
 	}
+	args = append(args, m.inputArgs()...)
 	args = append(args, m.kernelArgs()...)
 	return append(args, m.shareArgs()...)
+}
+
+// inputArgs adds the virtual input devices that `backroom input` drives: a USB
+// tablet, which gives the guest an absolute pointer that matches display
+// pixels, and on arm64 a USB keyboard too (the virt machine has no PS/2).
+func (m Machine) inputArgs() []string {
+	args := []string{"-device", "qemu-xhci", "-device", "usb-tablet"}
+	if m.Arch == ArchARM64 {
+		args = append(args, "-device", "usb-kbd")
+	}
+	return args
 }
 
 func (m Machine) hostFwds() string {

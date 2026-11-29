@@ -96,6 +96,9 @@ func (m *machine) Key(k vzctl.Key, flags uint64) error {
 
 // Pointer coordinates map directly: the offscreen view is one point per guest pixel.
 func (m *machine) Pointer(click bool, x, y int) error {
+	if err := vzhost.CheckPoint(x, y, m.spec.Width, m.spec.Height); err != nil {
+		return err
+	}
 	kind := C.int(0)
 	if click {
 		kind = 1
