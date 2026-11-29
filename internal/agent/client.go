@@ -32,8 +32,14 @@ type Client struct {
 
 // Ping succeeds once the guest agent answers.
 func (c Client) Ping(ctx context.Context) error {
-	_, err := c.do(ctx, Request{Op: OpPing})
-	return err
+	resp, err := c.do(ctx, Request{Op: OpPing})
+	if err != nil {
+		return err
+	}
+	if resp.Error != "" { // a broker that could not reach the guest says so
+		return errors.New(resp.Error)
+	}
+	return nil
 }
 
 // WaitReady pings until the agent answers, the context ends or timeout passes.
