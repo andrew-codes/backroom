@@ -22,6 +22,22 @@ const (
 	ArchARM64 = "arm64"
 )
 
+// Guest operating systems of an arm64 guest.
+const (
+	OSLinux   = "linux"
+	OSWindows = "windows"
+)
+
+// AgentCmdlineArg is added to the kernel command line of an arm64 Linux guest
+// that boots directly, to tell the image its agent channel is the virtio-serial
+// port named AgentPortName (the guest sees it as /dev/vportNpM, and as
+// /dev/virtio-ports/org.backroom.agent.0 with udev), not vsock.
+const AgentCmdlineArg = "backroom.agent=virtio-serial"
+
+// MountTagPrefix starts the virtio-9p mount tag of every host share; share i
+// has tag MountTagPrefix+i.
+const MountTagPrefix = "backroom"
+
 // AgentPortName is the virtio-serial port name the Windows guest agent opens.
 const AgentPortName = agent.PortName
 
@@ -29,10 +45,13 @@ const AgentPortName = agent.PortName
 type Machine struct {
 	Name  string
 	Accel string // AccelKVM, AccelHVF or AccelTCG
-	// Arch is ArchAMD64 (the default) or ArchARM64. An arm64 guest is a
-	// Windows guest: machine "virt" with UEFI firmware, a ramfb display, a
-	// virtio-serial agent port and virtio disk and network.
+	// Arch is ArchAMD64 (the default) or ArchARM64. An arm64 guest is machine
+	// "virt" with virtio disk and network, and is either Windows (OS
+	// OSWindows: UEFI, ramfb, a virtio-serial agent port) or Linux (OS
+	// OSLinux: virtio-gpu, the agent on the PL011 UART, UEFI only when it boots
+	// from its disk).
 	Arch      string
+	OS        string
 	CPUs      int
 	MemoryMiB uint64
 
@@ -51,6 +70,16 @@ type Machine struct {
 	AgentSocket string
 	PIDFile     string
 	Ports       []config.Port
+	// Shares are host directories exported to the guest over virtio-9p.
+	Shares []Share
+}
+
+// Share is a host directory exported to the guest as a virtio-9p device with
+// mount tag Tag.
+type Share struct {
+	Tag      string
+	Path     string
+	ReadOnly bool
 }
 
 // Binary is the QEMU system emulator for amd64 guests.
@@ -102,23 +131,53 @@ func (m Machine) Args() []string {
 			"-device", "virtio-blk-pci,drive=disk0",
 		)
 	}
-	if m.Kernel != "" {
-		args = append(args, "-kernel", m.Kernel)
-		if m.Initrd != "" {
-			args = append(args, "-initrd", m.Initrd)
-		}
-		if m.Cmdline != "" {
-			args = append(args, "-append", m.Cmdline)
-		}
+	args = append(args, m.kernelArgs()...)
+	return append(args, m.shareArgs()...)
+}
+
+// kernelArgs are the direct kernel boot options, empty when Kernel is.
+func (m Machine) kernelArgs() []string {
+	if m.Kernel == "" {
+		return nil
+	}
+	args := []string{"-kernel", m.Kernel}
+	if m.Initrd != "" {
+		args = append(args, "-initrd", m.Initrd)
+	}
+	if m.Cmdline != "" {
+		args = append(args, "-append", m.Cmdline)
 	}
 	return args
 }
+
+// shareArgs exports each share as a local 9p filesystem. security_model=none
+// makes the guest's file operations run as the user running QEMU.
+func (m Machine) shareArgs() []string {
+	var args []string
+	for i, s := range m.Shares {
+		fs := fmt.Sprintf("local,id=fs%d,path=%s,security_model=none,multidevs=remap", i, escape(s.Path))
+		if s.ReadOnly {
+			fs += ",readonly=on"
+		}
+		args = append(args,
+			"-fsdev", fs,
+			"-device", fmt.Sprintf("virtio-9p-pci,fsdev=fs%d,mount_tag=%s", i, s.Tag),
+		)
+	}
+	return args
+}
+
+// ShareTag is the mount tag of share i.
+func ShareTag(i int) string { return fmt.Sprintf("%s%d", MountTagPrefix, i) }
 
 // argsARM64 builds the command line of a Windows on ARM guest: UEFI via two
 // pflash units, ramfb for a driverless framebuffer (screendump works), the
 // agent on a virtio-serial port, virtio disk and network (the image carries
 // the virtio-win drivers) and an optional swtpm-backed TPM 2.0.
 func (m Machine) argsARM64() []string {
+	if m.OS == OSLinux {
+		return m.argsARM64Linux()
+	}
 	cpu := "max"
 	if m.Accel == AccelHVF || m.Accel == AccelKVM {
 		cpu = "host"
@@ -158,6 +217,52 @@ func (m Machine) argsARM64() []string {
 		)
 	}
 	return args
+}
+
+// argsARM64Linux builds the command line of an arm64 Linux guest: machine
+// "virt", a virtio-gpu display (screendump works, and the kernel's virtio-gpu
+// driver gives a text console), the agent on a virtio-serial port (about as fast
+// as the guest can go; a UART manages around 100 KB/s, too slow for cp), virtio
+// disk and network, and either a direct kernel boot or, when there is no kernel,
+// UEFI from the disk.
+func (m Machine) argsARM64Linux() []string {
+	cpu := "max"
+	if m.Accel == AccelHVF || m.Accel == AccelKVM {
+		cpu = "host"
+	}
+	args := []string{
+		"-name", m.Name,
+		"-nodefaults", "-no-user-config", "-no-reboot",
+		"-machine", "virt,accel=" + m.Accel + ",gic-version=3,highmem=on",
+		"-cpu", cpu,
+		"-smp", strconv.Itoa(m.CPUs),
+		"-m", strconv.FormatUint(m.MemoryMiB, 10),
+		"-display", "none",
+		"-device", "virtio-gpu-pci",
+		"-chardev", "socket,id=qmp,path=" + escape(m.QMPSocket) + ",server=on,wait=off",
+		"-mon", "chardev=qmp,mode=control",
+		"-chardev", "socket,id=agent,path=" + escape(m.AgentSocket) + ",server=on,wait=off",
+		"-device", "virtio-serial-pci",
+		"-device", "virtserialport,chardev=agent,name=" + AgentPortName,
+		"-netdev", "user,id=net0" + m.hostFwds(),
+		"-device", "virtio-net-pci,netdev=net0,romfile=",
+		"-daemonize",
+		"-pidfile", m.PIDFile,
+	}
+	if m.UEFICode != "" {
+		args = append(args,
+			"-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+escape(m.UEFICode),
+			"-drive", "if=pflash,format=raw,unit=1,file="+escape(m.UEFIVars),
+		)
+	}
+	if m.Disk != "" {
+		args = append(args,
+			"-drive", fmt.Sprintf("if=none,id=disk0,file=%s,format=%s", escape(m.Disk), m.DiskFormat),
+			"-device", "virtio-blk-pci,drive=disk0,bootindex=0",
+		)
+	}
+	args = append(args, m.kernelArgs()...)
+	return append(args, m.shareArgs()...)
 }
 
 func (m Machine) hostFwds() string {

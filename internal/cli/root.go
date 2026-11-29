@@ -90,7 +90,7 @@ func newRoot(d Deps) (*cobra.Command, *options) {
 		newLsCmd(d, opts),
 		newExecCmd(d, opts),
 		newRunCmd(d, opts),
-		newCpCmd(d),
+		newCpCmd(d, opts),
 		newScreenshotCmd(d, opts),
 	)
 	return root, opts

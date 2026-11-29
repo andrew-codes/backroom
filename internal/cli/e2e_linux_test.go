@@ -58,8 +58,9 @@ func TestE2EGuestLifecycle(t *testing.T) {
 	t.Setenv(backend.EnvBootTimeout, "4m")
 	cfg := filepath.Join(home, "backroom.yaml")
 	const name = "e2e-guest"
-	yaml := "version: 1\nname: " + name + "\nimage: {name: e2e-minimal, tag: test}\nresources: {cpus: 1, memory: 512MiB, disk: 1GiB}\n"
-	if err := os.WriteFile(cfg, []byte(yaml), 0o600); err != nil {
+	port := freePort(t)
+	writeShares(t, home)
+	if err := os.WriteFile(cfg, []byte(featureYAML(name, "e2e-minimal", "", port, home)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -103,6 +104,8 @@ func TestE2EGuestLifecycle(t *testing.T) {
 	if code, out, _ := run("exec", "--env", "GREETING=hi", name, "--", "sh", "-c", "echo $GREETING"); code != ExitOK || out != "hi\n" {
 		t.Fatalf("exec env: code=%d out=%q", code, out)
 	}
+
+	checkGuestFeatures(t, name, home, port, run)
 
 	shot := filepath.Join(home, "screen.png")
 	if code, _, _ := run("screenshot", name, "--file", shot); code != ExitOK {

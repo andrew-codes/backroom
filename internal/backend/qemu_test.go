@@ -29,6 +29,11 @@ func newTestBackend(t *testing.T) *qemuBackend {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	// The fake qemu processes in these tests ignore QMP, so do not wait long
+	// for them before the kill.
+	old := qemuStopGrace
+	qemuStopGrace = 200 * time.Millisecond
+	t.Cleanup(func() { qemuStopGrace = old })
 	return newQEMU(home)
 }
 
@@ -51,9 +56,6 @@ func TestQEMUIdentity(t *testing.T) {
 		t.Errorf("Name = %q", b.Name())
 	}
 	// Operations the driver does not implement still report ErrNotImplemented.
-	if err := b.Copy(context.Background(), "x", CopyRequest{}); !errors.Is(err, ErrNotImplemented) {
-		t.Errorf("Copy err = %v", err)
-	}
 	if _, err := b.Snapshot(context.Background(), "x", "s"); !errors.Is(err, ErrNotImplemented) {
 		t.Errorf("Snapshot err = %v", err)
 	}
@@ -68,6 +70,7 @@ func TestQEMUUnknownVM(t *testing.T) {
 		"stop":       func() error { return b.Stop(ctx, "nope") },
 		"delete":     func() error { return b.Delete(ctx, "nope") },
 		"exec":       func() error { _, err := b.Exec(ctx, "nope", ExecRequest{}); return err },
+		"copy":       func() error { return b.Copy(ctx, "nope", CopyRequest{}) },
 		"screenshot": func() error { _, err := b.Screenshot(ctx, "nope"); return err },
 		"traversal":  func() error { _, err := b.Status(ctx, "../../etc"); return err },
 	} {
@@ -80,16 +83,8 @@ func TestQEMUUnknownVM(t *testing.T) {
 	}
 }
 
-func TestQEMUCreateRejectsUnimplementedConfig(t *testing.T) {
+func TestQEMUCreateRejectsBadInput(t *testing.T) {
 	b := newTestBackend(t)
-	for name, c := range map[string]config.Config{
-		"mounts":    {Name: "a", Mounts: []config.Mount{{Source: ".", Target: "/w"}}},
-		"provision": {Name: "a", Provision: []config.Provision{{Name: "x", Run: "true"}}},
-	} {
-		if _, err := b.Create(context.Background(), CreateSpec{Config: c, ImagePath: "/nope"}); !errors.Is(err, ErrNotImplemented) {
-			t.Errorf("%s: err = %v", name, err)
-		}
-	}
 	if _, err := b.Create(context.Background(), CreateSpec{Config: config.Config{Name: "BAD NAME"}}); err == nil {
 		t.Error("an invalid name must be rejected")
 	}
@@ -137,6 +132,9 @@ func TestQEMUNotRunningErrors(t *testing.T) {
 	}
 	if _, err := b.Screenshot(ctx, "idle"); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Errorf("Screenshot err = %v", err)
+	}
+	if err := b.Copy(ctx, "idle", CopyRequest{HostPath: "a", GuestPath: "/b", ToGuest: true}); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("Copy err = %v", err)
 	}
 }
 

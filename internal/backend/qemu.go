@@ -32,6 +32,10 @@ const defaultWindowsBootTimeout = 10 * time.Minute
 // the terminating NUL, so a VM directory that fits works everywhere.
 const maxSocketPath = 100
 
+// qemuStopGrace is how long Stop waits for qemu to exit after the QMP quit
+// before it kills the process.
+var qemuStopGrace = 10 * time.Second
+
 var vmIDPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // newQEMUDefault returns the QEMU driver with state under paths.Home.
@@ -46,8 +50,10 @@ func newQEMUDefault() (Backend, error) {
 // qemuBackend runs each VM as a detached qemu-system process and keeps its
 // files in <home>/vms/<name>/. Operations it does not implement come from the
 // embedded stub. amd64 guests use KVM (Linux) or HVF (Intel Mac) when the host
-// matches, else TCG. arm64 guests are Windows 11 on ARM: they use HVF on an
-// Apple silicon Mac, boot UEFI and get a software TPM from swtpm.
+// matches, else TCG. arm64 guests use KVM (arm64 Linux host) or HVF (Apple
+// silicon Mac) when the host matches, else TCG, and are either Windows 11 on
+// ARM (UEFI and a software TPM from swtpm) or Linux (direct kernel boot, or
+// UEFI from the disk).
 type qemuBackend struct {
 	stub
 	home string
@@ -64,8 +70,21 @@ type vmRecord struct {
 	MemoryMiB uint64        `json:"memory_mib"`
 	Ports     []config.Port `json:"ports,omitempty"`
 	// Exec holds the definition's exec defaults: secret references, not values.
-	Exec  config.ExecDefaults `json:"exec,omitzero"`
-	State State               `json:"state"`
+	Exec config.ExecDefaults `json:"exec,omitzero"`
+	// Mounts are the host directories shared into the guest, with absolute
+	// sources, applied on every boot.
+	Mounts []vmMount `json:"mounts,omitempty"`
+	// Provision are the first-boot steps; Provisioned is set once they all ran.
+	Provision   []config.Provision `json:"provision,omitempty"`
+	Provisioned bool               `json:"provisioned,omitempty"`
+	State       State              `json:"state"`
+}
+
+// vmMount is one host directory shared into the guest.
+type vmMount struct {
+	Source   string `json:"source"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"readonly,omitempty"`
 }
 
 func (b *qemuBackend) vmDir(id string) string { return filepath.Join(paths.VMs(b.home), id) }
@@ -104,12 +123,6 @@ func (b *qemuBackend) save(dir string, rec *vmRecord) error {
 // Create defines the VM and its copy-on-write disk. It does not start it.
 func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	c := spec.Config
-	if len(c.Mounts) > 0 {
-		return VM{}, b.notImplemented("create with mounts")
-	}
-	if len(c.Provision) > 0 {
-		return VM{}, b.notImplemented("create with provision steps")
-	}
 	if !vmIDPattern.MatchString(c.Name) {
 		return VM{}, fmt.Errorf("invalid vm name %q", c.Name)
 	}
@@ -120,11 +133,15 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if err != nil {
 		return VM{}, err
 	}
-	if manifest.Arch == qemu.ArchARM64 && manifest.GuestOS() != image.OSWindows {
-		return VM{}, errors.New("the qemu driver runs arm64 guests only for Windows; an arm64 Linux image needs the vz driver on a Mac (leave backend unset)")
-	}
-	if manifest.Arch == qemu.ArchARM64 && c.Resources.Memory < 2*config.GiB {
+	if manifest.Arch == qemu.ArchARM64 && manifest.GuestOS() == image.OSWindows && c.Resources.Memory < 2*config.GiB {
 		return VM{}, fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", c.Resources.Memory)
+	}
+	if manifest.GuestOS() == image.OSWindows && len(c.Mounts) > 0 {
+		return VM{}, errors.New("mounts need a Linux guest: Windows has no virtio-9p driver in the image")
+	}
+	mounts, err := resolveMounts(c.Mounts)
+	if err != nil {
+		return VM{}, err
 	}
 	qemuImg, err := exec.LookPath("qemu-img")
 	if err != nil {
@@ -160,7 +177,8 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, fmt.Errorf("create disk: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 
-	if manifest.Arch == qemu.ArchARM64 {
+	// A Windows guest and a Linux guest that boots from its disk need UEFI.
+	if manifest.Arch == qemu.ArchARM64 && (manifest.GuestOS() == image.OSWindows || manifest.Kernel == "") {
 		if err := b.seedUEFIVars(dir, spec.ImagePath, manifest); err != nil {
 			return VM{}, err
 		}
@@ -174,6 +192,8 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		MemoryMiB: uint64(c.Resources.Memory / config.MiB),
 		Ports:     c.Ports,
 		Exec:      c.ExecDefaults(),
+		Mounts:    mounts,
+		Provision: c.Provision,
 		State:     StateCreated,
 	}
 	if err := b.save(dir, rec); err != nil {
@@ -216,17 +236,24 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 		AgentSocket: filepath.Join(dir, "agent.sock"),
 		PIDFile:     filepath.Join(dir, "qemu.pid"),
 		Ports:       rec.Ports,
+		OS:          manifest.GuestOS(),
+	}
+	for i, mt := range rec.Mounts {
+		m.Shares = append(m.Shares, qemu.Share{Tag: qemu.ShareTag(i), Path: mt.Source, ReadOnly: mt.ReadOnly})
 	}
 	if manifest.Kernel != "" {
 		m.Kernel = filepath.Join(rec.ImagePath, manifest.Kernel)
 		m.Cmdline = manifest.Cmdline
+		if manifest.Arch == qemu.ArchARM64 {
+			m.Cmdline = strings.TrimSpace(m.Cmdline + " " + qemu.AgentCmdlineArg)
+		}
 		if manifest.Initrd != "" {
 			m.Initrd = filepath.Join(rec.ImagePath, manifest.Initrd)
 		}
 	}
 
 	if manifest.Arch == qemu.ArchARM64 {
-		if err := b.prepareARM64(ctx, dir, bin, &m); err != nil {
+		if err := b.prepareARM64(ctx, dir, bin, manifest, &m); err != nil {
 			return err
 		}
 	}
@@ -268,6 +295,10 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 		return fmt.Errorf("guest did not become ready (accel %s): %w\nqemu log %s:\n%s", m.Accel, err, logPath, tail(logPath))
 	}
 
+	if err := b.setup(ctx, rec, dir, client); err != nil {
+		_ = b.Stop(context.WithoutCancel(ctx), id)
+		return err
+	}
 	rec.State = StateRunning
 	return b.save(dir, rec)
 }
@@ -284,7 +315,7 @@ func (b *qemuBackend) Stop(ctx context.Context, id string) error {
 			_, _ = q.Execute("quit", nil) // the connection drops as qemu exits
 			_ = q.Close()
 		}
-		if !waitGone(pid, dir, 10*time.Second) {
+		if !waitGone(pid, dir, qemuStopGrace) {
 			killPID(pid)
 			if !waitGone(pid, dir, 5*time.Second) {
 				return fmt.Errorf("vm %q: qemu process %d did not exit", id, pid)
@@ -320,11 +351,31 @@ func (b *qemuBackend) Exec(ctx context.Context, id string, req ExecRequest) (Exe
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return ExecResult{}, err
 	}
-	resp, err := agent.Client{Socket: filepath.Join(dir, "agent.sock")}.Exec(ctx, req.Command, req.Env, req.Dir, req.User)
+	resp, err := b.agentClient(dir).Exec(ctx, req.Command, req.Env, req.Dir, req.User)
 	if err != nil {
 		return ExecResult{}, err
 	}
 	return ExecResult{ExitCode: resp.ExitCode, Stdout: resp.Stdout, Stderr: resp.Stderr}, nil
+}
+
+// Copy copies a file or directory between the host and a running guest through
+// the agent, with the rules of cp.
+func (b *qemuBackend) Copy(ctx context.Context, id string, req CopyRequest) error {
+	_, dir, err := b.load(id)
+	if err != nil {
+		return err
+	}
+	if _, running := b.livePID(dir); !running {
+		return fmt.Errorf("vm %q is not running", id)
+	}
+	if req.ToGuest {
+		return b.agentClient(dir).Put(ctx, req.HostPath, req.GuestPath)
+	}
+	return b.agentClient(dir).Get(ctx, req.GuestPath, req.HostPath)
+}
+
+func (b *qemuBackend) agentClient(dir string) agent.Client {
+	return agent.Client{Socket: filepath.Join(dir, "agent.sock")}
 }
 
 // Status reports the VM's state, checking that a "running" VM still is.

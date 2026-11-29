@@ -81,3 +81,51 @@ func TestOpenSerialRejectsNonTerminals(t *testing.T) {
 		t.Error("a missing device must fail")
 	}
 }
+
+func TestOpenChannelAcceptsNonTTY(t *testing.T) {
+	// A virtio-serial port is a character device without line settings;
+	// /dev/null stands in for it.
+	f, err := OpenChannel("/dev/null")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if _, err := OpenChannel("/no/such/device"); err == nil {
+		t.Error("a missing device must fail")
+	}
+}
+
+func TestPersistentPortWaitsOutHostDisconnects(t *testing.T) {
+	// A pipe whose write end closes and reopens stands in for a virtio-serial
+	// port: reads return end of file while the host is away.
+	dir := t.TempDir()
+	path := dir + "/port"
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Skipf("no fifo: %v", err)
+	}
+	port, err := OpenChannel(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = port.Close() }()
+
+	for _, msg := range []string{"first\n", "second\n"} {
+		w, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.WriteString(msg)
+		_ = w.Close() // the host disconnects; the next read sees end of file
+		buf := make([]byte, 16)
+		done := make(chan int, 1)
+		go func() { n, _ := port.Read(buf); done <- n }()
+		select {
+		case n := <-done:
+			if string(buf[:n]) != msg {
+				t.Fatalf("read %q, want %q", buf[:n], msg)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("read of %q never returned", msg)
+		}
+	}
+}

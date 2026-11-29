@@ -14,7 +14,7 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 # Cross-compile matrix: GOOS/GOARCH pairs.
 TARGETS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-.PHONY: help agent-windows-arm64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image test-vz-linux-integration codeql codeql-changed vet-changed lint-changed test-changed
+.PHONY: help agent-windows-arm64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image e2e-arm64 test-vz-linux-integration codeql codeql-changed vet-changed lint-changed test-changed
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -81,6 +81,9 @@ test-vz-integration: build ## Boot a real macOS guest (darwin/arm64 only; see do
 linux-arm64-image: ## Build the minimal arm64 Linux guest image for the vz driver (needs curl, ar, xz, cpio, Go)
 	@mkdir -p $(BIN_DIR)
 	sh images/linux-arm64/build.sh $(LINUX_ARM64_IMAGE)
+
+e2e-arm64: linux-arm64-image ## Boot an arm64 Linux guest on qemu and drive it through the CLI: mounts, provision, ports, cp (needs qemu-system-aarch64; hvf on Apple silicon)
+	BACKROOM_E2E_ARM64_IMAGE=$(abspath $(LINUX_ARM64_IMAGE)) go test -count=1 -timeout 20m -run E2EArm64 -v ./internal/cli
 
 test-vz-linux-integration: build linux-arm64-image ## Boot real arm64 Linux guests on vz (darwin/arm64 only; see docs/backends/linux-on-macos.md)
 	BACKROOM_VZ_LINUX_IMAGE=$(abspath $(LINUX_ARM64_IMAGE)) BACKROOM_VZHOST=$(CURDIR)/$(BIN_DIR)/backroom-vzhost go test -count=1 -timeout 20m -run TestVZLinuxIntegration -v ./internal/backend

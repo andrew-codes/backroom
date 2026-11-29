@@ -123,5 +123,5 @@ It only builds on `darwin/arm64`.
 ## Not supported
 
 - Intel Macs and Windows on x86 (the guest must match the Mac's architecture for `hvf`).
-- Mounts, provisioning, copy, snapshots, clones and input events, which the QEMU backend does not implement yet.
+- Mounts, provisioning, snapshots, clones and input events, which the QEMU backend does not implement yet for Windows guests.
 - Downloading Windows. Do not put an ISO, disk or bundle in a repository.

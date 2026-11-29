@@ -75,11 +75,11 @@ backroom screenshot web-tests --file shot.png
 backroom down
 ```
 
-The example config above also uses `mounts` and `provision`, which the Linux backend does not implement yet. Remove them to run it.
+The example config above also uses `mounts` and `provision`. They need a guest image whose kernel has the 9p drivers, which the image from `images/minimal/build.sh` has. A relative mount `source` is resolved against the directory you run `backroom` from.
 
 ## What works today
 
-On Linux and Windows: `up`, `down`, `status`, `ls`, `exec`, `screenshot`, `image ls`, `image import`, `version` and `config validate`. `cp` is a stub, `image pull` works only on macOS (it installs macOS from Apple's restore image), and on macOS the default `vz` backend runs macOS and arm64 Linux guests, and Windows 11 ARM64 guests on the `qemu` backend work (see [Backends](../backends/index.md)). Stubs exit with code 2 and a "not implemented" error. See the [CLI reference](../cli/index.md).
+On Linux and Windows: `up`, `down`, `status`, `ls`, `exec`, `screenshot`, `image ls`, `image import`, `version` and `config validate`. `cp`, `mounts`, `ports` and `provision` work on the Linux `qemu` backend (`mounts` and `provision` on Linux guests only), `image pull` works only on macOS (it installs macOS from Apple's restore image), and on macOS the default `vz` backend runs macOS and arm64 Linux guests, and Windows 11 ARM64 guests on the `qemu` backend work (see [Backends](../backends/index.md)). Stubs exit with code 2 and a "not implemented" error. See the [CLI reference](../cli/index.md).
 
 ## Next
 

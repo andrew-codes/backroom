@@ -24,7 +24,11 @@ func main() {
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "backroom-agent:", err)
+			time.Sleep(time.Second)
+			continue
 		}
-		time.Sleep(time.Second)
+		// The host disconnected (each request is a connection). Reopen at once:
+		// data sent while the port is closed is lost.
+		time.Sleep(50 * time.Millisecond)
 	}
 }

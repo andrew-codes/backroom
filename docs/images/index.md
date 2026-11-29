@@ -35,11 +35,12 @@ An image is a bundle, distributed as a tar or tar.gz archive with flat files:
 - At least one of `kernel` or `disk` is required. With a kernel, QEMU boots it directly. A disk is attached as a copy-on-write overlay, so the base is never modified and each VM gets its own writable copy.
 - File names must not contain path separators.
 - The Hyper-V backend needs `"disk_format": "vhdx"` and ignores the kernel. See [Backends](../backends/index.md#build-a-hyper-v-image).
-- Every image must run the backroom guest agent, or `up` times out waiting for the guest. The agent is `cmd/backroom-agent`. It serves requests on the guest's first serial port (`/dev/ttyS0`) and can be PID 1 of an initramfs or a service in a full distro.
+- Every image must run the backroom guest agent, or `up` times out waiting for the guest. The agent is `cmd/backroom-agent`. It serves requests on the guest's first serial port (`/dev/ttyS0`) and can be PID 1 of an initramfs or a service in a full distro. On an arm64 Linux guest under `qemu` it serves on the virtio-serial port named `org.backroom.agent.0` (`backroom-agent -dev /dev/virtio-ports/org.backroom.agent.0`, or the `/dev/vportNpM` that `/sys/class/virtio-ports/*/name` maps to it); the driver adds `backroom.agent=virtio-serial` to the kernel command line so a bundle that boots both ways can choose. Under `vz` it serves on vsock port 1024.
+- To use `mounts`, the guest kernel needs the `9p` and `9pnet_virtio` drivers loaded before the agent mounts anything (built in, or `insmod`ed by `/init`). The guest then needs nothing else: the agent does the `mount(2)` itself. `provision` steps need `/bin/sh` in a Linux guest (PowerShell in a Windows one). `cp` needs nothing in the image.
 
 ## Build the minimal image
 
-The minimal image is a distro Linux kernel plus an initramfs whose `/init` is the guest agent, with busybox for a shell and basic tools. It boots in seconds and has no network configuration and no persistent disk use.
+The minimal image is a distro Linux kernel plus an initramfs whose `/init` is the guest agent, with busybox for a shell and basic tools. It boots in seconds and has no persistent disk use. Its `/init` loads the network and 9p drivers, brings up the network with DHCP and then becomes the agent.
 
 On a Debian or Ubuntu amd64 machine with Go, `cpio` and `apt-get`:
 
@@ -53,7 +54,7 @@ It prints the archive's `sha256:` digest. On other machines, supply your own pie
 KERNEL=/path/to/vmlinuz BUSYBOX=/path/to/static/busybox sh images/minimal/build.sh minimal.tar.gz
 ```
 
-`KERNEL` is an x86-64 bzImage, `BUSYBOX` a static x86-64 busybox binary. `AGENT` can point at a prebuilt static `linux/amd64` `backroom-agent`.
+`KERNEL` is an x86-64 bzImage, `BUSYBOX` a static x86-64 busybox binary, and `KMODULES` the kernel's module directory (`usr/lib/modules/<version>`), from which the network and 9p drivers are taken; without it the guest has no network and no mounts. `AGENT` can point at a prebuilt static `linux/amd64` `backroom-agent`. The build also needs `zstd` for Ubuntu's compressed modules.
 
 For an arm64 Linux guest on a Mac, `make linux-arm64-image` builds the equivalent image from Debian's arm64 kernel. See [Linux guests on a Mac](../backends/linux-on-macos.md).
 

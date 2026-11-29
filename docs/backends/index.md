@@ -11,9 +11,9 @@ backroom talks directly to the hypervisor built into each operating system. Each
 | --- | --- | --- | --- |
 | macOS | Apple Virtualization | `vz` | works for macOS guests: up, down, status, list, exec, screenshot, input; see [macOS guests](macos.md) |
 | macOS | Apple Virtualization, arm64 Linux guests | `vz` | works: up, down, status, list, exec, screenshot, input; see [Linux guests on a Mac](linux-on-macos.md) |
-| macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 guests only | `qemu` | works: up, down, status, list, exec, screenshot |
+| macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 and arm64 Linux guests | `qemu` | works: up, down, status, list, exec, cp, screenshot; mounts and provision on Linux guests |
 | Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot |
-| Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, screenshot |
+| Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, cp, screenshot, mounts, provision, ports; amd64 and arm64 guests |
 
 All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, clone (copy-on-write), status, screenshot and input.
 
@@ -21,13 +21,14 @@ Each backend must keep the host usable: input and screenshots target the guest o
 
 ## Linux (QEMU/KVM)
 
-Implemented today: create, start, stop, delete, exec, status, list and screenshot. Copy, snapshot, clone and input still return "not implemented", as do `mounts` and `provision` in the config (the VM is not created if the config uses them).
+Implemented today: create, start, stop, delete, exec, copy, status, list and screenshot, and the `mounts`, `ports` and `provision` parts of the config. Snapshot, clone and input still return "not implemented".
 
 Requirements:
 
-- `qemu-system-x86_64` and `qemu-img` on `PATH` (Debian and Ubuntu: `qemu-system-x86` and `qemu-utils`).
+- `qemu-system-x86_64` (amd64 guests) or `qemu-system-aarch64` (arm64 guests), and `qemu-img`, on `PATH` (Debian and Ubuntu: `qemu-system-x86`, `qemu-system-arm` and `qemu-utils`).
+- For `mounts`, a guest kernel with the 9p drivers (`9p` and `9pnet_virtio`, built in or loaded before the agent starts). QEMU needs 9p support too, which the Linux packages and Homebrew's `qemu` have.
 - Optional: read and write access to `/dev/kvm`. With it the guest uses KVM. Without it the guest runs under TCG software emulation, which works but is much slower. backroom picks one automatically.
-- An x86-64 guest [image](../images/index.md) that includes the backroom guest agent.
+- A guest [image](../images/index.md) that includes the backroom guest agent. arm64 Linux images (`os: linux`, `arch: arm64`) run here as well as on the `vz` backend; set `backend: qemu` on a Mac, where `vz` is the default. An arm64 guest uses KVM on an arm64 Linux host, HVF on Apple silicon, and TCG anywhere else.
 
 How it works:
 
@@ -35,7 +36,10 @@ How it works:
 - The state directory is `$BACKROOM_HOME`, else `$XDG_DATA_HOME/backroom`, else `~/.local/share/backroom`. Keep it short: unix socket paths are limited to about 100 characters.
 - The guest disk is a qcow2 overlay of the requested size over the image's base disk, if it has one.
 - Port forwards from the config are bound to `127.0.0.1` on the host.
-- `exec` talks to a small agent inside the guest over the guest's first serial port, which QEMU exposes as a unix socket on the host. No guest network is needed. `up` returns once the agent answers.
+- `exec` and `cp` talk to a small agent inside the guest. On amd64 it listens on the guest's first serial port, which QEMU exposes as a unix socket on the host. On an arm64 Linux guest it listens on a virtio-serial port named `org.backroom.agent.0`, which is much faster; `cp` moves megabytes per second there and about 100 KB/s over a serial port. No guest network is needed. `up` returns once the agent answers.
+- `mounts` are shared over virtio-9p, one device per mount, and mounted by the agent each time the VM boots. A guest process writes to the host directory as the user who runs backroom. `readonly: true` makes the guest mount read-only.
+- `provision` steps run once, on the first boot after the mounts are in place, through `/bin/sh -c` in the order written. A step that exits non-zero, or exceeds its `timeout`, fails `up`: the VM is stopped and the error carries the step name and the tail of its output. The next `up` starts it again and runs every step from the first, so write steps that are safe to repeat. The steps and mounts are stored when the VM is created, so a changed definition applies after `down` and `up`.
+- `cp` copies a file or directory between host and guest with the rules of `cp -r` (see the [CLI reference](../cli/index.md#cp)). The VM must be running.
 - `screenshot` uses QEMU's QMP `screendump` on a virtual VGA card, so it captures the guest display only.
 - `down` powers the guest off immediately, like pulling the plug. VMs are ephemeral, so the guest does not get to flush.
 - Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 2 minutes.

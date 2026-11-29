@@ -357,15 +357,3 @@ func TestVZCreateMissingImageExplainsBothSources(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
-
-func TestQEMURejectsArm64Linux(t *testing.T) {
-	b := &qemuBackend{home: t.TempDir()}
-	dir := bundle(t, efiManifest, map[string]string{"root.img": "R"})
-	_, err := b.Create(context.Background(), CreateSpec{
-		Config:    config.Config{Name: "x", Resources: config.Resources{CPUs: 1, Memory: 4 * config.GiB, Disk: config.GiB}},
-		ImagePath: dir,
-	})
-	if err == nil || !strings.Contains(err.Error(), "needs the vz driver") {
-		t.Errorf("%v", err)
-	}
-}

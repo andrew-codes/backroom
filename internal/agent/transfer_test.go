@@ -1,0 +1,243 @@
+package agent
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func writeFile(t *testing.T, p string, data []byte, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, data, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPutAndGetFileAcrossChunks(t *testing.T) {
+	c := serveOn(t)
+	ctx := context.Background()
+	work := t.TempDir()
+	// More than two chunks, so the stream is split and reassembled.
+	payload := make([]byte, 2*ChunkSize+12345)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(work, "blob.bin")
+	writeFile(t, src, payload, 0o640)
+
+	guest := filepath.Join(work, "guest")
+	if err := os.Mkdir(guest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Into an existing directory: keeps the base name.
+	if err := c.Put(ctx, src, guest); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(guest, "blob.bin"))
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("put into dir: len=%d err=%v", len(got), err)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, _ := os.Stat(filepath.Join(guest, "blob.bin")); fi.Mode().Perm() != 0o640 {
+			t.Errorf("mode = %v", fi.Mode().Perm())
+		}
+	}
+	// To a new name.
+	if err := c.Put(ctx, src, filepath.Join(guest, "renamed.bin")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(guest, "renamed.bin")); !bytes.Equal(got, payload) {
+		t.Error("put to new name differs")
+	}
+
+	// Get: into a directory and to a new name.
+	out := filepath.Join(work, "out")
+	if err := os.Mkdir(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, filepath.Join(guest, "blob.bin"), out); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(out, "blob.bin")); !bytes.Equal(got, payload) {
+		t.Error("get into dir differs")
+	}
+	if err := c.Get(ctx, filepath.Join(guest, "blob.bin"), filepath.Join(work, "copy.bin")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(work, "copy.bin")); !bytes.Equal(got, payload) {
+		t.Error("get to new name differs")
+	}
+}
+
+func TestPutAndGetDirectory(t *testing.T) {
+	c := serveOn(t)
+	ctx := context.Background()
+	work := t.TempDir()
+	tree := filepath.Join(work, "tree")
+	writeFile(t, filepath.Join(tree, "a.txt"), []byte("a"), 0o644)
+	writeFile(t, filepath.Join(tree, "sub", "b.txt"), []byte("b"), 0o644)
+	if err := os.MkdirAll(filepath.Join(tree, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(work, "dst")
+	if err := c.Put(ctx, tree, dst); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]string{"a.txt": "a", "sub/b.txt": "b"} {
+		if got, err := os.ReadFile(filepath.Join(dst, p)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v", p, got, err)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(dst, "empty")); err != nil || !fi.IsDir() {
+		t.Errorf("empty dir: %v", err)
+	}
+
+	back := filepath.Join(work, "back")
+	if err := os.Mkdir(back, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, dst, back); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(back, "dst", "sub", "b.txt")); err != nil || string(got) != "b" {
+		t.Errorf("round trip = %q, %v", got, err)
+	}
+}
+
+func TestPutGetErrors(t *testing.T) {
+	c := serveOn(t)
+	ctx := context.Background()
+	work := t.TempDir()
+	if err := c.Put(ctx, filepath.Join(work, "missing"), work); err == nil {
+		t.Error("put of a missing file must fail")
+	}
+	if err := c.Get(ctx, filepath.Join(work, "missing"), work); err == nil || !strings.Contains(err.Error(), "guest get") {
+		t.Errorf("get of a missing file: %v", err)
+	}
+	if r := handle(ctx, Request{ID: 1, Op: OpPut, Xfer: "zz", Path: "/x"}); !strings.Contains(r.Error, "invalid transfer id") {
+		t.Errorf("bad xfer: %+v", r)
+	}
+	if r := handle(ctx, Request{ID: 1, Op: OpPut, Xfer: "00112233"}); !strings.Contains(r.Error, "no path") {
+		t.Errorf("no path: %+v", r)
+	}
+	if r := handle(ctx, Request{ID: 1, Op: OpGet, Xfer: "00112233"}); !strings.Contains(r.Error, "no path") {
+		t.Errorf("get no path: %+v", r)
+	}
+	if r := handle(ctx, Request{ID: 1, Op: OpGet, Xfer: "bad!", Path: "/x"}); !strings.Contains(r.Error, "invalid transfer id") {
+		t.Errorf("get bad xfer: %+v", r)
+	}
+	// Unpacking a stream that is not a tar fails and leaves nothing staged.
+	if r := handle(ctx, Request{ID: 1, Op: OpPut, Xfer: "0011223344", Path: filepath.Join(work, "x"), Data: []byte("not a tar"), Last: true}); r.Error == "" {
+		t.Errorf("garbage stream accepted: %+v", r)
+	}
+}
+
+func TestPackTarRejectsSpecialFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a unix socket file")
+	}
+	dir, err := os.MkdirTemp("", "brtar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if err := packTar(&bytes.Buffer{}, "/dev/null"); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("device: %v", err)
+	}
+}
+
+// tarOf builds an archive from (name, typeflag, linkname, body) entries.
+func tarOf(t *testing.T, entries ...tar.Header) *bytes.Reader {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for i := range entries {
+		h := entries[i]
+		if h.Typeflag == tar.TypeReg {
+			h.Size = 1
+		}
+		if err := tw.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			_, _ = tw.Write([]byte("x"))
+		}
+	}
+	_ = tw.Close()
+	return bytes.NewReader(buf.Bytes())
+}
+
+func TestExtractTarRefusesUnsafeArchives(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on windows")
+	}
+	cases := map[string][]tar.Header{
+		"parent traversal":   {{Name: "top/../../evil", Typeflag: tar.TypeReg, Mode: 0o644}},
+		"absolute name":      {{Name: "/etc/evil", Typeflag: tar.TypeReg, Mode: 0o644}},
+		"second top level":   {{Name: "top/", Typeflag: tar.TypeDir, Mode: 0o755}, {Name: "other", Typeflag: tar.TypeReg, Mode: 0o644}},
+		"device node":        {{Name: "top", Typeflag: tar.TypeChar, Mode: 0o644}},
+		"hard link":          {{Name: "top", Typeflag: tar.TypeLink, Linkname: "/etc/passwd"}},
+		"write through link": {{Name: "top/", Typeflag: tar.TypeDir, Mode: 0o755}, {Name: "top/l", Typeflag: tar.TypeSymlink, Linkname: "/tmp"}, {Name: "top/l/evil", Typeflag: tar.TypeReg, Mode: 0o644}},
+	}
+	victim := t.TempDir()
+	if err := os.Chmod(victim, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	cases["chmod through link"] = []tar.Header{{Name: "top/", Typeflag: tar.TypeDir, Mode: 0o755}, {Name: "top/l", Typeflag: tar.TypeSymlink, Linkname: victim}, {Name: "top/l/", Typeflag: tar.TypeDir, Mode: 0o777}}
+	for name, entries := range cases {
+		t.Run(name, func(t *testing.T) {
+			dst := filepath.Join(t.TempDir(), "dst")
+			if err := extractTar(tarOf(t, entries...), dst); err == nil {
+				t.Fatal("unsafe archive accepted")
+			}
+			if _, err := os.Lstat("/tmp/evil"); err == nil {
+				t.Fatal("wrote outside the destination")
+			}
+		})
+	}
+	if fi, err := os.Stat(victim); err != nil || fi.Mode().Perm() != 0o500 {
+		t.Errorf("link target was chmodded: %v %v", fi, err)
+	}
+	if err := extractTar(bytes.NewReader(nil), t.TempDir()); err == nil {
+		t.Error("empty archive accepted")
+	}
+}
+
+func TestExtractTarAcceptsDotDotInsideNames(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "dst")
+	err := extractTar(tarOf(t,
+		tar.Header{Name: "top/", Typeflag: tar.TypeDir, Mode: 0o755},
+		tar.Header{Name: "top/release..notes", Typeflag: tar.TypeReg, Mode: 0o644},
+		tar.Header{Name: "top/a..b/", Typeflag: tar.TypeDir, Mode: 0o755},
+		tar.Header{Name: "top/a..b/v1..2.txt", Typeflag: tar.TypeReg, Mode: 0o644},
+	), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"release..notes", "a..b/v1..2.txt"} {
+		if _, err := os.Stat(filepath.Join(dst, p)); err != nil {
+			t.Errorf("%s not extracted: %v", p, err)
+		}
+	}
+}
+
+func TestMountValidation(t *testing.T) {
+	if r := handle(context.Background(), Request{ID: 1, Op: OpMount}); r.Error == "" {
+		t.Error("an empty mount request must fail")
+	}
+	c := serveOn(t)
+	err := c.Mount(context.Background(), "tag", filepath.Join(t.TempDir(), "m"), "9p", "trans=virtio", true)
+	if err == nil || !strings.Contains(err.Error(), "guest mount") {
+		t.Errorf("mount without privileges or a 9p device: %v", err)
+	}
+}

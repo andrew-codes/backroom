@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"runtime"
 	"strings"
 	"text/tabwriter"
@@ -294,15 +295,62 @@ func newExecCmd(d Deps, opts *options) *cobra.Command {
 	return cmd
 }
 
-func newCpCmd(d Deps) *cobra.Command {
+func newCpCmd(d Deps, opts *options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "cp <src> <dst>",
 		Short: "Copy files between host and VM (use <name>:<path> for the VM side)",
-		Args:  cobra.ExactArgs(2),
+		Long: "Copy a file or directory between the host and a running VM. Exactly one of <src> and <dst> is " +
+			"<name>:<path>, a path inside the named VM; the other is a host path. Like cp -r, the copy goes into <dst> " +
+			"when that is an existing directory, else it becomes <dst>. Only regular files and directories " +
+			"are copied. A host path that contains a colon can be written with a leading ./ .",
+		Example: "  backroom cp ./build.sh demo:/tmp/build.sh\n  backroom cp demo:/var/log ./logs",
+		Args:    cobra.ExactArgs(2),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
-			return b.Copy(ctx, "", backend.CopyRequest{HostPath: args[0], GuestPath: args[1]})
+			name, req, err := parseCopyArgs(args[0], args[1])
+			if err != nil {
+				return err
+			}
+			if err := b.Copy(ctx, name, req); err != nil {
+				return err
+			}
+			if opts.output == formatJSON {
+				return writeJSON(d.Out, map[string]any{"name": name, "src": args[0], "dst": args[1], "copied": true})
+			}
+			_, err = fmt.Fprintf(d.Out, "%s -> %s\n", args[0], args[1])
+			return err
 		}),
 	}
+}
+
+// parseCopyArgs works out which side of cp is the VM. A side is a VM path when
+// it is "<name>:<path>" with name a valid VM name; a Windows drive path such as
+// C:\dir stays a host path.
+func parseCopyArgs(src, dst string) (string, backend.CopyRequest, error) {
+	srcVM, srcPath, srcIsVM := splitVMPath(src)
+	dstVM, dstPath, dstIsVM := splitVMPath(dst)
+	switch {
+	case srcIsVM && dstIsVM:
+		return "", backend.CopyRequest{}, errors.New("cp: copying between two VMs is not supported; copy through the host")
+	case srcIsVM:
+		return srcVM, backend.CopyRequest{HostPath: dst, GuestPath: srcPath}, nil
+	case dstIsVM:
+		return dstVM, backend.CopyRequest{HostPath: src, GuestPath: dstPath, ToGuest: true}, nil
+	default:
+		return "", backend.CopyRequest{}, errors.New("cp: one of <src> and <dst> must be <name>:<path>, a path inside a VM")
+	}
+}
+
+var vmNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func splitVMPath(arg string) (name, path string, ok bool) {
+	name, path, found := strings.Cut(arg, ":")
+	if !found || !vmNamePattern.MatchString(name) || path == "" {
+		return "", "", false
+	}
+	if len(name) == 1 && runtime.GOOS == "windows" && (path[0] == '\\' || path[0] == '/') {
+		return "", "", false
+	}
+	return name, path, true
 }
 
 func newScreenshotCmd(d Deps, opts *options) *cobra.Command {

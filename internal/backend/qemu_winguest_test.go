@@ -238,3 +238,17 @@ func mustLook(t *testing.T, name string) string {
 	}
 	return p
 }
+
+func TestARM64LinuxNeedsNoWindowsMemoryMinimum(t *testing.T) {
+	b := newTestBackend(t)
+	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
+	fakeBin(t, "qemu-system-aarch64", `exit 0`)
+	linux := bundle(t, `{"schema":1,"arch":"arm64","os":"linux","kernel":"Image","initrd":"initrd.img"}`,
+		map[string]string{"Image": "K", "initrd.img": "I"})
+	if _, err := b.Create(context.Background(), CreateSpec{
+		Config:    config.Config{Name: "linux-a64", Resources: config.Resources{CPUs: 1, Memory: config.GiB, Disk: config.GiB}},
+		ImagePath: linux,
+	}); err != nil {
+		t.Errorf("arm64 linux guest with 1GiB: %v", err)
+	}
+}
