@@ -5,7 +5,7 @@
 - `internal/config` - pure; no I/O except `Load`. No dependency on other internal packages.
 - `internal/backend` - the `Backend` interface and one driver per OS. Depends on `config`, plus on `agent`, `image`, `paths` and `qemu` for the Linux driver and `agent`, `image`, `paths` and `hyperv` for the Windows driver.
 - `internal/image` - local image store (import, digest check, resolve, `Commit` of a pulled bundle) and the bundle manifest. Depends on `config` only.
-- `internal/registry` - OCI registry push and pull of bundles, credential keychain and the Windows-never-public push policy (decision 0029). Depends on `image`; the CLI's `ensureImage` (`internal/cli/registry.go`) is the only caller that pulls on its own.
+- `internal/registry` - OCI registry push and pull of bundles, credential keychain and the Windows-never-public push policy (decision 0030). Depends on `image`; the CLI's `ensureImage` (`internal/cli/registry.go`) is the only caller that pulls on its own.
 - `internal/agent` - guest control protocol (JSON lines over a serial port): host `Client`, guest `Serve`, Linux-only PID 1 init, and terminals on every OS (pty on unix, ConPTY on Windows). `cmd/backroom-agent` is the guest binary.
 - `internal/qemu` - platform-neutral QEMU pieces: QMP client, argv builder (amd64 q35 and arm64 virt), UEFI firmware lookup, PPM to PNG. No process management.
 - `internal/firecracker` - platform-neutral Firecracker pieces: the HTTP API client (`Client.Boot`), the hybrid-vsock dial (`DialVsock`), per-guest subnet math (`NetFor`) and the tap and NAT manager (`Taps`, over a `Runner`). No process management. See decision 0026.
