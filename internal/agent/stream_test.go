@@ -341,3 +341,37 @@ func TestExecStreamReportsAConnectionThatDropsOrIsNoisy(t *testing.T) {
 		t.Errorf("guest error: %v", err)
 	}
 }
+
+func TestExecStreamBackgroundGrandchildStillReportsRealExit(t *testing.T) {
+	skipWindows(t)
+	c := serveOn(t)
+	var out syncBuf
+	// The grandchild keeps the pipes open after sh exits 0.
+	code, err := c.ExecStream(context.Background(), []string{"sh", "-c", "sleep 6 & echo started"}, nil, "", "", &out, nil)
+	if err != nil || code != 0 || out.String() != "started\n" {
+		t.Fatalf("code=%d err=%v out=%q", code, err, out.String())
+	}
+}
+
+func TestExecStreamCancelledCommandThatExitsZeroReportsCancel(t *testing.T) {
+	skipWindows(t)
+	c := serveOn(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	var out syncBuf
+	go func() {
+		for out.String() == "" {
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+	code, err := c.ExecStream(ctx, []string{"sh", "-c", `trap 'exit 0' TERM; echo ready; while :; do sleep 0.1; done`}, nil, "", "", &out, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if code != 0 {
+		t.Errorf("code = %d, want the command's real exit 0", code)
+	}
+	if out.String() != "ready\n" {
+		t.Errorf("out = %q", out.String())
+	}
+}
