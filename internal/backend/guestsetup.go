@@ -39,16 +39,18 @@ func resolveMounts(in []config.Mount) ([]vmMount, error) {
 	return out, nil
 }
 
+const qemuShareWhy = ", Windows has no virtio-9p driver in the image"
+
 // checkMounts rejects mounts the guest cannot take, so the mistake shows at
 // create. A Linux guest takes shares and copies at paths below /. A Windows
 // guest has no virtio-9p driver in the image, so it takes copies only, at a
 // drive path or a path below /, and cannot chown them.
-func checkMounts(guestOS string, mounts []config.Mount) error {
+func checkMounts(guestOS string, mounts []config.Mount, shareWhy string) error {
 	windows := guestOS == image.OSWindows
 	for i, m := range mounts {
 		switch {
 		case windows && m.Mode != config.MountCopy:
-			return fmt.Errorf("mounts[%d]: a share mount needs a Linux guest, Windows has no virtio-9p driver in the image; use mode: copy", i)
+			return fmt.Errorf("mounts[%d]: a share mount needs a Linux guest%s; use mode: copy", i, shareWhy)
 		case windows && m.Owner != "":
 			return fmt.Errorf("mounts[%d]: owner is not supported on a Windows guest", i)
 		case !windows && config.IsWindowsPath(m.Target):

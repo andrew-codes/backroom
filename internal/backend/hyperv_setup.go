@@ -15,19 +15,13 @@ import (
 	"github.com/andrew-codes/backroom/internal/image"
 )
 
+const hypervShareWhy = " on hyperv (it is mounted with cifs)"
+
 // checkHyperVSetup rejects what the Hyper-V driver cannot do for this guest,
 // so the mistake shows at create and not at the first boot.
 func checkHyperVSetup(guestOS string, c config.Config) error {
-	windows := guestOS == image.OSWindows
-	for i, m := range c.Mounts {
-		switch {
-		case windows && m.Mode != config.MountCopy:
-			return fmt.Errorf("mounts[%d]: a share mount needs a Linux guest on hyperv (it is mounted with cifs); use mode: copy", i)
-		case windows && m.Owner != "":
-			return fmt.Errorf("mounts[%d]: owner is not supported on a Windows guest", i)
-		case !windows && config.IsWindowsPath(m.Target):
-			return fmt.Errorf("mounts[%d]: target %q is a Windows path, but the guest is %s", i, m.Target, guestOS)
-		}
+	if err := checkMounts(guestOS, c.Mounts, hypervShareWhy); err != nil {
+		return err
 	}
 	for _, p := range c.Ports {
 		if p.Protocol != "" && p.Protocol != "tcp" {

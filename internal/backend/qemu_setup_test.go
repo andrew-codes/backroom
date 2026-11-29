@@ -826,7 +826,7 @@ func TestCheckMounts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := checkMounts(tt.os, tt.mounts)
+			err := checkMounts(tt.os, tt.mounts, qemuShareWhy)
 			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
 				t.Errorf("err = %v, want %q", err, tt.wantErr)
 			}
