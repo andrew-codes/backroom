@@ -1,4 +1,4 @@
-# 0031 - Registry-backed images (OCI artifacts)
+# 0032 - Registry-backed images (OCI artifacts)
 
 Status: accepted (captain intent for issue 36). Extends 0006; replaces its "image pull stays a stub until there is a registry".
 
