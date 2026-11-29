@@ -13,7 +13,10 @@ while [ "$n" -lt 100 ]; do
 			exec /usr/local/bin/backroom-agent -dev "/dev/$(basename "$(dirname "$f")")"
 		fi
 	done
-	[ -e /dev/vsock ] && break
+	for d in /sys/bus/virtio/devices/*/device; do
+		[ -r "$d" ] || continue
+		[ "$(cat "$d")" = 0x0013 ] && [ -e /dev/vsock ] && break 2
+	done
 	n=$((n + 1))
 	sleep 0.1
 done
