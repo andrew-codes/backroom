@@ -28,7 +28,7 @@ import (
 
 // remotePortsAvailable says whether this build can forward ports to remote
 // guests. It needs a detached helper process and a unix socket, so Windows
-// hosts get a typed not-supported error instead (decision 0036). A variable so
+// hosts get a typed not-supported error instead (decision 0037). A variable so
 // a test can cover the refusal on every OS.
 var remotePortsAvailable = true
 

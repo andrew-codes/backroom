@@ -1,4 +1,4 @@
-# 0036 - Remote ports through the agent channel, and reap by vmid
+# 0037 - Remote ports through the agent channel, and reap by vmid
 
 Status: accepted (captain intent for issues 92 and 105). Refines 0033: the proxmox and libvirt drivers forward `ports`, and `reap` deletes by the hypervisor's own id.
 
