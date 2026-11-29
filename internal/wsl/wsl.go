@@ -153,12 +153,12 @@ func (c Client) Running(ctx context.Context) ([]string, error) {
 // code is unverified against a real wsl.exe: 1 and 0xFFFFFFFF (-1 as a signed
 // 32-bit value, which Go may report either way) are the known candidates.
 const (
-	emptyListExit         = 1
-	emptyListExitUnsigned = 0xFFFFFFFF
+	emptyListExit               = 1
+	emptyListExitUnsigned int64 = 0xFFFFFFFF
 )
 
 func isEmptyListExit(code int) bool {
-	return code == emptyListExit || code == -1 || uint32(code) == emptyListExitUnsigned
+	return code == emptyListExit || code == -1 || int64(code) == emptyListExitUnsigned
 }
 
 // list runs a listing. An empty-list exit that printed no backroom distro is
