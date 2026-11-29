@@ -29,7 +29,7 @@ var remoteNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
 // the guest and its disk; this side keeps only a small record of what the
 // definition asked for (exec defaults, copy mounts, provision steps) under
 // <home>/remote/<kind>/<name>/. The guest agent is reached through the
-// hypervisor's control plane (decision 0031), never by a guest IP address.
+// hypervisor's control plane (decision 0032), never by a guest IP address.
 type remoteBackend struct {
 	kind  string
 	home  string

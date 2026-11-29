@@ -1,4 +1,4 @@
-# 0031 - Remote driver: Proxmox and libvirt
+# 0032 - Remote driver: Proxmox and libvirt
 
 Status: accepted (captain intent for issue 22). Refines 0003 and 0008: two more drivers, `proxmox` and `libvirt`, selected by `backend:` like the others, over one `remote.Host` interface.
 
