@@ -3,8 +3,10 @@ package remote
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -357,16 +359,6 @@ func (c *Proxmox) do(ctx context.Context, method, path string, params url.Values
 	return c.task(ctx, data)
 }
 
-// start sends a request that begins a task and waits for it. accepted reports
-// whether Proxmox took the request, which is when the vmid became this call's.
-func (c *Proxmox) start(ctx context.Context, method, path string, params url.Values) (accepted bool, err error) {
-	data, err := c.raw(ctx, method, path, params)
-	if err != nil {
-		return false, err
-	}
-	return true, c.task(ctx, data)
-}
-
 func (c *Proxmox) nextID(ctx context.Context) (int, error) {
 	var raw json.RawMessage
 	if err := c.get(ctx, "/cluster/nextid", nil, &raw); err != nil {
@@ -462,14 +454,15 @@ func (c *Proxmox) Create(ctx context.Context, spec CreateSpec) error {
 	if err != nil {
 		return err
 	}
-	if accepted, err := c.start(ctx, http.MethodPost, c.nodePath("/qemu"), c.createParams(spec, vmid, file)); err != nil {
-		if accepted {
-			c.cleanup(vmid)
-		}
+	claim := newClaim()
+	params := c.createParams(spec, vmid, file)
+	params.Set("description", claim)
+	if err := c.do(ctx, http.MethodPost, c.nodePath("/qemu"), params); err != nil {
+		c.cleanup(vmid, claim)
 		return fmt.Errorf("create guest %q: %w", spec.Name, err)
 	}
 	if err := c.growDisk(ctx, vmid, spec.DiskBytes); err != nil {
-		c.cleanup(vmid)
+		c.cleanup(vmid, claim)
 		return fmt.Errorf("grow disk of %q: %w", spec.Name, err)
 	}
 	return nil
@@ -502,13 +495,28 @@ func (c *Proxmox) createParams(spec CreateSpec, vmid int, file string) url.Value
 	return v
 }
 
-// cleanup removes a half-created guest. It runs on a detached context so a
-// cancelled create still cleans up, and its own failure is only best effort.
-// Callers only use it for a vmid Proxmox accepted from them, never for one a
-// concurrent run claimed first.
-func (c *Proxmox) cleanup(vmid int) {
+// newClaim is a random marker written into the description of a guest this
+// call creates. nextid does not reserve a vmid, so two runs can race for one;
+// the marker is how cleanup tells its own half-made guest from the winner's.
+func newClaim() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return "backroom-claim:" + hex.EncodeToString(b[:])
+}
+
+// cleanup removes a half-created guest, but only one that still carries claim.
+// It runs on a detached context so a cancelled create still cleans up, and its
+// own failure is only best effort.
+func (c *Proxmox) cleanup(vmid int, claim string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	var cfg map[string]any
+	if err := c.get(ctx, c.vmPath(vmid, "/config"), nil, &cfg); err != nil {
+		return
+	}
+	if got, _ := cfg["description"].(string); strings.TrimSpace(got) != claim {
+		return
+	}
 	_ = c.do(ctx, http.MethodDelete, c.vmPath(vmid, ""), url.Values{"purge": {"1"}, "destroy-unreferenced-disks": {"1"}})
 }
 
@@ -758,17 +766,16 @@ func (c *Proxmox) Clone(ctx context.Context, name, newName string, labels Labels
 	if err != nil {
 		return err
 	}
-	if accepted, err := c.start(ctx, http.MethodPost, c.vmPath(src.VMID, "/clone"),
-		url.Values{"newid": {strconv.Itoa(id)}, "name": {newName}, "full": {"1"}}); err != nil {
-		if accepted {
-			c.cleanup(id)
-		}
+	claim := newClaim()
+	if err := c.do(ctx, http.MethodPost, c.vmPath(src.VMID, "/clone"),
+		url.Values{"newid": {strconv.Itoa(id)}, "name": {newName}, "full": {"1"}, "description": {claim}}); err != nil {
+		c.cleanup(id, claim)
 		return fmt.Errorf("clone %q: %w", name, vmErr(err, name))
 	}
 	// The clone carries the source's tags; replace them with the new labels.
 	if err := c.do(ctx, http.MethodPut, c.vmPath(id, "/config"),
 		url.Values{"tags": {strings.Join(labels.Tags(), ";")}}); err != nil {
-		c.cleanup(id)
+		c.cleanup(id, claim)
 		return fmt.Errorf("label clone %q: %w", newName, err)
 	}
 	return nil

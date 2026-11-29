@@ -254,6 +254,7 @@ func (f *fakePVE) createVM(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := strconv.Atoi(r.PostForm.Get("vmid"))
 	vm := f.add(&fakeVM{id: id, name: r.PostForm.Get("name"), tags: r.PostForm.Get("tags")})
+	vm.cfg["description"] = r.PostForm.Get("description")
 	vm.cfg["scsi0"] = "local-lvm:vm-" + strconv.Itoa(id) + "-disk-0,size=" + f.diskSize
 	f.nextID = id + 1
 	reply(w, f.upid("qmcreate", id))
@@ -296,7 +297,8 @@ func (f *fakePVE) vmCall(w http.ResponseWriter, r *http.Request, id int, rest st
 		reply(w, f.upid("qmshutdown", id))
 	case rest == "/clone":
 		nid, _ := strconv.Atoi(r.PostForm.Get("newid"))
-		f.add(&fakeVM{id: nid, name: r.PostForm.Get("name"), tags: vm.tags})
+		cl := f.add(&fakeVM{id: nid, name: r.PostForm.Get("name"), tags: vm.tags})
+		cl.cfg["description"] = r.PostForm.Get("description")
 		f.nextID = nid + 1
 		reply(w, f.upid("qmclone", nid))
 	case rest == "/snapshot" && r.Method == http.MethodGet:
@@ -768,7 +770,7 @@ func TestProxmoxRejectedCreateSparesConcurrentGuest(t *testing.T) {
 	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/qemu") {
 			f.mu.Lock()
-			f.add(&fakeVM{id: f.nextID, name: "shared", tags: spec.Labels.Tags()[0]})
+			f.add(&fakeVM{id: f.nextID, name: "shared", tags: strings.Join(spec.Labels.Tags(), ";"), cfg: map[string]string{"description": "backroom-claim:winner"}})
 			f.mu.Unlock()
 			fail(w, 500, "unable to create VM: VM already exists")
 			return
