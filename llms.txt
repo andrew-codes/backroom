@@ -1,0 +1,25 @@
+# backroom
+
+> Go CLI that defines and controls ephemeral local VMs (Linux QEMU, macOS Apple Virtualization, Windows Hyper-V). JSON output (`--output json`) is the stable interface for agents.
+
+## Agent guides (use backroom)
+
+- [Start here](installable_skills/README.md): table of tasks, supported hosts and guests, install
+- [Test a desktop app](installable_skills/test-desktop-app/SKILL.md): boot, drive the display with screenshot and input, no host focus
+- [Run guests in parallel](installable_skills/parallel-guests/SKILL.md): run, snapshot and branch fan-out
+- [Tear down](installable_skills/teardown/SKILL.md): delete guests and snapshots without leaks
+- [Author a backroom.yaml](installable_skills/author-config/SKILL.md): every field, validate, doctor --config
+
+## Reference
+
+- [CLI reference](docs/cli/index.md): commands, flags, exit codes
+- [Backends](docs/backends/index.md): what works on each host
+- [Linux guests on a Mac](docs/backends/linux-on-macos.md)
+- [Config versus image](docs/concepts/config-versus-image.md): the config schema
+- [Snapshots and branches](docs/concepts/snapshots-and-branches.md)
+- [Images](docs/images/index.md)
+
+## Optional
+
+- [Example definition](examples/backroom.yaml)
+- [Contributor docs](agent-docs/index.md): for agents changing backroom itself

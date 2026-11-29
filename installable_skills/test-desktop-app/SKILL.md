@@ -1,0 +1,131 @@
+---
+name: backroom-test-desktop-app
+description: Use when you must run, drive and check a desktop app (or any program that needs a real display) inside a throwaway local VM with backroom, without taking the host's focus, mouse or keyboard. Covers boot, copying the app in, launching it, screenshots, keyboard and mouse input, exit codes and cleanup.
+---
+
+# Test a desktop app in a backroom guest
+
+backroom runs ephemeral local VMs. This guide boots one, puts your app in it, drives the guest display with `screenshot` and `input`, and deletes the VM when done. The host is never touched: guests run headless, and `input` and `screenshot` go to the guest's virtual devices.
+
+## When to use it
+
+- The app needs a real OS or a display, and you do not want it on the host.
+- You need to see the screen (`screenshot`) or press keys and click (`input`) without stealing the user's focus.
+
+Do not use it for work a plain process can do. Use the host directly.
+
+## Which backend and guest
+
+| Host | Guest | Backend | Works today |
+| --- | --- | --- | --- |
+| macOS (Apple silicon) | arm64 Linux | `vz` (default) | up, exec, screenshot, input, provision, ports, copy mounts. No `cp` |
+| macOS (Apple silicon) | macOS | `vz` (default) | same as above, at most two guests at once; needs a one-time base image (`backroom image pull`) |
+| macOS (Apple silicon) | arm64 Linux | `qemu` (`backend: qemu`) | up, exec, `cp`, screenshot, input, mounts, provision |
+| macOS (Apple silicon) | Windows 11 ARM64 | `qemu` (`backend: qemu`) | exec, `cp`, screenshot, input, copy mounts. You supply the image, see `docs/images/windows-arm64.md` |
+| Linux | amd64 or arm64 Linux | `qemu` | up, exec, `cp`, screenshot, input, mounts, provision, ports |
+| Windows | Windows or Linux x86-64 | `hyperv` | up, exec, screenshot, input, mounts, provision, ports. No `cp`. Needs an elevated session |
+
+Verified live for this guide: an arm64 Linux guest on `vz` on a Mac. macOS guests, Windows guests and Hyper-V were not run (they need images or a Windows host); their rows come from the project docs. Hyper-V `input` is unit-tested but has not been run against a real guest.
+
+Known limits: the image bundle comes from you (backroom ships none; the repo can build a minimal arm64 Linux console image with `make linux-arm64-image`, which has no desktop, so use a guest image that has the display stack your app needs). `input type` assumes a US layout. On `vz` only the left mouse button works. Windows guests have no `exec -t` and reject `user`. The guest display is fixed at 1280 by 800 on `vz` Linux guests.
+
+## Prerequisites
+
+1. `backroom doctor` exits 0 (at least one backend ready). A missing required check prints the exact fix.
+2. The image is in the local store: `backroom image ls` shows it. If not: `backroom image import <file|url> <name>:<tag>`.
+3. A `backroom.yaml` for the guest (see the `author-config` guide), checked with:
+
+   ```sh
+   backroom doctor --config backroom.yaml
+   ```
+
+   Exit 0 means this exact definition can run on this host. Exit 1 prints which check failed (image missing, backend cannot boot the image, missing `qemu-system`, `swtpm` or firmware).
+
+## Steps
+
+Use `--output json` everywhere you parse results. Take the VM name from `name:` in the definition.
+
+1. Boot and wait until usable. Add a `ready:` probe to the definition if "agent answered" is too early:
+
+   ```sh
+   backroom --output json up --wait
+   ```
+
+   It prints `{"vm": ..., "state": "running", "ready": true, "attempts": 1}`. `up` fails with exit 1 and leaves the VM running if the probe never passes. A VM that is already running makes `up` fail with `vm "<name>" is already running`; check with `backroom status <name>` first.
+
+2. Get the app in. Pick one:
+
+   - Copy at first boot: `mounts: [{source: ./dist, target: /app, mode: copy}]` in the definition.
+   - Live host directory: `mode: share` (the default). It works on `qemu` and Hyper-V Linux guests. On `vz` it is attached as virtio-fs tag `backroom` and you mount it yourself: `backroom exec <name> -- mount -t virtiofs backroom /mnt`.
+   - After boot with `cp` (`qemu` only): `backroom cp ./app.bin <name>:/tmp/app.bin`.
+
+3. Launch the app in the background so `exec` returns. The guest agent returns when the command exits, so background it and send output to a file:
+
+   ```sh
+   backroom exec <name> -- sh -c 'nohup /app/run > /tmp/app.log 2>&1 &'
+   ```
+
+4. Look at the screen. Wait until the app has drawn, then capture:
+
+   ```sh
+   backroom --output json screenshot <name> --file shot.png
+   ```
+
+   Result: `{"file": "shot.png", "bytes": N}`. Look at the PNG with your image reader. A black frame means the guest has not drawn yet (or has no virtio GPU driver); wait and retry.
+
+5. Drive it. Coordinates are guest pixels from the top-left, so read them off the screenshot:
+
+   ```sh
+   backroom input type <name> "hello"$'\n'      # a newline presses enter
+   backroom input key <name> ctrl+s             # modifiers: shift ctrl alt super
+   backroom input click <name> 640 360          # --button right|middle (not on vz)
+   backroom input move <name> 100 100
+   ```
+
+   Each prints what it sent (`--output json`: `{"vm", "kind", "sent"}`). A key or character backroom cannot type, or a point outside the display, is an error and nothing is sent.
+
+6. Check the result with commands, not just pixels:
+
+   ```sh
+   backroom --output json exec <name> -- grep -q "ready" /tmp/app.log
+   ```
+
+   Read `exit_code` from the JSON. Do not rely on the shell exit code alone: `exec` exits with the guest command's code, so a guest `1` or `2` looks like a backroom error. A real backroom failure prints `{"error": {"code": ...}}` on stderr and has no `exit_code`.
+
+7. Repeat 4 to 6 as needed. Save a clean state with `backroom snapshot create ready --stop` (see the `parallel-guests` guide).
+
+8. Clean up, always (see the `teardown` guide):
+
+   ```sh
+   backroom down <name>
+   ```
+
+For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one command and deletes the VM even on failure. It cannot drive a display afterwards, so use `up` for desktop work.
+
+## Reading output and exit codes
+
+| Result | Meaning |
+| --- | --- |
+| `exec` or `run` exit N | the guest command exited N |
+| exit 130 | you or SIGTERM interrupted it; output so far is kept |
+| exit 1 with `{"error": ...}` | backroom failed. `code` is `error`, `invalid_config`, `not_found`, `exists`, `running` |
+| exit 2 | the command is not implemented for this backend (for example `cp` on `vz`) |
+| `doctor` exit 1 | no backend ready, or the definition cannot run here |
+
+## Never take the host's focus
+
+- Never open a console window or `vmconnect`. backroom guests have none.
+- Use `input` and `screenshot`, not OS automation of the host.
+- To prove a backend leaves the host alone, run `scripts/verify-no-host-focus.sh -b <backroom> -c backroom.yaml <name>` from the backroom repo against a running guest. It exits 0 (unchanged), 1 (changed) or 2 (could not tell, which is not a pass). Leave the mouse and windows alone while it runs. Verified live on a Mac with a Linux guest: `PASS: host focus and pointer unchanged`.
+
+## Common failures
+
+| Symptom | Fix |
+| --- | --- |
+| `image ... not_found` | `backroom image import` the bundle, or fix `image:` in the definition |
+| `the guest agent did not answer in time` | the image does not run `backroom-agent`, or its kernel lacks virtio vsock. The error ends with the guest console. Raise the wait with `BACKROOM_BOOT_TIMEOUT=5m` |
+| `up --wait` fails with `resolve secrets: ... is not set` | the `ready` probe also resolves `secrets`; export the host variable first |
+| screenshot is black | guest has not drawn yet, or has no virtio GPU driver; wait and retry |
+| `input` does nothing | guest kernel needs USB HID (`xhci_pci`, `usbhid`). A `qemu` VM created before input existed needs `down` then `up` |
+| `vm "<name>" is already running` | the VM exists; use it, or `backroom down <name>` first |
+| `backroom-vzhost not found` on a Mac | run `make build` from the backroom repo and keep `backroom-vzhost` next to `backroom` |

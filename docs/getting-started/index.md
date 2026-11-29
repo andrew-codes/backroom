@@ -81,6 +81,10 @@ The example config above also uses `mounts` and `provision`. They need a guest i
 
 On Linux and Windows: `up`, `down`, `status`, `ls`, `exec`, `screenshot`, `image ls`, `image import`, `snapshot`, `restore`, `branch`, `version` and `config validate`. `cp`, `mounts`, `ports` and `provision` work on the `qemu` backend (`provision` and share `mounts` on Linux guests only; `mode: copy` mounts work on Windows guests too), `mounts` (share on Linux guests only), `ports` and `provision` work on Hyper-V, `image pull` works only on macOS (it installs macOS from Apple's restore image), and on macOS the default `vz` backend runs macOS and arm64 Linux guests (with `ports`, `provision` and `mode: copy` mounts), and Windows 11 ARM64 guests on the `qemu` backend work (see [Backends](../backends/index.md)). Stubs exit with code 2 and a "not implemented" error. See the [CLI reference](../cli/index.md).
 
+## Agent guides
+
+Agents that run backroom can load the task guides in [`installable_skills/`](../../installable_skills/README.md): test a desktop app, run guests in parallel, tear down, and author a config.
+
 ## Next
 
 Read [config versus image](../concepts/config-versus-image.md) to understand where the image comes from.
