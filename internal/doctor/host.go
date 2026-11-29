@@ -103,8 +103,9 @@ func (SystemHost) HasMacOSImage(ref config.ImageRef) bool {
 	return err == nil
 }
 
-// MacOSAgentReady implements Host. An image whose metadata cannot be read is
-// treated as having the agent, as the vz driver does.
+// MacOSAgentReady implements Host. An image without readable metadata has no
+// agent, as the vz driver treats it: a missing image.json leaves AgentReady
+// false.
 func (SystemHost) MacOSAgentReady(ref config.ImageRef) bool {
 	if runtime.GOOS != "darwin" {
 		return false
@@ -115,7 +116,7 @@ func (SystemHost) MacOSAgentReady(ref config.ImageRef) bool {
 	}
 	var img vzstore.Image
 	if err := vzstore.ReadJSON(filepath.Join(st.ImageDir(ref.Name, ref.Tag), vzstore.ImageFile), &img); err != nil {
-		return true
+		return false
 	}
 	return img.AgentReady
 }

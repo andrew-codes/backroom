@@ -241,9 +241,8 @@ func TestSystemHostMacOSAgentReady(t *testing.T) {
 	t.Setenv("BACKROOM_HOME", t.TempDir())
 	ref := config.ImageRef{Name: "mac", Tag: "1"}
 	h := SystemHost{}
-	// No store, no metadata: unreadable counts as agent present.
-	if !h.MacOSAgentReady(ref) {
-		t.Error("unreadable record should count as agent ready")
+	if h.MacOSAgentReady(ref) {
+		t.Error("missing image.json must not count as agent ready, as in the vz driver")
 	}
 	st, err := vzstore.Open()
 	if err != nil {
