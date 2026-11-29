@@ -62,10 +62,10 @@ const (
 	timeout = 15 * time.Second
 	// hypervTimeout bounds the Hyper-V query; a cold powershell.exe start is slow.
 	hypervTimeout = 60 * time.Second
-	forWin  = "Windows guests"
-	forArm  = "arm64 guests"
-	forBld  = "building Windows images"
-	forX86  = "amd64 guests"
+	forWin        = "Windows guests"
+	forArm        = "arm64 guests"
+	forBld        = "building Windows images"
+	forX86        = "amd64 guests"
 )
 
 // Run checks every backend this host's OS offers. Report.Ready is true when
