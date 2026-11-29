@@ -23,9 +23,10 @@ const DefaultFile = "backroom.yaml"
 type Config struct {
 	Version int    `yaml:"version" json:"version"`
 	Name    string `yaml:"name" json:"name"`
-	// Backend optionally selects the driver for this guest: vz, hyperv, qemu
-	// or container. Empty means the platform default (vz on macOS, hyperv on Windows,
-	// qemu on Linux). Windows guests on macOS use qemu.
+	// Backend optionally selects the driver for this guest: vz, hyperv, qemu,
+	// container or wsl2. Empty means the platform default (vz on macOS, hyperv
+	// on Windows, qemu on Linux). Windows guests on macOS use qemu; Linux
+	// guests on Windows can use wsl2.
 	Backend   string    `yaml:"backend,omitempty" json:"backend,omitempty"`
 	Image     ImageRef  `yaml:"image" json:"image"`
 	Resources Resources `yaml:"resources" json:"resources"`
@@ -53,6 +54,7 @@ const (
 	BackendVZ     = "vz"
 	BackendHyperV = "hyperv"
 	BackendQEMU   = "qemu"
+	BackendWSL2   = "wsl2"
 	// BackendContainer runs a Linux guest as a container of Apple's
 	// container CLI, a lightweight VM per container (macOS 26, Apple silicon).
 	BackendContainer = "container"

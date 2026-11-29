@@ -16,7 +16,7 @@ An image is a bundle, distributed as a tar or tar.gz archive with flat files:
 | `manifest.json` | Required. Describes how to boot the bundle |
 | a kernel | Optional if the manifest names a bootable disk |
 | an initramfs | Optional |
-| a disk | Optional base disk: `qcow2` or `raw` for QEMU, `vhdx` for Hyper-V, `raw` for `vz` |
+| a disk | Optional base disk: `qcow2` or `raw` for QEMU, `vhdx` for Hyper-V, `raw` for `vz`, `rootfs` (a root file system archive) for WSL 2 |
 | a UEFI variable store | Optional, arm64 Windows images only |
 
 ```json
@@ -35,7 +35,8 @@ An image is a bundle, distributed as a tar or tar.gz archive with flat files:
 - At least one of `kernel` or `disk` is required. With a kernel, QEMU boots it directly. A disk is attached as a copy-on-write overlay, so the base is never modified and each VM gets its own writable copy.
 - File names must not contain path separators.
 - The Hyper-V backend needs `"disk_format": "vhdx"` and ignores the kernel. See [Backends](../backends/index.md#build-a-hyper-v-image).
-- Every image must run the backroom guest agent, or `up` times out waiting for the guest. The agent is `cmd/backroom-agent`. It serves requests on the guest's first serial port (`/dev/ttyS0`) and can be PID 1 of an initramfs or a service in a full distro. On an arm64 Linux guest under `qemu` it serves on the virtio-serial port named `org.backroom.agent.0` (`backroom-agent -dev /dev/virtio-ports/org.backroom.agent.0`, or the `/dev/vportNpM` that `/sys/class/virtio-ports/*/name` maps to it); the driver adds `backroom.agent=virtio-serial` to the kernel command line so a bundle that boots both ways can choose. Under `vz` it serves on vsock port 1024.
+- The WSL 2 backend needs `"disk_format": "rootfs"`: a tar, tar.gz or tar.xz of a Linux root file system, of the host's architecture, with no kernel and no guest agent. `images/wsl2/build.sh` makes one from a container image. See [Linux guests on Windows](../backends/wsl2.md#build-an-image).
+- Every image except a WSL 2 one must run the backroom guest agent, or `up` times out waiting for the guest. The agent is `cmd/backroom-agent`. It serves requests on the guest's first serial port (`/dev/ttyS0`) and can be PID 1 of an initramfs or a service in a full distro. On an arm64 Linux guest under `qemu` it serves on the virtio-serial port named `org.backroom.agent.0` (`backroom-agent -dev /dev/virtio-ports/org.backroom.agent.0`, or the `/dev/vportNpM` that `/sys/class/virtio-ports/*/name` maps to it); the driver adds `backroom.agent=virtio-serial` to the kernel command line so a bundle that boots both ways can choose. Under `vz` it serves on vsock port 1024.
 - To use `mounts`, the guest kernel needs the `9p` and `9pnet_virtio` drivers loaded before the agent mounts anything (built in, or `insmod`ed by `/init`). The guest then needs nothing else: the agent does the `mount(2)` itself. `provision` steps need `/bin/sh` in a Linux guest (PowerShell in a Windows one). `cp` needs nothing in the image.
 
 ## Build the minimal image

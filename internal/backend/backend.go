@@ -176,7 +176,7 @@ type GracefulStopper interface {
 // Backend drives one virtualization platform. Implementations must be safe
 // to use from a single goroutine; callers serialize access per VM.
 type Backend interface {
-	// Name is the driver name: vz, hyperv or qemu.
+	// Name is the driver name: vz, hyperv, qemu or wsl2.
 	Name() string
 	// Create defines a VM from spec, using a copy-on-write disk over the image.
 	Create(ctx context.Context, spec CreateSpec) (VM, error)

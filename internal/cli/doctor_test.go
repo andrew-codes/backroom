@@ -57,7 +57,7 @@ func TestDoctorJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Fatal(err, out)
 	}
-	if code != ExitError || rep.Ready || len(rep.Backends) != 1 || rep.Backends[0].Name != "hyperv" || rep.Backends[0].Reason == "" {
+	if code != ExitError || rep.Ready || len(rep.Backends) != 2 || rep.Backends[0].Name != "hyperv" || rep.Backends[0].Reason == "" || rep.Backends[1].Name != "wsl2" {
 		t.Errorf("code=%d rep=%+v", code, rep)
 	}
 }

@@ -16,9 +16,17 @@ import (
 // Provision steps and copy mounts run through the guest agent, so every driver
 // that reaches an agent shares this code: qemu (qemu_setup.go) and vz (vz_setup.go).
 
+// guestClient is what provision steps and copy mounts need of the guest: run a
+// command and put a tree in place. agent.Client is one; the wsl2 driver, which
+// has no agent, supplies its own.
+type guestClient interface {
+	Exec(ctx context.Context, command []string, env map[string]string, dir, user string) (agent.Response, error)
+	PutAs(ctx context.Context, hostPath, dir, name string) error
+}
+
 // copyToGuest puts one host directory at the mount's target and, when the mount
 // names an owner, hands the copied tree to that account.
-func copyToGuest(ctx context.Context, client agent.Client, guestOS, source, mountTarget, owner string) error {
+func copyToGuest(ctx context.Context, client guestClient, guestOS, source, mountTarget, owner string) error {
 	windows := guestOS == image.OSWindows
 	target := mountTarget
 	if windows {
@@ -57,7 +65,7 @@ func mkdirCommand(windows bool, dir string) []string {
 
 // guestRun runs a command in the guest and turns a failure into an error that
 // carries the command and the tail of its output.
-func guestRun(ctx context.Context, client agent.Client, cmd []string) error {
+func guestRun(ctx context.Context, client guestClient, cmd []string) error {
 	resp, err := client.Exec(ctx, cmd, nil, "", "")
 	if err != nil {
 		return err
@@ -108,7 +116,7 @@ func provisionCommand(guestOS, shell, script string) ([]string, error) {
 	return nil, fmt.Errorf("shell %q is not available on a %s guest", shell, guestOS)
 }
 
-func runProvisionStep(ctx context.Context, client agent.Client, guestOS string, step config.Provision) error {
+func runProvisionStep(ctx context.Context, client guestClient, guestOS string, step config.Provision) error {
 	parent := ctx
 	if step.Timeout > 0 {
 		var cancel context.CancelFunc
@@ -146,7 +154,7 @@ func stepOutput(r agent.Response) string {
 }
 
 // runProvision runs the steps in order and stops at the first failure.
-func runProvision(ctx context.Context, client agent.Client, guestOS string, steps []config.Provision) error {
+func runProvision(ctx context.Context, client guestClient, guestOS string, steps []config.Provision) error {
 	for _, step := range steps {
 		if err := runProvisionStep(ctx, client, guestOS, step); err != nil {
 			return err

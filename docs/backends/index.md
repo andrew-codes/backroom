@@ -14,9 +14,10 @@ backroom talks directly to the hypervisor built into each operating system. Each
 | macOS | Apple's `container` tool (a lightweight VM per OCI image), Linux guests | `container` | works: up, down, status, list, exec with stdin and terminal, cp, snapshot, restore, branch, mounts, provision, ports; no screenshot or input (no display); see [Apple's container tool](container.md) |
 | macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 and arm64 Linux guests | `qemu` | works: up, down, status, list, exec, cp, screenshot, input; mounts and provision on Linux guests, copy mounts on Windows guests |
 | Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot, input; mounts, provision and ports (see below) |
+| Windows | WSL 2 distros as Linux guests, controlled through `wsl.exe` | `wsl2` | works: up, down, status, list, exec, cp, snapshot, restore, branch, mounts, provision, ports. No screenshot or input (a distro has no display); see [Linux guests on Windows](wsl2.md) |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, cp, screenshot, input, mounts, provision, ports; amd64 and arm64 guests |
 
-All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, restore, branch (copy-on-write), status, screenshot and input. The one exception is the `container` backend, which has no display and answers screenshot and input with a `not_supported` error. Snapshot, restore and branch are disk-level on every backend; see [Snapshots and branches](../concepts/snapshots-and-branches.md).
+All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, restore, branch (copy-on-write), status, screenshot and input. The exceptions are the `container` and `wsl2` backends, which have no display and answer screenshot and input with a `not_supported` error; `wsl2` snapshots are full copies. Snapshot, restore and branch are disk-level on every backend; see [Snapshots and branches](../concepts/snapshots-and-branches.md).
 
 Each backend must keep the host usable: input and screenshots target the guest only and never move the host cursor or take focus.
 
@@ -121,6 +122,10 @@ go test -count=1 -tags hyperv_integration -run E2EHyperV -v ./internal/cli
 ```
 
 While a guest runs, `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-VM backroom-*"` shows it. No `vmconnect.exe` window may appear at any point.
+
+## Windows (WSL 2)
+
+The `wsl2` backend runs Linux guests as WSL 2 distros, without the Hyper-V role. Pick it per guest with `backend: wsl2`. It shares one kernel and one VM between guests, has no display (so `screenshot` and `input` return the `not_supported` error) and copies the whole file system for snapshots and branches. Requirements, the image format, mounts, ports and the commands to verify it on a Windows host are in [Linux guests on Windows](wsl2.md).
 
 ## macOS (Apple Virtualization)
 

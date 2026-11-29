@@ -17,6 +17,7 @@ Three patterns, from simplest to most flexible. All were run live against an arm
 | macOS 26 (Apple silicon) | Linux from an OCI image | `container` | one lightweight VM per container. Not run live for this guide |
 | Linux | amd64, arm64 Linux | `qemu` | KVM when `/dev/kvm` is readable, else slow software emulation |
 | Windows | Windows, Linux x86-64 | `hyperv` | needs an elevated session. Not run live for this guide |
+| Windows | Linux | `wsl2` | guests share one VM and kernel; a snapshot or branch is a full copy. Not run live for this guide |
 
 Verified live: Linux on `vz`. Others come from the project docs.
 

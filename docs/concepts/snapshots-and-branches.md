@@ -5,7 +5,7 @@ order: 3
 
 # Snapshots and branches
 
-A **snapshot** is a named copy of a VM's disk. `restore` puts the disk back. A **branch** is a new VM that starts from a copy of another VM's disk. All three are copy-on-write on every backend, so they are instant and cost disk space only as the guest writes afterwards.
+A **snapshot** is a named copy of a VM's disk. `restore` puts the disk back. A **branch** is a new VM that starts from a copy of another VM's disk. All three are copy-on-write on every backend except `wsl2`, so they are instant and cost disk space only as the guest writes afterwards. WSL 2 has no copy-on-write disk: there they are full copies of the file system.
 
 ```sh
 backroom up                              # boot and prepare the guest
@@ -37,6 +37,7 @@ Regenerate whatever must be unique inside the guest before running several branc
 | --- | --- |
 | `qemu` | The VM's qcow2 disk is an overlay. A snapshot or branch freezes it as a read-only layer and puts a new empty overlay on top. |
 | `hyperv` | The same, with differencing VHDX files. Hyper-V checkpoints are not used, because deleting one merges its disk into its parent. |
+| `wsl2` | Full copies. A snapshot is `wsl --export` to a tar archive; a restore unregisters the distro and imports the archive again; a branch exports the source and imports it as a new distro. Each costs the size of the file system and the time to copy it. |
 | `vz` | APFS clones of the disk, auxiliary storage and UEFI variables. Needs an APFS volume to be copy-on-write; elsewhere it falls back to a full copy. |
 
 On `qemu` and `hyperv`, layers live in `<state dir>/layers/` and are shared: deleting a VM or a snapshot never breaks another VM or branch. A layer is deleted once no VM, snapshot or branch reaches it. Layers left by an interrupted command are removed by the next snapshot, restore, delete or `down`, once they are 10 minutes old. On `vz`, snapshots live inside the VM's directory and go away with it; a half-made one is removed by the next snapshot command.

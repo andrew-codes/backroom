@@ -218,12 +218,19 @@ func TestManifestDiskImage(t *testing.T) {
 	if m, err := LoadManifest(dir); err != nil || m.DiskFormat != "vhdx" {
 		t.Fatalf("vhdx: %+v, %v", m, err)
 	}
+	write("rootfs.tar.gz", "d")
+	write(ManifestFile, `{"schema":1,"arch":"amd64","disk":"rootfs.tar.gz","disk_format":"rootfs"}`)
+	if m, err := LoadManifest(dir); err != nil || m.DiskFormat != DiskRootFS {
+		t.Fatalf("rootfs: %+v, %v", m, err)
+	}
 	for body, want := range map[string]string{
-		`{"schema":2,"arch":"amd64","kernel":"x"}`:                                         "schema",
-		`{"schema":1,"arch":"amd64"}`:                                                      "kernel or disk",
-		`{"schema":1,"arch":"amd64","initrd":"i","disk":"disk.qcow2","disk_format":"raw"}`: "need a kernel",
-		`{"schema":1,"arch":"amd64","disk":"disk.qcow2","disk_format":"vmdk"}`:             "disk_format",
-		`{"schema":1,"arch":"amd64","disk":"../disk.qcow2","disk_format":"raw"}`:           "without separators",
+		`{"schema":1,"arch":"arm64","os":"windows","disk":"rootfs.tar.gz","disk_format":"rootfs"}`:           "root file system for WSL2",
+		`{"schema":1,"arch":"amd64","kernel":"rootfs.tar.gz","disk":"rootfs.tar.gz","disk_format":"rootfs"}`: "root file system for WSL2",
+		`{"schema":2,"arch":"amd64","kernel":"x"}`:                                                           "schema",
+		`{"schema":1,"arch":"amd64"}`:                                                                        "kernel or disk",
+		`{"schema":1,"arch":"amd64","initrd":"i","disk":"disk.qcow2","disk_format":"raw"}`:                   "need a kernel",
+		`{"schema":1,"arch":"amd64","disk":"disk.qcow2","disk_format":"vmdk"}`:                               "disk_format",
+		`{"schema":1,"arch":"amd64","disk":"../disk.qcow2","disk_format":"raw"}`:                             "without separators",
 		`not json`: "parse",
 	} {
 		write(ManifestFile, body)

@@ -525,3 +525,18 @@ func TestQEMUNetworkMode(t *testing.T) {
 		})
 	}
 }
+
+func TestQEMUCreateRefusesARootFSImage(t *testing.T) {
+	b := newTestBackend(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"schema":1,"arch":"amd64","disk":"r.tar.gz","disk_format":"rootfs"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "r.tar.gz"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := CreateSpec{Config: config.Config{Name: "vm1", Resources: config.Resources{CPUs: 1, Memory: 512 * config.MiB, Disk: 1 << 30}}, ImagePath: dir}
+	if _, err := b.Create(context.Background(), spec); err == nil || !strings.Contains(err.Error(), "only the wsl2 backend") {
+		t.Errorf("Create err = %v", err)
+	}
+}

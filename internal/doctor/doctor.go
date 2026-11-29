@@ -15,6 +15,7 @@ import (
 
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/qemu"
+	"github.com/andrew-codes/backroom/internal/wsl"
 )
 
 // Result of one check.
@@ -84,7 +85,10 @@ func Run(ctx context.Context, h Host) Report {
 			finish(config.BackendContainer, false, checkContainer(ctx, h)),
 		}
 	case "windows":
-		r.Backends = []Backend{finish(config.BackendHyperV, true, checkHyperV(ctx, h))}
+		r.Backends = []Backend{
+			finish(config.BackendHyperV, true, checkHyperV(ctx, h)),
+			finish(config.BackendWSL2, false, checkWSL2(ctx, h)),
+		}
 	default:
 		r.Backends = []Backend{{
 			Name: "none", Default: true, Checks: []Check{},
@@ -366,6 +370,35 @@ func checkHyperV(ctx context.Context, h Host) []Check {
 			"run backroom from an elevated shell, or `net localgroup \"Hyper-V Administrators\" %USERNAME% /add` then sign out and in"))
 	}
 	return checks
+}
+
+// checkWSL2 checks that wsl.exe exists and that WSL answers. Importing a distro
+// with --version 2 is what fails when virtualization is off, which a check
+// cannot see without changing anything, so the hint on that error is in
+// docs/backends/wsl2.md.
+func checkWSL2(ctx context.Context, h Host) []Check {
+	const install = "wsl --install --no-distribution  # elevated PowerShell, then reboot"
+	exe, err := h.LookPath("wsl.exe")
+	if err != nil {
+		return []Check{missing("wsl", "wsl.exe not found on PATH; Windows Subsystem for Linux is not installed", install)}
+	}
+	checks := []Check{ok("wsl", exe)}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	out, err := h.Output(ctx, "wsl.exe", "--status")
+	if err != nil {
+		detail := "`wsl --status` failed (" + errText(err) + ")"
+		if t := strings.TrimSpace(wsl.Decode([]byte(out))); t != "" {
+			detail += ": " + firstLine(t)
+		}
+		return append(checks, missing("wsl-status", detail, install+"; or `wsl --update`"))
+	}
+	return append(checks, ok("wsl-status", "WSL answers `wsl --status`"))
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return strings.TrimSpace(line)
 }
 
 func qemuHint(h Host, bin string) string {

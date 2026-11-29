@@ -4,17 +4,17 @@ Cross-platform CLI to define, create and run ephemeral virtual machines on your 
 
 backroom ships as a single Go binary with no scripting runtime. It talks directly to the platform's own hypervisor:
 
-| OS      | Backend                        |
-| ------- | ------------------------------ |
-| macOS   | Apple Virtualization (`vz`)    |
-| Windows | Hyper-V (`hyperv`)             |
-| Linux   | QEMU/KVM, controlled over QMP  |
+| OS      | Backend                                                     |
+| ------- | ----------------------------------------------------------- |
+| macOS   | Apple Virtualization (`vz`)                                 |
+| Windows | Hyper-V (`hyperv`), WSL 2 distros for Linux guests (`wsl2`) |
+| Linux   | QEMU/KVM, controlled over QMP                               |
 
 The tool and the VM definition are separate from the VM image. A small `backroom.yaml` lives in your repository and references a base image by name and tag or digest. The image is built or fetched separately into a local store, so you can version the configuration without versioning or distributing the image. This is the same idea as [hobo](https://hobo.gsquared.app/getting-started/), which is macOS only.
 
 ## Status
 
-Early. On Linux, backroom runs real VMs: `up`, `status`, `ls`, `exec`, `run`, `screenshot`, `input` and `down` work against a QEMU guest, using KVM when available. The same commands work on Windows against a Hyper-V guest, and on Apple silicon against a macOS or arm64 Linux guest (Apple Virtualization, headless). On macOS, the same commands work against a Windows 11 ARM64 guest on QEMU with `hvf`. Linux guests also run on Apple's `container` tool (`backend: container`, no display, so no `screenshot` or `input`). `snapshot`, `restore` and `branch` work on every backend. On Linux, `cp`, `mounts`, `ports` and `provision` work too, and on Windows `mounts`, `ports` and `provision` do. Commands not listed here return a "not implemented" error. See the [CLI reference](docs/cli/index.md) for what works.
+Early. On Linux, backroom runs real VMs: `up`, `status`, `ls`, `exec`, `run`, `screenshot`, `input` and `down` work against a QEMU guest, using KVM when available. The same commands work on Windows against a Hyper-V guest, and on Apple silicon against a macOS or arm64 Linux guest (Apple Virtualization, headless). On macOS, the same commands work against a Windows 11 ARM64 guest on QEMU with `hvf`. Linux guests also run on Apple's `container` tool (`backend: container`, no display, so no `screenshot` or `input`). A Linux guest can also run as a WSL 2 distro on Windows (`backend: wsl2`), also without a display. `snapshot`, `restore` and `branch` work on every backend. On Linux, `cp`, `mounts`, `ports` and `provision` work too, and on Windows `mounts`, `ports` and `provision` do. Commands not listed here return a "not implemented" error. See the [CLI reference](docs/cli/index.md) for what works.
 
 ## Documentation
 

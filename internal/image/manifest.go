@@ -40,10 +40,15 @@ type Manifest struct {
 	Initrd  string `json:"initrd,omitempty"`
 	Cmdline string `json:"cmdline,omitempty"`
 	// Disk is an optional base disk; each VM gets a copy-on-write overlay.
-	// DiskFormat is qcow2 or raw for QEMU and vhdx for Hyper-V.
+	// DiskFormat is qcow2 or raw for QEMU, vhdx for Hyper-V and rootfs for
+	// WSL2. A rootfs disk is a tar archive (optionally gzip or xz compressed)
+	// of a Linux root file system, which `wsl --import` takes.
 	Disk       string `json:"disk,omitempty"`
 	DiskFormat string `json:"disk_format,omitempty"`
 }
+
+// DiskRootFS is the disk_format of a WSL2 root file system archive.
+const DiskRootFS = "rootfs"
 
 // OS names accepted in Manifest.OS.
 const (
@@ -91,6 +96,9 @@ func (m *Manifest) validate(dir string) error {
 	if m.OS == OSWindows && m.Kernel != "" {
 		return errors.New("a windows image boots from its disk; kernel is not allowed")
 	}
+	if m.Disk != "" && m.DiskFormat == DiskRootFS && (m.GuestOS() != OSLinux || m.Kernel != "") {
+		return errors.New("a rootfs disk is a Linux root file system for WSL2; it has no kernel and is not a Windows image")
+	}
 	if m.UEFIVars != "" && m.Arch != "arm64" {
 		return errors.New("uefi_vars is only supported for arm64 images")
 	}
@@ -100,8 +108,8 @@ func (m *Manifest) validate(dir string) error {
 	if m.Kernel == "" && (m.Initrd != "" || m.Cmdline != "") {
 		return errors.New("initrd and cmdline need a kernel")
 	}
-	if m.Disk != "" && m.DiskFormat != "qcow2" && m.DiskFormat != "raw" && m.DiskFormat != "vhdx" {
-		return fmt.Errorf("disk_format must be qcow2, raw or vhdx, got %q", m.DiskFormat)
+	if m.Disk != "" && m.DiskFormat != "qcow2" && m.DiskFormat != "raw" && m.DiskFormat != "vhdx" && m.DiskFormat != DiskRootFS {
+		return fmt.Errorf("disk_format must be qcow2, raw, vhdx or rootfs, got %q", m.DiskFormat)
 	}
 	for field, name := range map[string]string{"kernel": m.Kernel, "initrd": m.Initrd, "disk": m.Disk, "uefi_vars": m.UEFIVars} {
 		if name == "" {

@@ -56,7 +56,7 @@ func backendsOf(osName string) []string {
 	case "darwin":
 		return []string{config.BackendVZ, config.BackendQEMU, config.BackendContainer}
 	case "windows":
-		return []string{config.BackendHyperV}
+		return []string{config.BackendHyperV, config.BackendWSL2}
 	}
 	return nil
 }
@@ -105,6 +105,8 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 		checks = checkHyperV(ctx, h)
 	case config.BackendContainer:
 		checks = checkContainer(ctx, h)
+	case config.BackendWSL2:
+		checks = checkWSL2(ctx, h)
 	}
 	if name == config.BackendContainer {
 		// The image is an OCI reference the container tool pulls on first use,
@@ -114,7 +116,7 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 			checks = append(checks, missing("network-mode", "network.mode none is not supported by the container backend", "use mode nat, or the vz or qemu backend"))
 		}
 	} else {
-		checks = append(checks, imageChecks(name, c.Image, ref, img)...)
+		checks = append(checks, imageChecks(h, name, c.Image, ref, img)...)
 	}
 	checks = append(checks, definitionChecks(name, c, img)...)
 	b := finish(name, name == offered[0], checks)
@@ -203,7 +205,7 @@ func checkQEMUFor(h Host, m *image.Manifest) []Check {
 
 // imageChecks says whether the image exists and whether the selected backend
 // can boot it.
-func imageChecks(backend string, ref config.ImageRef, label string, img ImageInfo) []Check {
+func imageChecks(h Host, backend string, ref config.ImageRef, label string, img ImageInfo) []Check {
 	switch {
 	case img.Kind == ImageMacOS:
 		c := []Check{ok("image", label+" is a macOS base image")}
@@ -220,7 +222,7 @@ func imageChecks(backend string, ref config.ImageRef, label string, img ImageInf
 	}
 	m := img.Manifest
 	c := []Check{ok("image", fmt.Sprintf("%s is a %s/%s bundle", label, m.GuestOS(), m.Arch))}
-	if p := bundleProblem(backend, m); p != "" {
+	if p := bundleProblem(h, backend, m); p != "" {
 		c = append(c, missing("image-backend", p, bundleHint(backend, m)))
 	} else {
 		c = append(c, ok("image-backend", "the "+backend+" backend can boot this image"))
@@ -240,7 +242,7 @@ func importHint(backend string, ref config.ImageRef) string {
 }
 
 // bundleProblem mirrors what each driver refuses at create time.
-func bundleProblem(backend string, m *image.Manifest) string {
+func bundleProblem(h Host, backend string, m *image.Manifest) string {
 	switch backend {
 	case config.BackendHyperV:
 		if m.Disk == "" || m.DiskFormat != "vhdx" {
@@ -257,6 +259,18 @@ func bundleProblem(backend string, m *image.Manifest) string {
 		if m.DiskFormat == "vhdx" {
 			return "this image has a vhdx disk, which only the Hyper-V backend boots"
 		}
+		if m.DiskFormat == image.DiskRootFS {
+			return "this image is a root file system archive, which only the wsl2 backend runs"
+		}
+	case config.BackendWSL2:
+		switch {
+		case m.GuestOS() != image.OSLinux:
+			return "the wsl2 backend runs Linux guests; this image is " + m.GuestOS()
+		case m.Disk == "" || m.DiskFormat != image.DiskRootFS:
+			return "wsl2 imports a root file system archive (disk_format rootfs); this image has " + diskOf(m)
+		case m.Arch != h.Arch():
+			return fmt.Sprintf("a WSL 2 distro runs on the host kernel; this image is %s and the host is %s", m.Arch, h.Arch())
+		}
 	}
 	return ""
 }
@@ -271,12 +285,17 @@ func diskOf(m *image.Manifest) string {
 func bundleHint(backend string, m *image.Manifest) string {
 	switch backend {
 	case config.BackendHyperV:
+		if m.DiskFormat == image.DiskRootFS {
+			return "set backend: wsl2 for a root file system archive, or use a bundle with disk_format vhdx"
+		}
 		return "use a bundle with disk_format vhdx, or set backend: qemu on a Linux or macOS host"
 	case config.BackendVZ:
 		if m.GuestOS() != image.OSLinux || m.Arch != "arm64" {
 			return "set backend: qemu for this image (Windows on a Mac), or use an arm64 Linux bundle"
 		}
 		return "convert the disk: qemu-img convert -O raw <disk> <disk.raw> and rebuild the bundle with disk_format raw"
+	case config.BackendWSL2:
+		return "use a bundle whose disk is a Linux root file system archive (disk_format rootfs, same architecture as the host), see docs/backends/wsl2.md"
 	}
-	return "use a bundle with disk_format qcow2 or raw, or set backend: hyperv on a Windows host"
+	return "use a bundle with disk_format qcow2 or raw, or set backend: hyperv or wsl2 on a Windows host"
 }

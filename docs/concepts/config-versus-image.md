@@ -42,7 +42,7 @@ The config never contains image data, and this repository distributes no images.
 | --- | --- | --- |
 | `version` | Schema version, currently `1` | required |
 | `name` | VM name, lowercase letters, digits and dashes | required |
-| `backend` | Driver for this guest: `vz`, `hyperv`, `qemu` or `container` | the platform default |
+| `backend` | Driver for this guest: `vz`, `hyperv`, `qemu`, `container` or `wsl2` | the platform default |
 | `image` | Base image reference | required |
 | `resources.cpus` | Virtual CPUs, 1 to 256 | `2` |
 | `resources.memory` | Memory, such as `4GiB` (min `256MiB`) | `2GiB` |
@@ -92,4 +92,4 @@ network:
 - `nat` is the default and the behavior before the field existed: the guest reaches the outside world through NAT and the host reaches it only through `ports`.
 - `none` gives the guest no network device, so it cannot reach anything, including the host. `exec`, `cp` and `screenshot` still work because the guest agent talks over a serial port or vsock, not the network. `ports` with `none` is a validation error.
 
-Every driver enforces both modes: `qemu` leaves out the NIC, `vz` attaches no network device, and `hyperv` removes the VM's network adapter. On `hyperv`, `nat` means the host's `Default Switch` (a NAT switch) unless `BACKROOM_HYPERV_SWITCH` names another switch; that switch's own rules then apply. Per-host allow-lists are not part of this field yet.
+Every driver enforces both modes: `qemu` leaves out the NIC, `vz` attaches no network device, and `hyperv` removes the VM's network adapter. On `hyperv`, `nat` means the host's `Default Switch` (a NAT switch) unless `BACKROOM_HYPERV_SWITCH` names another switch; that switch's own rules then apply. `wsl2` cannot enforce `none`: every WSL 2 distro shares one network, so `network.mode: none` is refused there with the `not_supported` error. Per-host allow-lists are not part of this field yet.
