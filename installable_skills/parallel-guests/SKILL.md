@@ -20,7 +20,7 @@ Three patterns, from simplest to most flexible. All were run live against an arm
 | Windows | Windows, Linux x86-64 | `hyperv` | needs an elevated session. Not run live for this guide |
 | Windows | Linux | `wsl2` | guests share one VM and kernel; a snapshot or branch is a full copy. Not run live for this guide |
 
-Verified live: Linux on `vz`, including all three patterns on the disk-backed image. The same image also passed snapshot, restore and branch on `qemu`. Others come from the project docs.
+Recorded live run, on an Apple silicon Mac against the image from `make linux-arm64-disk-image`. On `vz`: all three patterns (three parallel `run` calls with exit codes 1, 2 and 3; `snapshot create ready --stop` then `branch w1` and `w2`, both seeing the base file and each writing its own `/opt/shard` without affecting the other; two separate definitions `a` and `b`, where a second `up` of `a` failed with `already running`). On `qemu`: snapshot, restore and branch kept the pre-snapshot file and dropped the later write. The repeatable check is the Go tests `TestVZLinuxDiskIntegration` and `TestE2EArm64DiskImageStateOnQEMU`, which skip without their image variable. Others come from the project docs.
 
 ## Prerequisites
 
