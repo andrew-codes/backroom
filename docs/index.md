@@ -7,7 +7,7 @@ order: 0
 
 backroom is a cross-platform command line tool that defines and controls ephemeral virtual machines on your local machine. It lets several agents test software in parallel without stealing focus from the host, so you can keep working while tests run.
 
-It is a single Go binary and talks directly to the platform hypervisor: Apple Virtualization on macOS, Hyper-V on Windows, QEMU/KVM on Linux. VirtualBox and VMware are available on every OS as a fallback.
+It is a single Go binary and talks directly to the platform hypervisor: Apple Virtualization on macOS, Hyper-V on Windows (and WSL 2 distros for Linux guests there), QEMU/KVM on Linux. VirtualBox and VMware are available on every OS as a fallback.
 
 The tool and the way you customize a VM are separate from the VM image. Your repository holds a small `backroom.yaml`. The image is built or fetched on its own.
 

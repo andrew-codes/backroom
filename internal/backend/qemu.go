@@ -133,6 +133,9 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if err != nil {
 		return VM{}, err
 	}
+	if manifest.DiskFormat == image.DiskRootFS {
+		return VM{}, errors.New("this image is a WSL 2 root file system archive (disk_format \"rootfs\"); only the wsl2 backend runs it, on a Windows host")
+	}
 	if manifest.Arch == qemu.ArchARM64 && manifest.GuestOS() == image.OSWindows && c.Resources.Memory < 2*config.GiB {
 		return VM{}, fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", c.Resources.Memory)
 	}

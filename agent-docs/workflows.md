@@ -50,6 +50,14 @@
 2. The image bundles the agent binary, so old images keep the old agent. Add fields, do not change meanings.
 3. Rebuild the image with `images/minimal/build.sh` and rerun `make e2e`.
 
+## Work on the WSL 2 driver
+
+1. Logic goes in `internal/wsl` (arguments and parsing, behind `Runner`) and `internal/backend/wsl2*.go` (behind `wslControl` and `wslPorts`). No Windows needed for the unit tests: they use `fakeWSL` and `fakePorts`.
+2. `BACKROOM_E2E_WSL2_DOCKER=1 go test -count=1 -run WSL2Docker -v ./internal/backend` runs the driver against a Debian container through a `docker`-backed `wsl.Runner`. It needs Docker and pulls `debian:stable-slim`. Run it after any change to a guest-side shell command (cp, terminal, mounts, graceful stop). It cannot test `wsl.exe` itself.
+3. `GOOS=windows go vet -tags wsl2_integration ./internal/cli` compiles the real-WSL test. It runs on a Windows host: `docs/backends/wsl2.md#verify-on-a-windows-host`.
+4. `images/wsl2/build.sh <out.tar.gz>` builds the rootfs bundle (needs Docker).
+5. Anything new that depends on how `wsl.exe` behaves (quoting, exit codes, output encoding) is an assumption until run on Windows: say so in the PR and add it to the verify list in the docs.
+
 ## Pin a GitHub Action
 
 Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`. Dependabot keeps them current.

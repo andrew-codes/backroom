@@ -9,7 +9,7 @@ backroom guests are ephemeral, but they only go away when you delete them. A gue
 
 ## Which backend and guest
 
-`down`, `ls` and `snapshot rm` work on every backend: `vz` (macOS and arm64 Linux guests on a Mac), `qemu` (Linux host, and Windows 11 ARM64 or arm64 Linux on a Mac), `firecracker` (Linux host with KVM) and `hyperv` (Windows host). Verified live on a Linux guest on `vz`; the others are from the project docs. `ls` finds VMs of every backend.
+`down`, `ls` and `snapshot rm` work on every backend: `vz` (macOS and arm64 Linux guests on a Mac), `qemu` (Linux host, and Windows 11 ARM64 or arm64 Linux on a Mac), `firecracker` (Linux host with KVM), `hyperv` (Windows host) and `wsl2` (Linux guests on a Windows host). Verified live on a Linux guest on `vz`; the others are from the project docs. `ls` finds VMs of every backend.
 
 ## Prerequisites
 
