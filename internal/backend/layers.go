@@ -15,7 +15,7 @@ import (
 )
 
 // Disk-level snapshots and branches for drivers whose disk is a backing-file
-// overlay: qcow2 on qemu, differencing VHDX on Hyper-V (decision 0016).
+// overlay: qcow2 on qemu, differencing VHDX on Hyper-V (decision 0017).
 //
 // A VM's active disk <vm>/disk.<ext> is always a thin overlay. To snapshot or
 // branch, the overlay is frozen: renamed into the shared layer store as an

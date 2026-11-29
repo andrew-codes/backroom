@@ -1,4 +1,4 @@
-# 0016 - Snapshots, restore and branches
+# 0017 - Snapshots, restore and branches
 
 Status: accepted (captain intent for issue 7). Adds to the `Backend` interface, which 0003 says to change only with a record.
 

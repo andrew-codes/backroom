@@ -12,7 +12,7 @@ import (
 	"github.com/andrew-codes/backroom/internal/paths"
 )
 
-// Disk-level snapshots and branches of Hyper-V VMs (decision 0016): the disk
+// Disk-level snapshots and branches of Hyper-V VMs (decision 0017): the disk
 // is a differencing VHDX, frozen into the shared layer store by layers.go.
 // Hyper-V checkpoints are not used: deleting one merges its differencing disk
 // into its parent, which would change a disk a branch is built on.

@@ -13,7 +13,7 @@ import (
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
-// Disk-level snapshots and branches of vz VMs (decision 0016). The guest's
+// Disk-level snapshots and branches of vz VMs (decision 0017). The guest's
 // mutable files are APFS clones (vzSys.Clone), which cost no space until
 // either side writes. A snapshot is a directory of clones inside the VM
 // directory, so deleting the VM deletes its snapshots; a branch is a second

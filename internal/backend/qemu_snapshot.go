@@ -16,7 +16,7 @@ import (
 	"github.com/andrew-codes/backroom/internal/qemu"
 )
 
-// Disk-level snapshots and branches of qemu VMs (decision 0016): the disk is a
+// Disk-level snapshots and branches of qemu VMs (decision 0017): the disk is a
 // qcow2 overlay, frozen into the shared layer store by layers.go.
 
 func (b *qemuBackend) layers() layerStore {
