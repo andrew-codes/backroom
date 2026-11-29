@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -213,6 +214,9 @@ func TestKernelOnlyBundleOnRemote(t *testing.T) {
 		}
 	})
 	t.Run("libvirt boots it", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("the libvirt driver needs a pty, so a Windows host is never ready")
+		}
 		r := RunConfig(context.Background(), h, cfgFor("libvirt"), kernelBundle("console=tty0"))
 		if !r.Ready {
 			t.Fatalf("not ready: %+v", r.Backends[0].Checks)
