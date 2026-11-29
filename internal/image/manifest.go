@@ -28,9 +28,8 @@ type Manifest struct {
 	Arch string `json:"arch"`
 	// OS is the guest operating system: "linux" (the default) or "windows".
 	// A Windows image is amd64 (the proxmox, libvirt, hyperv, virtualbox and
-	// vmware drivers) or arm64 (the qemu driver on a Mac, libvirt on an arm64
-	// host). An arm64 Linux image runs on the vz driver, on qemu and on
-	// libvirt; the qemu driver runs amd64 Linux and arm64 Windows.
+	// vmware drivers) or arm64 (the qemu driver on a Mac). An arm64 Linux
+	// image runs on the vz driver, on qemu and on libvirt; the qemu driver runs amd64 Linux and arm64 Windows.
 	OS string `json:"os,omitempty"`
 	// UEFIVars is an optional UEFI variable store (a 64 MiB pflash image) that
 	// seeds each VM, for images whose boot entries live in NVRAM. When empty,

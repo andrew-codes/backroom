@@ -584,8 +584,8 @@ func hostArch() string {
 // qemuBootTimeout is how long Start waits for the guest agent: the
 // BACKROOM_BOOT_TIMEOUT override if set, else longer for a Windows guest.
 func qemuBootTimeout(m *image.Manifest) time.Duration {
-	if os.Getenv(EnvBootTimeout) == "" && m != nil && m.GuestOS() == image.OSWindows {
-		return defaultWindowsBootTimeout
+	if m != nil {
+		return bootTimeoutFor(m.GuestOS())
 	}
 	return bootTimeout()
 }

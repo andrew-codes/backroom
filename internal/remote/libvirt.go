@@ -692,7 +692,7 @@ func (l *Libvirt) Delete(ctx context.Context, name string) error {
 	// Older virsh does not know --tpm: retry without it so the guest still goes.
 	if x, err := l.virsh(ctx, "dumpxml", dom, "--inactive"); err == nil && strings.Contains(string(x), "<tpm ") {
 		_, err := l.virsh(ctx, append(undefine, "--tpm")...)
-		if err != nil && !libvirtErrIs(err, "unknown option", "unsupported option", "invalid option", "unrecognized option") {
+		if err != nil && !libvirtErrIs(err, "unknown option", "unsupported option", "invalid option", "unrecognized option", "doesn't support option") {
 			return err
 		}
 		if err == nil {

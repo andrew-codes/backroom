@@ -168,7 +168,7 @@ func (f *fakeVirsh) Run(_ context.Context, args []string, _ io.Reader) ([]byte, 
 			return nil, err
 		}
 		if f.noTPMFlag && slices.Contains(a, "--tpm") {
-			return nil, errors.New("error: unknown option '--tpm'")
+			return nil, errors.New("error: command 'undefine' doesn't support option --tpm")
 		}
 		delete(f.domains, a[0])
 		return nil, nil

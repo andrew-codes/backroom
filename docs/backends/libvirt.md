@@ -76,7 +76,7 @@ A bundle with `"os": "windows"` and `"arch": "amd64"` boots as a Windows 11 gues
 A bundle with `"arch": "arm64"` boots on the `virt` machine with UEFI (`edk2-aarch64`), virtio disk, network, GPU and input, and a PL011 serial port. The agent runs on that serial port (`/dev/ttyAMA0`), carried by `virsh console`, as on amd64. The host picks the speed:
 
 - On an arm64 host, with `kvm` (Linux) or `hvf` (Apple silicon) as the domain type, the guest runs natively.
-- On any other host, backroom uses software emulation (`qemu`), which works but is slow: expect minutes to boot and a UART's throughput for `cp`. A Windows 11 ARM64 guest this way is impractical.
+- On any other host, backroom uses software emulation (`qemu`), which works but is slow: expect minutes to boot and a UART's throughput for `cp`.
 
 The disk-backed Debian image (`make linux-arm64-disk-image`, see [Disk-backed arm64 Linux](../images/linux-arm64-disk.md)) starts its agent on the serial port when the host offers no virtio port or socket, so the same bundle runs on `vz`, `qemu` and `libvirt`. The initramfs-only `linux-arm64` image has a kernel and no disk, so it cannot run here. A `windows` arm64 image is refused on libvirt with `not_supported`: the arm64 `virt` machine has no SATA controller for the Windows boot disk, and the agent's virtio-serial port is not reachable through `virsh console`. Issue 114 tracks it.
 
