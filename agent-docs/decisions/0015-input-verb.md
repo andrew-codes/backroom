@@ -1,0 +1,12 @@
+# 0015 - Input verb and the no-host-focus check
+
+Status: accepted (captain intent for issue 5). `Backend.Input` already existed; this record fixes its vocabulary and says how each driver implements it.
+
+- CLI: `backroom input key|type|click|move <name> ...` in `internal/cli/input.go`. Arguments are validated in the CLI (and again in the drivers) before any backend call, so a bad key or a non-US character sends nothing. `screenshot --file` already existed.
+- Vocabulary: `internal/input` owns key specs (`ctrl+alt+delete`, `enter`, `f5`), the US layout that turns text into key presses, and button names. It talks to no device. Drivers map its key names: QEMU to qcodes (`internal/qemu/input.go`), Hyper-V to virtual-key codes (`internal/hyperv/input.go`). `vz` keeps its own macOS key table in `internal/vzctl`. `InputEvent` gained `Button`.
+- qemu: QMP `send-key` (hold 40 ms) for keys and text, `input-send-event` with absolute axes (0 to 32767, scaled from guest pixels) and `btn` events for the pointer. The display size for scaling comes from a `screendump` header, since QEMU has no query for it. Every machine definition now has `qemu-xhci` and `usb-tablet` (an absolute pointer; PS/2 mice are relative), and arm64 also `usb-kbd` (the `virt` machine has no PS/2). A VM created earlier has no tablet until it is recreated.
+- hyperv: `Msvm_Keyboard.PressKey/ReleaseKey` with virtual-key codes, `Msvm_SyntheticMouse.SetAbsolutePosition` and `SetButtonState` (1-based button index: 1 left, 2 right, 3 middle; the button numbering is from the WMI reference and not yet confirmed on a host). Control goes through `hypervControl.SendKeys` and `SendPointer`, so the driver is tested with a fake. Not yet run against a real Hyper-V guest.
+- vz: unchanged except that it rejects `--button` other than left with a clear error; the host process synthesizes left clicks only.
+- A driver that cannot do an input kind returns an error. It never ignores one.
+- Verification: `scripts/verify-no-host-focus.sh` works on any backend through the CLI. It needs a real probe: macOS reads NSWorkspace's frontmost app and `NSEvent.mouseLocation` (no Automation permission needed), Linux needs X11 and `xdotool`, Windows uses user32 through PowerShell. A probe that fails, or a reading that changes before the test, is exit 2, never a pass. `FOCUS_PROBE` replaces the probe, for tests and new platforms.
+- Not done: scroll, drag, key hold, and non-US layouts.
