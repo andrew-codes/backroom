@@ -98,6 +98,7 @@ backroom down
 - `up` imports the image's root file system with `wsl --import <distro> <dir> <rootfs> --version 2`. The distro's disk (`ext4.vhdx`) lives in `<state dir>/wsl2/<name>/distro/`. The state directory is `$BACKROOM_HOME`, else `%AppData%\backroom`. The record of the guest is `<state dir>/wsl2/<name>/vm.json`.
 - WSL stops a distro as soon as its last process ends, so `up` starts one detached, hidden `wsl.exe` that runs `tail -f /dev/null` in it. That keeper holds the distro open until `down` or `wsl --terminate`. If you terminate the distro yourself, `status` reports it stopped.
 - `up` waits until the distro runs a command, then does the mounts, ports, copy mounts and provision steps. `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) bounds the wait; the default is 2 minutes.
+- If the distro is already running because something else started it (`wsl -d backroom-<name>`) and backroom has not set it up yet, `up` still starts the keeper and does that same setup.
 - `exec` runs `wsl.exe --distribution backroom-<name> [--user ...] --cd <workdir> --exec <command>`. `--exec` runs the command directly with no shell, so arguments arrive as written. Without `workdir` the command starts in the user's home. A distro's default user is root unless its `/etc/wsl.conf` says otherwise.
 - `cp` streams a tar archive through `wsl.exe`'s standard input and output, packed on one side by backroom and unpacked on the other by the guest's `tar`.
 - `down` terminates and unregisters the distro, removes its port proxies and deletes its files.
