@@ -74,7 +74,7 @@ A virtio block device for the disk, virtio network with NAT, virtio GPU, USB key
 
 ## Limits
 
-`ports`, `provision`, `copy`, `snapshot` and `clone` are not implemented on `vz` yet (`up` fails when the definition has `ports`, `provision` or a `mode: copy` mount) (the `qemu` backend has `ports`, `provision` and `copy`, see above). Rosetta, audio and bridged networking are not set up. The guest display is fixed at 1280 by 800.
+`ports`, `provision`, `copy`, `snapshot` and `clone` are not implemented on `vz` yet (`ports` and `provision` are ignored, and `up` fails on a `mode: copy` mount) (the `qemu` backend has `ports`, `provision` and `copy`, see above). Rosetta, audio and bridged networking are not set up. The guest display is fixed at 1280 by 800.
 
 ## Verify on this Mac
 

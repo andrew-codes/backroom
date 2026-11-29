@@ -794,6 +794,17 @@ func TestVZExecDefaults(t *testing.T) {
 	}
 }
 
+func TestVZIgnoresProvisionAndPorts(t *testing.T) {
+	ctx := context.Background()
+	v, _ := fixture(t, true)
+	s := spec("ign")
+	s.Config.Provision = []config.Provision{{Name: "p", Run: "true"}}
+	s.Config.Ports = []config.Port{{Host: config.PortRange{Start: 8000, End: 8001}, Guest: config.PortRange{Start: 80, End: 81}, Protocol: "tcp"}}
+	if _, err := v.Create(ctx, s); err != nil {
+		t.Fatalf("provision and ports must stay ignored: %v", err)
+	}
+}
+
 func TestVZRejectsWhatItCannotHonour(t *testing.T) {
 	ctx := context.Background()
 	v, _ := fixture(t, true)
@@ -802,10 +813,6 @@ func TestVZRejectsWhatItCannotHonour(t *testing.T) {
 		want    string
 		notImpl bool
 	}{
-		"provision": {func(c *config.Config) { c.Provision = []config.Provision{{Name: "p", Run: "true"}} }, "provision steps", true},
-		"ports": {func(c *config.Config) {
-			c.Ports = []config.Port{{Host: config.PortRange{Start: 8000, End: 8001}, Guest: config.PortRange{Start: 80, End: 81}, Protocol: "tcp"}}
-		}, "port forwards", true},
 		"copy mount": {func(c *config.Config) { c.Mounts[0].Mode = config.MountCopy; c.Mounts[0].ReadOnly = false }, "mounts[0] has mode copy", false},
 	} {
 		t.Run(name, func(t *testing.T) {

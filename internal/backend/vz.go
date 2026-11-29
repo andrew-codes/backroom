@@ -180,15 +180,9 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	return VM{ID: id, Name: c.Name}, nil
 }
 
-// checkVZConfig rejects the parts of a definition the vz driver cannot honour,
-// so a VM is never created with a setting silently ignored.
+// checkVZConfig rejects the parts of a definition the vz driver cannot honour
+// among the mount settings, so a mount is never silently copied as a share.
 func checkVZConfig(c config.Config) error {
-	switch {
-	case len(c.Provision) > 0:
-		return fmt.Errorf("vz backend: create with provision steps: %w; use backend: qemu for a Linux guest", ErrNotImplemented)
-	case len(c.Ports) > 0:
-		return fmt.Errorf("vz backend: create with port forwards: %w; use backend: qemu for a Linux guest", ErrNotImplemented)
-	}
 	for i, m := range c.Mounts {
 		if m.Mode == config.MountCopy {
 			return fmt.Errorf("vz backend: mounts[%d] has mode copy; vz only shares directories (virtio-fs), so use mode share or backend: qemu for a Linux guest", i)
