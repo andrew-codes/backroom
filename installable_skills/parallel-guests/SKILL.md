@@ -5,7 +5,7 @@ description: Use when you need several backroom VMs at once - parallel test runs
 
 # Run several guests in parallel
 
-Three patterns, from simplest to most flexible. All were run live against an arm64 Linux guest on `vz` on a Mac, on the repo's disk-backed image (`make linux-arm64-disk-image`), so guest state is real.
+Three patterns, from simplest to most flexible. The repo's disk-backed image (`make linux-arm64-disk-image`) keeps guest state across snapshot, restore and branch.
 
 ## Which backend and guest
 
@@ -20,7 +20,7 @@ Three patterns, from simplest to most flexible. All were run live against an arm
 | Windows | Windows, Linux x86-64 | `hyperv` | needs an elevated session. Not run live for this guide |
 | Windows | Linux | `wsl2` | guests share one VM and kernel; a snapshot or branch is a full copy. Not run live for this guide |
 
-Recorded live run, on an Apple silicon Mac against the image from `make linux-arm64-disk-image`. On `vz`: all three patterns (three parallel `run` calls with exit codes 1, 2 and 3; `snapshot create ready --stop` then `branch w1` and `w2`, both seeing the base file and each writing its own `/opt/shard` without affecting the other; two separate definitions `a` and `b`, where a second `up` of `a` failed with `already running`). On `qemu`: snapshot, restore and branch kept the pre-snapshot file and dropped the later write. The repeatable check is the Go tests `TestVZLinuxDiskIntegration` and `TestE2EArm64DiskImageStateOnQEMU`, which skip without their image variable. Others come from the project docs.
+The image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` and `TestE2EArm64DiskImageStateOnQEMU`, which assert that a file written before a snapshot survives restore and branch and that later writes do not. They skip without their image variable. The three patterns themselves were not re-run on that image. Others come from the project docs.
 
 ## Prerequisites
 
@@ -68,7 +68,7 @@ Rules:
 - `restore <snapshot> [vm]` puts the disk back and leaves the VM stopped; run `up <vm>` after. A snapshot belongs to the VM it was taken on, so `restore base lx1-b` fails with `snapshot not found` when `base` was made on another VM.
 - Snapshots hold the disk only, never memory or processes. A branch boots fresh.
 - Branches share hostname, machine id and SSH host keys with the source. Regenerate what must be unique before running them on one network.
-- A disk-less image (such as the repo's minimal arm64 Linux image, which runs from an initramfs) keeps nothing across snapshot and restore. Use an image with a real disk when you need state to persist, such as the repo's `make linux-arm64-disk-image`. Verified on that image: a file written before `snapshot create` was in `w1` and `w2`, each branch's own write stayed out of the other, and `restore` dropped writes made after the snapshot.
+- A disk-less image (such as the repo's minimal arm64 Linux image, which runs from an initramfs) keeps nothing across snapshot and restore. Use an image with a real disk when you need state to persist, such as the repo's `make linux-arm64-disk-image`. The Go tests on that image assert that a file written before `snapshot create` is in the branch and that `restore` drops later writes.
 
 ## Pattern 3: separate definitions
 
