@@ -18,6 +18,7 @@ Three patterns, from simplest to most flexible. All were run live against an arm
 | Linux | amd64, arm64 Linux | `qemu` | KVM when `/dev/kvm` is readable, else slow software emulation |
 | Linux with KVM | Linux of the host's architecture | `firecracker` | one microVM process per guest and a tap and /30 subnet each, so guests run side by side; headless. Project docs only, not run live here |
 | Windows | Windows, Linux x86-64 | `hyperv` | needs an elevated session. Not run live for this guide |
+| Windows | Linux | `wsl2` | guests share one VM and kernel; a snapshot or branch is a full copy. Not run live for this guide |
 
 Verified live: Linux on `vz`. Others come from the project docs.
 

@@ -265,3 +265,51 @@ func TestSystemHostMacOSAgentReady(t *testing.T) {
 		t.Error("record says agent")
 	}
 }
+
+func TestConfigWSL2(t *testing.T) {
+	h := wslHost()
+	h.arch = "amd64"
+	r := RunConfig(context.Background(), h, cfgFor("wsl2"), bundle("", "amd64", "rootfs", false))
+	if !r.Ready || r.Config.Backend != "wsl2" || r.Config.BackendFrom != "config" || r.Config.Guest != "linux/amd64" {
+		t.Fatalf("%+v", r)
+	}
+	if c := find(t, r.Backends[0], "image-backend"); c.Status != StatusOK {
+		t.Errorf("%+v", c)
+	}
+	if r.Backends[0].Default {
+		t.Error("wsl2 reported as the Windows default")
+	}
+	for name, tc := range map[string]struct {
+		img  ImageInfo
+		want string
+	}{
+		"qcow2":   {bundle("", "amd64", "qcow2", false), "root file system archive"},
+		"kernel":  {bundle("", "amd64", "", true), "no disk"},
+		"windows": {bundle("windows", "arm64", "raw", false), "Linux guests"},
+		"arch":    {bundle("", "arm64", "rootfs", false), "host kernel"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.img.Manifest.Kernel != "" {
+				tc.img.Manifest.Disk = ""
+			}
+			r := RunConfig(context.Background(), h, cfgFor("wsl2"), tc.img)
+			c := find(t, r.Backends[0], "image-backend")
+			if r.Ready || c.Status != StatusFail || !strings.Contains(c.Detail, tc.want) || !strings.Contains(c.Hint, "rootfs") {
+				t.Errorf("%+v", c)
+			}
+		})
+	}
+	// wsl2 is a Windows backend.
+	lin := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	if r := RunConfig(context.Background(), lin, cfgFor("wsl2"), bundle("", "amd64", "rootfs", false)); r.Ready || !strings.Contains(find(t, r.Backends[0], "backend-available").Detail, "wsl2") {
+		t.Errorf("%+v", r)
+	}
+	// Other backends refuse a rootfs image, and Windows offers wsl2 as an alternative.
+	if c := find(t, RunConfig(context.Background(), lin, cfgFor(""), bundle("", "amd64", "rootfs", false)).Backends[0], "image-backend"); c.Status != StatusFail || !strings.Contains(c.Detail, "wsl2") {
+		t.Errorf("%+v", c)
+	}
+	hv := windowsHost()
+	if c := find(t, RunConfig(context.Background(), hv, cfgFor(""), bundle("", "amd64", "rootfs", false)).Backends[0], "image-backend"); c.Status != StatusFail || !strings.Contains(c.Hint, "wsl2") {
+		t.Errorf("%+v", c)
+	}
+}

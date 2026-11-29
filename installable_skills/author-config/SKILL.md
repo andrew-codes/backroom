@@ -9,7 +9,7 @@ description: Use when you must write or fix a backroom.yaml - the VM definition 
 
 ## Which backend and guest
 
-The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `virtualbox` or `vmware` (the last two are fallbacks for hosts without a native hypervisor and need a vdi, vmdk or vhd image; see docs/backends). Leave it out for the host default.
+The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox` or `vmware` (the last two are fallbacks for hosts without a native hypervisor and need a vdi, vmdk or vhd image; see docs/backends). Leave it out for the host default.
 
 | Host | Guest | Backend | Default |
 | --- | --- | --- | --- |
@@ -19,6 +19,7 @@ The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `contain
 | Linux | amd64 or arm64 Linux | `qemu` | yes |
 | Linux with KVM | Linux of the host's architecture, headless (no screenshot, input or share mounts) | `firecracker` | set `backend: firecracker` |
 | Windows | Windows or Linux x86-64 (vhdx image) | `hyperv` | yes |
+| Windows | Linux of the host architecture (rootfs image) | `wsl2` | set `backend: wsl2`; no display, no per-guest `resources`, no `network.mode: none` |
 
 Verified live for this guide: the fields below against an arm64 Linux guest on `vz` on a Mac (validate, `doctor --config`, `up`, `exec` with env, workdir and secrets, copy mount, provision, `network: none`, ports, ready probe). macOS guests, Windows guests and Hyper-V were not run. Their field limits come from the project docs and are marked.
 
@@ -62,7 +63,7 @@ Verified live for this guide: the fields below against an arm64 Linux guest on `
 | --- | --- | --- |
 | `version` | schema version, `1` | required |
 | `name` | VM name: lowercase letters, digits, dashes | required |
-| `backend` | `vz`, `hyperv`, `qemu`, `firecracker`, `virtualbox` or `vmware` | host default |
+| `backend` | `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox` or `vmware` | host default |
 | `image` | `name`, plus `tag` and/or `digest` (one is required; with both, the digest wins) | required |
 | `resources` | `cpus` 1 to 256, `memory` (min `256MiB`), `disk` (min `1GiB`) | 2, `2GiB`, `20GiB` |
 | `mounts` | `source`, `target`, `mode`, `readonly`, `owner` | none |
@@ -157,7 +158,7 @@ stop_timeout: 30s
 | --- | --- |
 | `invalid_config ... field X not found` | a typo or unsupported field; fix the name |
 | `doctor --config` says `image: image not found` | run the `fix:` line, `backroom image import ...` |
-| `image-backend` fails | the backend cannot boot that image: `hyperv` needs `vhdx`, `qemu` refuses `vhdx`, `vz` needs an arm64 Linux bundle with a raw disk or a macOS base image, `firecracker` needs a bundle with a kernel, a raw disk or none, and the host's architecture |
+| `image-backend` fails | the backend cannot boot that image: `hyperv` needs `vhdx`, `qemu` refuses `vhdx` and `rootfs`, `wsl2` needs a `rootfs` archive of the host architecture, `vz` needs an arm64 Linux bundle with a raw disk or a macOS base image, `firecracker` needs a bundle with a kernel, a raw disk or none, and the host's architecture |
 | `ports ... need a network` | remove `ports` or set `network.mode: nat` |
 | `provision` shell not found | the guest lacks it; use `sh` |
 | `up` fails after `provision` error | read the step name and tail in the error, fix the step, `down`, `up` |

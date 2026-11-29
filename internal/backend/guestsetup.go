@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
 )
@@ -61,6 +60,6 @@ func checkMounts(guestOS string, mounts []config.Mount, shareWhy string) error {
 }
 
 // copyMount puts one copy mount into the guest.
-func copyMount(ctx context.Context, client agent.Client, guestOS string, mt vmMount) error {
+func copyMount(ctx context.Context, client guestClient, guestOS string, mt vmMount) error {
 	return copyToGuest(ctx, client, guestOS, mt.Source, mt.Target, mt.Owner)
 }

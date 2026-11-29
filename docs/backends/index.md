@@ -14,12 +14,13 @@ backroom talks directly to the hypervisor built into each operating system. Each
 | macOS | Apple's `container` tool (a lightweight VM per OCI image), Linux guests | `container` | works: up, down, status, list, exec with stdin and terminal, cp, snapshot, restore, branch, mounts, provision, ports; no screenshot or input (no display); see [Apple's container tool](container.md) |
 | macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 and arm64 Linux guests | `qemu` | works: up, down, status, list, exec, cp, screenshot, input; mounts and provision on Linux guests, copy mounts on Windows guests |
 | Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot, input; mounts, provision and ports (see below) |
+| Windows | WSL 2 distros as Linux guests, controlled through `wsl.exe` | `wsl2` | works: up, down, status, list, exec, cp, snapshot, restore, branch, mounts, provision, ports. No screenshot or input (a distro has no display); see [Linux guests on Windows](wsl2.md) |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, cp, screenshot, input, mounts, provision, ports; amd64 and arm64 guests |
 | Linux | Firecracker microVMs, controlled over its API | `firecracker` | works: up, down, status, list, exec, cp, provision, copy mounts, ports, snapshot, restore, branch. No screenshot, input or share mounts (`not_supported`); needs KVM and a matching-architecture image. See [Firecracker microVMs](firecracker.md) |
 | Any | VirtualBox, controlled through `VBoxManage` | `virtualbox` | works, not yet run on a live host: up, down, status, list, exec, cp, screenshot, keyboard input, snapshots, ports, copy mounts, provision; no pointer input; see [VirtualBox](virtualbox.md) |
 | Any | VMware Fusion and Workstation, controlled through `vmrun` | `vmware` | works, not yet run on a live host: up, down, status, list, exec, cp, snapshots, copy mounts, provision; no screenshot, input or ports; see [VMware](vmware.md) |
 
-All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, restore, branch (copy-on-write), status, screenshot and input. The exceptions are the `container` and `firecracker` backends, which have no display and answer screenshot and input with a `not_supported` error, and the `virtualbox` and `vmware` desktop hypervisors, which cannot do some of them (pointer input, screenshot, input and ports respectively) and say so with exit code 1 and the error code `not_supported`; their pages list each case, and a branch there is a full copy. Snapshot, restore and branch are disk-level on every backend; see [Snapshots and branches](../concepts/snapshots-and-branches.md).
+All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, restore, branch (copy-on-write), status, screenshot and input. The exceptions are the `container`, `firecracker` and `wsl2` backends, which have no display and answer screenshot and input with a `not_supported` error, and the `virtualbox` and `vmware` desktop hypervisors, which cannot do some of them (pointer input, screenshot, input and ports respectively) and say so with exit code 1 and the error code `not_supported`; their pages list each case, and a branch there is a full copy (so is a `wsl2` snapshot). Snapshot, restore and branch are disk-level on every backend; see [Snapshots and branches](../concepts/snapshots-and-branches.md).
 
 Each backend must keep the host usable: input and screenshots target the guest only and never move the host cursor or take focus.
 
@@ -128,6 +129,10 @@ go test -count=1 -tags hyperv_integration -run E2EHyperV -v ./internal/cli
 ```
 
 While a guest runs, `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-VM backroom-*"` shows it. No `vmconnect.exe` window may appear at any point.
+
+## Windows (WSL 2)
+
+The `wsl2` backend runs Linux guests as WSL 2 distros, without the Hyper-V role. Pick it per guest with `backend: wsl2`. It shares one kernel and one VM between guests, has no display (so `screenshot` and `input` return the `not_supported` error) and copies the whole file system for snapshots and branches. Requirements, the image format, mounts, ports and the commands to verify it on a Windows host are in [Linux guests on Windows](wsl2.md).
 
 ## macOS (Apple Virtualization)
 

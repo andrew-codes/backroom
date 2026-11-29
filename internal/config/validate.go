@@ -60,9 +60,9 @@ func (c *Config) Validate() error {
 	}
 
 	switch c.Backend {
-	case "", BackendVZ, BackendHyperV, BackendQEMU, BackendContainer, BackendFirecracker, BackendVirtualBox, BackendVMware:
+	case "", BackendVZ, BackendHyperV, BackendQEMU, BackendContainer, BackendFirecracker, BackendWSL2, BackendVirtualBox, BackendVMware:
 	default:
-		add("backend: %q must be one of vz, hyperv, qemu, container, firecracker, virtualbox or vmware", c.Backend)
+		add("backend: %q must be one of vz, hyperv, qemu, container, firecracker, wsl2, virtualbox or vmware", c.Backend)
 	}
 
 	switch c.Network.Mode {

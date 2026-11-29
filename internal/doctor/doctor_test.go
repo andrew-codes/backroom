@@ -401,3 +401,44 @@ func TestSystemHostMacOSAgentReadyOffMac(t *testing.T) {
 		t.Error("only macOS has base images")
 	}
 }
+
+func wslHost() *fakeHost {
+	h := windowsHost()
+	h.tools = tools("powershell.exe", "wsl.exe")
+	h.outputs = map[string]string{"wsl.exe": "Default Version: 2\n"}
+	return h
+}
+
+func TestWindowsWSL2(t *testing.T) {
+	r := Run(context.Background(), wslHost())
+	b := backendNamed(t, r, "wsl2")
+	if !b.Ready || b.Default || find(t, b, "wsl").Status != StatusOK || find(t, b, "wsl-status").Status != StatusOK {
+		t.Fatalf("%+v", b)
+	}
+	if !backendNamed(t, r, "hyperv").Default {
+		t.Error("hyperv is no longer the Windows default")
+	}
+
+	// No wsl.exe.
+	h := wslHost()
+	h.tools = tools("powershell.exe")
+	b = backendNamed(t, Run(context.Background(), h), "wsl2")
+	if b.Ready || !strings.Contains(find(t, b, "wsl").Hint, "wsl --install") || len(b.Checks) != 1 {
+		t.Errorf("%+v", b)
+	}
+
+	// wsl.exe answers with an error, in UTF-16 as it does to a pipe.
+	h = wslHost()
+	h.outErr = map[string]error{"wsl.exe": errors.New("exit status 1")}
+	h.outputs["wsl.exe"] = "T\x00h\x00e\x00 \x00f\x00e\x00a\x00t\x00u\x00r\x00e\x00 \x00i\x00s\x00 \x00o\x00f\x00f\x00\r\x00\n\x00x\x00"
+	b = backendNamed(t, Run(context.Background(), h), "wsl2")
+	c := find(t, b, "wsl-status")
+	if b.Ready || c.Status != StatusFail || !strings.Contains(c.Detail, "The feature is off") || strings.Contains(c.Detail, "\n") || !strings.Contains(c.Hint, "wsl --update") {
+		t.Errorf("%+v", c)
+	}
+	// No output at all.
+	h.outputs["wsl.exe"] = ""
+	if c := find(t, backendNamed(t, Run(context.Background(), h), "wsl2"), "wsl-status"); !strings.Contains(c.Detail, "exit status 1") || strings.HasSuffix(c.Detail, ": ") {
+		t.Errorf("%+v", c)
+	}
+}
