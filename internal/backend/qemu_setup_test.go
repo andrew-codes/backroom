@@ -401,7 +401,7 @@ func TestStartCopyFailures(t *testing.T) {
 		"root target": {"/", nil, "must be a directory below the root"},
 		"mkdir fails": {"/w", func(r agent.Request) agent.Response {
 			return agent.Response{ExitCode: 1, Stderr: []byte("read-only fs")}
-		}, "mkdir / failed with exit code 1"},
+		}, "create /: mkdir failed with exit code 1"},
 		"put fails": {"/w", func(r agent.Request) agent.Response {
 			if r.Op == agent.OpPut {
 				return agent.Response{Error: "disk full"}
@@ -468,7 +468,7 @@ func TestCreateRejectsMountsOnWindows(t *testing.T) {
 		},
 		ImagePath: windowsBundle(t, false),
 	})
-	if err == nil || !strings.Contains(err.Error(), "mounts need a Linux guest") {
+	if err == nil || !strings.Contains(err.Error(), "share mount needs a Linux guest") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -673,5 +673,183 @@ func TestCreateChecksProvisionAgainstGuest(t *testing.T) {
 	// The same steps are fine where the guest has the shell.
 	if _, err := b.Create(context.Background(), CreateSpec{Config: mk("pc-ok", config.Provision{Name: "s", Run: "x", Shell: "cmd"}), ImagePath: win}); err != nil {
 		t.Errorf("cmd on windows: %v", err)
+	}
+}
+
+func execCommands(g *fakeAgentGuest) [][]string {
+	var out [][]string
+	for _, r := range g.requests(agent.OpExec) {
+		out = append(out, r.Command)
+	}
+	return out
+}
+
+func TestStartChownsCopiedMountToOwner(t *testing.T) {
+	b := newTestBackend(t)
+	t.Setenv(EnvBootTimeout, "10s")
+	work := t.TempDir()
+	dir := startableVM(t, b, vmRecord{
+		ID: "own",
+		Mounts: []vmMount{
+			{Source: work, Target: "/home/builder/src", Mode: config.MountCopy, Owner: "builder:builder"},
+			{Source: work, Target: "/seed", Mode: config.MountCopy},
+		},
+		Provision: []config.Provision{{Name: "after", Run: "true"}},
+	})
+	g := &fakeAgentGuest{}
+	bootFakeAgentGuest(t, dir, g)
+	if err := b.Start(context.Background(), "own"); err != nil {
+		t.Fatal(err)
+	}
+	var chowns [][]string
+	for _, c := range execCommands(g) {
+		if c[0] == "chown" {
+			chowns = append(chowns, c)
+		}
+	}
+	// Only the mount with an owner is chowned, and with its own target.
+	if len(chowns) != 1 || strings.Join(chowns[0], " ") != "chown -R -- builder:builder /home/builder/src" {
+		t.Errorf("chown commands = %v", chowns)
+	}
+	// The order is mkdir, put, chown, then provision.
+	var order []string
+	for _, r := range g.requests(agent.OpExec) {
+		order = append(order, r.Command[0])
+	}
+	if got := strings.Join(order, ","); !strings.HasPrefix(got, "mkdir,chown,mkdir,/bin/sh") {
+		t.Errorf("exec order = %s", got)
+	}
+}
+
+func TestStartChownFailureFailsStart(t *testing.T) {
+	b := newTestBackend(t)
+	t.Setenv(EnvBootTimeout, "10s")
+	dir := startableVM(t, b, vmRecord{
+		ID:     "ownfail",
+		Mounts: []vmMount{{Source: t.TempDir(), Target: "/w", Mode: config.MountCopy, Owner: "nobody"}},
+	})
+	bootFakeAgentGuest(t, dir, &fakeAgentGuest{answer: func(r agent.Request) agent.Response {
+		if r.Op == agent.OpExec && r.Command[0] == "chown" {
+			return agent.Response{ExitCode: 1, Stderr: []byte("unknown user nobody")}
+		}
+		return agent.Response{}
+	}})
+	err := b.Start(context.Background(), "ownfail")
+	if err == nil || !strings.Contains(err.Error(), "make nobody the owner of /w") || !strings.Contains(err.Error(), "unknown user nobody") {
+		t.Fatalf("Start err = %v", err)
+	}
+	if rec := loadRec(t, b, "ownfail"); rec.Copied {
+		t.Error("a failed chown must leave the copy to be repeated")
+	}
+}
+
+func fakeGuestClient(t *testing.T, g *fakeAgentGuest) agent.Client {
+	t.Helper()
+	// t.TempDir() embeds the test name, which pushes a unix socket path past
+	// the 104-byte limit on macOS; a short directory keeps it under.
+	sockDir, err := os.MkdirTemp("", "bg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "a.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go g.serve(ln)
+	return agent.Client{Socket: sock}
+}
+
+func TestCopyMountOnWindowsGuest(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for target, want := range map[string]struct{ parent, mkdir string }{
+		`C:\Work\app`: {"C:/Work/", "'C:/Work/'"},
+		"C:/it's/app": {"C:/it's/", "'C:/it''s/'"},
+		"/work/app":   {"/work/", "'/work/'"},
+	} {
+		g := &fakeAgentGuest{}
+		mt := vmMount{Source: src, Target: target, Mode: config.MountCopy}
+		if err := copyMount(context.Background(), fakeGuestClient(t, g), image.OSWindows, mt); err != nil {
+			t.Fatalf("%s: %v", target, err)
+		}
+		cmds := execCommands(g)
+		if len(cmds) != 1 || cmds[0][0] != "powershell.exe" || !strings.Contains(cmds[0][len(cmds[0])-1], "-LiteralPath "+want.mkdir) {
+			t.Errorf("%s: exec = %v", target, cmds)
+		}
+		puts := g.requests(agent.OpPut)
+		if len(puts) == 0 || puts[0].Path != want.parent {
+			t.Errorf("%s: put = %+v, want path %s", target, puts, want.parent)
+		}
+	}
+}
+
+func TestCopyMountOnWindowsGuestFailures(t *testing.T) {
+	src := t.TempDir()
+	mt := vmMount{Source: src, Target: `D:\`, Mode: config.MountCopy}
+	err := copyMount(context.Background(), fakeGuestClient(t, &fakeAgentGuest{}), image.OSWindows, mt)
+	if err == nil || !strings.Contains(err.Error(), "below the root") {
+		t.Errorf("drive root err = %v", err)
+	}
+	mt.Target = `D:\x`
+	g := &fakeAgentGuest{answer: func(agent.Request) agent.Response {
+		return agent.Response{ExitCode: 1, Stderr: []byte("Access denied")}
+	}}
+	err = copyMount(context.Background(), fakeGuestClient(t, g), image.OSWindows, mt)
+	if err == nil || !strings.Contains(err.Error(), "powershell.exe failed") || !strings.Contains(err.Error(), "Access denied") {
+		t.Errorf("mkdir err = %v", err)
+	}
+}
+
+func TestCheckMounts(t *testing.T) {
+	copyOf := func(target, owner string) []config.Mount {
+		return []config.Mount{{Source: ".", Target: target, Mode: config.MountCopy, Owner: owner}}
+	}
+	tests := []struct {
+		name    string
+		os      string
+		mounts  []config.Mount
+		wantErr string
+	}{
+		{"linux share", image.OSLinux, []config.Mount{{Source: ".", Target: "/w"}}, ""},
+		{"linux copy with owner", image.OSLinux, copyOf("/w", "1000:1000"), ""},
+		{"windows copy", image.OSWindows, copyOf(`C:\w`, ""), ""},
+		{"windows copy below slash", image.OSWindows, copyOf("/w", ""), ""},
+		{"windows share", image.OSWindows, []config.Mount{{Source: ".", Target: "C:/w", Mode: config.MountShare}}, "share mount needs a Linux guest"},
+		{"windows default mode is share", image.OSWindows, []config.Mount{{Source: ".", Target: "C:/w"}}, "share mount needs a Linux guest"},
+		{"windows owner", image.OSWindows, copyOf("C:/w", "Administrator"), "owner is not supported on a Windows guest"},
+		{"linux drive path", image.OSLinux, copyOf("C:/w", ""), "Windows path"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkMounts(tt.os, tt.mounts)
+			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Errorf("err = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestCreateRecordsOwnerAndAcceptsWindowsCopy(t *testing.T) {
+	b := newTestBackend(t)
+	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
+	fakeFirmware(t)
+	_, err := b.Create(context.Background(), CreateSpec{
+		Config: config.Config{
+			Name:      "wc",
+			Resources: config.Resources{CPUs: 2, Memory: 4 * config.GiB, Disk: 64 * config.GiB},
+			Mounts:    []config.Mount{{Source: ".", Target: `C:\src`, Mode: config.MountCopy}},
+		},
+		ImagePath: windowsBundle(t, true),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := loadRec(t, b, "wc"); len(rec.Mounts) != 1 || rec.Mounts[0].Target != `C:\src` || !rec.Mounts[0].isCopy() {
+		t.Errorf("mounts = %+v", rec.Mounts)
 	}
 }

@@ -23,7 +23,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # Commands the guest gets as busybox applets. Extend as tests need them.
-applets="sh ash cat echo ls pwd env id uname sleep true false mkdir rm cp mv ln chmod date head tail wc tr sort uniq grep sed awk cut seq tee touch printf test [ ps kill mount umount df free dmesg hostname readlink basename dirname insmod ip udhcpc nc"
+applets="sh ash cat echo ls pwd env id uname sleep true false mkdir rm cp mv ln chmod chown date head tail wc tr sort uniq grep sed awk cut seq tee touch printf test [ ps kill mount umount df free dmesg hostname readlink basename dirname insmod ip udhcpc nc"
 
 # Kernel modules the guest loads, in order; their dependencies come along.
 modules="virtio_net 9pnet_virtio 9p"

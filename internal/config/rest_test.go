@@ -216,3 +216,37 @@ func TestProvisionShellAndUser(t *testing.T) {
 		}
 	}
 }
+
+func TestMountOwnerAndWindowsTargets(t *testing.T) {
+	ok := []string{
+		"mounts: [{source: a, target: /a, mode: copy, owner: builder}]",
+		"mounts: [{source: a, target: /a, mode: copy, owner: '1000:1000'}]",
+		"mounts: [{source: a, target: 'C:\\work', mode: copy}]",
+		"mounts: [{source: a, target: 'd:/work', mode: copy}]",
+	}
+	for _, yml := range ok {
+		c, err := Parse([]byte(head + yml + "\n"))
+		if err != nil {
+			t.Errorf("%s: %v", yml, err)
+			continue
+		}
+		if c.Mounts[0].Owner != "" && c.Mounts[0].Owner != "builder" && c.Mounts[0].Owner != "1000:1000" {
+			t.Errorf("owner = %q", c.Mounts[0].Owner)
+		}
+	}
+	bad := map[string]string{
+		"mounts: [{source: a, target: /a, owner: builder}]":                   "only a copy mount can set an owner",
+		"mounts: [{source: a, target: /a, mode: copy, owner: '-R'}]":          "must not start with a dash",
+		"mounts: [{source: a, target: /a, mode: copy, owner: 'a b'}]":         "spaces or control characters",
+		"mounts: [{source: a, target: /a, mode: copy, owner: 'a:b:c'}]":       "not a user or user:group",
+		"mounts: [{source: a, target: 'C:work'}]":                             "absolute guest path",
+		"mounts: [{source: a, target: 'C:\\w'}, {source: b, target: 'c:/W'}]": "mounts[1].target: duplicate target",
+		"mounts: [{source: a, target: 'relative'}]":                           "absolute guest path",
+		"mounts: [{source: a, target: '1:/x'}]":                               "absolute guest path",
+	}
+	for yml, want := range bad {
+		if _, err := Parse([]byte(head + yml + "\n")); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %v does not contain %q", yml, err, want)
+		}
+	}
+}

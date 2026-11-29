@@ -33,7 +33,7 @@ sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else sh
 modules="vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport virtio_blk virtio_net virtio-gpu xhci_pci usbhid hid_generic 9pnet_virtio 9p"
 
 # Commands the guest gets as busybox applets.
-applets="sh ash cat echo ls pwd env id uname sleep true false mkdir rm cp mv ln chmod date head tail wc tr sort uniq grep sed awk cut seq tee touch printf test [ ps kill mount umount df free dmesg hostname readlink basename dirname insmod lsmod ip ifconfig udhcpc route nslookup wget nc setsid cttyhack poweroff reboot halt"
+applets="sh ash cat echo ls pwd env id uname sleep true false mkdir rm cp mv ln chmod chown date head tail wc tr sort uniq grep sed awk cut seq tee touch printf test [ ps kill mount umount df free dmesg hostname readlink basename dirname insmod lsmod ip ifconfig udhcpc route nslookup wget nc setsid cttyhack poweroff reboot halt"
 
 # 1. The Debian package index, then the two packages by name.
 echo "fetching the Debian $suite package index" >&2

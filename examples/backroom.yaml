@@ -20,6 +20,8 @@ mounts:
   - source: $HOME
     target: /seed
     mode: copy
+    # owner hands the copy to a guest account (Linux guests, copy mounts only).
+    owner: builder
 ports:
   - host: 8080
     guest: 80

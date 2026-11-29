@@ -90,6 +90,7 @@ type vmMount struct {
 	Target   string `json:"target"`
 	Mode     string `json:"mode,omitempty"`
 	ReadOnly bool   `json:"readonly,omitempty"`
+	Owner    string `json:"owner,omitempty"`
 }
 
 func (m vmMount) isCopy() bool { return m.Mode == config.MountCopy }
@@ -143,8 +144,8 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if manifest.Arch == qemu.ArchARM64 && manifest.GuestOS() == image.OSWindows && c.Resources.Memory < 2*config.GiB {
 		return VM{}, fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", c.Resources.Memory)
 	}
-	if manifest.GuestOS() == image.OSWindows && len(c.Mounts) > 0 {
-		return VM{}, errors.New("mounts need a Linux guest: Windows has no virtio-9p driver in the image")
+	if err := checkMounts(manifest.GuestOS(), c.Mounts); err != nil {
+		return VM{}, err
 	}
 	if err := checkProvision(manifest.GuestOS(), c.Provision); err != nil {
 		return VM{}, err
