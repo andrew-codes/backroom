@@ -434,7 +434,7 @@ func TestExecChannelUsesAShortSocketForALongRecordDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	sock := chanSockPath(dir)
-	if len(sock) >= maxChanSockPath || filepath.Dir(sock) != filepath.Clean(os.TempDir()) {
+	if len(sock) >= maxChanSockPath || filepath.Dir(filepath.Dir(sock)) != filepath.Clean(os.TempDir()) {
 		t.Fatalf("socket path = %q (%d bytes)", sock, len(sock))
 	}
 	if chanSockPath(dir) != sock || chanSockPath(dir+"x") == sock {
@@ -479,5 +479,27 @@ func TestAgentFeaturesRetriesUntilTheAgentAnswers(t *testing.T) {
 	dead := agent.Client{Dial: func(context.Context) (io.ReadWriteCloser, error) { return nil, errors.New("no console") }}
 	if _, err := agentFeatures(context.Background(), dead, 600*time.Millisecond); err == nil || !strings.Contains(err.Error(), "no console") {
 		t.Errorf("a console that never works = %v", err)
+	}
+}
+
+// A fallback socket directory that is open to other users is refused, so a
+// local attacker cannot pre-bind the socket the commands dial.
+func TestEnsureSockDirRefusesAnOpenDirectory(t *testing.T) {
+	base := t.TempDir()
+	d := filepath.Join(base, "bkc-test")
+	if err := os.Mkdir(d, 0o755); err != nil { //nolint:gosec // the unsafe mode is the point
+		t.Fatal(err)
+	}
+	if err := os.Chmod(d, 0o755); err != nil { //nolint:gosec // the unsafe mode is the point
+		t.Fatal(err)
+	}
+	if err := ensureSockDir(filepath.Join(d, "x.sock")); err == nil {
+		t.Fatal("a group- or world-accessible socket directory must be refused")
+	}
+	if err := os.Chmod(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureSockDir(filepath.Join(d, "x.sock")); err != nil {
+		t.Fatalf("a private directory must be accepted: %v", err)
 	}
 }

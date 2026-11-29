@@ -75,14 +75,47 @@ const maxChanSockPath = 100
 
 // chanSockPath is where the helper of the guest in dir listens: in dir, unless
 // that path is too long for a unix socket (a long home, user or guest name),
-// then a short name under the temp directory derived from dir. The socket is
-// mode 0600 either way.
+// then a short name derived from dir in a per-user 0700 directory under the
+// temp directory (see ensureSockDir). The socket is mode 0600 either way.
 func chanSockPath(dir string) string {
 	if p := filepath.Join(dir, chanSockFile); len(p) < maxChanSockPath {
 		return p
 	}
 	sum := sha256.Sum256([]byte(dir))
-	return filepath.Join(os.TempDir(), "bkc-"+hex.EncodeToString(sum[:8])+".sock")
+	return filepath.Join(os.TempDir(), "bkc-"+strconv.Itoa(os.Geteuid()), hex.EncodeToString(sum[:8])+".sock")
+}
+
+// ensureSockDir makes the directory of sock if it is a per-user fallback
+// directory, and refuses one that is not a real directory owned by this user
+// and closed to others, so no other local user can pre-bind or read the socket.
+func ensureSockDir(sock string) error {
+	d := filepath.Dir(sock)
+	if !strings.HasPrefix(filepath.Base(d), "bkc-") {
+		return nil
+	}
+	if err := os.Mkdir(d, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	fi, err := os.Lstat(d)
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.IsDir() || !ok || int(st.Uid) != os.Geteuid() || fi.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("%s is not a private directory owned by this user", d)
+	}
+	return nil
+}
+
+// ownSocket reports whether sock is a unix socket owned by this user. Another
+// user's socket is never dialed: it could capture commands and copied files.
+func ownSocket(sock string) bool {
+	fi, err := os.Lstat(sock)
+	if err != nil || fi.Mode().Type() != os.ModeSocket {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Geteuid()
 }
 
 // Start implements remoteChannel.
@@ -90,6 +123,9 @@ func (c execChannel) Start(ctx context.Context, dir, kind, name string, forwards
 	sock := chanSockPath(dir)
 	if len(sock) >= maxChanSockPath {
 		return 0, fmt.Errorf("socket path %q is %d bytes, over the %d-byte unix socket limit; set TMPDIR to a shorter directory", sock, len(sock), maxChanSockPath)
+	}
+	if err := ensureSockDir(sock); err != nil {
+		return 0, err
 	}
 	exe := c.exe
 	if exe == "" {
@@ -140,7 +176,11 @@ func (c execChannel) Start(ctx context.Context, dir, kind, name string, forwards
 
 // channelAlive reports whether the helper of the guest in dir answers.
 func channelAlive(dir string) bool {
-	c, err := net.DialTimeout("unix", chanSockPath(dir), time.Second)
+	sock := chanSockPath(dir)
+	if !ownSocket(sock) {
+		return false
+	}
+	c, err := net.DialTimeout("unix", sock, time.Second)
 	if err != nil {
 		return false
 	}
@@ -151,7 +191,7 @@ func channelAlive(dir string) bool {
 // dialChannel connects to the helper's socket, if there is a live helper.
 func dialChannel(ctx context.Context, dir string) (net.Conn, bool) {
 	sock := chanSockPath(dir)
-	if _, err := os.Stat(sock); err != nil {
+	if !ownSocket(sock) {
 		return nil, false
 	}
 	d := net.Dialer{Timeout: 2 * time.Second}
@@ -310,6 +350,9 @@ func serveChannel(ctx context.Context, host remote.Host, o chanOptions) error {
 	}, o.Idle)
 	defer broker.Close()
 
+	if err := ensureSockDir(o.Sock); err != nil {
+		return writeChanReady(o.Ready, err)
+	}
 	_ = os.Remove(o.Sock)
 	l, err := net.Listen("unix", o.Sock)
 	if err != nil {
