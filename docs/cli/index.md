@@ -45,7 +45,9 @@ Errors go to stderr. With `--output json` they look like this:
 | `config validate [file]` | works | Validate a VM definition |
 | `image ls` | works | List images in the local image store |
 | `image import <file\|url> <name>[:tag]` | works | Verify and add an image bundle to the local store |
-| `image pull <name>[:tag]` | macOS only | Install macOS from Apple's restore image into a base image (`--source`, `--sha256`); registries are not implemented, use `image import` elsewhere. See [macOS guests](../backends/macos.md) |
+| `image pull <registry>/<repo>[:tag\|@digest]` | works | Pull an image from an OCI registry into the local store, resumable and verified. See [Registry images](../images/registry.md) |
+| `image push <name>[:tag] <registry>/<repo>:<tag>` | works | Push a local image to an OCI registry; refuses Windows images for public-looking registries |
+| `image pull <name>[:tag]` | macOS only | A name without a registry host installs macOS from Apple's restore image into a base image (`--source`, `--sha256`). See [macOS guests](../backends/macos.md) |
 | `up [name]` | works on Linux | Create (if needed), start and wait for the VM from the definition |
 | `down [name]` | works on Linux | Stop and delete a VM |
 | `status [name]` | works on Linux | Show the state of a VM |
@@ -67,7 +69,7 @@ Commands marked stub validate their arguments and then return exit code 2.
 
 ### up
 
-Resolves the image named in the definition from the local store (it fails with `not_found` if it was never imported), creates the VM if it does not exist, starts it and waits until the guest agent answers. It is safe to repeat: on a VM that is already running it changes nothing, exits 0 and prints `<name>: running (already running, left alone)` (with `--output json` the plain status). `mounts` are attached and `provision` steps run (once, on the first boot) before `up` returns; a failing step fails `up`. See [Backends](../backends/index.md#linux-qemukvm).
+Resolves the image named in the definition from the local store (it fails with `not_found` if it was never imported, unless the name starts with a registry host: then `up` [pulls it](../images/registry.md#reference-an-image-in-backroomyaml) first), creates the VM if it does not exist, starts it and waits until the guest agent answers. It is safe to repeat: on a VM that is already running it changes nothing, exits 0 and prints `<name>: running (already running, left alone)` (with `--output json` the plain status). `mounts` are attached and `provision` steps run (once, on the first boot) before `up` returns; a failing step fails `up`. See [Backends](../backends/index.md#linux-qemukvm).
 
 With `--wait`, `up` then runs the definition's [`ready` probe](../concepts/config-versus-image.md#ready-probe) in the guest until it exits 0, so a script can start using the guest as soon as `up` returns. If the probe still fails after its `retries` attempts, `up` exits 1 and the error names the probe and the last failure; the VM is left running so you can look at it. Without a `ready` block it returns at once, since the guest agent already answered. With `--output json` it prints the status plus `ready` and `attempts`.
 
@@ -257,6 +259,15 @@ backroom image import https://example.com/minimal.tar.gz minimal:1.0
 ```
 
 The tag defaults to `latest`. `--digest` makes the import fail if the archive's sha256 differs. See [Images](../images/index.md).
+
+### image push and image pull
+
+```sh
+backroom image push minimal:1.0 localhost:5000/team/minimal:1.0 --chunk-size 256MiB
+backroom image pull localhost:5000/team/minimal@sha256:<digest>
+```
+
+Both print `<reference> <image digest>`; with `--output json` push prints `{"reference", "digest"}` and pull prints `{"image", "cached"}`. A Windows image is never pushed to ghcr.io, docker.io, quay.io and similar registries unless `--allow-public-windows` is given. `--insecure` allows plain HTTP to a registry outside loopback and private networks. Credentials, resuming and the artifact format are in [Registry images](../images/registry.md).
 
 ## Examples
 

@@ -17,6 +17,7 @@ import (
 	"github.com/andrew-codes/backroom/internal/backend"
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
+	"github.com/andrew-codes/backroom/internal/registry"
 	"github.com/andrew-codes/backroom/internal/version"
 )
 
@@ -127,7 +128,8 @@ func newImageCmd(d Deps, opts *options) *cobra.Command {
 			},
 		},
 		importCmd,
-		pullCmd(d),
+		pullCmd(d, opts),
+		pushCmd(d, opts),
 	)
 	return cmd
 }
@@ -256,7 +258,7 @@ func createVM(ctx context.Context, d Deps, b backend.Backend, c config.Config) e
 		if err != nil {
 			return err
 		}
-		if path, err = store.Resolve(c.Image); err != nil {
+		if path, err = ensureImage(ctx, d, store, c.Image); err != nil {
 			return err
 		}
 	}
@@ -534,15 +536,20 @@ func withBackend(d Deps, fn func(context.Context, backend.Backend, []string) err
 // pullCmd is "image pull". Registries are not implemented, but a backend that
 // builds its own images (macOS installs from Apple's restore image) implements
 // backend.ImagePuller and is used here.
-func pullCmd(d Deps) *cobra.Command {
+func pullCmd(d Deps, opts *options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pull <name>[:tag|@digest]",
-		Short: "Fetch an image (macOS: install from Apple's restore image; elsewhere use import)",
-		Long: "Fetch an image into the local image store. On macOS this downloads Apple's restore image " +
-			"(or uses --source), verifies and caches it, and installs macOS into a new base image. " +
-			"Other platforms have no registry yet; use `image import`.",
+		Short: "Fetch an image from an OCI registry (or, on macOS, install from Apple's restore image)",
+		Long: "Fetch an image into the local image store. A name that starts with a registry host (ghcr.io/org/img:1.0, localhost:5000/img@sha256:...) is pulled from that OCI registry: " +
+			"every chunk is verified against its digest, an interrupted pull resumes where it stopped, and an image already in the store is not downloaded again. " +
+			"On macOS any other name downloads Apple's restore image (or uses --source), verifies and caches it, and installs macOS into a new base image. " +
+			"Elsewhere use `image import` for local files.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if registry.LooksLikeRegistryRef(args[0]) {
+				insecure, _ := cmd.Flags().GetBool("insecure")
+				return pullRegistry(cmd.Context(), d, opts, args[0], insecure)
+			}
 			b, err := d.Backend()
 			if err != nil {
 				return err
@@ -561,5 +568,6 @@ func pullCmd(d Deps) *cobra.Command {
 	}
 	cmd.Flags().String("source", "", "restore image: a local .ipsw path or an https URL (default: latest for this Mac)")
 	cmd.Flags().String("sha256", "", "expected SHA-256 of the restore image")
+	cmd.Flags().Bool("insecure", false, "registry pulls: allow plain HTTP to a registry that is not on loopback or a private network")
 	return cmd
 }

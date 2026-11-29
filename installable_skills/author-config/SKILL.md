@@ -26,7 +26,7 @@ Verified live for this guide: the fields below against an arm64 Linux guest on `
 
 ## Prerequisites
 
-1. Know the image name and tag: `backroom image ls`. If it is not there, `backroom image import <file|url> <name>:<tag>` (add `--digest sha256:<hex>` to pin it).
+1. Know the image name and tag: `backroom image ls`. If it is not there, `backroom image import <file|url> <name>:<tag>` (add `--digest sha256:<hex>` to pin it). An image in an OCI registry is referenced by its host: `image: {name: ghcr.io/org/img, digest: sha256:<hex>}`; `up` pulls it when it is missing, or run `backroom image pull ghcr.io/org/img@sha256:<hex>`. Never push a Windows image to a public registry.
 2. `backroom doctor` exits 0.
 
 ## Steps

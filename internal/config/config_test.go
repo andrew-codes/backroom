@@ -328,3 +328,29 @@ func TestDisplayOmittedWhenUnset(t *testing.T) {
 		t.Errorf("display must round trip: %s", out)
 	}
 }
+
+func TestImageNameAllowsRegistryHost(t *testing.T) {
+	for name, ok := range map[string]bool{
+		"ghcr.io/org/windows-11": true, "localhost:5000/img": true, "reg.example.com:8443/a/b": true,
+		"org/img": true, "minimal": true,
+		"localhost:/img": false, "host:99999999/img": false, "Ghcr.io/org/img": false, "a:5000": false,
+	} {
+		p := (ImageRef{Name: name, Tag: "1"}).Validate()
+		if (len(p) == 0) != ok {
+			t.Errorf("name %q: problems %v, want valid=%v", name, p, ok)
+		}
+	}
+}
+
+func TestImageRefAcceptsOCIRepositoryNames(t *testing.T) {
+	for _, n := range []string{"acme/my--img", "acme/my__img", "acme/a.b-c_d", "[::1]:5000/team/img", "localhost:5000/team/img", "ghcr.io/org/img"} {
+		if p := (ImageRef{Name: n, Tag: "1"}).Validate(); len(p) > 0 {
+			t.Errorf("%q rejected: %v", n, p)
+		}
+	}
+	for _, n := range []string{"Acme/img", "acme//img", "acme/_img", "acme/img-", "acme/a___b", "[::1]/img"} {
+		if p := (ImageRef{Name: n, Tag: "1"}).Validate(); len(p) == 0 {
+			t.Errorf("%q accepted", n)
+		}
+	}
+}
