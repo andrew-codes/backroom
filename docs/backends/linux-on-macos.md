@@ -62,7 +62,7 @@ A bundle is a tar or tar.gz with a `manifest.json` and flat files. For `vz` it m
 
 ## Run the same image on QEMU
 
-The image also runs on the `qemu` backend (`backend: qemu`), which on Apple silicon uses `hvf`. Install QEMU with `brew install qemu` first. The image's `/init` sees `backroom.agent=virtio-serial` on the kernel command line, which the QEMU driver adds, and starts the agent on the virtio-serial port instead of vsock. Unlike `vz`, QEMU gives you `mounts` (virtio-9p, mounted at each `target`), `provision`, `ports` and `cp`. `make e2e-arm64` runs the whole flow. See [Backends](index.md#linux-qemukvm).
+The image also runs on the `qemu` backend (`backend: qemu`), which on Apple silicon uses `hvf`. Install QEMU with `brew install qemu` first. The image's `/init` sees `backroom.agent=virtio-serial` on the kernel command line, which the QEMU driver adds, and starts the agent on the virtio-serial port instead of vsock. Unlike `vz`, QEMU mounts `mounts` (virtio-9p) at each `target` and has `cp`. `make e2e-arm64` runs the whole flow. See [Backends](index.md#linux-qemukvm).
 
 ## What it uses
 
