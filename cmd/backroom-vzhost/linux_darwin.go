@@ -65,6 +65,9 @@ func buildLinuxConfig(dir string, sp vzstore.Spec) (*vz.VirtualMachineConfigurat
 	if err != nil {
 		return nil, err
 	}
+	if err := setMAC(nic, sp.MAC); err != nil {
+		return nil, err
+	}
 	cfg.SetNetworkDevicesVirtualMachineConfiguration([]*vz.VirtioNetworkDeviceConfiguration{nic})
 
 	kb, err := vz.NewUSBKeyboardConfiguration()

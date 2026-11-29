@@ -110,9 +110,6 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if err != nil {
 		return VM{}, err
 	}
-	if err := checkVZConfig(c); err != nil {
-		return VM{}, err
-	}
 	if _, err := v.store.LoadSpec(id); err == nil {
 		return VM{}, fmt.Errorf("%w: %q; remove it with `backroom down %s`", ErrExists, id, id)
 	}
@@ -130,6 +127,9 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, fmt.Errorf("read image metadata in %s: %w", imgDir, err)
 	}
 
+	if err := checkVZDefinition(c, guestMacOS, img.AgentReady); err != nil {
+		return VM{}, err
+	}
 	if img.MinCPUs > 0 && c.Resources.CPUs >= 0 && uint64(c.Resources.CPUs) < img.MinCPUs {
 		return VM{}, fmt.Errorf("image %s:%s needs at least %d CPUs, config has %d; set resources.cpus", c.Image.Name, orDefault(c.Image.Tag), img.MinCPUs, c.Resources.CPUs)
 	}
@@ -170,7 +170,7 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		Image: c.Image.Name + ":" + orDefault(c.Image.Tag),
 		Exec:  c.ExecDefaults(),
 	}
-	if sp.Mounts, err = vzMounts(c.Mounts); err != nil {
+	if err := applyVZDefinition(&sp, c); err != nil {
 		return VM{}, err
 	}
 	if err := vzstore.WriteJSON(filepath.Join(dir, vzstore.SpecFile), sp); err != nil {
@@ -178,31 +178,6 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	}
 	ok = true
 	return VM{ID: id, Name: c.Name}, nil
-}
-
-// checkVZConfig rejects the parts of a definition the vz driver cannot honour
-// among the mount settings, so a mount is never silently copied as a share.
-func checkVZConfig(c config.Config) error {
-	for i, m := range c.Mounts {
-		if m.Mode == config.MountCopy {
-			return fmt.Errorf("vz backend: mounts[%d] has mode copy; vz only shares directories (virtio-fs), so use mode share or backend: qemu for a Linux guest", i)
-		}
-	}
-	return nil
-}
-
-// vzMounts resolves the definition's mounts to absolute host directories,
-// expanding $VAR in each source from the host environment.
-func vzMounts(in []config.Mount) ([]vzstore.Mount, error) {
-	var out []vzstore.Mount
-	for _, m := range in {
-		abs, err := m.ResolveSource()
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, vzstore.Mount{Source: abs, ReadOnly: m.ReadOnly})
-	}
-	return out, nil
 }
 
 // newVMDir creates the directory of VM id after checking that its unix socket
@@ -270,6 +245,13 @@ func (v *vz) Start(ctx context.Context, id string) error {
 	}
 	if err := v.waitAgent(ctx, sp, exited); err != nil {
 		return fmt.Errorf("vm %q is running but %w; stop it with `backroom down %s`%s", id, err, id, v.logTail(id))
+	}
+	if err := v.setup(ctx, &sp); err != nil {
+		// Like qemu: a half-set-up VM is stopped, and the next Start repeats it.
+		if stopErr := v.Stop(context.WithoutCancel(ctx), id); stopErr != nil {
+			err = errors.Join(err, fmt.Errorf("stopping the VM failed: %w", stopErr))
+		}
+		return fmt.Errorf("start %s: %w", sp.Name, err)
 	}
 	return nil
 }

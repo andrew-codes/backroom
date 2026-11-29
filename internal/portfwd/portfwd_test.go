@@ -1,0 +1,197 @@
+package portfwd
+
+import (
+	"errors"
+	"io"
+	"net"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func fixedIP(ip string) Resolver { return func() (string, error) { return ip, nil } }
+
+func TestTCPForwardsBothWays(t *testing.T) {
+	guest, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = guest.Close() }()
+	go func() {
+		c, err := guest.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		b, _ := io.ReadAll(c) // reads until the client half-closes
+		_, _ = c.Write([]byte("echo:" + string(b)))
+	}()
+	host := freePort(t)
+	f, err := Start([]Forward{{Host: host, Guest: guest.Addr().(*net.TCPAddr).Port}}, fixedIP("127.0.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_, _ = c.Write([]byte("hello"))
+	_ = c.(*net.TCPConn).CloseWrite()
+	got, err := io.ReadAll(c)
+	if err != nil || string(got) != "echo:hello" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestTCPResolveAndDialFailuresCloseTheClient(t *testing.T) {
+	host := freePort(t)
+	var calls atomic.Int32
+	f, err := Start([]Forward{{Host: host, Guest: 1, Protocol: "tcp"}}, func() (string, error) {
+		calls.Add(1)
+		return "", errors.New("no lease")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("want EOF, got %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Errorf("resolve calls = %d", calls.Load())
+	}
+
+	// Resolves, but nothing listens on the guest port.
+	host2 := freePort(t)
+	f2, err := Start([]Forward{{Host: host2, Guest: freePort(t)}}, fixedIP("127.0.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f2.Close()
+	c2, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(host2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c2.Close() }()
+	_ = c2.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := c2.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("dead guest port: want EOF, got %v", err)
+	}
+}
+
+func TestStartFailsOnBusyPortAndBindsNothing(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = busy.Close() }()
+	free := freePort(t)
+	_, err = Start([]Forward{{Host: free, Guest: 80}, {Host: busy.Addr().(*net.TCPAddr).Port, Guest: 81}}, fixedIP("127.0.0.1"))
+	if err == nil || !strings.Contains(err.Error(), "guest port 81") {
+		t.Fatalf("err = %v", err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(free))
+	if err != nil {
+		t.Fatalf("the first forward stayed bound: %v", err)
+	}
+	_ = l.Close()
+	if _, err := Start([]Forward{{Host: free, Guest: 1, Protocol: "sctp"}}, fixedIP("127.0.0.1")); err == nil || !strings.Contains(err.Error(), "sctp") {
+		t.Errorf("unknown protocol: %v", err)
+	}
+}
+
+func TestUDPForwardsPerClient(t *testing.T) {
+	guest, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = guest.Close() }()
+	go func() {
+		buf := make([]byte, 1024)
+		for {
+			n, from, err := guest.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			_, _ = guest.WriteTo(append([]byte("echo:"), buf[:n]...), from)
+		}
+	}()
+	host := freePort(t)
+	f, err := Start([]Forward{{Host: host, Guest: guest.LocalAddr().(*net.UDPAddr).Port, Protocol: "udp"}}, fixedIP("127.0.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []string{"a", "b"} {
+		c, err := net.Dial("udp", "127.0.0.1:"+strconv.Itoa(host))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = c.Write([]byte(msg))
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		buf := make([]byte, 64)
+		n, err := c.Read(buf)
+		if err != nil || string(buf[:n]) != "echo:"+msg {
+			t.Fatalf("%s: got %q, %v", msg, buf[:n], err)
+		}
+		_, _ = c.Write([]byte(msg)) // a second datagram reuses the session
+		if n, err = c.Read(buf); err != nil || string(buf[:n]) != "echo:"+msg {
+			t.Fatalf("%s again: got %q, %v", msg, buf[:n], err)
+		}
+		_ = c.Close()
+	}
+	f.Close()
+	if _, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(host), 200*time.Millisecond); err == nil {
+		t.Log("udp port released") // tcp dial to a udp port is refused either way
+	}
+}
+
+func TestCloseEndsRelayedConnections(t *testing.T) {
+	guest, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = guest.Close() }()
+	go func() {
+		c, err := guest.Accept()
+		if err == nil {
+			_, _ = io.Copy(io.Discard, c)
+		}
+	}()
+	host := freePort(t)
+	f, err := Start([]Forward{{Host: host, Guest: guest.Addr().(*net.TCPAddr).Port}}, fixedIP("127.0.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_, _ = c.Write([]byte("x"))
+	time.Sleep(100 * time.Millisecond)
+	f.Close() // must not hang on the open connection
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); err == nil {
+		t.Error("the client connection survived Close")
+	}
+}

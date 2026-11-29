@@ -78,7 +78,7 @@ A virtio block device for the disk, virtio network with NAT, virtio GPU, USB key
 
 ## Limits
 
-`ports`, `provision` and `copy` are not implemented on `vz` yet (`ports` and `provision` are ignored, and `up` fails on a `mode: copy` mount; the `qemu` backend has `ports`, `provision` and `copy`, see above). Rosetta, audio and bridged networking are not set up. The guest display is fixed at 1280 by 800.
+`provision`, `ports` and `mode: copy` mounts work on `vz` the same way as for [macOS guests](macos.md): steps and copies go through the guest agent on the first boot, and ports are forwarded from `127.0.0.1` to the guest's NAT address. A `mode: share` mount is attached as a virtio-fs device under the tag `backroom` and not mounted at `target` for you. Rosetta, audio and bridged networking are not set up. The guest display is fixed at 1280 by 800.
 
 ## Verify on this Mac
 

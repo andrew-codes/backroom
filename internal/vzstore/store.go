@@ -100,6 +100,22 @@ type Mount struct {
 	ReadOnly bool   `json:"readonly,omitempty"`
 }
 
+// Copy is a copy-mode mount: the host directory Source is copied into the
+// guest directory Target once, on the first boot. The host process never sees
+// it; the driver copies through the guest agent.
+type Copy struct {
+	Source string `json:"source"`
+	Target string `json:"target"`
+}
+
+// Forward is one host port that the host process forwards to a guest port over
+// the NAT network. Protocol is "tcp" or "udp"; empty means tcp.
+type Forward struct {
+	Host     int    `json:"host"`
+	Guest    int    `json:"guest"`
+	Protocol string `json:"protocol,omitempty"`
+}
+
 // Spec is the machine definition the host process boots from (vm.json).
 type Spec struct {
 	ID     string  `json:"id"`
@@ -123,6 +139,17 @@ type Spec struct {
 	Kernel  string `json:"kernel,omitempty"`
 	Initrd  string `json:"initrd,omitempty"`
 	Cmdline string `json:"cmdline,omitempty"`
+	// MAC is the guest's network address, fixed at create so the host process
+	// can find the guest's NAT address in the DHCP leases.
+	MAC string `json:"mac,omitempty"`
+	// Ports are forwarded by the host process from 127.0.0.1 to the guest.
+	Ports []Forward `json:"ports,omitempty"`
+	// Copies and Provision are done by the driver on the first boot. Copied and
+	// Provisioned record that, so a reboot does not repeat them.
+	Copies      []Copy             `json:"copies,omitempty"`
+	Provision   []config.Provision `json:"provision,omitempty"`
+	Copied      bool               `json:"copied,omitempty"`
+	Provisioned bool               `json:"provisioned,omitempty"`
 }
 
 // Linux reports whether the VM is a Linux guest.

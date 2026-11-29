@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 
 	"github.com/Code-Hex/vz/v3"
@@ -85,6 +86,9 @@ func buildConfig(dir string, sp vzstore.Spec) (*vz.VirtualMachineConfiguration, 
 	if err != nil {
 		return nil, err
 	}
+	if err := setMAC(nic, sp.MAC); err != nil {
+		return nil, err
+	}
 	cfg.SetNetworkDevicesVirtualMachineConfiguration([]*vz.VirtioNetworkDeviceConfiguration{nic})
 
 	kb, err := vz.NewMacKeyboardConfiguration()
@@ -162,4 +166,22 @@ func shareDevice(tag string, mounts []vzstore.Mount) (*vz.VirtioFileSystemDevice
 	}
 	dev.SetDirectoryShare(share)
 	return dev, nil
+}
+
+// setMAC gives the guest the network address fixed at create, so the host can
+// find its lease. A VM without one keeps the framework's random address.
+func setMAC(nic *vz.VirtioNetworkDeviceConfiguration, mac string) error {
+	if mac == "" {
+		return nil
+	}
+	hw, err := net.ParseMAC(mac)
+	if err != nil {
+		return fmt.Errorf("mac address: %w", err)
+	}
+	addr, err := vz.NewMACAddress(hw)
+	if err != nil {
+		return err
+	}
+	nic.SetMACAddress(addr)
+	return nil
 }

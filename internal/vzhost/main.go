@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/andrew-codes/backroom/internal/portfwd"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
@@ -56,6 +57,9 @@ type Env struct {
 	Signals        <-chan os.Signal
 	Grace, Poll    time.Duration
 	ProgressEvery  time.Duration
+	// LeaseFile is the DHCP lease file port forwards find the guest in; empty
+	// means DefaultLeaseFile.
+	LeaseFile string
 }
 
 // DefaultEnv returns the real process environment.
@@ -281,8 +285,17 @@ func run(fw Framework, env Env, dir string, gui bool, remove ...string) error {
 		_ = l.Close()
 		return err
 	}
+	fwd, err := startForwards(sp, env)
+	if err != nil {
+		_ = l.Close()
+		_ = al.Close()
+		return err
+	}
 	pidPath := filepath.Join(dir, vzstore.PIDFile)
 	cleanup := func() {
+		if fwd != nil {
+			fwd.Close()
+		}
 		_ = l.Close()
 		_ = al.Close()
 		_ = os.Remove(sockPath)
@@ -318,4 +331,25 @@ func run(fw Framework, env Env, dir string, gui bool, remove ...string) error {
 		env.Exit(0)
 	}()
 	return fw.Loop(m, sp, gui)
+}
+
+// startForwards binds the spec's port forwards on 127.0.0.1, before the guest
+// boots, so a port that is taken fails the start at once. Connections find the
+// guest's NAT address through the DHCP leases, by the MAC address fixed at create.
+func startForwards(sp vzstore.Spec, env Env) (*portfwd.Forwarder, error) {
+	if len(sp.Ports) == 0 {
+		return nil, nil
+	}
+	if sp.MAC == "" {
+		return nil, errors.New("port forwards need the guest's MAC address, which this VM was created without; delete it and run `backroom up` again")
+	}
+	leases := env.LeaseFile
+	if leases == "" {
+		leases = DefaultLeaseFile
+	}
+	fs := make([]portfwd.Forward, len(sp.Ports))
+	for i, p := range sp.Ports {
+		fs[i] = portfwd.Forward{Host: p.Host, Guest: p.Guest, Protocol: p.Protocol}
+	}
+	return portfwd.Start(fs, LeaseResolver(leases, sp.MAC))
 }
