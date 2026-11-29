@@ -1,11 +1,13 @@
 package portfwd
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -193,5 +195,121 @@ func TestCloseEndsRelayedConnections(t *testing.T) {
 	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, err := c.Read(make([]byte, 1)); err == nil {
 		t.Error("the client connection survived Close")
+	}
+}
+
+// pipeDialer hands out in-memory connections to a service the test controls, to
+// stand in for a tunnel through the agent channel: no guest address at all.
+type pipeDialer struct {
+	mu    sync.Mutex
+	calls []string
+	serve func(proto string, port int, c io.ReadWriteCloser)
+	err   error
+}
+
+func (p *pipeDialer) dial(_ context.Context, proto string, port int) (io.ReadWriteCloser, error) {
+	p.mu.Lock()
+	p.calls = append(p.calls, proto+":"+strconv.Itoa(port))
+	err := p.err
+	p.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	a, b := net.Pipe()
+	go p.serve(proto, port, b)
+	return a, nil
+}
+
+func TestStartDialRelaysTCPThroughAnyStream(t *testing.T) {
+	d := &pipeDialer{serve: func(_ string, _ int, c io.ReadWriteCloser) {
+		defer func() { _ = c.Close() }()
+		_, _ = io.Copy(c, c)
+	}}
+	host := freePort(t)
+	f, err := StartDial([]Forward{{Host: host, Guest: 8080}}, d.dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if _, err := c.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 5)
+	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "hello" {
+		t.Fatalf("echo = %q, %v", buf, err)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.calls) != 1 || d.calls[0] != "tcp:8080" {
+		t.Errorf("dials = %v", d.calls)
+	}
+}
+
+func TestStartDialRelaysUDPDatagramsPerClient(t *testing.T) {
+	d := &pipeDialer{serve: func(_ string, _ int, c io.ReadWriteCloser) {
+		defer func() { _ = c.Close() }()
+		buf := make([]byte, 1024)
+		for {
+			n, err := c.Read(buf)
+			if err != nil {
+				return
+			}
+			if _, err := c.Write(append([]byte("re:"), buf[:n]...)); err != nil {
+				return
+			}
+		}
+	}}
+	host := freePort(t)
+	f, err := StartDial([]Forward{{Host: host, Guest: 53, Protocol: "udp"}}, d.dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, msg := range []string{"a", "b"} {
+		c, err := net.Dial("udp", "127.0.0.1:"+strconv.Itoa(host))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		for range 2 { // the second datagram reuses the client's session
+			if _, err := c.Write([]byte(msg)); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, 64)
+			n, err := c.Read(buf)
+			if err != nil || string(buf[:n]) != "re:"+msg {
+				t.Fatalf("%s: %q, %v", msg, buf[:n], err)
+			}
+		}
+		_ = c.Close()
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.calls) != 2 {
+		t.Errorf("dials = %v, want one per UDP client", d.calls)
+	}
+}
+
+func TestStartDialFailureClosesTheClient(t *testing.T) {
+	d := &pipeDialer{err: errors.New("guest unreachable")}
+	host := freePort(t)
+	f, err := StartDial([]Forward{{Host: host, Guest: 80}}, d.dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); err == nil {
+		t.Error("a failed dial must close the client")
 	}
 }
