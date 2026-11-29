@@ -85,7 +85,7 @@ Notes:
 - `ports` listen on `127.0.0.1` of the host, TCP and UDP, and relay to the guest's address on the NAT network, which backroom finds in the macOS DHCP leases (`/var/db/dhcpd_leases`) by the MAC address it gave the VM. A host port that is taken fails `up`. A connection made before the guest has an address is closed. The forwards live as long as the VM runs.
 - `resources.cpus` and `resources.memory` must meet the minimums of the restore image; `up` fails with an error naming the key to raise. The default memory is usually too small, so set `resources.memory`.
 - Unix sockets in the VM directory limit the path length to 104 bytes. A long VM name or `BACKROOM_HOME` makes `up` fail; use shorter ones.
-- Guests have a NAT network. Nothing is reachable from outside the host.
+- Guests have a NAT network unless `network.mode` is `none`. Nothing is reachable from outside the host.
 - State lives under `$BACKROOM_HOME/vz` (default `~/Library/Application Support/backroom/vz`): `ipsw/` (restore image cache), `images/<name>/<tag>/` and `vms/<name>/`. Each VM directory has a `host.log`.
 
 ## Verify on this Mac
