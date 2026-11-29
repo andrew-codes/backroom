@@ -43,11 +43,10 @@ chmod 0440 "$rootfs/etc/sudoers.d/builder"
 cp -R /in/files/. "$rootfs/"
 install -m 0755 /in/backroom-agent "$rootfs/usr/local/bin/backroom-agent"
 # Guest modules the agent and display need: loaded by udev for most, listed for the rest.
-printf 'vsock\nvmw_vsock_virtio_transport\nvirtio_gpu\nxhci_pci\nusbhid\n9pnet_virtio\n9p\n' >"$rootfs/etc/modules-load.d/backroom.conf" 2>/dev/null || {
-	mkdir -p "$rootfs/etc/modules-load.d"
-	printf 'vsock\nvmw_vsock_virtio_transport\nvirtio_gpu\nxhci_pci\nusbhid\n9pnet_virtio\n9p\n' >"$rootfs/etc/modules-load.d/backroom.conf"
-}
-chroot "$rootfs" sh -c 'systemctl enable backroom-agent.service backroom-growroot.service backroom-display.service systemd-networkd.service systemd-resolved.service >/dev/null 2>&1; systemctl set-default multi-user.target >/dev/null 2>&1; true'
+mkdir -p "$rootfs/etc/modules-load.d"
+printf 'vsock\nvmw_vsock_virtio_transport\nvirtio_gpu\nxhci_pci\nusbhid\n9pnet_virtio\n9p\n' >"$rootfs/etc/modules-load.d/backroom.conf"
+chroot "$rootfs" systemctl enable backroom-agent.service backroom-growroot.service backroom-display.service systemd-networkd.service systemd-resolved.service
+chroot "$rootfs" systemctl set-default multi-user.target
 # The initramfs must find a virtio disk on any host.
 mkdir -p "$rootfs/etc/initramfs-tools/conf.d"
 echo "MODULES=most" >"$rootfs/etc/initramfs-tools/conf.d/backroom"
