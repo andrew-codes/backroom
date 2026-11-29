@@ -18,6 +18,7 @@ func TestRunInterruptCleansUp(t *testing.T) {
 
 	f := newRunFake()
 	f.block = make(chan struct{}) // exec never finishes on its own
+	f.exec.Stdout = []byte("partial\n")
 	cfg := writeConfig(t, validYAML)
 	d := f.deps(t)
 
@@ -26,10 +27,10 @@ func TestRunInterruptCleansUp(t *testing.T) {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGUSR1)
 	}()
 	codeCh := make(chan int, 1)
-	var errText string
+	var errText, outText string
 	go func() {
 		var c int
-		c, _, errText = execWith(t, d, "-c", cfg, "run", "sleep", "1000")
+		c, outText, errText = execWith(t, d, "-c", cfg, "run", "sleep", "1000")
 		codeCh <- c
 	}()
 	select {
@@ -39,6 +40,9 @@ func TestRunInterruptCleansUp(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("run did not return after the interrupt")
+	}
+	if outText != "partial\n" {
+		t.Errorf("output produced before the interrupt was lost: %q", outText)
 	}
 	if len(f.deleted) != 1 || len(f.vms) != 0 {
 		t.Fatalf("deleted=%v vms=%v", f.deleted, f.vms)

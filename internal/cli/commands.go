@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"regexp"
 	"runtime"
 	"strings"
@@ -263,8 +264,11 @@ func newExecCmd(d Deps, opts *options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "exec <name> -- <command> [args...]",
 		Short: "Run a command inside a VM",
-		Long:  "Run a command inside a running VM and wait for it. The definition's env, secrets, workdir and user apply as defaults; --env, --dir and --user override them. Secrets are read from the host each time and never stored. The command's stdout and stderr are passed through and backroom exits with the command's exit code. With --output json, stdout carries {exit_code, stdout, stderr}; the exit code is still propagated.",
-		Args:  cobra.MinimumNArgs(2),
+		Long: "Run a command inside a running VM and wait for it. The definition's env, secrets, workdir and user apply as defaults; --env, --dir and --user override them. Secrets are read from the host each time and never stored. " +
+			"The command's stdout and stderr are streamed to backroom's own as the command produces them, kept separate, and backroom exits with the command's exit code. " +
+			"Ctrl-C (or SIGTERM) stops the command in the guest, keeps the output shown so far and exits 130; a second Ctrl-C quits at once. " +
+			"With --output json, stdout carries one {exit_code, stdout, stderr} document once the command ends or is interrupted; the exit code is still propagated.",
+		Args: cobra.MinimumNArgs(2),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
 			// With flag parsing stopped at the VM name, a separating "--" is
 			// still in args.
@@ -280,11 +284,23 @@ func newExecCmd(d Deps, opts *options) *cobra.Command {
 			if req.Env, err = parseEnv(env); err != nil {
 				return err
 			}
-			res, err := b.Exec(ctx, args[0], req)
-			if err != nil {
+			ictx, stop := signal.NotifyContext(ctx, signals...)
+			defer stop()
+			go func() { // a second interrupt gets the default behaviour: quit now
+				<-ictx.Done()
+				stop()
+			}()
+			code, err := execGuest(ictx, d, opts, b, args[0], req, nil)
+			switch {
+			case err != nil && ictx.Err() != nil && ctx.Err() == nil:
+				_, _ = fmt.Fprintln(d.Err, "interrupted")
+				return &exitError{code: exitInterrupted}
+			case err != nil:
 				return err
+			case code != 0:
+				return &exitError{code: code}
 			}
-			return writeExecResult(d, opts, nil, res)
+			return nil
 		}),
 	}
 	// Flags after the VM name belong to the guest command.

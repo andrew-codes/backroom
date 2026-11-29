@@ -329,6 +329,11 @@ func TestHyperVLifecycle(t *testing.T) {
 	if _, err := b.Exec(ctx, "web", ExecRequest{}); err == nil {
 		t.Error("empty command should fail")
 	}
+	var streamOut, streamErr strings.Builder
+	code, err := b.ExecStream(ctx, "web", ExecRequest{Command: []string{"go", "env", "GOOS"}}, &streamOut, &streamErr)
+	if err != nil || code != 0 || strings.TrimSpace(streamOut.String()) != runtime.GOOS {
+		t.Errorf("ExecStream = %d %q %q, %v", code, streamOut.String(), streamErr.String(), err)
+	}
 
 	png1, err := b.Screenshot(ctx, "web")
 	if err != nil {
@@ -354,6 +359,9 @@ func TestHyperVLifecycle(t *testing.T) {
 	}
 	if _, err := b.Exec(ctx, "web", ExecRequest{Command: []string{"x"}}); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Errorf("Exec on stopped vm: %v", err)
+	}
+	if _, err := b.ExecStream(ctx, "web", ExecRequest{Command: []string{"x"}}, nil, nil); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("ExecStream on stopped vm: %v", err)
 	}
 	if _, err := b.Screenshot(ctx, "web"); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Errorf("Screenshot on stopped vm: %v", err)
@@ -607,6 +615,10 @@ func TestHyperVExecDefaults(t *testing.T) {
 	if err != nil || res.ExitCode != 0 {
 		t.Fatalf("Exec = %+v, %v", res, err)
 	}
+	var streamed strings.Builder
+	if code, err := b.ExecStream(ctx, "web", ExecRequest{Command: []string{"go", "env", "GOOS"}}, &streamed, nil); err != nil || code != 0 || strings.TrimSpace(streamed.String()) != runtime.GOOS {
+		t.Fatalf("ExecStream = %d %q, %v", code, streamed.String(), err)
+	}
 	assertNoSecretOnDisk(t, b.vmDir("web"), "s3cret-value")
 	rec, _, err := b.load("web")
 	if err != nil || rec.Exec.Secrets[0].FromEnv != "HOST_TOKEN" || rec.Exec.Workdir != sp.Config.Workdir {
@@ -615,5 +627,8 @@ func TestHyperVExecDefaults(t *testing.T) {
 	useSecrets(t, nil, nil)
 	if _, err := b.Exec(ctx, "web", ExecRequest{Command: []string{"x"}}); err == nil || !strings.Contains(err.Error(), "HOST_TOKEN is not set") {
 		t.Errorf("missing secret err = %v", err)
+	}
+	if _, err := b.ExecStream(ctx, "web", ExecRequest{Command: []string{"x"}}, nil, nil); err == nil || !strings.Contains(err.Error(), "HOST_TOKEN is not set") {
+		t.Errorf("ExecStream missing secret err = %v", err)
 	}
 }

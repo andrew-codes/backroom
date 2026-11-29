@@ -33,6 +33,7 @@ func TestStubReturnsNotImplemented(t *testing.T) {
 		"stop":       func() error { return b.Stop(ctx, "id") },
 		"delete":     func() error { return b.Delete(ctx, "id") },
 		"exec":       func() error { _, err := b.Exec(ctx, "id", ExecRequest{}); return err },
+		"execstream": func() error { _, err := b.ExecStream(ctx, "id", ExecRequest{}, nil, nil); return err },
 		"copy":       func() error { return b.Copy(ctx, "id", CopyRequest{}) },
 		"snapshot":   func() error { _, err := b.Snapshot(ctx, "id", "s"); return err },
 		"clone":      func() error { _, err := b.Clone(ctx, "id", "c"); return err },

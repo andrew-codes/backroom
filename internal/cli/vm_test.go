@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -93,6 +94,13 @@ func (f *fakeBackend) Exec(_ context.Context, _ string, req backend.ExecRequest)
 func (f *fakeBackend) Copy(_ context.Context, id string, req backend.CopyRequest) error {
 	f.copied = append(f.copied, copyCall{id, req})
 	return nil
+}
+
+func (f *fakeBackend) ExecStream(_ context.Context, _ string, req backend.ExecRequest, stdout, stderr io.Writer) (int, error) {
+	f.execReq = req
+	_, _ = stdout.Write(f.exec.Stdout)
+	_, _ = stderr.Write(f.exec.Stderr)
+	return f.exec.ExitCode, nil
 }
 
 func (f *fakeBackend) Screenshot(context.Context, string) ([]byte, error) { return f.png, nil }

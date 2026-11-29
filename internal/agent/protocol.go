@@ -5,7 +5,8 @@
 // (ttyS0) as a unix socket on the host; every kernel has a UART driver built
 // in, so the channel needs no guest modules and no guest network. Each line
 // is one JSON object. The host sends a Request, the agent answers with the
-// Response carrying the same ID.
+// Response carrying the same ID. OpExecStream is the exception: it is answered
+// with a sequence of output frames and one final frame (see Response).
 package agent
 
 // PortName is the virtio-serial port name QEMU gives the agent channel of a
@@ -19,7 +20,24 @@ const (
 	OpPut   = "put"   // receive one chunk of a tar stream to unpack at Path
 	OpGet   = "get"   // send one chunk of a tar stream packed from Path
 	OpMount = "mount" // mount Source on Path (Linux guests only)
+	// OpExecStream runs a command like OpExec but sends its output as it is
+	// produced. Guest agents built before it existed answer "unknown op", which
+	// Client.ExecStream turns into a buffered OpExec.
+	OpExecStream = "exec-stream"
+	// OpCancel stops the OpExecStream command with the same ID. It has no
+	// answer; the command's final frame follows once it has stopped.
+	OpCancel = "cancel"
 )
+
+// Stream names carried by output frames.
+const (
+	StreamStdout = "stdout"
+	StreamStderr = "stderr"
+)
+
+// errUnknownOpPrefix starts the error of a request with an op the agent does
+// not know. The host matches it to detect an agent that predates an op.
+const errUnknownOpPrefix = "unknown op"
 
 // ChunkSize is how much of a file stream one put or get request carries. A
 // request is one JSON line, so it bounds the line length the serial port and
@@ -55,12 +73,18 @@ type Request struct {
 
 // Response is a guest to host message. Error reports a failure to run the
 // request at all; a command that ran and failed has a non-zero ExitCode instead.
+//
+// OpExecStream answers with output frames (Stream and Data set) in the order
+// the guest produced them, then one frame with Done set that carries ExitCode
+// and Error. Frames of the two streams are not ordered against each other
+// beyond the order they were read in the guest.
 type Response struct {
 	ID       uint64 `json:"id"`
 	Error    string `json:"error,omitempty"`
 	ExitCode int    `json:"exit_code"`
 	Stdout   []byte `json:"stdout,omitempty"`
 	Stderr   []byte `json:"stderr,omitempty"`
+	Stream   string `json:"stream,omitempty"`
 	// Data is the chunk a get returns and Done marks the end of the stream.
 	Data []byte `json:"data,omitempty"`
 	Done bool   `json:"done,omitempty"`
