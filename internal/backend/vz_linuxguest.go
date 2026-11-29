@@ -36,6 +36,9 @@ func (v *vz) createLinux(id, imgDir string, c config.Config) (VM, error) {
 	if m.Disk != "" && m.DiskFormat != "raw" {
 		return VM{}, fmt.Errorf("image %s:%s has a %s disk; the vz driver boots raw disks only (convert with `qemu-img convert -O raw`)", c.Image.Name, orDefault(c.Image.Tag), m.DiskFormat)
 	}
+	if err := checkVZDefinition(c, image.OSLinux, true); err != nil {
+		return VM{}, err
+	}
 	dir, done, err := v.newVMDir(id)
 	if err != nil {
 		return VM{}, err
@@ -77,7 +80,7 @@ func (v *vz) createLinux(id, imgDir string, c config.Config) (VM, error) {
 			return VM{}, err
 		}
 	}
-	if sp.Mounts, err = vzMounts(c.Mounts); err != nil {
+	if err := applyVZDefinition(&sp, c); err != nil {
 		return VM{}, err
 	}
 	if err := vzstore.WriteJSON(filepath.Join(dir, vzstore.SpecFile), sp); err != nil {

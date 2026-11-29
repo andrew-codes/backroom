@@ -9,8 +9,8 @@ backroom talks directly to the hypervisor built into each operating system. Each
 
 | OS | Backend | Name | Status |
 | --- | --- | --- | --- |
-| macOS | Apple Virtualization | `vz` | works for macOS guests: up, down, status, list, exec, screenshot, input; see [macOS guests](macos.md) |
-| macOS | Apple Virtualization, arm64 Linux guests | `vz` | works: up, down, status, list, exec, screenshot, input; see [Linux guests on a Mac](linux-on-macos.md) |
+| macOS | Apple Virtualization | `vz` | works for macOS guests: up, down, status, list, exec, screenshot, input, provision, ports, copy mounts; see [macOS guests](macos.md) |
+| macOS | Apple Virtualization, arm64 Linux guests | `vz` | works: up, down, status, list, exec, screenshot, input, provision, ports, copy mounts; see [Linux guests on a Mac](linux-on-macos.md) |
 | macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 and arm64 Linux guests | `qemu` | works: up, down, status, list, exec, cp, screenshot; mounts and provision on Linux guests, copy mounts on Windows guests |
 | Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, cp, screenshot, mounts, provision, ports; amd64 and arm64 guests |

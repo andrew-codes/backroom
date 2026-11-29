@@ -4,11 +4,7 @@ package backend
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"path"
-	"strings"
-	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/config"
@@ -74,10 +70,8 @@ func (b *qemuBackend) setup(ctx context.Context, rec *vmRecord, dir string, clie
 	if err != nil {
 		return err
 	}
-	for _, step := range rec.Provision {
-		if err := runProvisionStep(ctx, client, manifest.GuestOS(), step); err != nil {
-			return err
-		}
+	if err := runProvision(ctx, client, manifest.GuestOS(), rec.Provision); err != nil {
+		return err
 	}
 	rec.Provisioned = true
 	return b.save(dir, rec)
@@ -116,130 +110,7 @@ func (b *qemuBackend) copyMounts(ctx context.Context, rec *vmRecord, dir string,
 	return b.save(dir, rec)
 }
 
-// copyMount puts one host directory at the mount's target and, when the mount
-// names an owner, hands the copied tree to that account.
+// copyMount puts one copy mount into the guest.
 func copyMount(ctx context.Context, client agent.Client, guestOS string, mt vmMount) error {
-	windows := guestOS == image.OSWindows
-	target := mt.Target
-	if windows {
-		target = strings.ReplaceAll(target, `\`, "/")
-	}
-	target = path.Clean(target)
-	parent, name := path.Split(target)
-	if name == "" || parent == "" {
-		return errors.New("the target must be a directory below the root")
-	}
-	// PutAs needs the parent to exist, or the tree would land in it directly.
-	if err := guestRun(ctx, client, mkdirCommand(windows, parent)); err != nil {
-		return fmt.Errorf("create %s: %w", parent, err)
-	}
-	if err := client.PutAs(ctx, mt.Source, parent, name); err != nil {
-		return err
-	}
-	if mt.Owner == "" {
-		return nil
-	}
-	if err := guestRun(ctx, client, []string{"chown", "-R", "--", mt.Owner, target}); err != nil {
-		return fmt.Errorf("make %s the owner of %s: %w", mt.Owner, mt.Target, err)
-	}
-	return nil
-}
-
-// mkdirCommand creates dir and its parents, and succeeds when it exists.
-func mkdirCommand(windows bool, dir string) []string {
-	if !windows {
-		return []string{"mkdir", "-p", dir}
-	}
-	quoted := "'" + strings.ReplaceAll(dir, "'", "''") + "'"
-	return []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-		"$ErrorActionPreference = 'Stop'; New-Item -ItemType Directory -Force -LiteralPath " + quoted + " | Out-Null"}
-}
-
-// guestRun runs a command in the guest and turns a failure into an error that
-// carries the command and the tail of its output.
-func guestRun(ctx context.Context, client agent.Client, cmd []string) error {
-	resp, err := client.Exec(ctx, cmd, nil, "", "")
-	if err != nil {
-		return err
-	}
-	if resp.ExitCode != 0 {
-		return fmt.Errorf("%s failed with exit code %d\n%s", cmd[0], resp.ExitCode, stepOutput(resp))
-	}
-	return nil
-}
-
-// checkProvision rejects steps the guest cannot run, so the mistake shows at
-// create and not at the first boot.
-func checkProvision(guestOS string, steps []config.Provision) error {
-	for _, s := range steps {
-		if _, err := provisionCommand(guestOS, s.Shell, "x"); err != nil {
-			return fmt.Errorf("provision step %q: %w", s.Name, err)
-		}
-		if s.User != "" && guestOS == image.OSWindows {
-			return fmt.Errorf("provision step %q: user is not supported on a Windows guest", s.Name)
-		}
-	}
-	return nil
-}
-
-// provisionCommand is the guest command line that runs a step's script with
-// the named shell. An empty shell means sh on Linux and PowerShell on Windows.
-// A shell the guest OS does not have is an error.
-func provisionCommand(guestOS, shell, script string) ([]string, error) {
-	windows := guestOS == image.OSWindows
-	if shell == "" {
-		shell = config.ShellSh
-		if windows {
-			shell = config.ShellPowerShell
-		}
-	}
-	switch {
-	case shell == config.ShellPowerShell && windows:
-		return []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script}, nil
-	case shell == config.ShellPowerShell:
-		return []string{"pwsh", "-NoProfile", "-NonInteractive", "-Command", script}, nil
-	case shell == config.ShellCmd && windows:
-		return []string{"cmd.exe", "/D", "/C", script}, nil
-	case shell == config.ShellSh && !windows:
-		return []string{"/bin/sh", "-c", script}, nil
-	case shell == config.ShellBash && !windows:
-		return []string{"/bin/bash", "-c", script}, nil
-	}
-	return nil, fmt.Errorf("shell %q is not available on a %s guest", shell, guestOS)
-}
-
-func runProvisionStep(ctx context.Context, client agent.Client, guestOS string, step config.Provision) error {
-	if step.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(step.Timeout))
-		defer cancel()
-	}
-	cmd, err := provisionCommand(guestOS, step.Shell, step.Run)
-	if err != nil {
-		return fmt.Errorf("provision step %q: %w", step.Name, err)
-	}
-	resp, err := client.Exec(ctx, cmd, step.Env, "", step.User)
-	if err != nil {
-		if ctx.Err() != nil && step.Timeout > 0 {
-			return fmt.Errorf("provision step %q timed out after %s", step.Name, step.Timeout)
-		}
-		return fmt.Errorf("provision step %q: %w", step.Name, err)
-	}
-	if resp.ExitCode != 0 {
-		return fmt.Errorf("provision step %q failed with exit code %d\n%s", step.Name, resp.ExitCode, stepOutput(resp))
-	}
-	return nil
-}
-
-// stepOutput is the tail of a failed step's output, for the error message.
-func stepOutput(r agent.Response) string {
-	out := strings.TrimSpace(string(r.Stderr))
-	if o := strings.TrimSpace(string(r.Stdout)); o != "" {
-		out = strings.TrimSpace(o + "\n" + out)
-	}
-	const maxOut = 2000
-	if len(out) > maxOut {
-		out = "..." + out[len(out)-maxOut:]
-	}
-	return out
+	return copyToGuest(ctx, client, guestOS, mt.Source, mt.Target, mt.Owner)
 }

@@ -794,41 +794,6 @@ func TestVZExecDefaults(t *testing.T) {
 	}
 }
 
-func TestVZIgnoresProvisionAndPorts(t *testing.T) {
-	ctx := context.Background()
-	v, _ := fixture(t, true)
-	s := spec("ign")
-	s.Config.Provision = []config.Provision{{Name: "p", Run: "true"}}
-	s.Config.Ports = []config.Port{{Host: config.PortRange{Start: 8000, End: 8001}, Guest: config.PortRange{Start: 80, End: 81}, Protocol: "tcp"}}
-	if _, err := v.Create(ctx, s); err != nil {
-		t.Fatalf("provision and ports must stay ignored: %v", err)
-	}
-}
-
-func TestVZRejectsWhatItCannotHonour(t *testing.T) {
-	ctx := context.Background()
-	v, _ := fixture(t, true)
-	for name, tt := range map[string]struct {
-		edit    func(*config.Config)
-		want    string
-		notImpl bool
-	}{
-		"copy mount": {func(c *config.Config) { c.Mounts[0].Mode = config.MountCopy; c.Mounts[0].ReadOnly = false }, "mounts[0] has mode copy", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := spec("rej-" + strings.ReplaceAll(name, " ", ""))
-			tt.edit(&s.Config)
-			_, err := v.Create(ctx, s)
-			if err == nil || !strings.Contains(err.Error(), tt.want) || errors.Is(err, ErrNotImplemented) != tt.notImpl {
-				t.Fatalf("err = %v", err)
-			}
-			if _, err := os.Stat(v.store.VMDir(s.Config.Name)); err == nil {
-				t.Error("a rejected create left a VM directory")
-			}
-		})
-	}
-}
-
 func TestVZExpandsMountSource(t *testing.T) {
 	ctx := context.Background()
 	v, _ := fixture(t, true)

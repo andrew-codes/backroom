@@ -10,4 +10,4 @@ Status: accepted (captain intent for issues 16, 24 to 27). Refines 0003 and 0005
 - VMs: `Create` clones `disk.img` and `aux.img` with `clonefile` (APFS copy-on-write) and writes a fresh machine identifier so two clones can run together.
 - Limit: Apple allows two concurrent macOS guests. `vzstore.CheckGuestLimit` counts live host pids and fails `Start` with `ErrGuestLimit` before launching a third.
 - One-time manual step: Setup Assistant needs a person (license, first account), then `scripts/vz/guest-install.sh` installs the agent as a LaunchDaemon. `scripts/vz/prepare-image.sh` drives it. Not automated on purpose: the license acceptance is the user's.
-- Not done: copy, snapshot, clone verbs, ports, provision, mount targets, Rosetta, audio, bridged networking, Intel hosts.
+- Not done: snapshot, clone verbs, mount targets (provision, ports and copy mounts: decision 0014), Rosetta, audio, bridged networking, Intel hosts.
