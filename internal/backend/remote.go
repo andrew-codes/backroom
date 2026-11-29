@@ -613,3 +613,20 @@ func (b *remoteBackend) cachedDiskSHA256(path string) (string, error) {
 	}
 	return sum, nil
 }
+
+// Pause is not supported on a remote hypervisor: freezing a shared lab guest
+// is left to its operators. The guest check keeps the owner isolation rule.
+func (b *remoteBackend) Pause(ctx context.Context, id string) error {
+	if _, err := b.guest(ctx, id); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: pause is not available on a %s host", ErrNotSupported, b.kind)
+}
+
+// Resume is not supported on a remote hypervisor; see Pause.
+func (b *remoteBackend) Resume(ctx context.Context, id string) error {
+	if _, err := b.guest(ctx, id); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: resume is not available on a %s host", ErrNotSupported, b.kind)
+}

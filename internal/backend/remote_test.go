@@ -566,6 +566,25 @@ func TestRemoteDeleteAlreadyGone(t *testing.T) {
 	}
 }
 
+func TestRemotePauseAndResumeNotSupported(t *testing.T) {
+	ctx := context.Background()
+	b, fake := newTestRemote(t)
+	if _, err := b.Create(ctx, rSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Pause(ctx, "web"); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("Pause = %v", err)
+	}
+	if err := b.Resume(ctx, "web"); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("Resume = %v", err)
+	}
+	// Another owner's guest stays invisible.
+	fake.guests["theirs"] = &remote.Guest{Name: "theirs", State: remote.StateRunning, Labels: remote.Labels{Owner: "bob"}}
+	if err := b.Pause(ctx, "theirs"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Pause of another owner's guest = %v", err)
+	}
+}
+
 func TestRemoteOwnerIsolation(t *testing.T) {
 	ctx := context.Background()
 	b, fake := newTestRemote(t)
