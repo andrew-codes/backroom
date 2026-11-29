@@ -121,7 +121,7 @@ func vzGuestOS(sp vzstore.Spec) string {
 
 func copyAll(ctx context.Context, client agent.Client, guestOS string, copies []vzstore.Copy) error {
 	for _, c := range copies {
-		if err := copyMount(ctx, client, guestOS, c.Source, c.Target, ""); err != nil {
+		if err := copyToGuest(ctx, client, guestOS, c.Source, c.Target, ""); err != nil {
 			return fmt.Errorf("copy %s to %s: %w", c.Source, c.Target, err)
 		}
 	}

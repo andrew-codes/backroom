@@ -16,9 +16,9 @@ import (
 // Provision steps and copy mounts run through the guest agent, so every driver
 // that reaches an agent shares this code: qemu (qemu_setup.go) and vz (vz_setup.go).
 
-// copyMount puts one host directory at the mount's target and, when the mount
+// copyToGuest puts one host directory at the mount's target and, when the mount
 // names an owner, hands the copied tree to that account.
-func copyMount(ctx context.Context, client agent.Client, guestOS, source, mountTarget, owner string) error {
+func copyToGuest(ctx context.Context, client agent.Client, guestOS, source, mountTarget, owner string) error {
 	windows := guestOS == image.OSWindows
 	target := mountTarget
 	if windows {

@@ -99,7 +99,7 @@ func (b *qemuBackend) copyMounts(ctx context.Context, rec *vmRecord, dir string,
 			guestOS = manifest.GuestOS()
 		}
 		copied = true
-		if err := copyMount(ctx, client, guestOS, mt.Source, mt.Target, mt.Owner); err != nil {
+		if err := copyMount(ctx, client, guestOS, mt); err != nil {
 			return fmt.Errorf("copy %s to %s: %w", mt.Source, mt.Target, err)
 		}
 	}
@@ -108,4 +108,9 @@ func (b *qemuBackend) copyMounts(ctx context.Context, rec *vmRecord, dir string,
 	}
 	rec.Copied = true
 	return b.save(dir, rec)
+}
+
+// copyMount puts one copy mount into the guest.
+func copyMount(ctx context.Context, client agent.Client, guestOS string, mt vmMount) error {
+	return copyToGuest(ctx, client, guestOS, mt.Source, mt.Target, mt.Owner)
 }
