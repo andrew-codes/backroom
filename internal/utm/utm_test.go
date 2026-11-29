@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -213,6 +214,9 @@ func TestSnapshots(t *testing.T) {
 }
 
 func TestOSAScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake osascript is a shell script")
+	}
 	dir := t.TempDir()
 	good := filepath.Join(dir, "good")
 	// The fake osascript echoes its stdin back so the test sees what was fed.

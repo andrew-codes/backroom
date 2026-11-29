@@ -93,15 +93,6 @@ var (
 
 var utmNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// newUTMDefault returns the utm driver with state under paths.Home.
-func newUTMDefault() (Backend, error) {
-	home, err := paths.Home()
-	if err != nil {
-		return nil, err
-	}
-	return newUTM(home, utm.Client{R: utm.OSAScript{}}, systemUTMHost{}), nil
-}
-
 // utmBackend runs each VM as a UTM virtual machine on UTM's QEMU backend and
 // keeps backroom's record of it in <home>/utm/<name>/. The guest agent speaks
 // over the VM's first serial port, which UTM serves as a localhost TCP port,

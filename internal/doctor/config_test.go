@@ -368,7 +368,7 @@ func TestUTMVersionChecks(t *testing.T) {
 	h := utmHost()
 	delete(h.paths, "/Applications/UTM.app")
 	h.env = map[string]string{"HOME": "/Users/me"}
-	h.paths["/Users/me/Applications/UTM.app"] = true
+	h.paths[filepath.Join("/Users/me", "Applications", "UTM.app")] = true
 	if b := backendNamed(t, Run(context.Background(), h), "utm"); !b.Ready {
 		t.Errorf("per-user UTM not found: %+v", b)
 	}
