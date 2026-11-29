@@ -25,6 +25,13 @@ type winHost struct {
 
 func (winHost) OS() string                      { return "windows" }
 func (winHost) LookPath(string) (string, error) { return "powershell.exe", nil }
+
+// Output keeps the real wsl.exe of a Windows runner out of the report: this
+// host has WSL broken, so only Hyper-V decides ready or not.
+func (winHost) Output(context.Context, string, ...string) (string, error) {
+	return "", errors.New("wsl.exe is not usable on this fake host")
+}
+
 func (w winHost) HyperV(_ context.Context) (hyperv.Preflight, error) {
 	return w.pf, nil
 }
