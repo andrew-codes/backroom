@@ -28,6 +28,16 @@ var ErrNotFound = errors.New("vm not found")
 // ErrExists is returned by Create when a VM with that name already exists.
 var ErrExists = errors.New("vm already exists")
 
+// ErrRunning is returned by Snapshot, Restore and Clone when the VM is running.
+// Disk-level copies of a running VM would be torn, so the caller stops it first.
+var ErrRunning = errors.New("vm is running")
+
+// ErrSnapshotNotFound is returned when a VM has no snapshot of that name.
+var ErrSnapshotNotFound = errors.New("snapshot not found")
+
+// ErrSnapshotExists is returned by Snapshot when the VM already has one of that name.
+var ErrSnapshotExists = errors.New("snapshot already exists")
+
 // ErrUnsupportedPlatform is returned by Default on a GOOS with no driver.
 var ErrUnsupportedPlatform = errors.New("no backend for this platform")
 
@@ -98,10 +108,12 @@ type CopyRequest struct {
 	ToGuest   bool
 }
 
-// Snapshot is a named point-in-time copy of a VM's disk state.
+// Snapshot is a named point-in-time copy of a VM's disk state. It holds disk
+// contents only, never guest memory or CPU state.
 type Snapshot struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Created time.Time `json:"created,omitzero"`
 }
 
 // InputEvent is synthetic keyboard or pointer input sent to the guest only,
@@ -168,9 +180,21 @@ type Backend interface {
 	// command buffered instead.
 	ExecStream(ctx context.Context, id string, req ExecRequest, stdout, stderr io.Writer) (int, error)
 	Copy(ctx context.Context, id string, req CopyRequest) error
-	// Snapshot records the VM's current disk state under name.
+	// Snapshot records the VM's current disk state under name, copy-on-write.
+	// The VM must be stopped (ErrRunning otherwise). A second snapshot of the
+	// same name is ErrSnapshotExists.
 	Snapshot(ctx context.Context, id, name string) (Snapshot, error)
-	// Clone creates a new VM from a copy-on-write copy of an existing one.
+	// Snapshots lists the VM's snapshots, oldest first.
+	Snapshots(ctx context.Context, id string) ([]Snapshot, error)
+	// Restore returns the VM's disk to the named snapshot and discards every
+	// write since. The snapshot is kept, so it can be restored again. The VM
+	// must be stopped (ErrRunning otherwise).
+	Restore(ctx context.Context, id, name string) error
+	// DeleteSnapshot removes a snapshot and frees the disk space only it used.
+	DeleteSnapshot(ctx context.Context, id, name string) error
+	// Clone creates a new VM, name, from a copy-on-write copy of the disk of
+	// an existing one (a branch). The source must be stopped (ErrRunning
+	// otherwise); the new VM is created stopped and the two then diverge.
 	Clone(ctx context.Context, id, name string) (VM, error)
 	Status(ctx context.Context, id string) (Status, error)
 	// List returns every VM the backend knows, sorted by name.

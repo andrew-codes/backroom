@@ -114,6 +114,11 @@ func TestStubCommandsReturnNotImplemented(t *testing.T) {
 		{"exec", "demo", "--", "echo", "hi"},
 		{"cp", "a.txt", "demo:/tmp/a.txt"},
 		{"screenshot", "demo", "--file", "x.png"},
+		{"snapshot", "create", "s", "demo"},
+		{"snapshot", "ls", "demo"},
+		{"snapshot", "rm", "s", "demo"},
+		{"restore", "s", "demo"},
+		{"branch", "kid", "demo"},
 	}
 	for _, args := range tests {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {

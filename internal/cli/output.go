@@ -25,6 +25,7 @@ const (
 	codeInvalidConfig  = "invalid_config"
 	codeNotFound       = "not_found"
 	codeExists         = "exists"
+	codeRunning        = "running"
 )
 
 // exitError carries a process exit code that is not a backroom failure, such
@@ -49,10 +50,12 @@ func classify(err error) (code string, details []string, exit int) {
 	switch {
 	case errors.Is(err, backend.ErrNotImplemented):
 		return codeNotImplemented, nil, ExitNotImplemented
-	case errors.Is(err, backend.ErrNotFound), errors.Is(err, image.ErrNotFound):
+	case errors.Is(err, backend.ErrNotFound), errors.Is(err, backend.ErrSnapshotNotFound), errors.Is(err, image.ErrNotFound):
 		return codeNotFound, nil, ExitError
-	case errors.Is(err, backend.ErrExists):
+	case errors.Is(err, backend.ErrExists), errors.Is(err, backend.ErrSnapshotExists):
 		return codeExists, nil, ExitError
+	case errors.Is(err, backend.ErrRunning):
+		return codeRunning, nil, ExitError
 	case errors.As(err, &ve):
 		return codeInvalidConfig, ve.Problems, ExitError
 	default:

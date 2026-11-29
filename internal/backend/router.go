@@ -240,6 +240,33 @@ func (r *Router) Snapshot(ctx context.Context, id, name string) (Snapshot, error
 	return b.Snapshot(ctx, id, name)
 }
 
+// Snapshots forwards to the owning driver.
+func (r *Router) Snapshots(ctx context.Context, id string) ([]Snapshot, error) {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return b.Snapshots(ctx, id)
+}
+
+// Restore forwards to the owning driver.
+func (r *Router) Restore(ctx context.Context, id, name string) error {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return err
+	}
+	return b.Restore(ctx, id, name)
+}
+
+// DeleteSnapshot forwards to the owning driver.
+func (r *Router) DeleteSnapshot(ctx context.Context, id, name string) error {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return err
+	}
+	return b.DeleteSnapshot(ctx, id, name)
+}
+
 // Clone forwards to the owning driver.
 func (r *Router) Clone(ctx context.Context, id, name string) (VM, error) {
 	b, err := r.owner(ctx, id)

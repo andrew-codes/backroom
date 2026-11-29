@@ -15,13 +15,13 @@ backroom talks directly to the hypervisor built into each operating system. Each
 | Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, cp, screenshot, mounts, provision, ports; amd64 and arm64 guests |
 
-All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, clone (copy-on-write), status, screenshot and input.
+All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, restore, branch (copy-on-write), status, screenshot and input. Snapshot, restore and branch are disk-level on every backend; see [Snapshots and branches](../concepts/snapshots-and-branches.md).
 
 Each backend must keep the host usable: input and screenshots target the guest only and never move the host cursor or take focus.
 
 ## Linux (QEMU/KVM)
 
-Implemented today: create, start, stop, delete, exec, copy, status, list and screenshot, and the `mounts`, `ports` and `provision` parts of the config. Snapshot, clone and input still return "not implemented".
+Implemented today: create, start, stop, delete, exec, copy, status, list, screenshot, snapshot, restore and branch, and the `mounts`, `ports` and `provision` parts of the config. Input still returns "not implemented".
 
 Requirements:
 
@@ -43,11 +43,12 @@ How it works:
 - `cp` copies a file or directory between host and guest with the rules of `cp -r` (see the [CLI reference](../cli/index.md#cp)). The VM must be running.
 - `screenshot` uses QEMU's QMP `screendump` on a virtual VGA card, so it captures the guest display only.
 - `down` powers the guest off immediately, like pulling the plug. VMs are ephemeral, so the guest does not get to flush.
+- `snapshot`, `restore` and `branch` freeze the qcow2 overlay into a read-only layer under `<state dir>/layers/` and put a new empty overlay on top. They need `qemu-img`.
 - Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 2 minutes.
 
 ## Windows (Hyper-V)
 
-Implemented today: create, start, stop, delete, exec, status, list and screenshot. Copy, snapshot, clone and input still return "not implemented", as do `mounts` (share and copy), `provision` and `ports` in the config (the VM is not created if the config uses them).
+Implemented today: create, start, stop, delete, exec, status, list, screenshot, snapshot, restore and branch. Copy and input still return "not implemented", as do `mounts` (share and copy), `provision` and `ports` in the config (the VM is not created if the config uses them).
 
 Requirements:
 
@@ -64,6 +65,7 @@ How it works:
 - `exec` talks to the backroom guest agent over the guest's COM1, which Hyper-V exposes to the host as the named pipe `\\.\pipe\backroom-<name>`. No guest network is needed, and it works for Windows and Linux guests alike. `up` returns once the agent answers.
 - `screenshot` asks Hyper-V for a frame of the guest's video console (`GetVirtualSystemThumbnailImage`), so it captures the guest display only and never opens `vmconnect`.
 - `down` turns the VM off immediately, like pulling the plug, then removes it from Hyper-V and deletes its files.
+- `snapshot`, `restore` and `branch` freeze the differencing VHDX into a read-only layer under `<state dir>/layers/` and create a new differencing disk at the same path; a branch is a new VM over the same layer. The VM must be `Off`. This path has unit tests but has not been run against a live Hyper-V host yet.
 - Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 2 minutes.
 
 ### Build a Hyper-V image

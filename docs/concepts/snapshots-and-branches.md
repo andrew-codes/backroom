@@ -1,0 +1,51 @@
+---
+title: Snapshots and branches
+order: 3
+---
+
+# Snapshots and branches
+
+A **snapshot** is a named copy of a VM's disk. `restore` puts the disk back. A **branch** is a new VM that starts from a copy of another VM's disk. All three are copy-on-write on every backend, so they are instant and cost disk space only as the guest writes afterwards.
+
+```sh
+backroom up                              # boot and prepare the guest
+backroom exec web-tests -- ./install-deps.sh
+backroom snapshot create ready --stop    # stop it and snapshot the prepared disk
+backroom up                              # run a test
+backroom restore ready --stop            # throw the changes away, back to "ready"
+backroom branch web-tests-b --stop       # a second VM from the same prepared disk
+backroom up web-tests-b
+```
+
+## What is saved
+
+Disk only. Memory, CPU state and running processes are never saved, so a restored or branched VM boots fresh from the saved disk. Some backends may offer saving memory later; do not rely on it.
+
+The VM must be stopped. A running VM is refused with an error that names `--stop`; with `--stop`, backroom powers the guest off first. That is the same immediate power-off as `down`, like pulling the plug: the guest does not flush, so what the snapshot holds is what had reached the disk. Stop the guest cleanly yourself first (for example `backroom exec web-tests -- sync`) when that matters.
+
+After `restore` the VM is left stopped. Run `backroom up` to boot it again; `provision` steps do not run again if they had finished when the snapshot was taken.
+
+## Branches share an identity
+
+A branch has the same hostname, machine id, SSH host keys and Windows SID as its source, because its disk is the same. macOS guests get a new hardware machine identifier. On `qemu`, a branch does not inherit the source's `ports` forwards, so a source and its branches can run together without fighting over host ports. Remapping forwards for a branch is not supported yet.
+
+Regenerate whatever must be unique inside the guest before running several branches side by side on one network.
+
+## How it works
+
+| Backend | Method |
+| --- | --- |
+| `qemu` | The VM's qcow2 disk is an overlay. A snapshot or branch freezes it as a read-only layer and puts a new empty overlay on top. |
+| `hyperv` | The same, with differencing VHDX files. Hyper-V checkpoints are not used, because deleting one merges its disk into its parent. |
+| `vz` | APFS clones of the disk, auxiliary storage and UEFI variables. Needs an APFS volume to be copy-on-write; elsewhere it falls back to a full copy. |
+
+On `qemu` and `hyperv`, layers live in `<state dir>/layers/` and are shared: deleting a VM or a snapshot never breaks another VM or branch. A layer is deleted once no VM, snapshot or branch reaches it. Layers left by an interrupted command are removed by the next snapshot, restore, delete or `down`, once they are 10 minutes old. On `vz`, snapshots live inside the VM's directory and go away with it; a half-made one is removed by the next snapshot command.
+
+Deep chains cost a little read speed on `qemu` and `hyperv`, since a read may walk the layers. Delete snapshots you no longer need.
+
+On `qemu`, a guest's UEFI variables and TPM state (Windows guests, and arm64 guests that boot from UEFI) are small files next to the disk. A snapshot keeps a copy of them in the VM's directory, `restore` puts them back, and a branch gets its own copy.
+
+## Not covered
+
+- Saving running memory.
+- Moving a snapshot between hosts.

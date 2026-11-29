@@ -74,6 +74,8 @@ type hypervRecord struct {
 	// Exec holds the definition's exec defaults: secret references, not values.
 	Exec  config.ExecDefaults `json:"exec,omitzero"`
 	State State               `json:"state"`
+	// diskChain is the snapshot and branch state of the disk (layers.go).
+	diskChain
 }
 
 func (b *hypervBackend) vmDir(id string) string { return filepath.Join(paths.VMs(b.home), id) }
@@ -299,7 +301,11 @@ func (b *hypervBackend) Delete(ctx context.Context, id string) error {
 	if err := b.ctl.RemoveVM(ctx, id); err != nil {
 		return fmt.Errorf("remove vm: %w", err)
 	}
-	return os.RemoveAll(b.vmDir(id))
+	if err := os.RemoveAll(b.vmDir(id)); err != nil {
+		return err
+	}
+	b.collectLayers()
+	return nil
 }
 
 func (b *hypervBackend) requireRunning(ctx context.Context, id string) error {

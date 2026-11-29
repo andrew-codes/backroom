@@ -143,21 +143,28 @@ func splitImageName(s string) (name, tag string) {
 func newUpCmd(d Deps, opts *options) *cobra.Command {
 	var wait bool
 	cmd := &cobra.Command{
-		Use:   "up",
+		Use:   "up [name]",
 		Short: "Create and start the VM described by the definition file",
 		Long: "Create the VM from the definition file if it does not exist, start it and wait until the guest agent answers. Safe to repeat: an existing VM is started, a running one is left alone. " +
-			"With --wait it then runs the definition's ready probe in the guest until it exits 0, and fails with the last probe error once the probe's retries are used up.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := config.Load(opts.config)
-			if err != nil {
-				return err
-			}
+			"With --wait it then runs the definition's ready probe in the guest until it exits 0, and fails with the last probe error once the probe's retries are used up. " +
+			"With a name, start that existing VM instead (for example a branch) without reading the definition file; it is never created.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
 			b, err := d.Backend()
 			if err != nil {
 				return err
 			}
 			ctx := cmd.Context()
+			if len(args) == 1 {
+				if wait {
+					return errors.New("--wait needs the definition file's ready probe and cannot be combined with a VM name")
+				}
+				return startExisting(ctx, d, opts, b, args[0])
+			}
+			c, err := config.Load(opts.config)
+			if err != nil {
+				return err
+			}
 			if _, err := b.Status(ctx, c.Name); errors.Is(err, backend.ErrNotFound) {
 				if err := createVM(ctx, d, b, *c); err != nil {
 					return err
@@ -195,6 +202,21 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, "block until the definition's ready probe passes (without a probe: until the guest agent answers)")
 	return cmd
+}
+
+// startExisting starts the VM called name, which must exist.
+func startExisting(ctx context.Context, d Deps, opts *options, b backend.Backend, name string) error {
+	if _, err := b.Status(ctx, name); err != nil {
+		return err
+	}
+	if err := b.Start(ctx, name); err != nil {
+		return err
+	}
+	st, err := b.Status(ctx, name)
+	if err != nil {
+		return err
+	}
+	return writeStatus(d, opts, st)
 }
 
 // createVM resolves the image for c (unless the driver owns its images) and

@@ -37,6 +37,13 @@ func (s stub) Copy(context.Context, string, CopyRequest) error { return s.notImp
 func (s stub) Snapshot(context.Context, string, string) (Snapshot, error) {
 	return Snapshot{}, s.notImplemented("snapshot")
 }
+func (s stub) Snapshots(context.Context, string) ([]Snapshot, error) {
+	return nil, s.notImplemented("snapshot")
+}
+func (s stub) Restore(context.Context, string, string) error { return s.notImplemented("restore") }
+func (s stub) DeleteSnapshot(context.Context, string, string) error {
+	return s.notImplemented("snapshot")
+}
 func (s stub) Clone(context.Context, string, string) (VM, error) {
 	return VM{}, s.notImplemented("clone")
 }

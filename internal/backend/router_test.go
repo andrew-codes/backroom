@@ -71,9 +71,14 @@ func (f *fake) Copy(context.Context, string, CopyRequest) error { return nil }
 func (f *fake) Snapshot(context.Context, string, string) (Snapshot, error) {
 	return Snapshot{ID: f.name}, nil
 }
-func (f *fake) Clone(_ context.Context, _, name string) (VM, error) { return VM{ID: name}, nil }
-func (f *fake) Screenshot(context.Context, string) ([]byte, error)  { return []byte(f.name), nil }
-func (f *fake) Input(context.Context, string, InputEvent) error     { return nil }
+func (f *fake) Snapshots(context.Context, string) ([]Snapshot, error) {
+	return []Snapshot{{ID: f.name}}, nil
+}
+func (f *fake) Restore(context.Context, string, string) error        { return nil }
+func (f *fake) DeleteSnapshot(context.Context, string, string) error { return nil }
+func (f *fake) Clone(_ context.Context, _, name string) (VM, error)  { return VM{ID: name}, nil }
+func (f *fake) Screenshot(context.Context, string) ([]byte, error)   { return []byte(f.name), nil }
+func (f *fake) Input(context.Context, string, InputEvent) error      { return nil }
 
 func newTestRouter(t *testing.T, vz, q Backend) *Router {
 	t.Helper()
@@ -146,6 +151,15 @@ func TestRouterForwardsToOwner(t *testing.T) {
 	if s, err := r.Snapshot(ctx, "win", "s"); err != nil || s.ID != "qemu" {
 		t.Errorf("Snapshot = %+v, %v", s, err)
 	}
+	if ss, err := r.Snapshots(ctx, "win"); err != nil || len(ss) != 1 || ss[0].ID != "qemu" {
+		t.Errorf("Snapshots = %+v, %v", ss, err)
+	}
+	if err := r.Restore(ctx, "win", "s"); err != nil {
+		t.Error(err)
+	}
+	if err := r.DeleteSnapshot(ctx, "win", "s"); err != nil {
+		t.Error(err)
+	}
 	if vm, err := r.Clone(ctx, "win", "c"); err != nil || vm.ID != "c" {
 		t.Errorf("Clone = %+v, %v", vm, err)
 	}
@@ -191,6 +205,25 @@ func TestRouterOwnerErrors(t *testing.T) {
 	}
 	if _, err := NewRouter("hyperv", map[string]Factory{}); err == nil {
 		t.Error("an unregistered default must be rejected")
+	}
+	// Every verb forwarded to an owner reports a failed owner lookup.
+	if _, err := r.Snapshot(ctx, "x", "s"); !errors.Is(err, boom) {
+		t.Errorf("Snapshot err = %v", err)
+	}
+	if _, err := r.Snapshots(ctx, "x"); !errors.Is(err, boom) {
+		t.Errorf("Snapshots err = %v", err)
+	}
+	if err := r.Restore(ctx, "x", "s"); !errors.Is(err, boom) {
+		t.Errorf("Restore err = %v", err)
+	}
+	if err := r.DeleteSnapshot(ctx, "x", "s"); !errors.Is(err, boom) {
+		t.Errorf("DeleteSnapshot err = %v", err)
+	}
+	if _, err := r.Clone(ctx, "x", "c"); !errors.Is(err, boom) {
+		t.Errorf("Clone err = %v", err)
+	}
+	if err := r.Stop(ctx, "x"); !errors.Is(err, boom) {
+		t.Errorf("Stop err = %v", err)
 	}
 }
 
