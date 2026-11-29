@@ -29,15 +29,31 @@ type fakeGuest struct {
 	stopped bool
 	keys    int
 	agent   bool
+	paused  bool
 }
 
 func (g *fakeGuest) State() string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.stopped {
+	switch {
+	case g.stopped:
 		return vzhost.StateStopped
+	case g.paused:
+		return vzhost.StatePaused
 	}
 	return vzhost.StateRunning
+}
+func (g *fakeGuest) Pause() error {
+	g.mu.Lock()
+	g.paused = true
+	g.mu.Unlock()
+	return nil
+}
+func (g *fakeGuest) Resume() error {
+	g.mu.Lock()
+	g.paused = false
+	g.mu.Unlock()
+	return nil
 }
 func (g *fakeGuest) RequestStop() (bool, error) {
 	g.mu.Lock()

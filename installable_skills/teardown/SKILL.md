@@ -57,6 +57,8 @@ None beyond a working `backroom`. `backroom doctor` is not needed to delete.
 - By default it powers off right away, like pulling the plug. The guest does not flush.
 - With `stop_timeout: 30s` in the definition, `down` first asks the guest to shut down and waits up to that long, then forces it off. That setting is read only when the VM you remove is the one the `-c` definition names. A `down` of a different VM uses the driver default (`vz` waits 5 seconds). A driver that cannot ask a guest to stop fails with exit 2 and leaves the VM alone.
 
+A paused VM (see `backroom pause`) is still a VM: `down` removes it, and the stop works from the paused state on every driver (verified live on `qemu` and `vz`). Do not leave a VM paused and forget it, because it keeps its memory until you `down` it.
+
 ## Leaks to look for
 
 | Source | What leaks | Fix |
@@ -66,6 +68,7 @@ None beyond a working `backroom`. `backroom doctor` is not needed to delete.
 | `up --wait` probe failure | the VM stays running on purpose so you can look at it | inspect, then `down` |
 | `branch` and `snapshot` | stopped branch VMs and snapshots | `down` each branch, `snapshot rm` each snapshot |
 | failed `provision` | the VM is stopped, not deleted | `down` it |
+| `pause` and no `resume` | the VM stays in `ls` as `paused`, holding its memory | `down` it, or `resume` it first |
 
 ## A cleanup pattern for scripts
 

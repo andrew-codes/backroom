@@ -209,6 +209,30 @@ func TestStateAndCtrlAltDel(t *testing.T) {
 	}
 }
 
+func TestSetPaused(t *testing.T) {
+	sock := filepath.Join(shortDir(t), "api.sock")
+	api := &fakeAPI{fail: map[string]string{}}
+	api.serve(t, sock)
+	c := NewClient(sock)
+	for paused, want := range map[bool]string{true: "Paused", false: "Resumed"} {
+		if err := c.SetPaused(context.Background(), paused); err != nil {
+			t.Fatal(err)
+		}
+		api.mu.Lock()
+		last := api.calls[len(api.calls)-1]
+		api.mu.Unlock()
+		if last.Method != http.MethodPatch || last.Path != "/vm" || last.Body["state"] != want {
+			t.Errorf("paused=%v sent %+v, want PATCH /vm state %s", paused, last, want)
+		}
+	}
+	api.mu.Lock()
+	api.fail["/vm"] = "not allowed"
+	api.mu.Unlock()
+	if err := c.SetPaused(context.Background(), true); err == nil || !strings.Contains(err.Error(), "not allowed") {
+		t.Errorf("monitor fault: %v", err)
+	}
+}
+
 func TestWaitReady(t *testing.T) {
 	dir := shortDir(t)
 	sock := filepath.Join(dir, "api.sock")

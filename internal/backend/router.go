@@ -289,6 +289,24 @@ func (r *Router) Clone(ctx context.Context, id, name string) (VM, error) {
 	return b.Clone(ctx, id, name)
 }
 
+// Pause forwards to the owning driver.
+func (r *Router) Pause(ctx context.Context, id string) error {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return err
+	}
+	return b.Pause(ctx, id)
+}
+
+// Resume forwards to the owning driver.
+func (r *Router) Resume(ctx context.Context, id string) error {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return err
+	}
+	return b.Resume(ctx, id)
+}
+
 // Status forwards to the owning driver.
 func (r *Router) Status(ctx context.Context, id string) (Status, error) {
 	b, err := r.owner(ctx, id)

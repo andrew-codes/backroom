@@ -43,11 +43,27 @@ func checkVZDefinition(c config.Config, guestOS string, agentReady bool) (mounts
 	return nil, provision
 }
 
+// checkVZDisplay rejects a display section the vz driver cannot apply to this
+// guest: a macOS guest takes a density, a Linux guest has none to set.
+func checkVZDisplay(c config.Config, guestOS string) error {
+	maxScale := 2
+	if guestOS == image.OSLinux {
+		maxScale = 1
+	}
+	return checkDisplay("the vz driver on a "+guestOS+" guest", c.Display, "", maxScale)
+}
+
 // applyVZDefinition records the definition's mounts, ports and provision steps
 // in the VM spec: shares for the host process, copies and provision steps for
 // the first boot, port forwards for the host process, and the MAC address that
 // lets the host process find the guest on the NAT network.
 func applyVZDefinition(sp *vzstore.Spec, c config.Config) error {
+	if c.Display.HasSize() {
+		sp.Width, sp.Height = c.Display.Width, c.Display.Height
+	}
+	if c.Display.Scale > 0 {
+		sp.PPI = displayScalePPI * c.Display.Scale
+	}
 	for _, m := range c.Mounts {
 		abs, err := m.ResolveSource()
 		if err != nil {

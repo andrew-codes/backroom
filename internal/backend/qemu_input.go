@@ -23,12 +23,15 @@ func (b *qemuBackend) Input(ctx context.Context, id string, ev InputEvent) error
 	if err := validateInput(ev); err != nil {
 		return err
 	}
-	_, dir, err := b.load(id)
+	rec, dir, err := b.load(id)
 	if err != nil {
 		return err
 	}
 	if _, running := b.livePID(dir); !running {
 		return fmt.Errorf("vm %q is not running", id)
+	}
+	if rec.State == StatePaused {
+		return pausedErr(id)
 	}
 	q, err := qemu.DialQMP(ctx, filepath.Join(dir, "qmp.sock"))
 	if err != nil {

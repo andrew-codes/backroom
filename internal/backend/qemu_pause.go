@@ -1,0 +1,53 @@
+//go:build linux || darwin
+
+package backend
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+
+	"github.com/andrew-codes/backroom/internal/qemu"
+)
+
+// Pause freezes the guest with the QMP stop command: the vCPUs halt and the
+// qemu process keeps the guest's memory, so Resume continues where it left off.
+// The state is recorded in vm.json, which is how exec, cp and up know to refuse
+// while the VM is paused.
+func (b *qemuBackend) Pause(ctx context.Context, id string) error {
+	return b.setPaused(ctx, id, true)
+}
+
+// Resume continues a paused guest with the QMP cont command.
+func (b *qemuBackend) Resume(ctx context.Context, id string) error {
+	return b.setPaused(ctx, id, false)
+}
+
+func (b *qemuBackend) setPaused(ctx context.Context, id string, pause bool) error {
+	rec, dir, err := b.load(id)
+	if err != nil {
+		return err
+	}
+	if _, running := b.livePID(dir); !running {
+		return fmt.Errorf("vm %q is not running", id)
+	}
+	cmd, want := "cont", StateRunning
+	if pause {
+		cmd, want = "stop", StatePaused
+	}
+	// Send the command even when the record already says it is done: a pause
+	// by another tool leaves the record behind, and both commands are idempotent.
+	q, err := qemu.DialQMP(ctx, filepath.Join(dir, "qmp.sock"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = q.Close() }()
+	if _, err := q.Execute(cmd, nil); err != nil {
+		return err
+	}
+	if rec.State == want {
+		return nil
+	}
+	rec.State = want
+	return b.save(dir, rec)
+}

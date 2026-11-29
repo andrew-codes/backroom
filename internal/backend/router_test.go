@@ -80,6 +80,22 @@ func (f *fake) Clone(_ context.Context, _, name string) (VM, error)  { return VM
 func (f *fake) Screenshot(context.Context, string) ([]byte, error)   { return []byte(f.name), nil }
 func (f *fake) Input(context.Context, string, InputEvent) error      { return nil }
 
+// pauseFake records Pause and Resume and fails them on demand.
+type pauseFake struct {
+	*fake
+	calls []string
+	err   error
+}
+
+func (f *pauseFake) Pause(_ context.Context, id string) error {
+	f.calls = append(f.calls, "pause:"+id)
+	return f.err
+}
+func (f *pauseFake) Resume(_ context.Context, id string) error {
+	f.calls = append(f.calls, "resume:"+id)
+	return f.err
+}
+
 func newTestRouter(t *testing.T, vz, q Backend) *Router {
 	t.Helper()
 	r, err := NewRouter("vz", map[string]Factory{
@@ -342,5 +358,46 @@ func TestRouterStopGraceful(t *testing.T) {
 	}
 	if err := r.StopGraceful(ctx, "ghost", time.Second); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown vm: %v", err)
+	}
+}
+
+func TestRouterPauseAndResumeForwardToOwner(t *testing.T) {
+	ctx := context.Background()
+	vz := &pauseFake{fake: newFake("vz", "mac")}
+	q := &pauseFake{fake: newFake("qemu", "win")}
+	r := newTestRouter(t, vz, q)
+	if err := r.Pause(ctx, "win"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Resume(ctx, "win"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Pause(ctx, "mac"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(q.calls, ","); got != "pause:win,resume:win" {
+		t.Errorf("qemu calls = %s", got)
+	}
+	if got := strings.Join(vz.calls, ","); got != "pause:mac" {
+		t.Errorf("vz calls = %s", got)
+	}
+	if err := r.Pause(ctx, "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown vm: %v", err)
+	}
+	if err := r.Resume(ctx, "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown vm: %v", err)
+	}
+	q.err = ErrNotSupported
+	if err := r.Pause(ctx, "win"); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("driver error must pass through: %v", err)
+	}
+}
+
+func TestStubPauseIsNotImplemented(t *testing.T) {
+	s := NewStub("x")
+	for _, err := range []error{s.Pause(context.Background(), "a"), s.Resume(context.Background(), "a")} {
+		if !errors.Is(err, ErrNotImplemented) {
+			t.Errorf("stub: %v", err)
+		}
 	}
 }

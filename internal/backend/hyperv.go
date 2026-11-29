@@ -34,6 +34,8 @@ type hypervControl interface {
 	CreateVM(ctx context.Context, s hyperv.VMSpec) error
 	StartVM(ctx context.Context, name string) error
 	StopVM(ctx context.Context, name string) error
+	PauseVM(ctx context.Context, name string) error
+	ResumeVM(ctx context.Context, name string) error
 	ShutdownVM(ctx context.Context, name string) error
 	RemoveVM(ctx context.Context, name string) error
 	VMStates(ctx context.Context) (map[string]string, error)
@@ -91,6 +93,8 @@ type hypervRecord struct {
 	// Copied is set once the copy mounts were made on first boot.
 	Copied bool          `json:"copied,omitempty"`
 	Ports  []config.Port `json:"ports,omitempty"`
+	// Display is the definition's display section, kept so a branch gets the same screen.
+	Display config.Display `json:"display,omitzero"`
 	// Provision are the first-boot steps; Provisioned is set once they all ran.
 	Provision   []config.Provision `json:"provision,omitempty"`
 	Provisioned bool               `json:"provisioned,omitempty"`
@@ -156,6 +160,9 @@ func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	if manifest.Disk == "" || manifest.DiskFormat != "vhdx" {
 		return VM{}, errors.New("hyper-v needs an image with a vhdx disk (disk_format \"vhdx\"); it cannot boot a bare kernel or a qcow2 or raw disk")
 	}
+	if err := checkDisplay("the hyperv driver", c.Display, "", 1); err != nil {
+		return VM{}, err
+	}
 	if err := FirstDefinitionError(config.BackendHyperV, Guest{OS: manifest.GuestOS(), AgentReady: true}, c); err != nil {
 		return VM{}, err
 	}
@@ -205,6 +212,7 @@ func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 		Name: c.Name, Dir: filepath.Join(dir, "hv"), DiskPath: disk, CPUs: c.Resources.CPUs,
 		MemoryBytes: uint64(c.Resources.Memory), Switch: b.vmSwitch,
 		NoNetwork: c.Network.Mode == config.NetworkNone,
+		Width:     c.Display.Width, Height: c.Display.Height,
 	}
 	if err := b.ctl.CreateVM(ctx, vm); err != nil {
 		return VM{}, fmt.Errorf("create vm: %w", err)
@@ -212,7 +220,7 @@ func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	rec := &hypervRecord{
 		ID: c.Name, Created: time.Now().UTC(), ImagePath: spec.ImagePath,
 		CPUs: c.Resources.CPUs, MemoryMiB: uint64(c.Resources.Memory / config.MiB), Exec: c.ExecDefaults(), State: StateCreated,
-		Mounts: mounts, Ports: c.Ports, Provision: c.Provision,
+		Mounts: mounts, Ports: c.Ports, Provision: c.Provision, Display: c.Display,
 	}
 	if err := b.save(dir, rec); err != nil {
 		_ = b.ctl.RemoveVM(context.WithoutCancel(ctx), c.Name)
@@ -242,6 +250,9 @@ func (b *hypervBackend) Start(ctx context.Context, id string) error {
 	state, err := b.hostState(ctx, id)
 	if err != nil {
 		return err
+	}
+	if state == hypervPaused {
+		return pausedErr(id)
 	}
 	if state == "Running" {
 		return nil
@@ -283,6 +294,47 @@ func (b *hypervBackend) Start(ctx context.Context, id string) error {
 	return b.save(dir, rec)
 }
 
+// hypervPaused is the state Hyper-V reports after Suspend-VM.
+const hypervPaused = "Paused"
+
+// Pause suspends the VM with Suspend-VM. The guest's memory stays in the host,
+// so Resume continues where it left off; nothing is written to disk.
+func (b *hypervBackend) Pause(ctx context.Context, id string) error {
+	return b.setPaused(ctx, id, true)
+}
+
+// Resume continues a VM that Pause suspended.
+func (b *hypervBackend) Resume(ctx context.Context, id string) error {
+	return b.setPaused(ctx, id, false)
+}
+
+func (b *hypervBackend) setPaused(ctx context.Context, id string, pause bool) error {
+	rec, dir, err := b.load(id)
+	if err != nil {
+		return err
+	}
+	state, err := b.hostState(ctx, id)
+	if err != nil {
+		return err
+	}
+	verb, from, to, run, want := "resume", hypervPaused, "Running", b.ctl.ResumeVM, StateRunning
+	if pause {
+		verb, from, to, run, want = "pause", "Running", hypervPaused, b.ctl.PauseVM, StatePaused
+	}
+	switch state {
+	case to:
+		return nil // already there
+	case from:
+	default:
+		return fmt.Errorf("vm %q is not running", id)
+	}
+	if err := run(ctx, id); err != nil {
+		return fmt.Errorf("%s vm: %w", verb, err)
+	}
+	rec.State = want
+	return b.save(dir, rec)
+}
+
 // hostState is the Hyper-V state of the VM, or "" when Hyper-V has no such VM.
 func (b *hypervBackend) hostState(ctx context.Context, id string) (string, error) {
 	states, err := b.ctl.VMStates(ctx)
@@ -319,6 +371,9 @@ func (b *hypervBackend) StopGraceful(ctx context.Context, id string, grace time.
 	if _, _, err := b.load(id); err != nil {
 		return err
 	}
+	if state, err := b.hostState(ctx, id); err == nil && state == hypervPaused {
+		_ = b.ctl.ResumeVM(ctx, id)
+	}
 	sctx, cancel := context.WithTimeout(ctx, grace)
 	_ = b.ctl.ShutdownVM(sctx, id)
 	cancel()
@@ -351,6 +406,9 @@ func (b *hypervBackend) requireRunning(ctx context.Context, id string) error {
 	state, err := b.hostState(ctx, id)
 	if err != nil {
 		return err
+	}
+	if state == hypervPaused {
+		return pausedErr(id)
 	}
 	if state != "Running" {
 		return fmt.Errorf("vm %q is not running", id)
@@ -407,9 +465,12 @@ func (b *hypervBackend) Status(ctx context.Context, id string) (Status, error) {
 
 // reconcile merges the Hyper-V state into the saved record.
 func (b *hypervBackend) reconcile(rec *hypervRecord, dir, hostState string) (Status, error) {
-	if hostState == "Running" {
+	switch {
+	case hostState == "Running":
 		rec.State = StateRunning
-	} else if rec.State == StateRunning {
+	case hostState == hypervPaused:
+		rec.State = StatePaused
+	case rec.State == StateRunning || rec.State == StatePaused:
 		rec.State = StateStopped // the VM went away without a Stop
 		if err := b.save(dir, rec); err != nil {
 			return Status{}, err

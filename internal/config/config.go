@@ -33,7 +33,9 @@ type Config struct {
 	Mounts    []Mount   `yaml:"mounts,omitempty" json:"mounts,omitempty"`
 	Ports     []Port    `yaml:"ports,omitempty" json:"ports,omitempty"`
 	// Network sets how the guest reaches the network: nat (the default) or none.
-	Network   Network     `yaml:"network,omitempty" json:"network,omitzero"`
+	Network Network `yaml:"network,omitempty" json:"network,omitzero"`
+	// Display is the guest's screen size and density.
+	Display   Display     `yaml:"display,omitempty" json:"display,omitzero"`
 	Provision []Provision `yaml:"provision,omitempty" json:"provision,omitempty"`
 	// Secrets are named values read from the host when a command runs. The
 	// file only references where a value lives; it never holds the value.

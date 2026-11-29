@@ -219,6 +219,9 @@ func (b *firecrackerBackend) Create(_ context.Context, spec CreateSpec) (VM, err
 	if err := checkFirecrackerImage(manifest, ref); err != nil {
 		return VM{}, err
 	}
+	if err := checkDisplay("the firecracker driver", c.Display, "a microVM has no display", 1); err != nil {
+		return VM{}, err
+	}
 	if err := checkFirecrackerMounts(c.Mounts); err != nil {
 		return VM{}, err
 	}
@@ -350,6 +353,9 @@ func (b *firecrackerBackend) Start(ctx context.Context, id string) error {
 		return err
 	}
 	if _, running := b.livePID(dir); running {
+		if rec.State == StatePaused {
+			return pausedErr(id)
+		}
 		return nil
 	}
 	manifest, err := image.LoadManifest(rec.ImagePath)
@@ -528,13 +534,17 @@ func (b *firecrackerBackend) Stop(ctx context.Context, id string) error {
 // ACPI power button, and only implements Ctrl+Alt+Del on amd64, so on arm64
 // this is Stop.
 func (b *firecrackerBackend) StopGraceful(ctx context.Context, id string, grace time.Duration) error {
-	_, dir, err := b.load(id)
+	rec, dir, err := b.load(id)
 	if err != nil {
 		return err
 	}
 	if pid, running := b.livePID(dir); running && hostGuestArch() == "amd64" {
 		cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		err := firecracker.NewClient(filepath.Join(dir, "api.sock")).CtrlAltDel(cctx)
+		api := firecracker.NewClient(filepath.Join(dir, "api.sock"))
+		if rec.State == StatePaused {
+			_ = api.SetPaused(cctx, false) // a frozen guest cannot act on Ctrl+Alt+Del
+		}
+		err := api.CtrlAltDel(cctx)
 		cancel()
 		if err == nil {
 			waitGone(pid, dir, grace)
@@ -573,9 +583,22 @@ func (b *firecrackerBackend) running(id string) (*fcRecord, string, error) {
 	return rec, dir, nil
 }
 
+// active is running plus not paused: what an operation needs when it talks to
+// the guest.
+func (b *firecrackerBackend) active(id string) (*fcRecord, string, error) {
+	rec, dir, err := b.running(id)
+	if err != nil {
+		return nil, "", err
+	}
+	if rec.State == StatePaused {
+		return nil, "", pausedErr(id)
+	}
+	return rec, dir, nil
+}
+
 // Exec runs a command in the guest through the agent and waits for it.
 func (b *firecrackerBackend) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
-	rec, dir, err := b.running(id)
+	rec, dir, err := b.active(id)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -591,7 +614,7 @@ func (b *firecrackerBackend) Exec(ctx context.Context, id string, req ExecReques
 
 // ExecStream runs a command in the guest through the agent and streams its output.
 func (b *firecrackerBackend) ExecStream(ctx context.Context, id string, req ExecRequest, stdout, stderr io.Writer) (int, error) {
-	rec, dir, err := b.running(id)
+	rec, dir, err := b.active(id)
 	if err != nil {
 		return 0, err
 	}
@@ -604,7 +627,7 @@ func (b *firecrackerBackend) ExecStream(ctx context.Context, id string, req Exec
 // Copy copies a file or directory between the host and a running guest through
 // the agent, with the rules of cp.
 func (b *firecrackerBackend) Copy(ctx context.Context, id string, req CopyRequest) error {
-	_, dir, err := b.running(id)
+	_, dir, err := b.active(id)
 	if err != nil {
 		return err
 	}
@@ -622,8 +645,10 @@ func (b *firecrackerBackend) Status(ctx context.Context, id string) (Status, err
 		return Status{}, err
 	}
 	if _, running := b.livePID(dir); running {
-		rec.State = StateRunning
-	} else if rec.State == StateRunning {
+		if rec.State != StatePaused {
+			rec.State = StateRunning
+		}
+	} else if rec.State == StateRunning || rec.State == StatePaused {
 		rec.State = StateStopped          // firecracker went away without a Stop
 		_ = b.releaseStale(ctx, rec, dir) // net.up stays on failure so Start or Stop retries the tap removal
 		if err := b.save(dir, rec); err != nil {

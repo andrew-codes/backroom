@@ -55,3 +55,5 @@ func (s stub) Screenshot(context.Context, string) ([]byte, error) {
 	return nil, s.notImplemented("screenshot")
 }
 func (s stub) Input(context.Context, string, InputEvent) error { return s.notImplemented("input") }
+func (s stub) Pause(context.Context, string) error             { return s.notImplemented("pause") }
+func (s stub) Resume(context.Context, string) error            { return s.notImplemented("resume") }

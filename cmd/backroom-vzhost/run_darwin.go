@@ -58,6 +58,20 @@ func (m *machine) ForceStop() error {
 	return m.vm.Stop()
 }
 
+func (m *machine) Pause() error {
+	if !m.vm.CanPause() {
+		return errors.New("the virtualization framework cannot pause this guest")
+	}
+	return m.vm.Pause()
+}
+
+func (m *machine) Resume() error {
+	if !m.vm.CanResume() {
+		return errors.New("the virtualization framework cannot resume this guest")
+	}
+	return m.vm.Resume()
+}
+
 func (m *machine) Stopped() <-chan struct{} { return m.stopped }
 
 func (m *machine) Dial(port uint32) (net.Conn, error) {

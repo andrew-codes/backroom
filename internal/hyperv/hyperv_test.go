@@ -99,6 +99,44 @@ func TestCreateVMNoNetwork(t *testing.T) {
 	}
 }
 
+func TestCreateVMDisplay(t *testing.T) {
+	r := &recorder{}
+	if err := (PowerShell{r}).CreateVM(context.Background(), VMSpec{Name: "web", Width: 1280, Height: 720}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `Set-VMVideo -VMName 'backroom-web' -HorizontalResolution 1280 -VerticalResolution 720 -ResolutionType Single`; !strings.Contains(r.scripts[0], want) {
+		t.Errorf("script lacks %q:\n%s", want, r.scripts[0])
+	}
+	for _, spec := range []VMSpec{{Name: "web"}, {Name: "web", Width: 1280}} {
+		r = &recorder{}
+		_ = (PowerShell{r}).CreateVM(context.Background(), spec)
+		if strings.Contains(r.scripts[0], "Set-VMVideo") {
+			t.Errorf("%+v must keep the default resolution:\n%s", spec, r.scripts[0])
+		}
+	}
+}
+
+func TestPauseAndResumeVM(t *testing.T) {
+	r := &recorder{}
+	ps := PowerShell{r}
+	if err := ps.PauseVM(context.Background(), "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.ResumeVM(context.Background(), "web"); err != nil {
+		t.Fatal(err)
+	}
+	if r.scripts[0] != "Suspend-VM -Name 'backroom-web'" || r.scripts[1] != "Resume-VM -Name 'backroom-web'" {
+		t.Errorf("scripts = %q", r.scripts)
+	}
+	r.err = errors.New("boom")
+	if err := ps.PauseVM(context.Background(), "web"); !errors.Is(err, r.err) {
+		t.Errorf("PauseVM: %v", err)
+	}
+	if err := ps.ResumeVM(context.Background(), "web"); !errors.Is(err, r.err) {
+		t.Errorf("ResumeVM: %v", err)
+	}
+}
+
 func TestCreateVMScript(t *testing.T) {
 	r := &recorder{}
 	err := PowerShell{r}.CreateVM(context.Background(), VMSpec{
@@ -330,7 +368,9 @@ func TestGeneratedScriptsParse(t *testing.T) {
 	r := &recorder{out: `{"Width":1,"Height":1,"Data":"AAA="}`}
 	ps := PowerShell{r}
 	_ = ps.CreateVM(ctx, VMSpec{Name: "web", Dir: `C:\a'b`, DiskPath: `C:\d.vhdx`, CPUs: 2, MemoryBytes: 1 << 30})
-	_ = ps.CreateVM(ctx, VMSpec{Name: "web", Switch: "Lab"})
+	_ = ps.CreateVM(ctx, VMSpec{Name: "web", Switch: "Lab", Width: 1920, Height: 1080})
+	_ = ps.PauseVM(ctx, "web")
+	_ = ps.ResumeVM(ctx, "web")
 	_ = ps.NewDisk(ctx, DiskSpec{Path: "a", Parent: "b"})
 	_ = ps.NewDisk(ctx, DiskSpec{Path: "a", SizeBytes: 1})
 	_, _ = ps.DiskSize(ctx, "a")
@@ -347,7 +387,7 @@ func TestGeneratedScriptsParse(t *testing.T) {
 	_ = ps.Unshare(ctx, "web", []string{`C:\a'b`})
 	_ = ps.Forward(ctx, "10.0.0.2", []Forward{{Host: 80, Guest: 8080}})
 	_ = ps.Unforward(ctx, []Forward{{Host: 80, Guest: 8080}})
-	if len(r.scripts) != 17 {
+	if len(r.scripts) != 19 {
 		t.Fatalf("recorded %d scripts", len(r.scripts))
 	}
 	for i, s := range r.scripts {

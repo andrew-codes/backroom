@@ -271,6 +271,14 @@ func TestContainerCreateRejects(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+	t.Run("display size", func(t *testing.T) {
+		b, _ := newTestContainer(t)
+		c := testContainerConfig("dev")
+		c.Display = config.Display{Width: 800, Height: 600}
+		if _, err := b.Create(ctx, CreateSpec{Config: c}); !errors.Is(err, ErrNotSupported) {
+			t.Fatalf("err = %v, want ErrNotSupported", err)
+		}
+	})
 	t.Run("windows path", func(t *testing.T) {
 		b, _ := newTestContainer(t)
 		c := testContainerConfig("dev")
@@ -1007,5 +1015,15 @@ func TestContainerCloneDropsPortForwardsRestoreKeepsThem(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(creates[2], " "), "--cpus 2") {
 		t.Errorf("clone must keep the other create flags: %v", creates[2])
+	}
+}
+
+func TestContainerPauseResumeNotSupported(t *testing.T) {
+	b, _ := newTestContainer(t)
+	if err := b.Pause(context.Background(), "dev"); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("Pause = %v, want ErrNotSupported", err)
+	}
+	if err := b.Resume(context.Background(), "dev"); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("Resume = %v, want ErrNotSupported", err)
 	}
 }

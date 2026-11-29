@@ -1468,3 +1468,77 @@ func TestFirecrackerStartWithACancelledContext(t *testing.T) {
 		t.Error("firecracker left running")
 	}
 }
+
+func TestFirecrackerPauseAndResume(t *testing.T) {
+	r := newFCRig(t)
+	ctx := context.Background()
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+	if err := r.Pause(ctx, "box"); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("pause of a stopped vm: %v", err)
+	}
+	if err := r.Start(ctx, "box"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Pause(ctx, "box"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Pause(ctx, "box"); err != nil {
+		t.Errorf("second pause: %v", err)
+	}
+	if st, err := r.Status(ctx, "box"); err != nil || st.State != StatePaused {
+		t.Fatalf("status after pause = %v, %v", st.State, err)
+	}
+	if _, err := r.Exec(ctx, "box", ExecRequest{Command: []string{"true"}}); !errors.Is(err, ErrPaused) {
+		t.Errorf("exec while paused: %v, want ErrPaused", err)
+	}
+	if _, err := r.ExecStream(ctx, "box", ExecRequest{Command: []string{"true"}}, nil, nil); !errors.Is(err, ErrPaused) {
+		t.Errorf("exec stream while paused: %v, want ErrPaused", err)
+	}
+	if err := r.Copy(ctx, "box", CopyRequest{}); !errors.Is(err, ErrPaused) {
+		t.Errorf("cp while paused: %v, want ErrPaused", err)
+	}
+	if err := r.Start(ctx, "box"); !errors.Is(err, ErrPaused) {
+		t.Errorf("start while paused: %v, want ErrPaused", err)
+	}
+	if err := r.Resume(ctx, "box"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Resume(ctx, "box"); err != nil {
+		t.Errorf("second resume: %v", err)
+	}
+	if st, _ := r.Status(ctx, "box"); st.State != StateRunning {
+		t.Errorf("status after resume = %v", st.State)
+	}
+	if res, err := r.Exec(ctx, "box", ExecRequest{Command: []string{"echo", "hi"}}); err != nil || string(res.Stdout) != "hi\n" {
+		t.Errorf("exec after resume = %+v, %v", res, err)
+	}
+	// A paused VM can be stopped, and a dead paused VM reads as stopped.
+	if err := r.Pause(ctx, "box"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Stop(ctx, "box"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := r.Status(ctx, "box"); st.State != StateStopped {
+		t.Errorf("status after stop = %v", st.State)
+	}
+	if err := r.Pause(ctx, "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown vm: %v", err)
+	}
+}
+
+func TestFirecrackerCreateRejectsDisplaySize(t *testing.T) {
+	r := newFCRig(t)
+	spec := fcSpec(t, "box", goodBundle(t))
+	spec.Config.Display = config.Display{Width: 1024, Height: 600}
+	if _, err := r.Create(context.Background(), spec); !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "no display") {
+		t.Errorf("display size: %v, want ErrNotSupported naming the missing display", err)
+	}
+	if _, _, err := r.load("box"); !errors.Is(err, ErrNotFound) {
+		t.Error("a rejected VM must not be left behind")
+	}
+	spec.Config.Display = config.Display{Scale: 1}
+	if _, err := r.Create(context.Background(), spec); err != nil {
+		t.Errorf("scale 1 is the natural density: %v", err)
+	}
+}

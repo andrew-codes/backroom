@@ -50,6 +50,7 @@ The config never contains image data, and this repository distributes no images.
 | `mounts` | Host directories shared into or copied into the guest (`source` with `$VAR`, `target`, `mode`, `readonly`, `owner`) | none |
 | `ports` | Host to guest forwards (`host`, `guest`, `protocol` of `tcp` or `udp`) | none |
 | `network.mode` | `nat` (the guest reaches the outside world, the host reaches it through `ports`) or `none` (no network device at all) | `nat` |
+| `display` | The guest screen: `width` and `height` in pixels (set both, 640x480 to 7680x4320) and `scale` (`1` or `2`) | the driver's own |
 | `provision` | Ordered steps run after first boot (`name`, `run`, `shell`, `user`, `env`, `timeout`) | none |
 | `env` | Environment variables `exec` sets in the guest | none |
 | `workdir` | Absolute guest directory `exec` runs in | the agent's own |
@@ -93,3 +94,29 @@ network:
 - `none` gives the guest no network device, so it cannot reach anything, including the host. `exec`, `cp` and `screenshot` still work because the guest agent talks over a serial port or vsock, not the network. `ports` with `none` is a validation error.
 
 Every driver enforces both modes: `qemu` leaves out the NIC, `vz` attaches no network device, and `hyperv` removes the VM's network adapter. On `hyperv`, `nat` means the host's `Default Switch` (a NAT switch) unless `BACKROOM_HYPERV_SWITCH` names another switch; that switch's own rules then apply. `wsl2` cannot enforce `none`: every WSL 2 distro shares one network, so `network.mode: none` is refused there with the `not_supported` error. Per-host allow-lists are not part of this field yet.
+
+### Display
+
+`display` sets the guest's virtual screen. Every field is optional.
+
+```yaml
+display:
+  width: 1920
+  height: 1080
+  scale: 2
+```
+
+`width` and `height` are pixels and are set together. `scale` is the pixel density: `1` for a standard screen, `2` for a HiDPI one. Left out, each driver keeps its own default (1280x800 for Linux guests on `qemu` and `vz`, 1920x1080 at scale 2 for macOS guests).
+
+A driver that cannot apply a setting rejects the definition when the VM is created, with the `not_supported` error. It never ignores one it knows it cannot apply; whether the guest reads the size is covered below. `screenshot` and the `input` pointer coordinates use the screen's pixels, so they follow `width` and `height`.
+
+| Driver and guest | `width` and `height` | `scale` |
+| --- | --- | --- |
+| `qemu`, Linux guest (amd64 or arm64) | yes | `1` only |
+| `qemu`, Windows 11 ARM64 guest | not supported (the firmware picks the size of its fixed framebuffer) | `1` only |
+| `vz`, macOS guest | yes | `1` or `2` |
+| `vz`, Linux guest | yes | `1` only |
+| `container`, `firecracker` | not supported (no display) | `1` only |
+| `hyperv` | yes (fixed video resolution) | `1` only |
+
+`scale: 1` is the natural density on every driver, so it is accepted everywhere. The size is fixed at `up`: changing `display` for an existing VM needs `down` and `up`. A guest still needs a display driver that reads the size: the Linux kernel's virtio-gpu driver does, and a guest without one keeps its own mode. A branch keeps the size of its source on `hyperv`.

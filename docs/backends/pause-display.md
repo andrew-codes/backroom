@@ -1,0 +1,54 @@
+---
+title: Pause, resume and display
+order: 3
+---
+
+# Pause, resume and display
+
+`backroom pause` and `backroom resume` freeze and continue a running VM, and the definition's `display:` section sets the guest screen. This page says how each driver does them and what a driver cannot do. The commands are in the [CLI reference](../cli/index.md#pause-and-resume) and the `display` fields in [config versus image](../concepts/config-versus-image.md#display).
+
+## Pause and resume
+
+A paused VM has stopped CPUs and keeps its memory in the host process, so `resume` continues with every guest process where it was. Nothing is saved to disk.
+
+| Driver | How | Notes |
+| --- | --- | --- |
+| `qemu` (Linux and macOS hosts, every guest) | QMP `stop` and `cont` | The state is recorded in the VM's `vm.json`, so `status` reads it without opening QMP. `down` with `stop_timeout` sends `cont` first so the guest can act on the power-down. |
+| `vz` (macOS hosts, macOS and Linux guests) | Virtualization framework pause and resume in the per-VM host process | `down` resumes the guest before it asks it to stop. |
+| `container` (macOS hosts, Linux guests) | not supported: the container tool cannot freeze a container, so `pause` and `resume` fail with `not_supported` | Use `down`, or the `vz` or `qemu` backend. |
+| `firecracker` (Linux hosts) | the Firecracker API, `PATCH /vm` with state `Paused` and `Resumed` | The state is recorded in the VM's `vm.json`. `down` with `stop_timeout` resumes the guest before it sends Ctrl+Alt+Del. |
+| `hyperv` (Windows hosts) | `Suspend-VM` and `Resume-VM` | Hyper-V reports the state `Paused`. `down` resumes the guest before it asks it to shut down. A VM in Hyper-V's `Saved` state (`Save-VM`) is not a backroom pause. |
+
+A VM that is not running fails with `vm "<name>" is not running`.
+
+While a VM is paused, `exec`, `run`, `cp`, `input` and `up` fail at once with the `paused` error (exit code 1) instead of hanging on a guest that cannot answer. `down` works. The `snapshot`, `restore` and `branch` verbs treat a paused VM as running and ask you to stop it first.
+
+Not done: saving the paused guest to disk so it survives `down` or a reboot (`saveMachineState` on `vz`, `Save-VM` on Hyper-V, a QEMU migration to a file). That is a different promise (a VM that can be started again from the saved state) and is left for later.
+
+## Display
+
+The `display` section is applied when the VM is created, so it is fixed for that VM.
+
+| Driver | `width` and `height` | `scale` |
+| --- | --- | --- |
+| `qemu`, amd64 guest | `virtio-vga` with an EDID preferred mode in place of the std VGA card | `1` only |
+| `qemu`, arm64 Linux guest | `virtio-gpu-pci,edid=on,xres=,yres=` | `1` only |
+| `qemu`, Windows 11 ARM64 guest | not supported: `ramfb` has no size property and the firmware picks the mode | `1` only |
+| `vz`, macOS guest | the graphics display's pixel size | `1` or `2`, as 72 or 144 pixels per inch (the default stays 1920x1080 at 144) |
+| `vz`, Linux guest | the virtio-gpu scanout size | `1` only |
+| `container` | not supported: a container has no display | `1` only |
+| `firecracker` | not supported: a microVM has no display | `1` only |
+| `hyperv` | `Set-VMVideo -ResolutionType Single` | `1` only |
+
+A setting a driver cannot apply fails `up` before anything is created, with the `not_supported` error:
+
+```text
+error: the qemu driver cannot apply display.scale 2, only up to 1: not supported
+```
+
+Cases that fail this way, which are every case in the tables marked not supported or `1` only:
+
+- `display.scale: 2` on any driver except `vz` with a macOS guest. A HiDPI screen is a guest setting those drivers have no way to request.
+- `display.width` and `display.height` on `qemu` with a Windows 11 ARM64 guest, and on `container` and `firecracker`, which have no display.
+
+The guest has to read the size. A Linux guest with the kernel's virtio-gpu driver does (the console and `screenshot` show the new size); one without keeps its own mode. A `screenshot` and the pointer coordinates of `input click` and `input move` are in the same pixels as `width` and `height`.

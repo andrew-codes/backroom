@@ -276,3 +276,55 @@ func TestNetworkOmittedWhenUnset(t *testing.T) {
 		t.Errorf("none must round trip: %s", out)
 	}
 }
+
+func TestParseDisplay(t *testing.T) {
+	base := "version: 1\nname: a\nimage: {name: w, tag: t}\n"
+	c, err := Parse([]byte(base + "display: {width: 1280, height: 720, scale: 2}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Display{Width: 1280, Height: 720, Scale: 2}); c.Display != want || !c.Display.HasSize() {
+		t.Errorf("display = %+v, want %+v", c.Display, want)
+	}
+	c, err = Parse([]byte(base + "display: {scale: 1}\n"))
+	if err != nil || c.Display.HasSize() || c.Display.Scale != 1 {
+		t.Errorf("scale only: %+v, %v", c.Display, err)
+	}
+	if c, err = Parse([]byte(base)); err != nil || !c.Display.IsZero() {
+		t.Errorf("omitted: %+v, %v", c.Display, err)
+	}
+}
+
+func TestParseDisplayErrors(t *testing.T) {
+	base := "version: 1\nname: a\nimage: {name: w, tag: t}\n"
+	for yaml, want := range map[string]string{
+		"display: {width: 1280}\n":                        "width and height must be set together",
+		"display: {height: 720}\n":                        "width and height must be set together",
+		"display: {width: 100, height: 720}\n":            "display.width: must be between 640 and 7680",
+		"display: {width: 9000, height: 720}\n":           "display.width",
+		"display: {width: 1280, height: 100}\n":           "display.height: must be between 480 and 4320",
+		"display: {width: 1280, height: 9000}\n":          "display.height",
+		"display: {width: 1280, height: 720, scale: 3}\n": "display.scale: must be 1 or 2",
+		"display: {scale: -1}\n":                          "display.scale",
+		"display: {depth: 24}\n":                          "field depth not found",
+	} {
+		_, err := Parse([]byte(base + yaml))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want %q", yaml, err, want)
+		}
+	}
+}
+
+func TestDisplayOmittedWhenUnset(t *testing.T) {
+	c := Config{Version: 1, Name: "a"}
+	if out, err := yaml.Marshal(c); err != nil || strings.Contains(string(out), "display") {
+		t.Errorf("unset display must not be written: %s %v", out, err)
+	}
+	if out, err := json.Marshal(c); err != nil || strings.Contains(string(out), "display") {
+		t.Errorf("unset display must not be in json: %s %v", out, err)
+	}
+	c.Display = Display{Width: 800, Height: 600}
+	if out, _ := yaml.Marshal(c); !strings.Contains(string(out), "width: 800") {
+		t.Errorf("display must round trip: %s", out)
+	}
+}

@@ -82,14 +82,15 @@ func runFakeFirecracker(args []string) {
 		os.Exit(2)
 	}
 	var (
-		mu  sync.Mutex
-		uds string
+		mu     sync.Mutex
+		uds    string
+		paused bool
 	)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		data, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(data, &body)
-		if r.Method == http.MethodPut {
+		if r.Method == http.MethodPut || r.Method == http.MethodPatch {
 			if f, err := os.OpenFile(reqLog, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 				line, _ := json.Marshal(fakeFCRequest{r.Method, r.URL.Path, body})
 				_, _ = f.Write(append(line, '\n'))
@@ -103,8 +104,18 @@ func runFakeFirecracker(args []string) {
 		}
 		switch {
 		case r.Method == http.MethodGet:
-			_, _ = w.Write([]byte(`{"state":"Running"}`))
+			mu.Lock()
+			st := "Running"
+			if paused {
+				st = "Paused"
+			}
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"state":"` + st + `"}`))
 			return
+		case r.Method == http.MethodPatch && r.URL.Path == "/vm":
+			mu.Lock()
+			paused = body["state"] == "Paused"
+			mu.Unlock()
 		case r.URL.Path == "/vsock":
 			mu.Lock()
 			uds, _ = body["uds_path"].(string)

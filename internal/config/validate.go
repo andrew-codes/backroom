@@ -74,6 +74,7 @@ func (c *Config) Validate() error {
 		add("ports: port forwards need a network; remove them or set network.mode to nat")
 	}
 
+	p = append(p, c.Display.Validate()...)
 	p = append(p, c.Image.Validate()...)
 
 	if c.Resources.CPUs < 1 || c.Resources.CPUs > 256 {

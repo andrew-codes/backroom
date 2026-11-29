@@ -30,6 +30,10 @@ ports:
     guest: 9000-9009
 network:
   mode: nat
+display:
+  width: 1920
+  height: 1080
+  scale: 1
 env:
   CI: "true"
 workdir: /work

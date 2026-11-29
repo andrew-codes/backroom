@@ -70,6 +70,10 @@ type Machine struct {
 	AgentSocket string
 	PIDFile     string
 	Ports       []config.Port
+	// Width and Height set the guest display size in pixels; zero keeps the
+	// device's own default. They are applied as the EDID preferred mode of the
+	// display device, which the guest's driver reads.
+	Width, Height int
 	// NoNetwork omits the network device, so the guest has no NIC at all.
 	NoNetwork bool
 	// Shares are host directories exported to the guest over virtio-9p.
@@ -117,7 +121,6 @@ func (m Machine) Args() []string {
 		"-smp", strconv.Itoa(m.CPUs),
 		"-m", strconv.FormatUint(m.MemoryMiB, 10),
 		"-display", "none",
-		"-vga", "std",
 		"-chardev", "socket,id=qmp,path=" + escape(m.QMPSocket) + ",server=on,wait=off",
 		"-mon", "chardev=qmp,mode=control",
 		"-chardev", "socket,id=agent,path=" + escape(m.AgentSocket) + ",server=on,wait=off",
@@ -125,6 +128,7 @@ func (m Machine) Args() []string {
 		"-daemonize",
 		"-pidfile", m.PIDFile,
 	}
+	args = append(args, m.gpuArgs()...)
 	args = append(args, m.netArgs()...)
 	if m.Disk != "" {
 		args = append(args,
@@ -240,7 +244,7 @@ func (m Machine) argsARM64Linux() []string {
 		"-smp", strconv.Itoa(m.CPUs),
 		"-m", strconv.FormatUint(m.MemoryMiB, 10),
 		"-display", "none",
-		"-device", "virtio-gpu-pci",
+		"-device", "virtio-gpu-pci" + m.displayProps(),
 		"-chardev", "socket,id=qmp,path=" + escape(m.QMPSocket) + ",server=on,wait=off",
 		"-mon", "chardev=qmp,mode=control",
 		"-chardev", "socket,id=agent,path=" + escape(m.AgentSocket) + ",server=on,wait=off",
@@ -265,6 +269,26 @@ func (m Machine) argsARM64Linux() []string {
 	args = append(args, m.inputArgs()...)
 	args = append(args, m.kernelArgs()...)
 	return append(args, m.shareArgs()...)
+}
+
+// gpuArgs is the amd64 guest's display card: the std VGA card, or when a size
+// was asked for virtio-vga, because the std card has no size property.
+// virtio-vga is VGA compatible until the guest's virtio-gpu driver loads, then
+// the driver takes the EDID mode.
+func (m Machine) gpuArgs() []string {
+	if m.displayProps() == "" {
+		return []string{"-vga", "std"}
+	}
+	return []string{"-device", "virtio-vga" + m.displayProps()}
+}
+
+// displayProps is the ",edid=on,xres=W,yres=H" suffix of the display device
+// that gives the guest its screen size, or "" when none was asked for.
+func (m Machine) displayProps() string {
+	if m.Width <= 0 || m.Height <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(",edid=on,xres=%d,yres=%d", m.Width, m.Height)
 }
 
 // inputArgs adds the virtual input devices that `backroom input` drives: a USB
