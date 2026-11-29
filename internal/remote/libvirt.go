@@ -710,6 +710,16 @@ func (l *Libvirt) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
+// DeleteGuest implements Host. A libvirt domain name is unique, so the guest's
+// name already addresses exactly one domain; the ID is that domain name and is
+// checked against it.
+func (l *Libvirt) DeleteGuest(ctx context.Context, g Guest) error {
+	if g.ID != "" && g.ID != libvirtDomain(g.Name) {
+		return fmt.Errorf("libvirt guest %q has the unexpected domain %q", g.Name, g.ID)
+	}
+	return l.Delete(ctx, g.Name)
+}
+
 func (l *Libvirt) state(ctx context.Context, dom string) (State, error) {
 	out, err := l.virsh(ctx, "domstate", dom)
 	if err != nil {
@@ -764,7 +774,7 @@ func (l *Libvirt) guest(ctx context.Context, dom string) (Guest, error) {
 	if err != nil {
 		return Guest{}, err
 	}
-	g := Guest{Name: name, State: st, Labels: lab}
+	g := Guest{Name: name, ID: dom, State: st, Labels: lab}
 	if st == StateRunning {
 		if out, err := l.virsh(ctx, "domifaddr", dom, "--source", "lease"); err == nil {
 			g.Addr = libvirtAddr(out)

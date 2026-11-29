@@ -892,7 +892,7 @@ func TestUTMSetupCopyAndProvision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec0.Mounts[0].Target = target
+	rec0.Mounts[0].Target = filepath.ToSlash(target)
 	if err := b.save(dir0, rec0); err != nil {
 		t.Fatal(err)
 	}

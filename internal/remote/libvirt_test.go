@@ -1086,3 +1086,30 @@ func TestLibvirtVolumeCreateFailures(t *testing.T) {
 		}
 	})
 }
+
+func TestLibvirtDeleteGuest(t *testing.T) {
+	l, f := newTestLibvirt(t)
+	ctx := t.Context()
+	if err := l.Create(ctx, libvirtSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	g, err := l.Get(ctx, "web")
+	if err != nil || g.ID != "backroom-web" {
+		t.Fatalf("Get = %+v, %v; want the domain name as ID", g, err)
+	}
+	if err := l.DeleteGuest(ctx, Guest{Name: "web", ID: "backroom-other"}); err == nil {
+		t.Error("an ID of another domain must be refused")
+	}
+	if f.did("undefine") != 0 {
+		t.Fatal("a refused delete touched the domain")
+	}
+	if err := l.DeleteGuest(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Get(ctx, "web"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("guest survived: %v", err)
+	}
+	if err := l.DeleteGuest(ctx, g); !errors.Is(err, ErrNotFound) {
+		t.Errorf("second delete = %v", err)
+	}
+}

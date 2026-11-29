@@ -56,7 +56,11 @@ func Serve(ctx context.Context, rw io.ReadWriter) error {
 					if st, ok := streams.Load(req.ID); ok {
 						st.(*execStream).cancel()
 					}
-				case OpStdin:
+				case OpTunnelAck:
+					if st, ok := streams.Load(req.ID); ok && st.(*execStream).credit != nil {
+						st.(*execStream).credit.release(req.Length)
+					}
+				case OpStdin, OpTunnelData:
 					if st, ok := streams.Load(req.ID); ok && st.(*execStream).stdin != nil {
 						st.(*execStream).stdin.push(req.Data, req.EOF)
 					}
@@ -64,6 +68,17 @@ func Serve(ctx context.Context, rw io.ReadWriter) error {
 					if st, ok := streams.Load(req.ID); ok {
 						st.(*execStream).resizeTo(req.Rows, req.Cols)
 					}
+				case OpTunnel:
+					rctx, cancel := context.WithCancel(sctx)
+					st := &execStream{cancel: cancel, stdin: newStdinPump(), credit: newCredit()}
+					streams.Store(req.ID, st)
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						defer streams.Delete(req.ID)
+						defer cancel()
+						runTunnel(rctx, st, req, write)
+					}()
 				case OpExecStream:
 					// Registered before the next line is read, so a cancel,
 					// stdin or resize that follows always finds it.
@@ -214,6 +229,7 @@ func (w frameWriter) Write(p []byte) (int, error) {
 type execStream struct {
 	cancel context.CancelFunc
 	stdin  *stdinPump // nil unless the request announced stdin
+	credit *credit    // the tunnel's output window; nil for a command
 
 	mu     sync.Mutex
 	resize func(rows, cols uint16) // set once the pseudo-terminal exists

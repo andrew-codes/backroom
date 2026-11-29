@@ -70,9 +70,9 @@ func writeReaped(d Deps, opts *options, got []backend.Reaped, dry bool) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(d.Out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "DRIVER\tNAME\tOWNER\tEXPIRES\tRESULT")
+	_, _ = fmt.Fprintln(tw, "DRIVER\tNAME\tID\tOWNER\tEXPIRES\tRESULT")
 	for _, r := range got {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Driver, r.Name, orDash(r.Owner), expiry(r), reapResult(r, dry))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Driver, r.Name, orDash(r.ID), orDash(r.Owner), expiry(r), reapResult(r, dry))
 	}
 	return tw.Flush()
 }

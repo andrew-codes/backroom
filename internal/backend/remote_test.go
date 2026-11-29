@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -21,9 +22,12 @@ import (
 
 // fakeRemoteHost is an in-memory hypervisor behind remote.Host.
 type fakeRemoteHost struct {
-	mu      sync.Mutex
-	kind    string
-	guests  map[string]*remote.Guest
+	mu     sync.Mutex
+	kind   string
+	guests map[string]*remote.Guest
+	// dups are extra guests that share a name with another one, as two creates
+	// that raced leave on Proxmox. By-name calls refuse them like the real host.
+	dups    []*remote.Guest
 	snaps   map[string][]remote.Snapshot
 	created []remote.CreateSpec
 	calls   []string
@@ -51,6 +55,12 @@ func (f *fakeRemoteHost) do(op, name string) error {
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, op+" "+name)
 	return f.fail[op]
+}
+
+func (f *fakeRemoteHost) dialCountNow() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dialCount
 }
 
 func (f *fakeRemoteHost) count(call string) int {
@@ -124,6 +134,26 @@ func (f *fakeRemoteHost) Delete(_ context.Context, name string) error {
 	return nil
 }
 
+// DeleteGuest removes the guest with g.ID, whatever else shares its name.
+func (f *fakeRemoteHost) DeleteGuest(_ context.Context, g remote.Guest) error {
+	if err := f.do("delete", g.Name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, d := range f.dups {
+		if d.ID == g.ID {
+			f.dups = append(f.dups[:i], f.dups[i+1:]...)
+			return nil
+		}
+	}
+	if m, ok := f.guests[g.Name]; ok && m.ID == g.ID {
+		delete(f.guests, g.Name)
+		return nil
+	}
+	return remote.ErrNotFound
+}
+
 func (f *fakeRemoteHost) Get(_ context.Context, name string) (remote.Guest, error) {
 	if err := f.do("get", name); err != nil {
 		return remote.Guest{}, err
@@ -133,6 +163,11 @@ func (f *fakeRemoteHost) Get(_ context.Context, name string) (remote.Guest, erro
 	g, ok := f.guests[name]
 	if !ok {
 		return remote.Guest{}, remote.ErrNotFound
+	}
+	for _, d := range f.dups {
+		if d.Name == name {
+			return remote.Guest{}, fmt.Errorf("2 guests are named %q on this host; refusing to pick one", name)
+		}
 	}
 	return *g, nil
 }
@@ -145,6 +180,9 @@ func (f *fakeRemoteHost) List(context.Context) ([]remote.Guest, error) {
 	defer f.mu.Unlock()
 	var out []remote.Guest
 	for _, g := range f.guests {
+		out = append(out, *g)
+	}
+	for _, g := range f.dups {
 		out = append(out, *g)
 	}
 	return out, nil
@@ -452,9 +490,6 @@ func TestRemoteCreateRejects(t *testing.T) {
 		"share mount": {mut(func(s *CreateSpec) {
 			s.Config.Mounts = []config.Mount{{Source: t.TempDir(), Target: "/src", Mode: config.MountShare}}
 		}), "mode: copy", true},
-		"ports": {mut(func(s *CreateSpec) {
-			s.Config.Ports = []config.Port{{Host: config.Single(8080), Guest: config.Single(80)}}
-		}), "ports", true},
 		"bad shell": {mut(func(s *CreateSpec) {
 			s.Config.Provision = []config.Provision{{Name: "x", Run: "y", Shell: "cmd"}}
 		}), "shell", false},
@@ -1057,5 +1092,215 @@ func TestRemoteWindowsProvisionAndBootTimeout(t *testing.T) {
 	t.Setenv(EnvBootTimeout, "42s")
 	if got := bootTimeoutFor("windows"); got != 42*time.Second {
 		t.Errorf("override ignored: %s", got)
+	}
+}
+
+// Two guests that share a name (two creates raced past the name check) cannot
+// be reached by name, but reap removes them by ID, and keeps the one that has
+// not expired.
+func TestRemoteReapSameNamedDuplicates(t *testing.T) {
+	ctx := context.Background()
+	b, fake := newTestRemote(t)
+	now := b.now()
+	old := remote.Labels{Owner: "ann", Created: now.Add(-3 * time.Hour), Expires: now.Add(-time.Hour)}
+	fake.guests["dup"] = &remote.Guest{Name: "dup", ID: "101", Labels: old}
+	fake.dups = []*remote.Guest{{Name: "dup", ID: "102", Labels: old}}
+	if err := b.save(&remoteRecord{ID: "dup"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Delete(ctx, "dup"); err == nil || !strings.Contains(err.Error(), "refusing") {
+		t.Fatalf("by-name delete of a duplicated name = %v, want a refusal", err)
+	}
+
+	got, err := b.Reap(ctx, ReapOptions{DryRun: true})
+	if err != nil || len(got) != 2 || got[0].ID != "101" || got[1].ID != "102" || got[0].Deleted {
+		t.Fatalf("dry run = %+v, %v", got, err)
+	}
+	got, err = b.Reap(ctx, ReapOptions{})
+	if err != nil || len(got) != 2 || !got[0].Deleted || !got[1].Deleted || got[0].Error != "" || got[1].Error != "" {
+		t.Fatalf("reap = %+v, %v", got, err)
+	}
+	if len(fake.guests) != 0 || len(fake.dups) != 0 {
+		t.Errorf("guests left = %v %v", fake.guests, fake.dups)
+	}
+	if _, err := os.Stat(b.dir("dup")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the record goes once no guest of the name is left")
+	}
+}
+
+func TestRemoteReapKeepsRecordWhileADuplicateRemains(t *testing.T) {
+	ctx := context.Background()
+	b, fake := newTestRemote(t)
+	now := b.now()
+	fake.guests["dup"] = &remote.Guest{Name: "dup", ID: "101", Labels: remote.Labels{Owner: "ann", Expires: now.Add(-time.Hour)}}
+	fake.dups = []*remote.Guest{{Name: "dup", ID: "102", Labels: remote.Labels{Owner: "ann", Expires: now.Add(time.Hour)}}}
+	if err := b.save(&remoteRecord{ID: "dup"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.Reap(ctx, ReapOptions{})
+	if err != nil || len(got) != 1 || got[0].ID != "101" || !got[0].Deleted {
+		t.Fatalf("reap = %+v, %v", got, err)
+	}
+	if len(fake.dups) != 1 || fake.dups[0].ID != "102" {
+		t.Errorf("the unexpired duplicate must stay: %v", fake.dups)
+	}
+	if _, err := os.Stat(b.dir("dup")); err != nil {
+		t.Errorf("the record of a name that still has a guest must stay: %v", err)
+	}
+}
+
+// fakeChannel stands in for the helper process that forwards a guest's ports.
+type fakeChannel struct {
+	mu    sync.Mutex
+	calls []fakeChannelCall
+	err   error
+}
+
+type fakeChannelCall struct {
+	dir, kind, name string
+	forwards        []config.Forward
+}
+
+func (f *fakeChannel) Start(_ context.Context, dir, kind, name string, fw []config.Forward) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fakeChannelCall{dir, kind, name, fw})
+	return 4242, f.err
+}
+
+func portsSpec(t *testing.T, name string) CreateSpec {
+	t.Helper()
+	// The tests drive a fake channel, so they run on every host OS.
+	old := remotePortsAvailable
+	remotePortsAvailable = true
+	t.Cleanup(func() { remotePortsAvailable = old })
+	spec := rSpec(t, name)
+	spec.Config.Ports = []config.Port{
+		{Host: config.Single(18080), Guest: config.Single(80)},
+		{Host: config.PortRange{Start: 15000, End: 15001}, Guest: config.PortRange{Start: 5000, End: 5001}, Protocol: "udp"},
+	}
+	return spec
+}
+
+func TestRemoteStartForwardsPortsAfterTheAgentIsReady(t *testing.T) {
+	b, _ := newTestRemote(t)
+	ch := &fakeChannel{}
+	b.chans = ch
+	ctx := context.Background()
+	if _, err := b.Create(ctx, portsSpec(t, "web")); err != nil {
+		t.Fatalf("a ports entry is accepted at create: %v", err)
+	}
+	rec, err := b.load("web")
+	if err != nil || len(rec.Ports) != 2 {
+		t.Fatalf("record ports = %+v, %v", rec.Ports, err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.calls) != 1 {
+		t.Fatalf("helper started %d times, want 1", len(ch.calls))
+	}
+	got := ch.calls[0]
+	want := []config.Forward{{Host: 18080, Guest: 80}, {Host: 15000, Guest: 5000, Protocol: "udp"}, {Host: 15001, Guest: 5001, Protocol: "udp"}}
+	if got.kind != "proxmox" || got.name != "web" || got.dir != b.dir("web") || !reflect.DeepEqual(got.forwards, want) {
+		t.Errorf("helper call = %+v, want forwards %+v", got, want)
+	}
+	// up is idempotent: a guest that already runs gets its forwards re-checked,
+	// and the helper (not alive here) is started again.
+	if err := b.Start(ctx, "web"); err != nil || len(ch.calls) != 2 {
+		t.Errorf("start of a running guest: %v, %d helper starts", err, len(ch.calls))
+	}
+}
+
+func TestRemoteStartWithoutPortsStartsNoHelper(t *testing.T) {
+	b, _ := newTestRemote(t)
+	ch := &fakeChannel{}
+	b.chans = ch
+	ctx := context.Background()
+	if _, err := b.Create(ctx, rSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil || len(ch.calls) != 0 {
+		t.Errorf("start = %v, helper starts = %d", err, len(ch.calls))
+	}
+}
+
+func TestRemoteStartStopsTheGuestWhenPortsCannotBeForwarded(t *testing.T) {
+	b, fake := newTestRemote(t)
+	b.chans = &fakeChannel{err: errors.New("forward 127.0.0.1:18080 to guest port 80: address already in use")}
+	ctx := context.Background()
+	if _, err := b.Create(ctx, portsSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	err := b.Start(ctx, "web")
+	if err == nil || !strings.Contains(err.Error(), "port forwards") || !strings.Contains(err.Error(), "address already in use") {
+		t.Fatalf("start = %v", err)
+	}
+	if st, _ := b.Status(ctx, "web"); st.State != StateStopped {
+		t.Errorf("state = %s; a guest whose ports failed must not keep running", st.State)
+	}
+	if fake.count("stop web") != 1 {
+		t.Errorf("stop calls = %d", fake.count("stop web"))
+	}
+}
+
+func TestRemoteCloneBindsNoPorts(t *testing.T) {
+	b, _ := newTestRemote(t)
+	b.chans = &fakeChannel{}
+	ctx := context.Background()
+	if _, err := b.Create(ctx, portsSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Clone(ctx, "web", "web2"); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := b.load("web2"); err != nil || len(rec.Ports) != 0 {
+		t.Errorf("clone record ports = %+v, %v; its host ports are the parent's", rec.Ports, err)
+	}
+}
+
+func TestRemotePortsRefusedWhereTheHelperCannotRun(t *testing.T) {
+	b, fake := newTestRemote(t)
+	spec := portsSpec(t, "web")
+	remotePortsAvailable = false // restored by portsSpec's cleanup
+	_, err := b.Create(context.Background(), spec)
+	if !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "Linux or macOS") {
+		t.Fatalf("create = %v, want ErrNotSupported naming the host OS", err)
+	}
+	if len(fake.created) != 0 {
+		t.Error("a refused definition must not reach the hypervisor")
+	}
+}
+
+func TestRemoteReconcileRestartsTheHelperOfARunningGuest(t *testing.T) {
+	b, fake := newTestRemote(t)
+	ch := &fakeChannel{}
+	b.chans = ch
+	ctx := context.Background()
+	if _, err := b.Create(ctx, portsSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	// A stopped guest has nothing to restore.
+	if err := b.Reconcile(ctx, "web"); err != nil || len(ch.calls) != 0 {
+		t.Fatalf("stopped: %v, helper starts %d", err, len(ch.calls))
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	ch.calls = nil
+	if err := b.Reconcile(ctx, "web"); err != nil || len(ch.calls) != 1 {
+		t.Fatalf("running: %v, helper starts %d", err, len(ch.calls))
+	}
+	ch.err = errors.New("no console")
+	if err := b.Reconcile(ctx, "web"); err == nil || !strings.Contains(err.Error(), "no console") {
+		t.Errorf("failure = %v", err)
+	}
+	// Another owner's guest, a missing one and a failing hypervisor are errors.
+	fake.guests["theirs"] = &remote.Guest{Name: "theirs", State: remote.StateRunning, Labels: remote.Labels{Owner: "bob"}}
+	if err := b.Reconcile(ctx, "theirs"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another owner's guest = %v", err)
+	}
+	if err := b.Reconcile(ctx, "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing guest = %v", err)
 	}
 }

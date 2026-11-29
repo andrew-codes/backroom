@@ -63,7 +63,11 @@ const (
 // Guest is one backroom guest on the hypervisor.
 type Guest struct {
 	// Name is the backroom name; it is also the ID of the backend VM.
-	Name  string
+	Name string
+	// ID is the hypervisor's own identifier for this one guest: the Proxmox
+	// vmid, the libvirt domain name. Unlike Name it is unique, so DeleteGuest
+	// can act on one of several guests that share a name.
+	ID    string
 	State State
 	// Addr is the guest address when the hypervisor knows it, else empty.
 	Addr   string
@@ -161,6 +165,12 @@ type Host interface {
 	Shutdown(ctx context.Context, name string, grace time.Duration) error
 	// Delete removes the guest and every disk it owns, stopping it first.
 	Delete(ctx context.Context, name string) error
+	// DeleteGuest removes the one guest g.ID names, as Delete does, even when
+	// other guests share its name. It is the path `reap` takes, because Delete
+	// refuses a name that two guests carry. A guest already gone is ErrNotFound,
+	// and one whose ID now belongs to a different guest or one without the
+	// backroom label is never touched.
+	DeleteGuest(ctx context.Context, g Guest) error
 	Get(ctx context.Context, name string) (Guest, error)
 	// List returns every backroom guest on the hypervisor, whoever created it.
 	List(ctx context.Context) ([]Guest, error)

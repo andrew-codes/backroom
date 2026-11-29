@@ -54,10 +54,12 @@ func CheckDefinition(driver string, g Guest, c config.Config) []DefinitionCheck 
 		provisionErr = checkProvision(g.OS, c.Provision)
 	case config.BackendVZ:
 		mountsErr, provisionErr = checkVZDefinition(c, g.OS, g.AgentReady)
+	case config.BackendProxmox, config.BackendLibvirt:
+		portsErr = checkRemotePorts(driver, c.Ports)
 	}
 	return []DefinitionCheck{
 		{Field: FieldMounts, Err: mountsErr, Hint: hintIf(mountsErr, mountsHint(driver))},
-		{Field: FieldPorts, Err: portsErr, Hint: hintIf(portsErr, "use protocol: tcp on the port, or set backend: qemu or vz, which forward udp")},
+		{Field: FieldPorts, Err: portsErr, Hint: hintIf(portsErr, portsHint(driver))},
 		{Field: FieldProvision, Err: provisionErr, Hint: hintIf(provisionErr, provisionHint(driver, g))},
 	}
 }
@@ -87,6 +89,13 @@ func mountsHint(driver string) string {
 	return "set mode: copy on the mount, or use a Linux guest; see the mounts entry in the detail"
 }
 
+func portsHint(driver string) string {
+	if driver == config.BackendProxmox || driver == config.BackendLibvirt {
+		return "run backroom on a Linux or macOS host, or reach the guest on the lab network and drop the ports"
+	}
+	return "use protocol: tcp on the port, or set backend: qemu or vz, which forward udp"
+}
+
 func provisionHint(driver string, g Guest) string {
 	if driver == config.BackendVZ && g.OS == GuestMacOS && !g.AgentReady {
 		return "install the guest agent in the macOS image (scripts/vz/guest-install.sh), or remove the provision steps"
@@ -101,6 +110,16 @@ func checkHyperVPorts(ports []config.Port) error {
 		if p.Protocol != "" && p.Protocol != "tcp" {
 			return fmt.Errorf("port %s: hyperv forwards tcp only, not %s", p.Host, p.Protocol)
 		}
+	}
+	return nil
+}
+
+// checkRemotePorts refuses ports where the remote drivers cannot forward them:
+// the helper that carries them through the agent channel runs only on Linux and
+// macOS hosts (decision 0037).
+func checkRemotePorts(driver string, ports []config.Port) error {
+	if len(ports) > 0 && !remotePortsAvailable {
+		return fmt.Errorf("%w: ports: forwarding to a %s guest needs a Linux or macOS backroom host, because it runs a helper process and a unix socket", ErrNotSupported, driver)
 	}
 	return nil
 }

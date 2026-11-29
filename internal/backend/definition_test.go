@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -82,5 +83,37 @@ func TestCheckDefinitionHints(t *testing.T) {
 		if ch.Field == FieldProvision && !strings.Contains(ch.Hint, "guest-install.sh") {
 			t.Errorf("hint = %q", ch.Hint)
 		}
+	}
+}
+
+// The remote drivers forward ports through a helper that runs on Linux and
+// macOS hosts only; doctor --config says so before `up` does.
+func TestCheckDefinitionRemotePorts(t *testing.T) {
+	c := config.Config{Ports: []config.Port{{Host: config.Single(8080), Guest: config.Single(80)}}}
+	for _, driver := range []string{config.BackendProxmox, config.BackendLibvirt} {
+		for _, avail := range []bool{true, false} {
+			old := remotePortsAvailable
+			remotePortsAvailable = avail
+			err := FirstDefinitionError(driver, Guest{OS: "linux"}, c)
+			remotePortsAvailable = old
+			if avail && err != nil {
+				t.Errorf("%s with the helper available: %v", driver, err)
+			}
+			if !avail && (!errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "Linux or macOS")) {
+				t.Errorf("%s without it: %v", driver, err)
+			}
+		}
+	}
+	var hint string
+	for _, ch := range CheckDefinition(config.BackendLibvirt, Guest{OS: "linux"}, config.Config{}) {
+		if ch.Field == FieldPorts {
+			hint = portsHint(config.BackendLibvirt)
+			if ch.Err != nil {
+				t.Errorf("no ports must pass: %v", ch.Err)
+			}
+		}
+	}
+	if !strings.Contains(hint, "Linux or macOS") || strings.Contains(portsHint(config.BackendHyperV), "Linux or macOS") {
+		t.Errorf("hints = %q / %q", hint, portsHint(config.BackendHyperV))
 	}
 }

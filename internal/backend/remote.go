@@ -40,16 +40,20 @@ type remoteBackend struct {
 	now   func() time.Time
 	// hashDisk returns the hex SHA-256 of a base disk; tests replace it.
 	hashDisk func(path string) (string, error)
+	// chans starts the helper that holds a guest's agent channel and forwards
+	// its ports; tests replace it.
+	chans remoteChannel
 }
 
 var (
 	_ Backend         = (*remoteBackend)(nil)
 	_ GracefulStopper = (*remoteBackend)(nil)
 	_ Reaper          = (*remoteBackend)(nil)
+	_ Reconciler      = (*remoteBackend)(nil)
 )
 
 func newRemote(home string, host remote.Host, owner string, ttl time.Duration) *remoteBackend {
-	b := &remoteBackend{kind: host.Kind(), home: home, host: host, owner: owner, ttl: ttl, now: time.Now}
+	b := &remoteBackend{kind: host.Kind(), home: home, host: host, owner: owner, ttl: ttl, now: time.Now, chans: execChannel{}}
 	b.hashDisk = b.cachedDiskSHA256
 	return b
 }
@@ -68,6 +72,9 @@ type remoteRecord struct {
 	// Mounts are the copy mounts; shares are refused at create.
 	Mounts []vmMount `json:"mounts,omitempty"`
 	Copied bool      `json:"copied,omitempty"`
+	// Ports are the definition's port forwards, bound on 127.0.0.1 by the
+	// channel helper while the guest runs.
+	Ports []config.Port `json:"ports,omitempty"`
 	// Provision are the first-boot steps; Provisioned is set once they all ran.
 	Provision   []config.Provision `json:"provision,omitempty"`
 	Provisioned bool               `json:"provisioned,omitempty"`
@@ -156,8 +163,14 @@ func (b *remoteBackend) mapErr(err error, id string) error {
 }
 
 // agentClient reaches the guest agent through the hypervisor's control plane.
+// While the guest has port forwards, a helper process holds its console (a
+// console carries one connection at a time) and every command goes through it;
+// without one the command opens the console itself.
 func (b *remoteBackend) agentClient(id string) agent.Client {
 	return agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
+		if c, ok := dialChannel(ctx, b.dir(id)); ok {
+			return c, nil
+		}
 		return b.host.DialAgent(ctx, id)
 	}}
 }
@@ -197,8 +210,8 @@ func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config
 			return fmt.Errorf("%w: mounts[%d]: a share mount cannot cross the network to a %s host; use mode: copy", ErrNotSupported, i, kind)
 		}
 	}
-	if len(c.Ports) > 0 {
-		return fmt.Errorf("%w: ports: a remote guest has no host loopback to forward to; reach it on the lab network instead", ErrNotSupported)
+	if err := checkRemotePorts(kind, c.Ports); err != nil {
+		return err
 	}
 	if err := checkMounts(m.GuestOS(), c.Mounts, ""); err != nil {
 		return err
@@ -281,7 +294,7 @@ func (b *remoteBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	}
 	rec := &remoteRecord{
 		ID: c.Name, Created: labels.Created, ImagePath: spec.ImagePath, GuestOS: manifest.GuestOS(),
-		Exec: c.ExecDefaults(), Mounts: mounts, Provision: c.Provision,
+		Exec: c.ExecDefaults(), Mounts: mounts, Provision: c.Provision, Ports: c.Ports,
 	}
 	if err := b.save(rec); err != nil {
 		_ = b.host.Delete(context.WithoutCancel(ctx), c.Name)
@@ -298,12 +311,12 @@ func (b *remoteBackend) Start(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if g.State == remote.StateRunning {
-		return nil
-	}
 	rec, err := b.load(id)
 	if err != nil {
 		return err
+	}
+	if g.State == remote.StateRunning {
+		return b.forwardPorts(ctx, rec)
 	}
 	if err := b.host.Start(ctx, id); err != nil {
 		return fmt.Errorf("start vm: %w", b.mapErr(err, id))
@@ -316,7 +329,40 @@ func (b *remoteBackend) Start(ctx context.Context, id string) error {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
 		return err
 	}
+	if err := b.forwardPorts(ctx, rec); err != nil {
+		_ = b.Stop(context.WithoutCancel(ctx), id)
+		return err
+	}
 	return nil
+}
+
+// forwardPorts starts the helper that binds the guest's ports on 127.0.0.1 and
+// carries each connection through the agent channel, unless it already runs.
+// It runs after setup, so the copy and provision steps never compete with it
+// for the console.
+func (b *remoteBackend) forwardPorts(ctx context.Context, rec *remoteRecord) error {
+	forwards := remoteForwards(rec.Ports)
+	if len(forwards) == 0 || channelAlive(b.dir(rec.ID)) {
+		return nil
+	}
+	if _, err := b.chans.Start(ctx, b.dir(rec.ID), b.kind, rec.ID, forwards); err != nil {
+		return fmt.Errorf("port forwards: %w", err)
+	}
+	return nil
+}
+
+// Reconcile brings back the port forwarding helper of a guest that runs, as it
+// stops with the host while the guest stays up on the hypervisor.
+func (b *remoteBackend) Reconcile(ctx context.Context, id string) error {
+	g, err := b.guest(ctx, id)
+	if err != nil || g.State != remote.StateRunning {
+		return err
+	}
+	rec, err := b.load(id)
+	if err != nil {
+		return err
+	}
+	return b.forwardPorts(ctx, rec)
 }
 
 // setup copies the copy mounts and runs the provision steps, each once.
@@ -359,6 +405,7 @@ func (b *remoteBackend) Stop(ctx context.Context, id string) error {
 	if _, err := b.guest(ctx, id); err != nil {
 		return err
 	}
+	stopChannel(b.dir(id))
 	if err := b.host.Stop(ctx, id); err != nil {
 		return fmt.Errorf("stop vm: %w", b.mapErr(err, id))
 	}
@@ -371,6 +418,7 @@ func (b *remoteBackend) StopGraceful(ctx context.Context, id string, grace time.
 	if _, err := b.guest(ctx, id); err != nil {
 		return err
 	}
+	stopChannel(b.dir(id))
 	if err := b.host.Shutdown(ctx, id, grace); err != nil {
 		return fmt.Errorf("shut down vm: %w", b.mapErr(err, id))
 	}
@@ -388,6 +436,7 @@ func (b *remoteBackend) Delete(ctx context.Context, id string) error {
 		}
 		return err
 	}
+	stopChannel(b.dir(id))
 	if err := b.host.Delete(ctx, id); err != nil && !errors.Is(err, remote.ErrNotFound) {
 		return fmt.Errorf("delete vm: %w", b.mapErr(err, id))
 	}
@@ -547,7 +596,8 @@ func (b *remoteBackend) Clone(ctx context.Context, id, name string) (VM, error) 
 		return VM{}, fmt.Errorf("clone: %w", b.mapErr(err, id))
 	}
 	child := *rec
-	child.ID, child.Created = name, labels.Created
+	// The clone binds no ports: its host ports are the parent's.
+	child.ID, child.Created, child.Ports = name, labels.Created, nil
 	if err := b.save(&child); err != nil {
 		_ = b.host.Delete(context.WithoutCancel(ctx), name)
 		return VM{}, err
@@ -675,4 +725,13 @@ func (b *remoteBackend) Resume(ctx context.Context, id string) error {
 		return err
 	}
 	return fmt.Errorf("%w: resume is not available on a %s host", ErrNotSupported, b.kind)
+}
+
+// remoteForwards expands the definition's port entries, one forward per port.
+func remoteForwards(ports []config.Port) []config.Forward {
+	var out []config.Forward
+	for _, p := range ports {
+		out = append(out, p.Forwards()...)
+	}
+	return out
 }

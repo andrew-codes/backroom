@@ -20,13 +20,18 @@ const HelperCommand = "__portfwd"
 func HelperArgs(guestIP, readyFile string, forwards []Forward) []string {
 	args := []string{HelperCommand, "-guest", guestIP, "-ready", readyFile}
 	for _, f := range forwards {
-		s := strconv.Itoa(f.Host) + ":" + strconv.Itoa(f.Guest)
-		if f.Protocol != "" {
-			s += "/" + f.Protocol
-		}
-		args = append(args, "-forward", s)
+		args = append(args, "-forward", FormatForward(f))
 	}
 	return args
+}
+
+// FormatForward is the "host:guest[/proto]" text ParseForward reads.
+func FormatForward(f Forward) string {
+	s := strconv.Itoa(f.Host) + ":" + strconv.Itoa(f.Guest)
+	if f.Protocol != "" {
+		s += "/" + f.Protocol
+	}
+	return s
 }
 
 type forwardFlags []Forward

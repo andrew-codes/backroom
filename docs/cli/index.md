@@ -62,7 +62,7 @@ Errors go to stderr. With `--output json` they look like this:
 | `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Save, list and delete disk snapshots of a VM |
 | `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Return a VM's disk to a snapshot |
 | `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` (a full copy on `wsl2`) | Create a VM from a copy-on-write copy of another |
-| `reap` | works with `proxmox` and `libvirt` | Delete guests leaked on a remote hypervisor |
+| `reap` | works with `proxmox` and `libvirt`; removes same-named Proxmox guests by vmid | Delete guests leaked on a remote hypervisor |
 
 Commands marked stub validate their arguments and then return exit code 2.
 
@@ -268,7 +268,9 @@ Deletes the guests that the `proxmox` and `libvirt` backends created and left be
 - `--all` also deletes guests that have not expired. It needs `--owner`, so one command cannot take every guest on a shared host.
 - `--dry-run` lists what would go and deletes nothing. Run it first.
 
-A guest that fails to delete is shown with its error, the sweep carries on and the exit code is 1. With `--output json` the result is `{"dry_run": false, "guests": [{"driver", "name", "owner", "created", "expires", "expired", "deleted", "error"}]}`. Exit code 2 means no remote backend is configured.
+Reap deletes each guest by the hypervisor's own id (the Proxmox vmid, shown in the `ID` column), not by name. Proxmox allows two guests with one name, which two simultaneous creates of the same name can produce; every other command refuses that name, but `reap` lists both guests, one row each with its own id, and deletes the ones that are expired. The local record of a name goes only when no guest of that name is left.
+
+A guest that fails to delete is shown with its error, the sweep carries on and the exit code is 1. With `--output json` the result is `{"dry_run": false, "guests": [{"driver", "name", "id", "owner", "created", "expires", "expired", "deleted", "error"}]}`; `id` is empty where the hypervisor has no id beyond the name. Exit code 2 means no remote backend is configured.
 
 ### image import
 

@@ -40,7 +40,7 @@ libvirt:
 ## How it works
 
 - `up` uploads the image's base disk into the pool once (a volume named after its digest, so the next `up` from the same image uploads nothing; parallel `up` runs on one image take a `<volume>.lock` marker volume in the pool, wait up to 15 minutes for it, and if a killed run left it behind, the error names the `virsh vol-delete` that clears it), creates a qcow2 volume for the guest backed by it, grown to `resources.disk`, and defines a domain `backroom-<name>` with virtio disk and network, a serial port, a VGA display with VNC on the host's loopback, and a USB keyboard and tablet.
-- The guest agent protocol runs on the guest's first serial port (`ttyS0`, COM1 on Windows, `ttyAMA0` on arm64), carried by `virsh console`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput (about 100 KB/s). One `virsh` process per request.
+- The guest agent protocol runs on the guest's first serial port (`ttyS0`, COM1 on Windows, `ttyAMA0` on arm64), carried by `virsh console`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput (about 100 KB/s). One `virsh` process per request, or one for all of them while the guest has [forwarded ports](#forwarding-ports).
 - Each guest carries a label in its description with the owner and expiry. `ls`, `status`, `exec` and the other commands see only the guests of your owner. See [reaping leaked guests](#reaping-leaked-guests).
 - `snapshot`, `restore` and `branch` use libvirt internal qcow2 snapshots and `vol-clone`. The guest must be stopped. A branch is a full copy of the disk, not copy-on-write.
 - `screenshot` uses `virsh screenshot` and `input` sends QMP `input-send-event` through `virsh qemu-monitor-command`, so nothing touches the host's screen, focus or pointer.
@@ -57,7 +57,7 @@ The [Proxmox backend](proxmox.md#kernel-only-images) cannot do this, and says wh
 
 ## What is not supported
 
-`ports` and `mounts` with `mode: share` return a `not_supported` error at `up` (exit code 1): a remote guest has no host loopback to forward to and no shared directory with your machine. Reach the guest on the lab network, or use `mode: copy`.
+`mounts` with `mode: share` returns a `not_supported` error at `up` (exit code 1): a remote guest has no shared directory with your machine. Use `mode: copy`. `ports` returns the same error on a Windows backroom host only; see [forwarding ports](#forwarding-ports).
 
 ## Windows guests
 
@@ -79,6 +79,18 @@ A bundle with `"arch": "arm64"` boots on the `virt` machine with UEFI (`edk2-aar
 - On any other host, backroom uses software emulation (`qemu`), which works but is slow: expect minutes to boot and a UART's throughput for `cp`.
 
 The disk-backed Debian image (`make linux-arm64-disk-image`, see [Disk-backed arm64 Linux](../images/linux-arm64-disk.md)) starts its agent on the serial port when the host offers no virtio port or socket, so the same bundle runs on `vz`, `qemu` and `libvirt`. The initramfs-only `linux-arm64` image has a kernel and no disk, so it cannot run here. A `windows` arm64 image is refused on libvirt with `not_supported`: the arm64 `virt` machine has no SATA controller for the Windows boot disk, and the agent's virtio-serial port is not reachable through `virsh console`. Issue 114 tracks it.
+
+## Forwarding ports
+
+A `ports` entry works on this backend. A remote guest has no address on this machine's loopback, so backroom carries each connection through the same serial channel as `exec`: `up` starts a small helper process (`backroom __remotechan`, hidden) that binds the host side on `127.0.0.1`, and every connection to it is a tunnel that the guest agent ends at `127.0.0.1:<guest port>` inside the guest. TCP and UDP both work, and `host: 8000-8010` ranges expand as everywhere else.
+
+- The service in the guest must listen on the guest's loopback or on all addresses. One that listens only on the guest's NIC address is not reached.
+- The helper owns the guest's console while forwards are in use and shares it with every other command, so `exec`, `cp` and a forwarded connection work at the same time. It lets go of the console 20 seconds after the last request ends, ends when the guest stops or is deleted (`down`, `reap` or a poweroff inside the guest), and `up` on a running guest starts it again if the host rebooted or it was killed.
+- The guest image's agent must be recent enough to carry tunnels. An older image fails `up` with a message to rebuild it, and the guest is stopped.
+- The host port must be free: a port another process holds fails `up` and names it. A `branch` of the guest gets no forwards, as on the other drivers.
+- It needs a Linux or macOS backroom host (a helper process and a unix socket). On a Windows host a `ports` entry returns `not_supported`, and `doctor --config` says so before `up`. The socket lives in the guest's record directory, or, when that path is too long for a unix socket, in a private per-user directory (`bkc-<uid>`, mode 0700) under the temp directory. backroom refuses a fallback directory that another user owns or that is open to others.
+
+Throughput is that of one UART shared by everything that talks to the guest: measured on a libvirt console (software emulation, `qemu:///session`) about 150 KB/s in each direction for one connection, and that capacity is shared by every connection and command at once, so a forward suits an HTTP service, a database client or a debugger, not bulk transfer. Opening a connection costs one round trip through the guest agent over the helper's console, a fraction of a second at most. Bytes are carried as JSON frames, so they cost about a third more on the wire than they carry. Each connection may have at most 256 KiB unacknowledged in each direction, so a slow reader slows its own tunnel and does not stall the others, and a UDP datagram is at most 32 KiB.
 
 ## Reaping leaked guests
 

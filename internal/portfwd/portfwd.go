@@ -5,6 +5,7 @@
 package portfwd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -25,8 +26,17 @@ type Forward struct {
 // Resolver returns the guest's current IP address.
 type Resolver func() (string, error)
 
+// Dialer opens one connection to a guest port: proto is "tcp" or "udp". The
+// connection need not be a socket; a guest reached through the agent channel
+// hands back a tunnel. For udp, one Write is one datagram and one Read returns
+// one datagram.
+type Dialer func(ctx context.Context, proto string, port int) (io.ReadWriteCloser, error)
+
 const (
 	dialTimeout = 5 * time.Second
+	// tunnelOpenTimeout bounds opening one relayed connection; a tunnel over a
+	// control plane needs longer than a LAN connect.
+	tunnelOpenTimeout = 30 * time.Second
 	// udpIdle is how long a UDP client may stay silent before its session ends.
 	udpIdle = 60 * time.Second
 	// maxDatagram is the biggest datagram that is relayed.
@@ -35,7 +45,7 @@ const (
 
 // Forwarder owns the listeners of a set of forwards.
 type Forwarder struct {
-	resolve Resolver
+	dial    Dialer
 	mu      sync.Mutex
 	closers map[io.Closer]struct{}
 	closed  bool
@@ -46,7 +56,20 @@ type Forwarder struct {
 // returns. A forward that cannot bind fails the whole start, naming the port,
 // and nothing stays bound.
 func Start(forwards []Forward, resolve Resolver) (*Forwarder, error) {
-	f := &Forwarder{resolve: resolve}
+	return StartDial(forwards, func(ctx context.Context, proto string, port int) (io.ReadWriteCloser, error) {
+		ip, err := resolve()
+		if err != nil {
+			return nil, err
+		}
+		d := net.Dialer{Timeout: dialTimeout}
+		return d.DialContext(ctx, proto, net.JoinHostPort(ip, strconv.Itoa(port)))
+	})
+}
+
+// StartDial is Start for a guest that has no address to dial: every relayed
+// connection, and every UDP client, gets its own connection from dial.
+func StartDial(forwards []Forward, dial Dialer) (*Forwarder, error) {
+	f := &Forwarder{dial: dial}
 	for _, fw := range forwards {
 		var err error
 		switch fw.Protocol {
@@ -98,14 +121,6 @@ func (f *Forwarder) untrack(c io.Closer) {
 	f.mu.Unlock()
 }
 
-func (f *Forwarder) target(port int) (string, error) {
-	ip, err := f.resolve()
-	if err != nil {
-		return "", err
-	}
-	return net.JoinHostPort(ip, strconv.Itoa(port)), nil
-}
-
 func (f *Forwarder) listenTCP(fw Forward) error {
 	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(fw.Host)))
 	if err != nil {
@@ -132,11 +147,9 @@ func (f *Forwarder) listenTCP(fw Forward) error {
 
 func (f *Forwarder) relayTCP(c net.Conn, guestPort int) {
 	defer func() { _ = c.Close() }()
-	addr, err := f.target(guestPort)
-	if err != nil {
-		return
-	}
-	g, err := net.DialTimeout("tcp", addr, dialTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), tunnelOpenTimeout)
+	g, err := f.dial(ctx, "tcp", guestPort)
+	cancel()
 	if err != nil {
 		return
 	}
@@ -150,7 +163,7 @@ func (f *Forwarder) relayTCP(c net.Conn, guestPort int) {
 	}
 	defer f.untrack(g)
 	done := make(chan struct{}, 2)
-	pipe := func(dst, src net.Conn) {
+	pipe := func(dst io.Writer, src io.Reader) {
 		_, _ = io.Copy(dst, src)
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
@@ -177,11 +190,24 @@ func (f *Forwarder) listenUDP(fw Forward) error {
 	return nil
 }
 
+// udpSession is the guest side of one UDP client; it is closed once nothing
+// moved for udpIdle. A timer, not a read deadline, so a tunnel (which is no
+// socket) can end the same way.
+type udpSession struct {
+	io.ReadWriteCloser
+	idle *time.Timer
+}
+
+func (u *udpSession) Close() error {
+	u.idle.Stop()
+	return u.ReadWriteCloser.Close()
+}
+
 // serveUDP relays datagrams. Each client address gets its own socket to the
 // guest, so replies find their way back to the right client.
 func (f *Forwarder) serveUDP(pc net.PacketConn, guestPort int) {
 	var mu sync.Mutex
-	sessions := map[string]net.Conn{}
+	sessions := map[string]*udpSession{}
 	buf := make([]byte, maxDatagram)
 	for {
 		n, client, err := pc.ReadFrom(buf)
@@ -196,13 +222,14 @@ func (f *Forwarder) serveUDP(pc net.PacketConn, guestPort int) {
 		g := sessions[key]
 		mu.Unlock()
 		if g == nil {
-			addr, err := f.target(guestPort)
+			ctx, cancel := context.WithTimeout(context.Background(), tunnelOpenTimeout)
+			conn, err := f.dial(ctx, "udp", guestPort)
+			cancel()
 			if err != nil {
 				continue
 			}
-			if g, err = net.Dial("udp", addr); err != nil {
-				continue
-			}
+			g = &udpSession{ReadWriteCloser: conn}
+			g.idle = time.AfterFunc(udpIdle, func() { _ = conn.Close() })
 			if !f.track(g) {
 				_ = g.Close()
 				return
@@ -222,17 +249,18 @@ func (f *Forwarder) serveUDP(pc net.PacketConn, guestPort int) {
 				}()
 				reply := make([]byte, maxDatagram)
 				for {
-					_ = g.SetReadDeadline(time.Now().Add(udpIdle))
 					m, err := g.Read(reply)
 					if err != nil {
 						return
 					}
+					g.idle.Reset(udpIdle)
 					if _, err := pc.WriteTo(reply[:m], client); err != nil {
 						return
 					}
 				}
 			}()
 		}
+		g.idle.Reset(udpIdle)
 		_, _ = g.Write(buf[:n])
 	}
 }

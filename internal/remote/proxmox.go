@@ -295,7 +295,7 @@ func (r resource) guest() (Guest, bool) {
 	if !managed || r.Template != 0 {
 		return Guest{}, false
 	}
-	return Guest{Name: r.Name, State: pveState(r.Status), Labels: labels}, true
+	return Guest{Name: r.Name, ID: strconv.Itoa(r.VMID), State: pveState(r.Status), Labels: labels}, true
 }
 
 func pveState(s string) State {
@@ -693,11 +693,37 @@ func (c *Proxmox) Delete(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.stopVM(ctx, r, name); err != nil {
+	return c.destroy(ctx, r)
+}
+
+// destroy stops the VM and removes it with every disk it owns.
+func (c *Proxmox) destroy(ctx context.Context, r resource) error {
+	if err := c.stopVM(ctx, r, r.Name); err != nil {
 		return err
 	}
 	return vmErr(c.do(ctx, http.MethodDelete, c.vmPath(r.VMID, ""),
-		url.Values{"purge": {"1"}, "destroy-unreferenced-disks": {"1"}}), name)
+		url.Values{"purge": {"1"}, "destroy-unreferenced-disks": {"1"}}), r.Name)
+}
+
+// DeleteGuest implements Host. It addresses the VM by vmid, so it works when
+// several guests share a name, which find refuses. The vmid is looked up among
+// the backroom-labelled VMs of the node first, and the name must still match,
+// so a vmid that was reused for another guest since the listing is not touched.
+func (c *Proxmox) DeleteGuest(ctx context.Context, g Guest) error {
+	vmid, err := strconv.Atoi(g.ID)
+	if err != nil || vmid <= 0 {
+		return fmt.Errorf("proxmox guest %q has no usable vmid %q", g.Name, g.ID)
+	}
+	rs, err := c.managed(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range rs {
+		if r.VMID == vmid && r.Name == g.Name {
+			return c.destroy(ctx, r)
+		}
+	}
+	return fmt.Errorf("%w: %q (vmid %d)", ErrNotFound, g.Name, vmid)
 }
 
 // Get implements Host.

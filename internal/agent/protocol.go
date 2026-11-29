@@ -34,6 +34,23 @@ const (
 	// OpResize sets the window size (Rows, Cols) of the pseudo-terminal of the
 	// OpExecStream command with the same ID. It has no answer.
 	OpResize = "resize"
+	// OpTunnel opens a connection from the agent to 127.0.0.1:Port inside the
+	// guest (Proto "tcp", the default, or "udp") and carries its bytes in both
+	// directions as frames of the request's ID, so a host can reach a guest
+	// service through the channel without a guest address. The first answer is
+	// a StreamTunnel frame with no data, once the connection is open; a failure
+	// is a Done frame with Error. Guest to host bytes are StreamTunnel frames;
+	// the end of the connection is a Done frame. See OpTunnelData, OpTunnelAck
+	// and OpCancel. Agents built before it answer "unknown op".
+	OpTunnel = "tunnel"
+	// OpTunnelData carries one chunk of what the host writes to the tunnel with
+	// the same ID (Data), or its end (EOF, which half-closes a TCP connection).
+	// For udp, one chunk is one datagram. The agent acknowledges consumed bytes
+	// with Ack frames, as it does for OpStdin.
+	OpTunnelData = "tunnel-data"
+	// OpTunnelAck tells the agent the host consumed Length bytes of the tunnel's
+	// output, so the agent may send that many more (TunnelWindow).
+	OpTunnelAck = "tunnel-ack"
 )
 
 // Features an agent advertises in the answer to OpPing. An agent built before
@@ -41,6 +58,10 @@ const (
 const (
 	FeatureStdin = "stdin" // OpExecStream accepts Stdin, OpStdin and Ack frames
 	FeatureTTY   = "tty"   // OpExecStream accepts TTY and OpResize
+	// FeatureTunnel means OpTunnel, OpTunnelData and OpTunnelAck work. It is
+	// what lets `ports` forward to a guest that has no address the host can
+	// reach (the proxmox and libvirt drivers).
+	FeatureTunnel = "tunnel"
 )
 
 // StdinWindow is how many stdin bytes the host may have sent that the agent has
@@ -48,10 +69,18 @@ const (
 // not read its stdin.
 const StdinWindow = 256 << 10
 
+// TunnelWindow is how many bytes the agent may have sent into a tunnel that the
+// host has not acknowledged yet; it bounds what a slow reader can pile up in the
+// serial channel's buffers.
+const TunnelWindow = 256 << 10
+
 // Stream names carried by output frames.
 const (
 	StreamStdout = "stdout"
 	StreamStderr = "stderr"
+	// StreamTunnel marks the frames of a tunnel: bytes from the guest service,
+	// or, with no data, the answer that the connection is open.
+	StreamTunnel = "tunnel"
 )
 
 // errUnknownOpPrefix starts the error of a request with an op the agent does
@@ -100,6 +129,10 @@ type Request struct {
 	TTY  bool   `json:"tty,omitempty"`
 	Rows uint16 `json:"rows,omitempty"`
 	Cols uint16 `json:"cols,omitempty"`
+
+	// Port and Proto are the guest loopback endpoint of an OpTunnel.
+	Port  int    `json:"port,omitempty"`
+	Proto string `json:"proto,omitempty"`
 }
 
 // Response is a guest to host message. Error reports a failure to run the
