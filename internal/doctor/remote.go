@@ -166,6 +166,8 @@ func remoteBundleProblem(backend string, m *image.Manifest) string {
 		return backend + " needs a disk or a kernel to boot"
 	case m.DiskFormat != "qcow2" && m.DiskFormat != "raw":
 		return backend + " needs a qcow2 or raw disk; this image has a " + m.DiskFormat + " disk"
+	case m.Arch != "amd64" && backend == config.BackendLibvirt && m.GuestOS() == "windows":
+		return "libvirt does not run Windows arm64 guests: the arm64 virt machine has no SATA controller and the agent's virtio-serial port is not reachable through virsh console (issue 114)"
 	case m.Arch != "amd64" && backend != config.BackendLibvirt:
 		return fmt.Sprintf("%s runs amd64 guests only; this image is %s/%s", backend, m.GuestOS(), m.Arch)
 	}

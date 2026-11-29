@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -36,6 +37,7 @@ type fakeVirsh struct {
 	failVol     map[string]error // volume name -> error when vol-create-as makes it
 	hostArch    string           // libvirt arch of the host, default x86_64
 	domcaps     string           // domcapabilities output, default UEFI and swtpm present
+	noTPMFlag   bool             // undefine rejects --tpm, as virsh before 8.9 does
 }
 
 type fakeDom struct {
@@ -164,6 +166,9 @@ func (f *fakeVirsh) Run(_ context.Context, args []string, _ io.Reader) ([]byte, 
 	case "undefine":
 		if _, err := dom(); err != nil {
 			return nil, err
+		}
+		if f.noTPMFlag && slices.Contains(a, "--tpm") {
+			return nil, errors.New("error: unknown option '--tpm'")
 		}
 		delete(f.domains, a[0])
 		return nil, nil

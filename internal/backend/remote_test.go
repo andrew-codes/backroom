@@ -993,11 +993,10 @@ func TestRemoteCreatePassesGuestKind(t *testing.T) {
 		kind     string
 		os, arch string
 	}{
-		"windows on proxmox":   {winManifest, remote.KindProxmox, "windows", "amd64"},
-		"windows on libvirt":   {winManifest, remote.KindLibvirt, "windows", "amd64"},
-		"arm64 on libvirt":     {armManifest, remote.KindLibvirt, "linux", "arm64"},
-		"win arm64 on libvirt": {winArmManifst, remote.KindLibvirt, "windows", "arm64"},
-		"linux on proxmox":     {qcowManifest, remote.KindProxmox, "linux", "amd64"},
+		"windows on proxmox": {winManifest, remote.KindProxmox, "windows", "amd64"},
+		"windows on libvirt": {winManifest, remote.KindLibvirt, "windows", "amd64"},
+		"arm64 on libvirt":   {armManifest, remote.KindLibvirt, "linux", "arm64"},
+		"linux on proxmox":   {qcowManifest, remote.KindProxmox, "linux", "amd64"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, fake := newTestRemote(t)
@@ -1016,6 +1015,21 @@ func TestRemoteCreatePassesGuestKind(t *testing.T) {
 				t.Errorf("record = %+v, %v", rec, err)
 			}
 		})
+	}
+}
+
+func TestRemoteLibvirtRefusesWindowsArm64(t *testing.T) {
+	b, fake := newTestRemote(t)
+	fake.kind = remote.KindLibvirt
+	b.kind = remote.KindLibvirt
+	spec := rSpec(t, "warm")
+	spec.ImagePath = qcowImage(t, winArmManifst)
+	_, err := b.Create(context.Background(), spec)
+	if !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "SATA") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(fake.created) != 0 {
+		t.Error("touched the hypervisor")
 	}
 }
 

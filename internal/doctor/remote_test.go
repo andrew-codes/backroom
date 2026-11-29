@@ -280,6 +280,10 @@ func TestConfigRemoteWindowsAndArm64(t *testing.T) {
 	if ib := find(t, r.Backends[0], "image-backend"); r.Ready || !strings.Contains(ib.Detail, "linux/arm64") {
 		t.Errorf("arm64 on proxmox: %+v", ib)
 	}
+	r = RunConfig(ctx, h, cfgFor("libvirt"), bundle("windows", "arm64", "qcow2", false))
+	if ib := find(t, r.Backends[0], "image-backend"); r.Ready || !strings.Contains(ib.Detail, "Windows arm64") {
+		t.Errorf("windows arm64 on libvirt: %+v", ib)
+	}
 	h.guestErr = map[string]error{config.BackendLibvirt: errors.New("no UEFI firmware")}
 	r = RunConfig(ctx, h, cfgFor("libvirt"), bundle("windows", "amd64", "qcow2", false))
 	if g := find(t, r.Backends[0], "guest-support"); r.Ready || !strings.Contains(g.Hint, "swtpm") {

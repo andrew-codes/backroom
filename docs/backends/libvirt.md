@@ -12,7 +12,7 @@ The `libvirt` backend runs guests on a libvirt host (QEMU/KVM) that you reach ov
 - `virsh` on the machine that runs backroom (`brew install libvirt` on macOS, `libvirt-clients` on Debian and Ubuntu, `libvirt-client` on Fedora). backroom shells out to it, so `qemu+ssh` and `qemu+tls` work as they do for `virsh`.
 - A libvirt URI you can reach without a prompt: an ssh key for `qemu+ssh://user@host/system`, or client certificates for `qemu+tls://host/system?pkipath=/path`. A URI with a password in it is refused.
 - On the host: a running `libvirtd` with the QEMU driver, a storage pool (default `default`, a directory pool is fine) with room for the image and the guests, and a network (default `default`).
-- A bootable disk image bundle (`disk_format` qcow2 or raw): amd64 Linux whose guest runs the backroom agent on its first serial port (`ttyS0`; `make linux-amd64-disk-image` builds one, see [Bootable amd64 Linux disk image](../images/linux-amd64-disk.md)), [Windows 11 amd64](#windows-guests), or [arm64](#arm64-guests). A kernel-only bundle such as `minimal` (a kernel and initramfs, no disk) runs too, see [Kernel-only images](#kernel-only-images).
+- A bootable disk image bundle (`disk_format` qcow2 or raw): amd64 Linux whose guest runs the backroom agent on its first serial port (`ttyS0`; `make linux-amd64-disk-image` builds one, see [Bootable amd64 Linux disk image](../images/linux-amd64-disk.md)), [Windows 11 amd64](#windows-guests), or [arm64 Linux](#arm64-guests). A kernel-only bundle such as `minimal` (a kernel and initramfs, no disk) runs too, see [Kernel-only images](#kernel-only-images).
 - For Windows guests, `swtpm` and `swtpm-tools` and UEFI firmware (`edk2-ovmf`) on the libvirt host; for arm64 guests, `qemu-system-aarch64` and `edk2-aarch64` (Debian: `qemu-efi-aarch64`).
 
 ## Settings
@@ -66,7 +66,7 @@ A bundle with `"os": "windows"` and `"arch": "amd64"` boots as a Windows 11 gues
 - UEFI through libvirt's firmware autoselection (`<os firmware='efi'>`, Secure Boot off), a `q35` machine, and a virtual TPM 2.0 emulated by `swtpm` (`<tpm model='tpm-crb'>`).
 - A SATA boot disk and an e1000e network card by default, or virtio with `BACKROOM_LIBVIRT_WINDOWS_DISK=virtio` and `BACKROOM_LIBVIRT_WINDOWS_NIC=virtio`. A local clock (`offset='localtime'`, as Windows expects) and, under KVM, the Hyper-V enlightenments.
 - The first serial port, which Windows sees as COM1. The agent listens there and backroom reaches it with `virsh console`, as for a Linux guest's `ttyS0`.
-- `down` also deletes the guest's TPM state. A `branch` is a new domain with a new, empty TPM: it does not inherit the source's TPM keys, which backroom guests do not rely on.
+- `down` also deletes the guest's TPM state (`virsh undefine --tpm`; on a libvirt too old to know that flag, backroom retries without it and the TPM state is left to libvirt). A `branch` is a new domain with a new, empty TPM: it does not inherit the source's TPM keys, which backroom guests do not rely on.
 - `up` waits 10 minutes by default for a Windows guest to boot; change it with `BACKROOM_BOOT_TIMEOUT`.
 - `snapshot` of a Windows guest uses libvirt internal snapshots. Whether libvirt accepts one for a domain with a TPM depends on its version; if it refuses, the error is shown as libvirt printed it.
 - `backroom doctor --config backroom.yaml` asks `virsh domcapabilities` whether the host has the UEFI firmware and the TPM emulator and says what to install.
@@ -78,7 +78,7 @@ A bundle with `"arch": "arm64"` boots on the `virt` machine with UEFI (`edk2-aar
 - On an arm64 host, with `kvm` (Linux) or `hvf` (Apple silicon) as the domain type, the guest runs natively.
 - On any other host, backroom uses software emulation (`qemu`), which works but is slow: expect minutes to boot and a UART's throughput for `cp`. A Windows 11 ARM64 guest this way is impractical.
 
-The disk-backed Debian image (`make linux-arm64-disk-image`, see [Disk-backed arm64 Linux](../images/linux-arm64-disk.md)) starts its agent on the serial port when the host offers no virtio port or socket, so the same bundle runs on `vz`, `qemu` and `libvirt`. The initramfs-only `linux-arm64` image has a kernel and no disk, so it cannot run here. A `windows` arm64 image is accepted but untested on libvirt: its agent is installed for the qemu driver's virtio-serial port, and `virsh console` cannot open that, so reinstall it with `Install-Agent.ps1 -Channel com1` and give the guest a serial port.
+The disk-backed Debian image (`make linux-arm64-disk-image`, see [Disk-backed arm64 Linux](../images/linux-arm64-disk.md)) starts its agent on the serial port when the host offers no virtio port or socket, so the same bundle runs on `vz`, `qemu` and `libvirt`. The initramfs-only `linux-arm64` image has a kernel and no disk, so it cannot run here. A `windows` arm64 image is refused on libvirt with `not_supported`: the arm64 `virt` machine has no SATA controller for the Windows boot disk, and the agent's virtio-serial port is not reachable through `virsh console`. Issue 114 tracks it.
 
 ## Reaping leaked guests
 

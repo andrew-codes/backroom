@@ -208,11 +208,13 @@ func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config
 
 // checkRemoteGuest says whether a hypervisor kind can run the image's guest.
 // Proxmox VE runs amd64 Linux and Windows guests; libvirt also runs arm64
-// guests, natively on an arm64 host and emulated elsewhere.
+// Linux guests, natively on an arm64 host and emulated elsewhere.
 func checkRemoteGuest(kind string, m *image.Manifest) error {
 	switch {
 	case m.Arch == "amd64":
 		return nil
+	case kind == remote.KindLibvirt && m.GuestOS() == "windows":
+		return fmt.Errorf("%w: libvirt does not run Windows arm64 guests: the arm64 virt machine has no SATA controller for the boot disk, and the guest agent's virtio-serial port is not reachable through virsh console (follow-up: issue 114)", ErrNotSupported)
 	case kind == remote.KindLibvirt:
 		return nil
 	}

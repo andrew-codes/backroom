@@ -689,11 +689,20 @@ func (l *Libvirt) Delete(ctx context.Context, name string) error {
 	}
 	undefine := []string{"undefine", dom, "--nvram", "--snapshots-metadata"}
 	// A Windows guest has a TPM whose state libvirt keeps apart from the disk.
+	// Older virsh does not know --tpm: retry without it so the guest still goes.
 	if x, err := l.virsh(ctx, "dumpxml", dom, "--inactive"); err == nil && strings.Contains(string(x), "<tpm ") {
-		undefine = append(undefine, "--tpm")
+		_, err := l.virsh(ctx, append(undefine, "--tpm")...)
+		if err != nil && !libvirtErrIs(err, "unknown option", "unsupported option", "invalid option", "unrecognized option") {
+			return err
+		}
+		if err == nil {
+			undefine = nil
+		}
 	}
-	if _, err := l.virsh(ctx, undefine...); err != nil {
-		return err
+	if undefine != nil {
+		if _, err := l.virsh(ctx, undefine...); err != nil {
+			return err
+		}
 	}
 	if _, err := l.virsh(ctx, "vol-delete", "--pool", l.pool, libvirtGuestVol(name)); err != nil && !libvirtNoVol(err) {
 		return err

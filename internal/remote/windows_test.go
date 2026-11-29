@@ -256,6 +256,33 @@ func TestLibvirtDeleteRemovesTPMState(t *testing.T) {
 	}
 }
 
+func TestLibvirtDeleteRetriesWithoutTPMFlagOnOldVirsh(t *testing.T) {
+	l, f := newTestLibvirt(t)
+	ctx := t.Context()
+	f.noTPMFlag = true
+	w := libvirtSpec(t, "win")
+	w.GuestOS, w.Arch = OSWindows, ArchAMD64
+	if err := l.Create(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	f.calls = nil
+	if err := l.Delete(ctx, "win"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.domains["backroom-win"]; ok {
+		t.Error("domain still defined")
+	}
+	var undefines []string
+	for _, c := range f.calls {
+		if c[2] == "undefine" {
+			undefines = append(undefines, strings.Join(c[3:], " "))
+		}
+	}
+	if len(undefines) != 2 || !strings.Contains(undefines[0], "--tpm") || strings.Contains(undefines[1], "--tpm") {
+		t.Errorf("undefine calls = %v", undefines)
+	}
+}
+
 func TestLibvirtCheckGuest(t *testing.T) {
 	l, f := newTestLibvirt(t)
 	ctx := t.Context()
