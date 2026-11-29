@@ -85,18 +85,6 @@ type vmRecord struct {
 	diskChain
 }
 
-// vmMount is one host directory brought into the guest. Mode is share or
-// copy; records from before modes existed have none and are shares.
-type vmMount struct {
-	Source   string `json:"source"`
-	Target   string `json:"target"`
-	Mode     string `json:"mode,omitempty"`
-	ReadOnly bool   `json:"readonly,omitempty"`
-	Owner    string `json:"owner,omitempty"`
-}
-
-func (m vmMount) isCopy() bool { return m.Mode == config.MountCopy }
-
 func (b *qemuBackend) vmDir(id string) string { return filepath.Join(paths.VMs(b.home), id) }
 
 func (b *qemuBackend) load(id string) (*vmRecord, string, error) {

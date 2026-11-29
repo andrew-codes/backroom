@@ -325,7 +325,14 @@ func TestGeneratedScriptsParse(t *testing.T) {
 	_ = ps.RemoveVM(ctx, "web")
 	_, _ = ps.VMStates(ctx)
 	_, _ = ps.Screenshot(ctx, "web")
-	if len(r.scripts) != 11 {
+	_, _ = ps.GuestAddr(ctx, "web")
+	_, _ = ps.HostAddr(ctx, "web")
+	_ = ps.Share(ctx, ShareSpec{VM: "web", User: ShareUser("web"), Password: "p'w", GuestAddr: "10.0.0.2",
+		Shares: []Share{{Name: ShareName("web", 0), Path: `C:\a'b`}, {Name: ShareName("web", 1), Path: `C:\c`, ReadOnly: true}}})
+	_ = ps.Unshare(ctx, "web", []string{`C:\a'b`})
+	_ = ps.Forward(ctx, "10.0.0.2", []Forward{{Host: 80, Guest: 8080}})
+	_ = ps.Unforward(ctx, []Forward{{Host: 80, Guest: 8080}})
+	if len(r.scripts) != 17 {
 		t.Fatalf("recorded %d scripts", len(r.scripts))
 	}
 	for i, s := range r.scripts {

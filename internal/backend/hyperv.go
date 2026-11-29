@@ -40,6 +40,14 @@ type hypervControl interface {
 	Screenshot(ctx context.Context, name string) (hyperv.Thumbnail, error)
 	SendKeys(ctx context.Context, name string, acts []hyperv.KeyAction) error
 	SendPointer(ctx context.Context, name string, x, y, button int) error
+	// GuestAddr is the guest's IPv4 address, "" until it reports one.
+	GuestAddr(ctx context.Context, name string) (string, error)
+	// HostAddr is the host's address on the VM's switch.
+	HostAddr(ctx context.Context, name string) (string, error)
+	Share(ctx context.Context, s hyperv.ShareSpec) error
+	Unshare(ctx context.Context, vm string, paths []string) error
+	Forward(ctx context.Context, guestAddr string, fwds []hyperv.Forward) error
+	Unforward(ctx context.Context, fwds []hyperv.Forward) error
 }
 
 var _ hypervControl = hyperv.PowerShell{}
@@ -58,12 +66,14 @@ type hypervBackend struct {
 	ctl       hypervControl
 	dial      pipeDialer
 	statePoll time.Duration
+	// addrWait is how long Start waits for the guest to report its address.
+	addrWait time.Duration
 }
 
 func newHyperV(home, vmSwitch string, ctl hypervControl, dial pipeDialer) *hypervBackend {
 	return &hypervBackend{
 		stub: stub{name: "hyperv"}, home: home, vmSwitch: vmSwitch, ctl: ctl, dial: dial,
-		statePoll: 2 * time.Second,
+		statePoll: 2 * time.Second, addrWait: time.Minute,
 	}
 }
 
@@ -74,8 +84,17 @@ type hypervRecord struct {
 	CPUs      int       `json:"cpus"`
 	MemoryMiB uint64    `json:"memory_mib"`
 	// Exec holds the definition's exec defaults: secret references, not values.
-	Exec  config.ExecDefaults `json:"exec,omitzero"`
-	State State               `json:"state"`
+	Exec config.ExecDefaults `json:"exec,omitzero"`
+	// Mounts are the host directories brought into the guest, with absolute
+	// sources. Shares are mounted on every boot; copies are made once.
+	Mounts []vmMount `json:"mounts,omitempty"`
+	// Copied is set once the copy mounts were made on first boot.
+	Copied bool          `json:"copied,omitempty"`
+	Ports  []config.Port `json:"ports,omitempty"`
+	// Provision are the first-boot steps; Provisioned is set once they all ran.
+	Provision   []config.Provision `json:"provision,omitempty"`
+	Provisioned bool               `json:"provisioned,omitempty"`
+	State       State              `json:"state"`
 	// diskChain is the snapshot and branch state of the disk (layers.go).
 	diskChain
 }
@@ -125,12 +144,6 @@ func (b *hypervBackend) agentClient(id string) agent.Client {
 func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	c := spec.Config
 	switch {
-	case len(c.Mounts) > 0:
-		return VM{}, b.notImplemented("create with mounts (share or copy)")
-	case len(c.Provision) > 0:
-		return VM{}, b.notImplemented("create with provision steps")
-	case len(c.Ports) > 0:
-		return VM{}, b.notImplemented("create with port forwards")
 	case !hypervNamePattern.MatchString(c.Name):
 		return VM{}, fmt.Errorf("invalid vm name %q", c.Name)
 	case spec.ImagePath == "":
@@ -142,6 +155,13 @@ func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	}
 	if manifest.Disk == "" || manifest.DiskFormat != "vhdx" {
 		return VM{}, errors.New("hyper-v needs an image with a vhdx disk (disk_format \"vhdx\"); it cannot boot a bare kernel or a qcow2 or raw disk")
+	}
+	if err := checkHyperVSetup(manifest.GuestOS(), c); err != nil {
+		return VM{}, err
+	}
+	mounts, err := resolveMounts(c.Mounts)
+	if err != nil {
+		return VM{}, err
 	}
 	base := filepath.Join(spec.ImagePath, manifest.Disk)
 	size, err := b.ctl.DiskSize(ctx, base)
@@ -191,6 +211,7 @@ func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	rec := &hypervRecord{
 		ID: c.Name, Created: time.Now().UTC(), ImagePath: spec.ImagePath,
 		CPUs: c.Resources.CPUs, MemoryMiB: uint64(c.Resources.Memory / config.MiB), Exec: c.ExecDefaults(), State: StateCreated,
+		Mounts: mounts, Ports: c.Ports, Provision: c.Provision,
 	}
 	if err := b.save(dir, rec); err != nil {
 		_ = b.ctl.RemoveVM(context.WithoutCancel(ctx), c.Name)
@@ -252,6 +273,11 @@ func (b *hypervBackend) Start(ctx context.Context, id string) error {
 		return fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on COM1; see docs/backends", err)
 	}
 
+	if err := b.setup(ctx, rec, dir, id); err != nil {
+		_ = b.Stop(context.WithoutCancel(ctx), id)
+		return err
+	}
+
 	rec.State = StateRunning
 	return b.save(dir, rec)
 }
@@ -275,6 +301,9 @@ func (b *hypervBackend) Stop(ctx context.Context, id string) error {
 	if err := b.ctl.StopVM(ctx, id); err != nil {
 		return fmt.Errorf("stop vm: %w", err)
 	}
+	if err := b.teardown(ctx, rec); err != nil {
+		return err
+	}
 	if rec.State != StateStopped {
 		rec.State = StateStopped
 		return b.save(dir, rec)
@@ -297,11 +326,15 @@ func (b *hypervBackend) StopGraceful(ctx context.Context, id string, grace time.
 
 // Delete removes the VM from Hyper-V and deletes all of its files.
 func (b *hypervBackend) Delete(ctx context.Context, id string) error {
-	if _, _, err := b.load(id); err != nil {
+	rec, _, err := b.load(id)
+	if err != nil {
 		return err
 	}
 	if err := b.ctl.RemoveVM(ctx, id); err != nil {
 		return fmt.Errorf("remove vm: %w", err)
+	}
+	if err := b.teardown(ctx, rec); err != nil {
+		return err
 	}
 	if err := os.RemoveAll(b.vmDir(id)); err != nil {
 		return err

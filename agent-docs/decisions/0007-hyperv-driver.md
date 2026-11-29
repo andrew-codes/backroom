@@ -9,5 +9,5 @@ Status: accepted (captain intent for issue 17). Refines 0003 and 0005.
 - Images: manifest `disk_format` gains `vhdx`. A VM gets `New-VHD -Differencing` over the base. Hyper-V cannot grow a differencing disk, so `resources.disk` larger than the base is an error. No kernel boot, no qcow2 or raw: Hyper-V needs a VHDX.
 - VM shape: generation 2, static memory, no checkpoints, automatic stop action TurnOff, Secure Boot off (unsigned images), COM1 on the pipe. Network: the `Default Switch` when present, else `BACKROOM_HYPERV_SWITCH`, else none. A Hyper-V VM is named `backroom-<name>`, so List and the driver never touch the user's own VMs.
 - `Stop` and `Delete` are `Stop-VM -TurnOff` and `Remove-VM`, like pulling the plug; VMs are ephemeral.
-- Not done here: mounts, provision, port forwards (the Default Switch cannot forward), copy, snapshot, clone, input, arm64 guests, a published Hyper-V image, Secure Boot templates.
+- Mounts, provision and port forwards came later, see 0014. Not done here: copy, snapshot, clone, input, arm64 guests, a published Hyper-V image, Secure Boot templates.
 - Integration test: `internal/cli/e2e_hyperv_windows_test.go`, tag `hyperv_integration`, run by `.github/workflows/hyperv.yml` on the self-hosted runner for trusted triggers only.
