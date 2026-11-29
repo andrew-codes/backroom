@@ -5,7 +5,7 @@ order: 4
 
 # Pause to disk
 
-`backroom pause --save` writes a running VM's memory to disk and stops it. The VM then survives `down`-less restarts: a host reboot, `backroom` being upgraded, or the process that owns the guest dying. `resume` (or `up`) starts it again where it left off, with every guest process still running. A plain [`pause`](pause-display.md) keeps the memory in the host process and loses it with the process.
+`backroom pause --save` writes a running VM's memory to disk and stops it. The VM then survives a host reboot, `backroom` being upgraded, or the process that owns the guest dying. It does not survive `down`: `down` deletes the VM, its disk and everything with it, and a saved state is only valid for that VM's disk. An optional way to stop a VM while keeping its saved state is tracked in #117. `resume` (or `up`) starts it again where it left off, with every guest process still running. A plain [`pause`](pause-display.md) keeps the memory in the host process and loses it with the process.
 
 ```sh
 backroom up                    # boot and prepare the guest

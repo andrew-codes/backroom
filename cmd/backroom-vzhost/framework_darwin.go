@@ -142,11 +142,11 @@ func restoreSaved(vm *vz.VirtualMachine, file string, commit func() error) error
 	if err := vm.RestoreMachineStateFromURL(file); err != nil {
 		return fmt.Errorf("restore the saved state (it may come from another macOS version or machine setup): %w", err)
 	}
-	if err := commit(); err != nil {
-		return fmt.Errorf("invalidate the saved state: %w", err)
-	}
 	if !vm.CanResume() {
 		return errors.New("the virtualization framework cannot resume the restored guest")
+	}
+	if err := commit(); err != nil {
+		return fmt.Errorf("invalidate the saved state: %w", err)
 	}
 	return vm.Resume()
 }

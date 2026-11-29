@@ -20,8 +20,9 @@ func newPauseCmd(d Deps, opts *options) *cobra.Command {
 			"The name defaults to the one in the definition file. Pausing a paused VM does nothing. " +
 			"A paused VM refuses exec, cp and up until it is resumed; down still removes it. " +
 			"A driver or guest that cannot pause fails with the not_supported error.\n\n" +
-			"With --save the memory and device state are written to disk and the VM stops running, so the VM survives `down`-less restarts: " +
-			"a host reboot, or the process that owns the guest dying. Its state is then `saved`; `resume` or `up` starts it again where it left off, " +
+			"With --save the memory and device state are written to disk and the VM stops running, so the VM survives a host reboot or the process owning the guest dying. " +
+			"Saved state does not survive `down`: down deletes the VM, its disk and everything with it, and a saved state is only valid for that VM's disk. " +
+			"Stopping a VM while keeping its saved state is tracked in #117. Its state is then `saved`; `resume` or `up` starts it again where it left off, " +
 			"as long as its disk, firmware and machine settings are unchanged (a snapshot, restore or branch of a saved VM is refused, and `up --fresh` discards the saved state). " +
 			"A driver that cannot save fails with the not_supported error.",
 		do: func(b backend.Backend, ctx context.Context, name string) error {
