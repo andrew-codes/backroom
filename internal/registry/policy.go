@@ -2,6 +2,7 @@ package registry
 
 import (
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/andrew-codes/backroom/internal/image"
@@ -23,6 +24,9 @@ var publicSuffixes = []string{".gcr.io", ".pkg.dev"}
 // public by default or may be made public with one click.
 func PublicLooking(host string) bool {
 	host = strings.ToLower(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
 	for _, h := range publicHosts {
 		if host == h {
 			return true

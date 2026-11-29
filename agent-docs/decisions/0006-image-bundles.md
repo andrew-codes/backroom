@@ -7,5 +7,5 @@ Status: accepted (captain intent for issue 14). Refines 0002.
 - Digest = sha256 of the archive bytes as supplied. `config.ImageRef.Digest` is that value; a digest wins over a tag.
 - Store layout under `<home>/images`: `blobs/<hex>/` (extracted), `refs/<escaped name>/<tag>` (digest text). Import stages in `tmp/`, verifies the digest and manifest, then renames, so a failed import leaves nothing.
 - Verification happens at import, not on every resolve.
-- Acquisition: `backroom image import <file|url>`; registry pull and push are in 0022. The minimal image is built by `images/minimal/build.sh`; this repo does not host images.
+- Acquisition: `backroom image import <file|url>`; registry pull and push are in 0025. The minimal image is built by `images/minimal/build.sh`; this repo does not host images.
 - `backroom.yaml` is unchanged: no image contents or build steps in the config.

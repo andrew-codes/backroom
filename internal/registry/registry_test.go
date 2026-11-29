@@ -304,6 +304,7 @@ func (failTransport) RoundTrip(*http.Request) (*http.Response, error) {
 func TestPublicLooking(t *testing.T) {
 	for host, want := range map[string]bool{
 		"ghcr.io": true, "GHCR.IO": true, "index.docker.io": true, "docker.io": true, "quay.io": true,
+		"ghcr.io:443": true, "quay.io:443": true, "eu.gcr.io:443": true,
 		"gcr.io": true, "eu.gcr.io": true, "europe-docker.pkg.dev": true, "public.ecr.aws": true,
 		"harbor.corp.example.com": false, "127.0.0.1:5000": false, "localhost:5000": false, "zot.lan": false,
 	} {
