@@ -1,13 +1,20 @@
 package cli
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/doctor"
 	"github.com/andrew-codes/backroom/internal/hyperv"
+	"github.com/andrew-codes/backroom/internal/image"
 )
 
 // winHost is a Windows host for CLI tests; Hyper-V decides ready or not.
@@ -82,3 +89,202 @@ func TestDoctorRejectsArgs(t *testing.T) {
 type otherHost struct{ doctor.SystemHost }
 
 func (otherHost) OS() string { return "plan9" }
+
+// tuxHost is a Linux host whose tools the test chooses.
+type tuxHost struct {
+	doctor.SystemHost
+	have  map[string]bool
+	mac   bool
+	arch  string
+	uefi  bool
+	kvmOK bool
+}
+
+func (tuxHost) OS() string { return "linux" }
+func (h tuxHost) Arch() string {
+	if h.arch == "" {
+		return "amd64"
+	}
+	return h.arch
+}
+func (h tuxHost) LookPath(n string) (string, error) {
+	if h.have[n] {
+		return "/usr/bin/" + n, nil
+	}
+	return "", errors.New("not found")
+}
+func (h tuxHost) OpenRW(string) error {
+	if h.kvmOK {
+		return nil
+	}
+	return os.ErrNotExist
+}
+func (h tuxHost) FindUEFI(string) (string, string, error) {
+	if h.uefi {
+		return "/fw/code.fd", "/fw/vars.fd", nil
+	}
+	return "", "", errors.New("none")
+}
+func (h tuxHost) HasMacOSImage(config.ImageRef) bool { return h.mac }
+
+// bundleOf builds an image archive from a manifest and the files it names.
+func bundleOf(t *testing.T, manifest string, files ...string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	all := map[string]string{"manifest.json": manifest}
+	for _, f := range files {
+		all[f] = "x"
+	}
+	for name, body := range all {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = tw.Write([]byte(body))
+	}
+	_ = tw.Close()
+	p := filepath.Join(t.TempDir(), "img.tar")
+	if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func doctorStore(t *testing.T, archive string) func() (image.Store, error) {
+	t.Helper()
+	store := image.Store{Root: t.TempDir()}
+	if archive != "" {
+		if _, err := store.ImportFile(context.Background(), archive, "base", "latest", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() (image.Store, error) { return store, nil }
+}
+
+const winManifest = `{"schema":1,"arch":"arm64","os":"windows","disk":"d.qcow2","disk_format":"qcow2"}`
+
+func TestDoctorConfigReady(t *testing.T) {
+	h := tuxHost{have: map[string]bool{"qemu-system-x86_64": true, "qemu-img": true}}
+	d := Deps{Host: h, Images: doctorStore(t, bundle(t))}
+	cfg := writeConfig(t, validYAML)
+	code, out, errOut := execWith(t, d, "doctor", "--config", cfg)
+	if code != ExitOK || errOut != "" {
+		t.Fatalf("code=%d out=%s err=%s", code, out, errOut)
+	}
+	for _, want := range []string{"definition: demo (backend qemu from default, image base:latest, linux/amd64 guest)", "ok   image-backend", "this definition can run on this host"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+}
+
+func TestDoctorConfigShortFlagAndRootPosition(t *testing.T) {
+	h := tuxHost{have: map[string]bool{"qemu-system-x86_64": true, "qemu-img": true}}
+	cfg := writeConfig(t, validYAML)
+	for _, args := range [][]string{{"doctor", "-c", cfg}, {"-c", cfg, "doctor"}} {
+		d := Deps{Host: h, Images: doctorStore(t, bundle(t))}
+		if code, out, _ := execWith(t, d, args...); code != ExitOK || !strings.Contains(out, "definition: demo") {
+			t.Errorf("%v: code=%d out=%s", args, code, out)
+		}
+	}
+}
+
+func TestDoctorConfigWindowsGuestMissingParts(t *testing.T) {
+	h := tuxHost{arch: "arm64", have: map[string]bool{"qemu-system-aarch64": true, "qemu-img": true}}
+	d := Deps{Host: h, Images: doctorStore(t, bundleOf(t, winManifest, "d.qcow2"))}
+	cfg := writeConfig(t, validYAML)
+	code, out, _ := execWith(t, d, "doctor", "-c", cfg)
+	if code != ExitError {
+		t.Fatalf("code=%d", code)
+	}
+	for _, want := range []string{"FAIL swtpm", "fix: sudo apt install swtpm", "FAIL uefi-firmware", "windows/arm64 guest", "this definition cannot run on this host"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+}
+
+func TestDoctorConfigJSON(t *testing.T) {
+	h := tuxHost{have: map[string]bool{"qemu-system-x86_64": true, "qemu-img": true}}
+	d := Deps{Host: h, Images: doctorStore(t, bundleOf(t, `{"schema":1,"arch":"arm64","os":"windows","disk":"d.vhdx","disk_format":"vhdx"}`, "d.vhdx"))}
+	code, out, _ := execWith(t, d, "doctor", "-c", writeConfig(t, validYAML), "-o", "json")
+	var rep doctor.Report
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err, out)
+	}
+	if code != ExitError || rep.Ready || rep.Config == nil || rep.Config.Guest != "windows/arm64" || len(rep.Backends) != 1 {
+		t.Fatalf("code=%d rep=%+v", code, rep)
+	}
+	var found bool
+	for _, c := range rep.Backends[0].Checks {
+		if c.Name == "image-backend" && c.Status == doctor.StatusFail && strings.Contains(c.Hint, "backend: hyperv") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no failing image-backend check: %+v", rep.Backends[0].Checks)
+	}
+}
+
+func TestDoctorConfigImageNotImported(t *testing.T) {
+	h := tuxHost{have: map[string]bool{"qemu-system-x86_64": true, "qemu-img": true}}
+	d := Deps{Host: h, Images: doctorStore(t, "")}
+	code, out, _ := execWith(t, d, "doctor", "-c", writeConfig(t, validYAML))
+	if code != ExitError || !strings.Contains(out, "FAIL image: image not found") || !strings.Contains(out, "fix: backroom image import") {
+		t.Errorf("code=%d out=%s", code, out)
+	}
+}
+
+func TestDoctorConfigImageLookupErrors(t *testing.T) {
+	h := tuxHost{have: map[string]bool{"qemu-system-x86_64": true, "qemu-img": true}}
+	cfg := writeConfig(t, validYAML)
+	d := Deps{Host: h, Images: func() (image.Store, error) { return image.Store{}, errors.New("no home") }}
+	if code, out, _ := execWith(t, d, "doctor", "-c", cfg); code != ExitError || !strings.Contains(out, "no home") {
+		t.Errorf("store error: code=%d out=%s", code, out)
+	}
+	store := image.Store{Root: t.TempDir()}
+	if _, err := store.ImportFile(context.Background(), bundle(t), "base", "latest", ""); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := store.Resolve(config.ImageRef{Name: "base", Tag: "latest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	d = Deps{Host: h, Images: func() (image.Store, error) { return store, nil }}
+	if code, out, _ := execWith(t, d, "doctor", "-c", cfg); code != ExitError || !strings.Contains(out, "read image manifest") {
+		t.Errorf("manifest error: code=%d out=%s", code, out)
+	}
+}
+
+func TestDoctorConfigMacOSImage(t *testing.T) {
+	h := tuxHost{mac: true, have: map[string]bool{"qemu-system-x86_64": true, "qemu-img": true}}
+	d := Deps{Host: h, Images: doctorStore(t, "")}
+	code, out, _ := execWith(t, d, "doctor", "-c", writeConfig(t, validYAML))
+	if code != ExitError || !strings.Contains(out, "macOS base image") || !strings.Contains(out, "FAIL image-backend") {
+		t.Errorf("code=%d out=%s", code, out)
+	}
+}
+
+func TestDoctorConfigInvalidDefinition(t *testing.T) {
+	code, _, errOut := execWith(t, Deps{Host: tuxHost{}}, "doctor", "-c", writeConfig(t, "version: 1\nname: \"\"\n"), "-o", "json")
+	var body errorBody
+	if code != ExitError || json.Unmarshal([]byte(errOut), &body) != nil || body.Error.Code != codeInvalidConfig {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+	code, _, errOut = execWith(t, Deps{Host: tuxHost{}}, "doctor", "-c", filepath.Join(t.TempDir(), "missing.yaml"))
+	if code != ExitError || !strings.Contains(errOut, "read config") {
+		t.Errorf("code=%d err=%q", code, errOut)
+	}
+}
+
+func TestDoctorWithoutConfigFlagStaysHostWide(t *testing.T) {
+	d := Deps{Host: winHost{pf: hyperv.Preflight{ServiceRunning: true, CanManage: true}}}
+	_, out, _ := execWith(t, d, "doctor", "-o", "json")
+	var rep doctor.Report
+	if err := json.Unmarshal([]byte(out), &rep); err != nil || rep.Config != nil {
+		t.Errorf("err=%v config=%+v", err, rep.Config)
+	}
+}

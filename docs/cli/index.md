@@ -109,6 +109,7 @@ Creates a throwaway VM from the definition file, starts it, runs one command and
 ```sh
 backroom doctor
 backroom doctor --output json
+backroom doctor --config backroom.yaml
 ```
 
 Checks every backend this OS offers and says whether it is ready, with the reason and the exact fix for anything missing. It only reads the host and changes nothing, so run it first on a new machine or in a script before `up`.
@@ -143,6 +144,33 @@ The exit code is 0 when at least one backend is ready and 1 when none is, so a s
 ```
 
 `status` is `ok`, `warn` or `fail`. `hint` is present on every check that is not `ok` and has a known fix. `default` marks the backend `up` uses when the definition sets no `backend`.
+
+#### Check one definition
+
+```sh
+backroom doctor --config backroom.yaml
+backroom doctor -c backroom.yaml -o json
+```
+
+Giving `--config` (or `-c`) with a file narrows the report to what that definition needs, so a script can gate `up` on it. The flag takes a path; a bare `--config` is not enough. `doctor` reads the file like `up` does (an invalid file is an `invalid_config` error), then checks:
+
+- Only the backend the definition selects: its `backend` field, else the host default. A backend this OS does not offer fails with `backend-available`.
+- The image: `image` fails when the image is not in the store (the hint is the `backroom image import` command) and `image-backend` fails when the backend cannot boot it. The Hyper-V backend needs a `vhdx` disk, the qemu backend refuses a `vhdx` disk, and the vz backend needs an arm64 Linux bundle with a raw disk or a macOS base image.
+- What the guest needs, as required checks: the `qemu-system` binary for the image's architecture and `qemu-img`; `swtpm` for a Windows guest; the arm64 UEFI firmware for a Windows guest or an arm64 image that boots from its disk. The host-wide extras (`packer`, Rosetta, the other `qemu-system` architecture) are left out; `/dev/kvm` stays a warning.
+
+The exit code is 0 when the definition can run here and 1 when it cannot. The JSON report has the same shape as above with one backend and a `config` object:
+
+```json
+{
+  "os": "darwin",
+  "arch": "arm64",
+  "ready": false,
+  "config": {"name": "win", "backend": "qemu", "backend_from": "config", "image": "win:11", "guest": "windows/arm64"},
+  "backends": [{"name": "qemu", "default": false, "ready": false, "reason": "swtpm: swtpm not found on PATH", "checks": []}]
+}
+```
+
+`backend_from` is `config` or `default`. Checks of a ready host are not repeated here; the list is cut for the example.
 
 ### screenshot
 

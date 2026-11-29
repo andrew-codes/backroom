@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/hyperv"
 	"github.com/andrew-codes/backroom/internal/qemu"
+	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
 // Host is everything doctor asks of the machine it runs on. The checks only
@@ -31,6 +33,9 @@ type Host interface {
 	FindUEFI(qemuBin string) (code, vars string, err error)
 	// HyperV probes the Hyper-V service and the caller's rights over it.
 	HyperV(ctx context.Context) (hyperv.Preflight, error)
+	// HasMacOSImage reports whether the vz store holds the macOS base image
+	// ref names. It is always false off macOS.
+	HasMacOSImage(ref config.ImageRef) bool
 }
 
 // SystemHost is the real machine.
@@ -80,4 +85,17 @@ func (SystemHost) FindUEFI(qemuBin string) (string, string, error) { return qemu
 // HyperV implements Host.
 func (SystemHost) HyperV(ctx context.Context) (hyperv.Preflight, error) {
 	return hyperv.RunPreflight(ctx, hyperv.ExecRunner{})
+}
+
+// HasMacOSImage implements Host.
+func (SystemHost) HasMacOSImage(ref config.ImageRef) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	st, err := vzstore.Open()
+	if err != nil {
+		return false
+	}
+	_, err = st.Resolve(ref.Name, ref.Tag)
+	return err == nil
 }
