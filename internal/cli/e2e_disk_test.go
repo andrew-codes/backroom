@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andrew-codes/backroom/internal/backend"
 )
@@ -71,8 +72,15 @@ func TestE2EArm64DiskImageStateOnQEMU(t *testing.T) {
 
 	mustRun("image", "import", img, "e2e-disk:test")
 	mustRun("up")
-	if got := guest(name, "findmnt -n -o SOURCE /; pgrep -x Xorg >/dev/null && echo xorg"); got != "/dev/vda2\nxorg" {
-		t.Fatalf("root device and display: %q", got)
+	if got := guest(name, "findmnt -n -o SOURCE /"); got != "/dev/vda2" {
+		t.Fatalf("root device: %q", got)
+	}
+	deadline := time.Now().Add(60 * time.Second)
+	for guest(name, "pgrep -x Xorg >/dev/null && echo up || echo down") != "up" {
+		if time.Now().After(deadline) {
+			t.Fatal("Xorg did not start")
+		}
+		time.Sleep(time.Second)
 	}
 
 	guest(name, "echo before-snapshot > /root/state.txt; sync")
