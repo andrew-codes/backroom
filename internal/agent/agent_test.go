@@ -187,3 +187,22 @@ func TestClientCustomDial(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestWaitReadyPollInterval(t *testing.T) {
+	if got := (Client{}).poll(); got != 250*time.Millisecond {
+		t.Errorf("default poll = %s", got)
+	}
+	if got := (Client{Poll: 5 * time.Millisecond}).poll(); got != 5*time.Millisecond {
+		t.Errorf("poll = %s", got)
+	}
+	// A short poll retries many times inside a short timeout.
+	var tries int
+	c := Client{Poll: 5 * time.Millisecond, Dial: func(context.Context) (io.ReadWriteCloser, error) {
+		tries++
+		return nil, errors.New("not yet")
+	}}
+	_ = c.WaitReady(context.Background(), 200*time.Millisecond)
+	if tries < 10 {
+		t.Errorf("only %d tries in 200ms with a 5ms poll", tries)
+	}
+}

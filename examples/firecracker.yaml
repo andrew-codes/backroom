@@ -1,0 +1,19 @@
+# A fast headless Linux microVM on a Linux host with KVM. See docs/backends/firecracker.md.
+# Build the image with `make firecracker-image`, then
+# `backroom image import bin/firecracker-image.tar.gz fc:latest`.
+version: 1
+name: fc-demo
+backend: firecracker
+image:
+  name: fc
+  tag: latest
+resources:
+  cpus: 1
+  memory: 256MiB
+  disk: 1GiB
+ports:
+  - host: 8080
+    guest: 8080
+provision:
+  - name: hello
+    run: echo "booted in a microVM" > /tmp/hello

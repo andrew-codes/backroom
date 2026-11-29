@@ -52,7 +52,7 @@ type Scope struct {
 func backendsOf(osName string) []string {
 	switch osName {
 	case "linux":
-		return []string{config.BackendQEMU}
+		return []string{config.BackendQEMU, config.BackendFirecracker}
 	case "darwin":
 		return []string{config.BackendVZ, config.BackendQEMU, config.BackendContainer}
 	case "windows":
@@ -105,6 +105,8 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 		checks = checkHyperV(ctx, h)
 	case config.BackendContainer:
 		checks = checkContainer(ctx, h)
+	case config.BackendFirecracker:
+		checks = checkFirecrackerFor(ctx, h, c, img.Manifest)
 	}
 	if name == config.BackendContainer {
 		// The image is an OCI reference the container tool pulls on first use,
@@ -253,6 +255,15 @@ func bundleProblem(backend string, m *image.Manifest) string {
 		if m.Disk != "" && m.DiskFormat != "raw" {
 			return "the vz backend boots raw disks only; this image has a " + m.DiskFormat + " disk"
 		}
+	case config.BackendFirecracker:
+		switch {
+		case m.GuestOS() != image.OSLinux:
+			return "firecracker runs Linux guests only; this image is " + m.GuestOS()
+		case m.Kernel == "":
+			return "firecracker has no firmware, so the image needs a kernel to boot directly; this image boots from its disk"
+		case m.Disk != "" && m.DiskFormat != "raw":
+			return "firecracker attaches raw disks only; this image has a " + m.DiskFormat + " disk"
+		}
 	case config.BackendQEMU:
 		if m.DiskFormat == "vhdx" {
 			return "this image has a vhdx disk, which only the Hyper-V backend boots"
@@ -272,6 +283,8 @@ func bundleHint(backend string, m *image.Manifest) string {
 	switch backend {
 	case config.BackendHyperV:
 		return "use a bundle with disk_format vhdx, or set backend: qemu on a Linux or macOS host"
+	case config.BackendFirecracker:
+		return "build a Linux bundle with a kernel and, optionally, a raw disk (images/firecracker/build.sh), or set backend: qemu"
 	case config.BackendVZ:
 		if m.GuestOS() != image.OSLinux || m.Arch != "arm64" {
 			return "set backend: qemu for this image (Windows on a Mac), or use an arm64 Linux bundle"

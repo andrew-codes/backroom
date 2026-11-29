@@ -76,7 +76,10 @@ func Run(ctx context.Context, h Host) Report {
 	r := Report{OS: h.OS(), Arch: h.Arch()}
 	switch h.OS() {
 	case "linux":
-		r.Backends = []Backend{finish(config.BackendQEMU, true, checkQEMU(h))}
+		r.Backends = []Backend{
+			finish(config.BackendQEMU, true, checkQEMU(h)),
+			finish(config.BackendFirecracker, false, checkFirecracker(ctx, h, true)),
+		}
 	case "darwin":
 		r.Backends = []Backend{
 			finish(config.BackendVZ, true, checkVZ(ctx, h)),

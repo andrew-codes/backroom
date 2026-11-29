@@ -27,7 +27,7 @@ After `restore` the VM is left stopped. Run `backroom up` to boot it again; `pro
 
 ## Branches share an identity
 
-A branch has the same hostname, machine id, SSH host keys and Windows SID as its source, because its disk is the same. macOS guests get a new hardware machine identifier. On `qemu`, a branch does not inherit the source's `ports` forwards, so a source and its branches can run together without fighting over host ports. Remapping forwards for a branch is not supported yet.
+A branch has the same hostname, machine id, SSH host keys and Windows SID as its source, because its disk is the same. macOS guests get a new hardware machine identifier. On `qemu` and `firecracker`, a branch does not inherit the source's `ports` forwards, so a source and its branches can run together without fighting over host ports. Remapping forwards for a branch is not supported yet.
 
 Regenerate whatever must be unique inside the guest before running several branches side by side on one network.
 
@@ -38,6 +38,7 @@ Regenerate whatever must be unique inside the guest before running several branc
 | `qemu` | The VM's qcow2 disk is an overlay. A snapshot or branch freezes it as a read-only layer and puts a new empty overlay on top. |
 | `hyperv` | The same, with differencing VHDX files. Hyper-V checkpoints are not used, because deleting one merges its disk into its parent. |
 | `vz` | APFS clones of the disk, auxiliary storage and UEFI variables. Needs an APFS volume to be copy-on-write; elsewhere it falls back to a full copy. |
+| `firecracker` | A copy of the raw disk: a reflink (copy-on-write) on btrfs or XFS with reflinks, otherwise a sparse copy. Snapshots live inside the VM's directory and go away with it. |
 
 On `qemu` and `hyperv`, layers live in `<state dir>/layers/` and are shared: deleting a VM or a snapshot never breaks another VM or branch. A layer is deleted once no VM, snapshot or branch reaches it. Layers left by an interrupted command are removed by the next snapshot, restore, delete or `down`, once they are 10 minutes old. On `vz`, snapshots live inside the VM's directory and go away with it; a half-made one is removed by the next snapshot command.
 

@@ -24,6 +24,7 @@ Do not use it for work a plain process can do. Use the host directly.
 | macOS 26 (Apple silicon) | Linux from an OCI image | `container` (`backend: container`) | up, exec, `cp`, mounts, provision, ports. No screenshot and no input (no display), so it cannot test a desktop app |
 | macOS (Apple silicon) | Windows 11 ARM64 | `qemu` (`backend: qemu`) | exec, `cp`, screenshot, input, copy mounts. You supply the image, see `docs/images/windows-arm64.md` |
 | Linux | amd64 or arm64 Linux | `qemu` | up, exec, `cp`, screenshot, input, mounts, provision, ports |
+| Linux with KVM | Linux of the host's architecture | `firecracker` | up, exec, `cp`, copy mounts, provision, ports. **No screenshot and no input** (`not_supported`), so it cannot run a desktop app: use `qemu` for that. Project docs only, not run live here |
 | Windows | Windows or Linux x86-64 | `hyperv` | up, exec, screenshot, input, mounts, provision, ports. No `cp`. Needs an elevated session |
 
 Verified live for this guide: an arm64 Linux guest on `vz` on a Mac. macOS guests, Windows guests and Hyper-V were not run (they need images or a Windows host); their rows come from the project docs. Hyper-V `input` is unit-tested but has not been run against a real guest.
@@ -109,8 +110,9 @@ For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one comma
 | --- | --- |
 | `exec` or `run` exit N | the guest command exited N |
 | exit 130 | you or SIGTERM interrupted it; output so far is kept |
-| exit 1 with `{"error": ...}` | backroom failed. `code` is `error`, `invalid_config`, `not_found`, `exists`, `running` |
+| exit 1 with `{"error": ...}` | backroom failed. `code` is `error`, `invalid_config`, `not_supported`, `not_found`, `exists`, `running` |
 | exit 2 | the command is not implemented for this backend (for example `cp` on `vz`) |
+| exit 1 with code `not_supported` | the backend cannot do it by design (`screenshot` or `input` on `firecracker`); pick a backend with a display |
 | `doctor` exit 1 | no backend ready, or the definition cannot run here |
 
 ## Never take the host's focus

@@ -34,7 +34,7 @@ Errors go to stderr. With `--output json` they look like this:
 {"error": {"code": "invalid_config", "message": "invalid config: name: ...", "details": ["name: ..."]}}
 ```
 
-`code` is one of `error`, `invalid_config`, `not_implemented`, `not_found` (unknown VM or image) or `exists`.
+`code` is one of `error`, `invalid_config`, `not_implemented` (planned, not built yet), `not_supported` (this backend cannot do it by design, for example `screenshot` on `firecracker`; it exits 1), `not_found` (unknown VM or image) or `exists`.
 
 ## Commands
 
