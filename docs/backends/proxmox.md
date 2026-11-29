@@ -12,7 +12,7 @@ The `proxmox` backend runs guests on a Proxmox VE host or cluster node through i
 - Proxmox VE 8.2 or newer (it creates disks with `import-from`), reachable over https from the machine that runs backroom.
 - An API token with a privilege separation role that covers `VM.Allocate`, `VM.Config.*`, `VM.PowerMgmt`, `VM.Console`, `VM.Snapshot`, `VM.Audit` and `Datastore.AllocateSpace` and `Datastore.AllocateTemplate` on the node and storages. Create one in the web UI under Datacenter, Permissions, API Tokens.
 - A file storage with the `import` content type (default `local`: Datacenter, Storage, edit, Content) for the uploaded base disk, and a storage for the guest disks (for example `local-lvm`).
-- A bootable amd64 Linux disk image bundle (`disk_format` qcow2 or raw) whose guest runs the backroom agent on its first serial port (`ttyS0`) and boots with SeaBIOS, or UEFI when `BACKROOM_PROXMOX_BIOS=ovmf`. `make linux-amd64-disk-image` builds one, see [Bootable amd64 Linux disk image](../images/linux-amd64-disk.md). A kernel-only bundle such as `minimal` cannot run here, see [Kernel-only images](#kernel-only-images).
+- A bootable amd64 disk image bundle (`disk_format` qcow2 or raw). A Linux guest runs the backroom agent on its first serial port (`ttyS0`) and boots with SeaBIOS, or UEFI when `BACKROOM_PROXMOX_BIOS=ovmf`; `make linux-amd64-disk-image` builds one, see [Bootable amd64 Linux disk image](../images/linux-amd64-disk.md). A Windows 11 guest runs it on COM1, see [Windows guests](#windows-guests). A kernel-only bundle such as `minimal` cannot run here, see [Kernel-only images](#kernel-only-images).
 
 ## Settings
 
@@ -27,7 +27,9 @@ All settings come from the environment, or from the `proxmox:` section of a YAML
 | `BACKROOM_PROXMOX_STORAGE` | `storage` | storage for guest disks, required |
 | `BACKROOM_PROXMOX_IMPORT_STORAGE` | `import_storage` | file storage with `import` content, default `local` |
 | `BACKROOM_PROXMOX_BRIDGE` | `bridge` | bridge for the guest NIC, default `vmbr0` |
-| `BACKROOM_PROXMOX_BIOS` | `bios` | `seabios` (default) or `ovmf` |
+| `BACKROOM_PROXMOX_BIOS` | `bios` | `seabios` (default) or `ovmf`, for Linux guests; a Windows guest always uses `ovmf` |
+| `BACKROOM_PROXMOX_WINDOWS_DISK` | `windows_disk` | boot disk bus of a Windows guest: `sata` (default, needs no driver), `scsi` or `virtio` (need the virtio-win driver in the image) |
+| `BACKROOM_PROXMOX_WINDOWS_NIC` | `windows_nic` | network card of a Windows guest: `e1000e` (default, needs no driver) or `virtio` (needs NetKVM) |
 | `BACKROOM_PROXMOX_CA_FILE` | `ca_file` | PEM CA that signed the server certificate |
 | `BACKROOM_PROXMOX_FINGERPRINT` | `fingerprint` | SHA-256 fingerprint to pin the server certificate to |
 | `BACKROOM_PROXMOX_INSECURE` | `insecure` | `1` turns certificate verification off |
@@ -65,11 +67,52 @@ These return a `not_supported` error (exit code 1); nothing is silently ignored.
 
 - `ports` and `mounts` with `mode: share`: a remote guest has no host loopback to forward to and no shared directory with your machine. Reach the guest on the lab network, or use `mode: copy`.
 
-Windows and arm64 guests are not supported.
+- arm64 guests: Proxmox VE runs amd64 guests. An arm64 image is refused at `up` with `not_supported`; use the [libvirt backend](libvirt.md) on an arm64 host (or with emulation).
+
+## Windows guests
+
+A bundle with `"os": "windows"` and `"arch": "amd64"` boots as a Windows 11 guest. See [Windows 11 amd64](../images/windows-amd64.md) for the image: how to build it, what it must contain and how the disk reaches the node. `up` creates the VM with:
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `ostype`, `machine` | `win11`, `q35` | the type Windows 11 expects |
+| `bios`, `efidisk0` | `ovmf`, a 4m EFI disk with the Microsoft keys pre-enrolled, on `BACKROOM_PROXMOX_STORAGE` | UEFI and Secure Boot capable |
+| `tpmstate0` | a TPM 2.0 state disk on `BACKROOM_PROXMOX_STORAGE` | Windows 11 requires a TPM |
+| `cpu` | `x86-64-v2-AES` | the CPU level Windows 11 requires, independent of the node's CPU |
+| boot disk | `sata0` (default), `scsi0` or `virtio0`, imported from the base disk and grown to `resources.disk` | `BACKROOM_PROXMOX_WINDOWS_DISK` |
+| `net0` | `e1000e` (default) or `virtio`, on the bridge | `BACKROOM_PROXMOX_WINDOWS_NIC` |
+| `serial0` | `socket` | Windows sees it as COM1; the agent listens there and backroom reaches it through the API like a Linux guest's `ttyS0` |
+
+- `exec`, `cp`, `copy` mounts and `provision` (`powershell`, the default, or `cmd`) work as on a Linux guest. `up` waits 10 minutes by default for a Windows guest to boot and start the agent; change it with `BACKROOM_BOOT_TIMEOUT`.
+- `snapshot`, `restore` and `branch` carry the EFI and TPM disks with the VM. A snapshot of a VM with a TPM needs a storage that can snapshot it (LVM-thin, ZFS, Ceph, or a directory storage with qcow2); if Proxmox refuses, the error says which storage.
+- `screenshot` and `input` are not supported, as for Linux guests.
+- `backroom doctor --config backroom.yaml` asks the node whether it offers the `q35` machine type and tells you if the image or the settings cannot work.
 
 ## Reaping leaked guests
 
 A killed job can leave a guest on shared hardware. Every guest has a TTL; `backroom reap --dry-run` lists the expired ones of every owner and `backroom reap` deletes them. See [reap](../cli/index.md#reap). `backroom doctor` warns when expired guests exist.
+
+## Verify on your cluster
+
+These run a real guest on a real node. They create a VM named `bkv-<pid>-<time>`, tagged with your owner, and remove it at the end, or on failure. Run them from a machine with this repository and a built `bin/backroom` (`make build`).
+
+```sh
+export BACKROOM_PROXMOX_URL=https://pve.lab:8006
+export BACKROOM_PROXMOX_TOKEN_ID='backroom@pve!ci'
+export BACKROOM_PROXMOX_TOKEN_SECRET_FILE=$HOME/.config/backroom/pve-token
+export BACKROOM_PROXMOX_NODE=pve1 BACKROOM_PROXMOX_STORAGE=local-lvm
+export BACKROOM_PROXMOX_FINGERPRINT=AA:BB:CC:...
+# add these two when the image has the virtio-win drivers:
+# export BACKROOM_PROXMOX_WINDOWS_DISK=scsi BACKROOM_PROXMOX_WINDOWS_NIC=virtio
+
+# windows.qcow2 is your prepared disk, see docs/images/windows-amd64.md
+make agent-windows-amd64 build
+sh images/windows-amd64/make-bundle.sh windows.qcow2 win11-amd64.tar.gz       # prints sha256:<digest>
+bin/backroom image import win11-amd64.tar.gz win11-amd64:1 --digest sha256:<digest>
+scripts/verify-remote-guest.sh -k proxmox -i win11-amd64:1 -g windows
+```
+
+The script runs `doctor --config`, `up`, `exec` (`ver`, PowerShell, exit code, stdin), `cp` both ways, `snapshot`, `restore`, `branch` and `down`, and prints PASS or FAIL for each. If your storage cannot snapshot a TPM disk, add `-s`. Read a failed `up` as follows: a timeout means Windows did not start the agent on COM1 (open the VM console in the Proxmox UI and check that the `BackroomAgent` scheduled task exists); `INACCESSIBLE_BOOT_DEVICE` on the console means the image has no driver for the disk bus, set `BACKROOM_PROXMOX_WINDOWS_DISK=sata`.
 
 ## Try it
 

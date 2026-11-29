@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -34,6 +35,9 @@ type fakeVirsh struct {
 	stubborn    bool             // shutdown never completes
 	onLockWait  func()           // runs once when a lock create is refused
 	failVol     map[string]error // volume name -> error when vol-create-as makes it
+	hostArch    string           // libvirt arch of the host, default x86_64
+	domcaps     string           // domcapabilities output, default UEFI and swtpm present
+	noTPMFlag   bool             // undefine rejects --tpm, as virsh before 8.9 does
 }
 
 type fakeDom struct {
@@ -48,6 +52,11 @@ func newFakeVirsh() *fakeVirsh {
 		domains: map[string]*fakeDom{}, vols: map[string]string{}, failOn: map[string]error{},
 	}
 }
+
+// fakeDomCaps is a domcapabilities report of a host with UEFI firmware and swtpm.
+const fakeDomCaps = `<domainCapabilities><os supported='yes'><loader supported='yes'/></os>` +
+	`<devices><tpm supported='yes'><enum name='model'><value>tpm-crb</value></enum>` +
+	`<enum name='backendModel'><value>emulator</value></enum></tpm></devices></domainCapabilities>`
 
 var (
 	fakeNameRe = regexp.MustCompile(`<name>([^<]*)</name>`)
@@ -79,6 +88,17 @@ func (f *fakeVirsh) Run(_ context.Context, args []string, _ io.Reader) ([]byte, 
 	switch sub {
 	case "version":
 		return []byte("Compiled against library: libvirt 10\n"), nil
+	case "capabilities":
+		arch := f.hostArch
+		if arch == "" {
+			arch = "x86_64"
+		}
+		return []byte("<capabilities><host><cpu><arch>" + arch + "</arch></cpu></host></capabilities>"), nil
+	case "domcapabilities":
+		if f.domcaps != "" {
+			return []byte(f.domcaps), nil
+		}
+		return []byte(fakeDomCaps), nil
 	case "pool-info":
 		if !f.pools[a[0]] {
 			return nil, fmt.Errorf("error: failed to get pool '%s'", a[0])
@@ -146,6 +166,9 @@ func (f *fakeVirsh) Run(_ context.Context, args []string, _ io.Reader) ([]byte, 
 	case "undefine":
 		if _, err := dom(); err != nil {
 			return nil, err
+		}
+		if f.noTPMFlag && slices.Contains(a, "--tpm") {
+			return nil, errors.New("error: command 'undefine' doesn't support option --tpm")
 		}
 		delete(f.domains, a[0])
 		return nil, nil
@@ -678,7 +701,7 @@ func TestLibvirtClone(t *testing.T) {
 
 func TestLibvirtDomainXMLEscapes(t *testing.T) {
 	spec := CreateSpec{Name: "a", CPUs: 3, MemoryMiB: 512, Network: true}
-	x := libvirtDomainXML("kvm", "a", spec, "/p/a'><evil/>&.qcow2", "net'<x>", "backroom bk-owner-x", libvirtBoot{})
+	x := libvirtDomainXML(libvirtDomainCfg{DomainType: "kvm", Name: "a", Spec: spec, DiskPath: "/p/a'><evil/>&.qcow2", Network: "net'<x>", Tags: "backroom bk-owner-x"})
 	for _, bad := range []string{"<evil/>", "<x>"} {
 		if strings.Contains(x, bad) {
 			t.Fatalf("unescaped %q in\n%s", bad, x)
@@ -690,7 +713,7 @@ func TestLibvirtDomainXMLEscapes(t *testing.T) {
 		}
 	}
 	spec.Network = false
-	if strings.Contains(libvirtDomainXML("kvm", "a", spec, "/p", "n", "t", libvirtBoot{}), "<interface") {
+	if strings.Contains(libvirtDomainXML(libvirtDomainCfg{DomainType: "kvm", Name: "a", Spec: spec, DiskPath: "/p", Network: "n", Tags: "t"}), "<interface") {
 		t.Fatal("network none still has an interface")
 	}
 	var v struct{}
@@ -876,10 +899,10 @@ func xmlUnmarshal(s string, v any) error { return xml.Unmarshal([]byte(s), v) }
 
 func TestLibvirtDomainTypes(t *testing.T) {
 	spec := CreateSpec{Name: "a", CPUs: 1, MemoryMiB: 256, Network: true}
-	if x := libvirtDomainXML("qemu", "a", spec, "/p", "n", "t", libvirtBoot{}); !strings.Contains(x, "<domain type='qemu'>") || strings.Contains(x, "host-passthrough") {
+	if x := libvirtDomainXML(libvirtDomainCfg{DomainType: "qemu", Name: "a", Spec: spec, DiskPath: "/p", Network: "n", Tags: "t"}); !strings.Contains(x, "<domain type='qemu'>") || strings.Contains(x, "host-passthrough") {
 		t.Errorf("software emulation must not ask for host cpu passthrough:\n%s", x)
 	}
-	if x := libvirtDomainXML("hvf", "a", spec, "/p", "n", "t", libvirtBoot{}); !strings.Contains(x, "<domain type='hvf'>") || !strings.Contains(x, "host-passthrough") {
+	if x := libvirtDomainXML(libvirtDomainCfg{DomainType: "hvf", Name: "a", Spec: spec, DiskPath: "/p", Network: "n", Tags: "t"}); !strings.Contains(x, "<domain type='hvf'>") || !strings.Contains(x, "host-passthrough") {
 		t.Errorf("hvf:\n%s", x)
 	}
 	p, err := LoadProfile(envSource(map[string]string{"BACKROOM_LIBVIRT_URI": "qemu:///session", "BACKROOM_LIBVIRT_DOMAIN_TYPE": "qemu"}, nil), KindLibvirt)
@@ -1029,7 +1052,7 @@ func TestLibvirtKernelBootFailures(t *testing.T) {
 
 func TestLibvirtDomainXMLKernelEscapes(t *testing.T) {
 	spec := CreateSpec{Name: "a", CPUs: 1, MemoryMiB: 256}
-	x := libvirtDomainXML("kvm", "a", spec, "/p", "n", "t", libvirtBoot{kernel: "/k'><evil/>", initrd: "/i", cmdline: "a<b>&c"})
+	x := libvirtDomainXML(libvirtDomainCfg{DomainType: "kvm", Name: "a", Spec: spec, DiskPath: "/p", Network: "n", Tags: "t", Boot: libvirtBoot{kernel: "/k'><evil/>", initrd: "/i", cmdline: "a<b>&c"}})
 	if strings.Contains(x, "<evil/>") || strings.Contains(x, "<b>") {
 		t.Fatalf("unescaped boot setting:\n%s", x)
 	}

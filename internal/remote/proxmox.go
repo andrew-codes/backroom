@@ -45,6 +45,8 @@ type Proxmox struct {
 	importStorage string
 	bridge        string
 	bios          string
+	windowsDisk   string
+	windowsNIC    string
 	hc            *http.Client
 
 	// poll is the interval of task and state polling; keepalive the interval
@@ -56,7 +58,10 @@ type Proxmox struct {
 	vncHold, vncTypePause time.Duration
 }
 
-var _ Host = (*Proxmox)(nil)
+var (
+	_ Host         = (*Proxmox)(nil)
+	_ GuestChecker = (*Proxmox)(nil)
+)
 
 type proxmoxOption func(*Proxmox)
 
@@ -93,6 +98,8 @@ func newProxmox(p Profile, src Source, opts ...proxmoxOption) (*Proxmox, error) 
 		importStorage: p.Or(SetImportStorage, "local"),
 		bridge:        p.Or(SetBridge, "vmbr0"),
 		bios:          p.Or(SetBIOS, "seabios"),
+		windowsDisk:   p.Or(SetWindowsDisk, DiskSATA),
+		windowsNIC:    p.Or(SetWindowsNIC, NICE1000E),
 		hc:            &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, Proxy: http.ProxyFromEnvironment}},
 		poll:          time.Second,
 		keepalive:     30 * time.Second,
@@ -234,6 +241,30 @@ func (c *Proxmox) Check(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// CheckGuest implements GuestChecker. Proxmox VE runs amd64 guests only; a
+// Windows guest needs the q35 machine type, and the storage for its EFI and TPM
+// state disks, which Check already proved allows disk images.
+func (c *Proxmox) CheckGuest(ctx context.Context, guestOS, arch string) error {
+	if arch == ArchARM64 {
+		return fmt.Errorf("%w: Proxmox VE runs amd64 guests; run arm64 guests on a libvirt host", ErrUnsupported)
+	}
+	if guestOS != OSWindows {
+		return nil
+	}
+	var machines []struct {
+		ID string `json:"id"`
+	}
+	if err := c.get(ctx, c.nodePath("/capabilities/qemu/machines"), nil, &machines); err != nil {
+		return fmt.Errorf("list machine types of node %q: %w", c.node, err)
+	}
+	for _, m := range machines {
+		if strings.HasPrefix(m.ID, "q35") || strings.Contains(m.ID, "-q35-") {
+			return nil
+		}
+	}
+	return fmt.Errorf("node %q offers no q35 machine type, which a Windows 11 guest (UEFI, TPM 2.0) needs", c.node)
 }
 
 func hasItem(csv, want string) bool {
@@ -456,6 +487,9 @@ func (c *Proxmox) Create(ctx context.Context, spec CreateSpec) error {
 	} else if !errors.Is(err, ErrNotFound) {
 		return err
 	}
+	if spec.ARM64() {
+		return fmt.Errorf("%w: Proxmox VE runs amd64 guests; run arm64 guests on a libvirt host (BACKROOM_LIBVIRT_URI)", ErrUnsupported)
+	}
 	file, err := importFile(spec)
 	if err != nil {
 		return err
@@ -474,14 +508,31 @@ func (c *Proxmox) Create(ctx context.Context, spec CreateSpec) error {
 		c.cleanup(vmid, claim)
 		return fmt.Errorf("create guest %q: %w", spec.Name, err)
 	}
-	if err := c.growDisk(ctx, vmid, spec.DiskBytes); err != nil {
+	if err := c.growDisk(ctx, vmid, c.diskKey(spec), spec.DiskBytes); err != nil {
 		c.cleanup(vmid, claim)
 		return fmt.Errorf("grow disk of %q: %w", spec.Name, err)
 	}
 	return nil
 }
 
+// diskKey is the config key of the guest's boot disk: scsi0 for a Linux guest,
+// and for a Windows guest the bus the settings pick (SATA unless the image has
+// a driver for more).
+func (c *Proxmox) diskKey(spec CreateSpec) string {
+	if !spec.Windows() {
+		return "scsi0"
+	}
+	switch c.windowsDisk {
+	case DiskSCSI:
+		return "scsi0"
+	case DiskVirtio:
+		return "virtio0"
+	}
+	return "sata0"
+}
+
 func (c *Proxmox) createParams(spec CreateSpec, vmid int, file string) url.Values {
+	key := c.diskKey(spec)
 	v := url.Values{
 		"vmid":    {strconv.Itoa(vmid)},
 		"name":    {spec.Name},
@@ -489,21 +540,35 @@ func (c *Proxmox) createParams(spec CreateSpec, vmid int, file string) url.Value
 		"cores":   {strconv.Itoa(spec.CPUs)},
 		"sockets": {"1"},
 		"ostype":  {"l26"},
-		"scsihw":  {"virtio-scsi-single"},
-		"scsi0":   {c.storage + ":0,import-from=" + c.importStorage + ":import/" + file},
-		"boot":    {"order=scsi0"},
+		key:       {c.storage + ":0,import-from=" + c.importStorage + ":import/" + file},
+		"boot":    {"order=" + key},
 		"serial0": {"socket"},
 		"vga":     {"std"},
 		"agent":   {"0"},
 		"onboot":  {"0"},
 		"tags":    {strings.Join(spec.Labels.Tags(), ";")},
 	}
-	if spec.Network {
-		v.Set("net0", "virtio,bridge="+c.bridge)
-	}
-	if c.bios == "ovmf" {
+	nic := "virtio"
+	if spec.Windows() {
+		// Windows 11 needs UEFI, a TPM 2.0 and a CPU level it accepts. The
+		// agent talks over serial0, which Windows sees as COM1. The virtual
+		// disk and NIC models are the ones the image has drivers for.
+		v.Set("ostype", "win11")
+		v.Set("machine", "q35")
+		v.Set("cpu", "x86-64-v2-AES")
+		v.Set("bios", "ovmf")
+		v.Set("efidisk0", c.storage+":1,efitype=4m,pre-enrolled-keys=1")
+		v.Set("tpmstate0", c.storage+":1,version=v2.0")
+		nic = c.windowsNIC
+	} else if c.bios == "ovmf" {
 		v.Set("bios", "ovmf")
 		v.Set("efidisk0", c.storage+":1,efitype=4m,pre-enrolled-keys=0")
+	}
+	if key == "scsi0" {
+		v.Set("scsihw", "virtio-scsi-single")
+	}
+	if spec.Network {
+		v.Set("net0", nic+",bridge="+c.bridge)
 	}
 	return v
 }
@@ -535,13 +600,13 @@ func (c *Proxmox) cleanup(vmid int, claim string) {
 
 var sizeRe = regexp.MustCompile(`(?:^|,)size=(\d+)([KMGT]?)`)
 
-// diskSize reads the size of scsi0 from the VM config; 0 when unknown.
-func (c *Proxmox) diskSize(ctx context.Context, vmid int) (uint64, error) {
+// diskSize reads the size of the disk key from the VM config; 0 when unknown.
+func (c *Proxmox) diskSize(ctx context.Context, vmid int, key string) (uint64, error) {
 	var cfg map[string]any
 	if err := c.get(ctx, c.vmPath(vmid, "/config"), nil, &cfg); err != nil {
 		return 0, err
 	}
-	s, _ := cfg["scsi0"].(string)
+	s, _ := cfg[key].(string)
 	m := sizeRe.FindStringSubmatch(s)
 	if m == nil {
 		return 0, nil
@@ -560,17 +625,17 @@ func (c *Proxmox) diskSize(ctx context.Context, vmid int) (uint64, error) {
 	return n, nil
 }
 
-// growDisk resizes scsi0 to want bytes when that is larger than it is now. A
-// disk whose size the config does not state is left as imported.
-func (c *Proxmox) growDisk(ctx context.Context, vmid int, want uint64) error {
+// growDisk resizes the disk key to want bytes when that is larger than it is
+// now. A disk whose size the config does not state is left as imported.
+func (c *Proxmox) growDisk(ctx context.Context, vmid int, key string, want uint64) error {
 	if want == 0 {
 		return nil
 	}
-	cur, err := c.diskSize(ctx, vmid)
+	cur, err := c.diskSize(ctx, vmid, key)
 	if err != nil || cur == 0 || want <= cur {
 		return err
 	}
-	return c.do(ctx, http.MethodPut, c.vmPath(vmid, "/resize"), url.Values{"disk": {"scsi0"}, "size": {strconv.FormatUint(want, 10)}})
+	return c.do(ctx, http.MethodPut, c.vmPath(vmid, "/resize"), url.Values{"disk": {key}, "size": {strconv.FormatUint(want, 10)}})
 }
 
 // Start implements Host.

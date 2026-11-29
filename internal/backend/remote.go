@@ -189,8 +189,8 @@ func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config
 	} else if m.DiskFormat != "qcow2" && m.DiskFormat != "raw" {
 		return fmt.Errorf("%s needs a qcow2 or raw disk, the image has %q", kind, m.DiskFormat)
 	}
-	if m.Arch != "amd64" {
-		return fmt.Errorf("%s runs amd64 guests only, the image is %s", kind, m.Arch)
+	if err := checkRemoteGuest(kind, m); err != nil {
+		return err
 	}
 	for i, mt := range c.Mounts {
 		if mt.Mode != config.MountCopy {
@@ -204,6 +204,21 @@ func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config
 		return err
 	}
 	return checkProvision(m.GuestOS(), c.Provision)
+}
+
+// checkRemoteGuest says whether a hypervisor kind can run the image's guest.
+// Proxmox VE runs amd64 Linux and Windows guests; libvirt also runs arm64
+// Linux guests, natively on an arm64 host and emulated elsewhere.
+func checkRemoteGuest(kind string, m *image.Manifest) error {
+	switch {
+	case m.Arch == "amd64":
+		return nil
+	case kind == remote.KindLibvirt && m.GuestOS() == "windows":
+		return fmt.Errorf("%w: libvirt does not run Windows arm64 guests: the arm64 virt machine has no SATA controller for the boot disk, and the guest agent's virtio-serial port is not reachable through virsh console (follow-up: issue 114)", ErrNotSupported)
+	case kind == remote.KindLibvirt:
+		return nil
+	}
+	return fmt.Errorf("%w: %s runs amd64 guests only, the image is %s/%s; run arm64 guests with backend: libvirt", ErrNotSupported, kind, m.GuestOS(), m.Arch)
 }
 
 // Create uploads the image's base disk to the hypervisor (once per image) and
@@ -235,6 +250,7 @@ func (b *remoteBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	cs := remote.CreateSpec{
 		Name: c.Name, CPUs: c.Resources.CPUs, MemoryMiB: uint64(c.Resources.Memory / config.MiB),
 		DiskBytes: uint64(c.Resources.Disk), Network: c.Network.Mode != config.NetworkNone,
+		GuestOS: manifest.GuestOS(), Arch: manifest.Arch,
 	}
 	if manifest.Disk != "" {
 		cs.Disk = filepath.Join(spec.ImagePath, manifest.Disk)
@@ -292,7 +308,7 @@ func (b *remoteBackend) Start(ctx context.Context, id string) error {
 	if err := b.host.Start(ctx, id); err != nil {
 		return fmt.Errorf("start vm: %w", b.mapErr(err, id))
 	}
-	if err := b.agentClient(id).WaitReady(ctx, bootTimeout()); err != nil {
+	if err := b.agentClient(id).WaitReady(ctx, bootTimeoutFor(rec.GuestOS)); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
 		return fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on the guest's first serial port; see docs/backends/%s.md", err, b.kind)
 	}

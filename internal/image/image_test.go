@@ -269,11 +269,14 @@ func TestManifestWindowsARM64(t *testing.T) {
 	if m, err := LoadManifest(dir); err != nil || m.GuestOS() != OSLinux || m.Arch != "arm64" {
 		t.Fatalf("arm64 linux image: %+v, %v", m, err)
 	}
+	write(ManifestFile, `{"schema":1,"arch":"amd64","os":"windows","disk":"win.qcow2","disk_format":"qcow2"}`)
+	if m, err := LoadManifest(dir); err != nil || m.GuestOS() != OSWindows || m.Arch != "amd64" {
+		t.Fatalf("windows amd64 image: %+v, %v", m, err)
+	}
 	if (&Manifest{}).GuestOS() != OSLinux {
 		t.Error("default guest os must be linux")
 	}
 	for body, want := range map[string]string{
-		`{"schema":1,"arch":"amd64","os":"windows","disk":"win.qcow2","disk_format":"qcow2"}`:                    "must be arm64",
 		`{"schema":1,"arch":"amd64","os":"beos","disk":"win.qcow2","disk_format":"qcow2"}`:                       "os",
 		`{"schema":1,"arch":"arm64","os":"windows","kernel":"win.qcow2"}`:                                        "kernel is not allowed",
 		`{"schema":1,"arch":"amd64","disk":"win.qcow2","disk_format":"qcow2","uefi_vars":"vars.fd"}`:             "uefi_vars",

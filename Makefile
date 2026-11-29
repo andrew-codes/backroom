@@ -17,7 +17,7 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 # Cross-compile matrix: GOOS/GOARCH pairs.
 TARGETS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-.PHONY: help agent-windows-arm64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image e2e-arm64 firecracker-image e2e-firecracker test-vz-linux-integration linux-arm64-disk-image e2e-arm64-disk test-vz-linux-disk-integration codeql codeql-changed vet-changed lint-changed test-changed fmt-changed fmt-check-changed
+.PHONY: help agent-windows-arm64 agent-windows-amd64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image e2e-arm64 firecracker-image e2e-firecracker test-vz-linux-integration linux-arm64-disk-image e2e-arm64-disk test-vz-linux-disk-integration codeql codeql-changed vet-changed lint-changed test-changed fmt-changed fmt-check-changed
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -60,6 +60,9 @@ build-all: ## Cross-compile all six targets into bin/
 
 agent-windows-arm64: ## Build the guest agent for Windows 11 ARM64 images into bin/
 	CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o $(BIN_DIR)/backroom-agent.exe ./cmd/backroom-agent
+
+agent-windows-amd64: ## Build the guest agent for Windows 11 amd64 images (proxmox, libvirt, hyperv) into bin/
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o $(BIN_DIR)/backroom-agent-amd64.exe ./cmd/backroom-agent
 
 docs-lint: ## Lint Markdown (README, docs, agent docs)
 	npx --yes markdownlint-cli2@0.24.2

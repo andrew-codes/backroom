@@ -1,7 +1,8 @@
 #!/bin/sh
 # Start the backroom guest agent on whichever channel the host provides: the
 # virtio-serial port org.backroom.agent.0 (qemu driver), else virtio socket
-# port 1024 (vz driver).
+# port 1024 (vz driver), else the PL011 serial port /dev/ttyAMA0 (the libvirt
+# driver, which reaches a guest through `virsh console`).
 set -u
 modprobe vsock 2>/dev/null
 modprobe vmw_vsock_virtio_transport 2>/dev/null
@@ -15,9 +16,16 @@ while [ "$n" -lt 100 ]; do
 	done
 	for d in /sys/bus/virtio/devices/*/device; do
 		[ -r "$d" ] || continue
-		[ "$(cat "$d")" = 0x0013 ] && [ -e /dev/vsock ] && break 2
+		if [ "$(cat "$d")" = 0x0013 ] && [ -e /dev/vsock ]; then
+			exec /usr/local/bin/backroom-agent -vsock-port 1024
+		fi
 	done
 	n=$((n + 1))
 	sleep 0.1
 done
+# Neither a virtio port nor a virtio socket device: the host only offers the
+# PL011 serial port.
+if [ -e /dev/ttyAMA0 ]; then
+	exec /usr/local/bin/backroom-agent -dev /dev/ttyAMA0
+fi
 exec /usr/local/bin/backroom-agent -vsock-port 1024

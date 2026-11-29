@@ -20,6 +20,20 @@ const (
 	KindLibvirt = "libvirt"
 )
 
+// Guest operating systems and architectures a CreateSpec names. They are the
+// image manifest's values.
+const (
+	OSLinux    = "linux"
+	OSWindows  = "windows"
+	ArchAMD64  = "amd64"
+	ArchARM64  = "arm64"
+	DiskSATA   = "sata"
+	DiskSCSI   = "scsi"
+	DiskVirtio = "virtio"
+	NICE1000E  = "e1000e"
+	NICVirtio  = "virtio"
+)
+
 // Errors every Host returns, wrapped with context. The driver maps them to the
 // matching backend errors.
 var (
@@ -81,9 +95,29 @@ type CreateSpec struct {
 	Cmdline      string
 	KernelSHA256 string
 	InitrdSHA256 string
+	// GuestOS and Arch say what the disk boots: OSLinux or OSWindows, ArchAMD64
+	// or ArchARM64; empty means linux/amd64. A Windows guest gets UEFI, a
+	// virtual TPM 2.0 and the agent on COM1; an arm64 guest gets UEFI and the
+	// agent on its PL011 serial port.
+	GuestOS string
+	Arch    string
 	// Network is false for network.mode none: the guest gets no network device.
 	Network bool
 	Labels  Labels
+}
+
+// Windows reports whether the guest runs Windows.
+func (s CreateSpec) Windows() bool { return s.GuestOS == OSWindows }
+
+// ARM64 reports whether the guest is an arm64 one.
+func (s CreateSpec) ARM64() bool { return s.Arch == ArchARM64 }
+
+// GuestChecker is implemented by a Host that can say, before a guest exists,
+// whether it can run one of this kind: firmware, TPM and emulator present.
+type GuestChecker interface {
+	// CheckGuest returns nil when the hypervisor can create and boot a guest of
+	// this OS and architecture, else an error naming what is missing.
+	CheckGuest(ctx context.Context, guestOS, arch string) error
 }
 
 // Snapshot is one named disk snapshot of a guest.

@@ -4,6 +4,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -250,5 +251,22 @@ func TestARM64LinuxNeedsNoWindowsMemoryMinimum(t *testing.T) {
 		ImagePath: linux,
 	}); err != nil {
 		t.Errorf("arm64 linux guest with 1GiB: %v", err)
+	}
+}
+
+func TestQEMURefusesWindowsAMD64(t *testing.T) {
+	b := newTestBackend(t)
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"manifest.json": `{"schema":1,"arch":"amd64","os":"windows","disk":"win.qcow2","disk_format":"qcow2"}`, "win.qcow2": "disk",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.Config{Name: "w", Resources: config.Resources{CPUs: 2, Memory: 4 * config.GiB, Disk: 64 * config.GiB}}
+	_, err := b.Create(context.Background(), CreateSpec{Config: cfg, ImagePath: dir})
+	if !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "proxmox, libvirt and hyperv") {
+		t.Fatalf("err = %v", err)
 	}
 }

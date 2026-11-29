@@ -32,9 +32,13 @@ type fakeHost struct {
 	macImage bool
 	macAgent bool
 	remotes  map[string]RemoteProbe
+	// guestErr is what RemoteGuest answers, by kind.
+	guestErr map[string]error
 }
 
 func (f *fakeHost) Remote(_ context.Context, kind string) RemoteProbe { return f.remotes[kind] }
+
+func (f *fakeHost) RemoteGuest(_ context.Context, kind, _, _ string) error { return f.guestErr[kind] }
 
 func (f *fakeHost) OS() string                  { return f.os }
 func (f *fakeHost) Arch() string                { return f.arch }

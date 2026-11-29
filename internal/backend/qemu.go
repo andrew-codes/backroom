@@ -25,10 +25,6 @@ import (
 	"github.com/andrew-codes/backroom/internal/qemu"
 )
 
-// defaultWindowsBootTimeout is how long Start waits for a Windows guest when
-// BACKROOM_BOOT_TIMEOUT is not set; Windows boots slowly.
-const defaultWindowsBootTimeout = 10 * time.Minute
-
 // maxSocketPath is the shortest sun_path limit among Linux and the BSDs, less
 // the terminating NUL, so a VM directory that fits works everywhere.
 const maxSocketPath = 100
@@ -137,6 +133,9 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	}
 	if manifest.DiskFormat == image.DiskRootFS {
 		return VM{}, errors.New("this image is a WSL 2 root file system archive (disk_format \"rootfs\"); only the wsl2 backend runs it, on a Windows host")
+	}
+	if manifest.Arch == qemu.ArchAMD64 && manifest.GuestOS() == image.OSWindows {
+		return VM{}, fmt.Errorf("%w: the qemu driver runs Windows on arm64 only; this image is windows/amd64, which the proxmox, libvirt and hyperv backends run", ErrNotSupported)
 	}
 	if manifest.Arch == qemu.ArchARM64 && manifest.GuestOS() == image.OSWindows && c.Resources.Memory < 2*config.GiB {
 		return VM{}, fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", c.Resources.Memory)
@@ -585,8 +584,8 @@ func hostArch() string {
 // qemuBootTimeout is how long Start waits for the guest agent: the
 // BACKROOM_BOOT_TIMEOUT override if set, else longer for a Windows guest.
 func qemuBootTimeout(m *image.Manifest) time.Duration {
-	if os.Getenv(EnvBootTimeout) == "" && m != nil && m.GuestOS() == image.OSWindows {
-		return defaultWindowsBootTimeout
+	if m != nil {
+		return bootTimeoutFor(m.GuestOS())
 	}
 	return bootTimeout()
 }

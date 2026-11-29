@@ -79,12 +79,14 @@ type fakePVE struct {
 	vncForms  []url.Values
 	// vncTicketless makes vncproxy answer without a ticket.
 	vncTicketless bool
+	machines      []map[string]string
 }
 
 func newFakePVE(t *testing.T) *fakePVE {
 	t.Helper()
 	f := &fakePVE{
-		t: t, vms: map[int]*fakeVM{}, imported: map[string]bool{}, nextID: 100,
+		machines: []map[string]string{{"id": "i440fx", "type": "i440fx"}, {"id": "q35", "type": "q35"}},
+		t:        t, vms: map[int]*fakeVM{}, imported: map[string]bool{}, nextID: 100,
 		tasks: map[string]int{}, failOps: map[string]string{}, diskSize: "2G", badCtnt: map[string]string{},
 	}
 	f.srv = httptest.NewTLSServer(http.HandlerFunc(f.serve))
@@ -165,6 +167,8 @@ func (f *fakePVE) serve(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]string{"version": "8.2"})
 	case p == "/api2/json/nodes/pve1/status":
 		reply(w, map[string]any{"uptime": 1})
+	case p == "/api2/json/nodes/pve1/capabilities/qemu/machines":
+		reply(w, f.machines)
 	case p == "/api2/json/cluster/nextid":
 		reply(w, strconv.Itoa(f.nextID))
 	case p == "/api2/json/cluster/resources":
@@ -266,7 +270,13 @@ func (f *fakePVE) createVM(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.Atoi(r.PostForm.Get("vmid"))
 	vm := f.add(&fakeVM{id: id, name: r.PostForm.Get("name"), tags: r.PostForm.Get("tags")})
 	vm.cfg["description"] = r.PostForm.Get("description")
-	vm.cfg["scsi0"] = "local-lvm:vm-" + strconv.Itoa(id) + "-disk-0,size=" + f.diskSize
+	key := "scsi0"
+	for _, k := range []string{"sata0", "virtio0"} {
+		if r.PostForm.Get(k) != "" {
+			key = k
+		}
+	}
+	vm.cfg[key] = "local-lvm:vm-" + strconv.Itoa(id) + "-disk-0,size=" + f.diskSize
 	f.nextID = id + 1
 	reply(w, f.upid("qmcreate", id))
 }
@@ -292,7 +302,8 @@ func (f *fakePVE) vmCall(w http.ResponseWriter, r *http.Request, id int, rest st
 		vm.tags = r.PostForm.Get("tags")
 		reply(w, nil)
 	case rest == "/resize":
-		vm.cfg["scsi0"] = strings.Split(vm.cfg["scsi0"], ",")[0] + ",size=" + r.PostForm.Get("size")
+		k := r.PostForm.Get("disk")
+		vm.cfg[k] = strings.Split(vm.cfg[k], ",")[0] + ",size=" + r.PostForm.Get("size")
 		reply(w, nil)
 	case rest == "/status/current":
 		reply(w, map[string]string{"status": vm.status})
@@ -627,7 +638,7 @@ func TestProxmoxCreateVariants(t *testing.T) {
 		if err := c.Create(context.Background(), s); err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := c.diskSize(context.Background(), f.byName(s.Name).id); got == 0 {
+		if got, _ := c.diskSize(context.Background(), f.byName(s.Name).id, "scsi0"); got == 0 {
 			t.Errorf("size %s unread", sz)
 		}
 	}
