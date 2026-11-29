@@ -1,0 +1,166 @@
+package doctor
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/remote"
+)
+
+// remoteTimeout bounds the one round trip to a hypervisor; a lab host that does
+// not answer must not hang `doctor`.
+const remoteTimeout = 20 * time.Second
+
+// RemoteProbe is what the host found when it looked at one remote kind: the
+// settings, then the control plane they point at. It never holds a secret.
+type RemoteProbe struct {
+	// Configured is false when no setting for the kind exists at all.
+	Configured bool
+	// Err says why the settings are unusable (incomplete, unreadable).
+	Err error
+	// Origin is "environment" or "credentials file".
+	Origin string
+	// Insecure is the explicit opt-out of TLS verification; Pinned and CAFile
+	// say how the certificate is trusted instead of through the system roots.
+	Insecure, Pinned, CAFile bool
+	// TTL is the default lifetime of new guests; zero means they never expire.
+	TTL time.Duration
+	// CheckErr is the outcome of asking the hypervisor; nil means it answered.
+	CheckErr error
+	// ListErr is why the guests could not be listed after Check passed.
+	ListErr error
+	// Guests are the backroom guests on the hypervisor, whoever made them.
+	Guests []remote.Guest
+	// Now is the time the expiry was judged at.
+	Now time.Time
+}
+
+// isRemote reports whether name is a remote driver.
+func isRemote(name string) bool {
+	return name == config.BackendProxmox || name == config.BackendLibvirt
+}
+
+// remoteBackends reports the remote drivers this host has settings for. A kind
+// with no settings is left out of the host-wide report, so a laptop that never
+// uses a lab sees no noise; `doctor --config` always checks the one it needs.
+func remoteBackends(ctx context.Context, h Host) []Backend {
+	var out []Backend
+	for _, kind := range []string{config.BackendProxmox, config.BackendLibvirt} {
+		probe := h.Remote(ctx, kind)
+		if !probe.Configured && probe.Err == nil {
+			continue
+		}
+		out = append(out, finish(kind, false, checkRemote(h, kind, probe)))
+	}
+	return out
+}
+
+func envHint(kind string) string {
+	if kind == config.BackendLibvirt {
+		return "export BACKROOM_LIBVIRT_URI=qemu+ssh://user@host/system, or set " + remote.EnvCredentials + " to a 0600 YAML file with a libvirt section"
+	}
+	return "export BACKROOM_PROXMOX_URL, BACKROOM_PROXMOX_TOKEN_ID, BACKROOM_PROXMOX_TOKEN_SECRET (or ..._SECRET_FILE), BACKROOM_PROXMOX_NODE and BACKROOM_PROXMOX_STORAGE, or set " +
+		remote.EnvCredentials + " to a 0600 YAML file with a proxmox section"
+}
+
+// checkRemote is the check list for one remote kind.
+func checkRemote(h Host, kind string, p RemoteProbe) []Check {
+	var checks []Check
+	switch {
+	case p.Err != nil:
+		return []Check{missing("settings", p.Err.Error(), envHint(kind))}
+	case !p.Configured:
+		return []Check{missing("settings", "no "+kind+" settings found in the environment or "+remote.EnvCredentials, envHint(kind))}
+	}
+	checks = append(checks, ok("settings", "read from the "+p.Origin+"; credentials are never written to backroom.yaml"))
+	if kind == config.BackendLibvirt {
+		checks = append(checks, tool(h, "virsh", virshHint(h)))
+		if runtime.GOOS == "windows" || h.OS() == "windows" {
+			checks = append(checks, missing("host-os", "the libvirt driver reaches the guest agent through a pty, which Windows lacks", "run backroom on Linux or macOS for libvirt, or use the proxmox backend"))
+		}
+	}
+	if kind == config.BackendProxmox {
+		checks = append(checks, tlsCheck(p))
+	}
+	if p.CheckErr != nil {
+		checks = append(checks, missing("control-plane", p.CheckErr.Error(), controlHint(kind)))
+		return checks
+	}
+	checks = append(checks, ok("control-plane", "the "+kind+" control plane answers and accepts the credentials"))
+	if p.ListErr != nil {
+		checks = append(checks, optional(missing("leaked-guests", "could not list guests: "+p.ListErr.Error(), "give the credentials read access to guests"), "finding leaked guests"))
+		return checks
+	}
+	checks = append(checks, leakCheck(p))
+	return checks
+}
+
+func tlsCheck(p RemoteProbe) Check {
+	switch {
+	case p.Insecure:
+		return optional(missing("tls", "certificate verification is OFF (BACKROOM_PROXMOX_INSECURE): anyone on the path can read the API token", "pin the certificate with BACKROOM_PROXMOX_FINGERPRINT or trust its CA with BACKROOM_PROXMOX_CA_FILE and remove the INSECURE setting"), "a trusted control plane")
+	case p.Pinned:
+		return ok("tls", "the server certificate is pinned by its SHA-256 fingerprint")
+	case p.CAFile:
+		return ok("tls", "the server certificate is verified against the configured CA file")
+	}
+	return ok("tls", "the server certificate is verified against the system roots")
+}
+
+func controlHint(kind string) string {
+	if kind == config.BackendLibvirt {
+		return "check the URI, the ssh key or TLS client certificate, and run: virsh -c \"$BACKROOM_LIBVIRT_URI\" version"
+	}
+	return "check the URL, the token (Datastore.AllocateSpace, VM.Allocate, VM.Config.*, VM.PowerMgmt, VM.Console, VM.Snapshot privileges) and the certificate settings"
+}
+
+func virshHint(h Host) string {
+	if h.OS() == "darwin" {
+		return "brew install libvirt"
+	}
+	return "install libvirt-clients (Debian, Ubuntu) or libvirt-client (Fedora)"
+}
+
+// leakCheck warns about expired guests: ones a crashed or killed run left on
+// shared capacity. A sweep is `backroom reap`.
+func leakCheck(p RemoteProbe) Check {
+	now := p.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	var names []string
+	for _, g := range p.Guests {
+		if g.Labels.Expired(now) {
+			names = append(names, g.Name)
+		}
+	}
+	if len(names) == 0 {
+		return ok("leaked-guests", fmt.Sprintf("%d backroom guest(s), none past their TTL", len(p.Guests)))
+	}
+	detail := fmt.Sprintf("%d guest(s) are past their TTL: %s", len(names), strings.Join(first(names, 5), ", "))
+	return optional(missing("leaked-guests", detail, "backroom reap --dry-run, then backroom reap"), "cleaning up leaked guests")
+}
+
+func first(s []string, n int) []string {
+	if len(s) <= n {
+		return s
+	}
+	return append(s[:n:n], fmt.Sprintf("and %d more", len(s)-n))
+}
+
+// remoteBundleProblem mirrors what the remote drivers refuse at create time.
+func remoteBundleProblem(backend, disk, format, arch string) string {
+	switch {
+	case disk == "":
+		return backend + " boots a disk, not a bare kernel: a kernel file on this machine is not visible to the hypervisor"
+	case format != "qcow2" && format != "raw":
+		return backend + " needs a qcow2 or raw disk; this image has a " + format + " disk"
+	case arch != "amd64":
+		return backend + " runs amd64 guests only; this image is " + arch
+	}
+	return ""
+}

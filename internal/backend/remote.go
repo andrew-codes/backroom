@@ -1,0 +1,632 @@
+package backend
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"time"
+
+	"github.com/andrew-codes/backroom/internal/agent"
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
+	"github.com/andrew-codes/backroom/internal/input"
+	"github.com/andrew-codes/backroom/internal/remote"
+)
+
+// remoteNamePattern is the same DNS-label rule the other drivers use.
+var remoteNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// remoteBackend runs guests on a remote hypervisor through a remote.Host: the
+// proxmox and libvirt drivers are this type over two hosts. The hypervisor holds
+// the guest and its disk; this side keeps only a small record of what the
+// definition asked for (exec defaults, copy mounts, provision steps) under
+// <home>/remote/<kind>/<name>/. The guest agent is reached through the
+// hypervisor's control plane (decision 0033), never by a guest IP address.
+type remoteBackend struct {
+	kind  string
+	home  string
+	host  remote.Host
+	owner string
+	ttl   time.Duration
+	now   func() time.Time
+	// hashDisk returns the hex SHA-256 of a base disk; tests replace it.
+	hashDisk func(path string) (string, error)
+}
+
+var (
+	_ Backend         = (*remoteBackend)(nil)
+	_ GracefulStopper = (*remoteBackend)(nil)
+	_ Reaper          = (*remoteBackend)(nil)
+)
+
+func newRemote(home string, host remote.Host, owner string, ttl time.Duration) *remoteBackend {
+	b := &remoteBackend{kind: host.Kind(), home: home, host: host, owner: owner, ttl: ttl, now: time.Now}
+	b.hashDisk = b.cachedDiskSHA256
+	return b
+}
+
+// Name is the driver name, proxmox or libvirt.
+func (b *remoteBackend) Name() string { return b.kind }
+
+// remoteRecord is what this side remembers about a guest.
+type remoteRecord struct {
+	ID        string    `json:"id"`
+	Created   time.Time `json:"created"`
+	ImagePath string    `json:"image_path"`
+	GuestOS   string    `json:"guest_os,omitempty"`
+	// Exec holds the definition's exec defaults: secret references, not values.
+	Exec config.ExecDefaults `json:"exec,omitzero"`
+	// Mounts are the copy mounts; shares are refused at create.
+	Mounts []vmMount `json:"mounts,omitempty"`
+	Copied bool      `json:"copied,omitempty"`
+	// Provision are the first-boot steps; Provisioned is set once they all ran.
+	Provision   []config.Provision `json:"provision,omitempty"`
+	Provisioned bool               `json:"provisioned,omitempty"`
+}
+
+func (b *remoteBackend) dir(id string) string { return filepath.Join(b.home, "remote", b.kind, id) }
+
+// load reads the record. A guest this side has no record of (another machine
+// created it, or the record was lost) still works for everything that does not
+// need the definition, so a missing record is not an error: it returns an empty one.
+func (b *remoteBackend) load(id string) (*remoteRecord, error) {
+	data, err := os.ReadFile(filepath.Join(b.dir(id), "vm.json")) //nolint:gosec // id validated by the caller
+	if errors.Is(err, os.ErrNotExist) {
+		return &remoteRecord{ID: id}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r remoteRecord
+	if err := json.Unmarshal(data, &r); err != nil {
+		return nil, fmt.Errorf("read state of vm %q: %w", id, err)
+	}
+	return &r, nil
+}
+
+func (b *remoteBackend) save(rec *remoteRecord) error {
+	dir := b.dir(rec.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(dir, "vm.json.tmp")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, "vm.json"))
+}
+
+// guest finds the backroom guest id that this owner created. A guest of another
+// owner is reported as missing: bare names are not a shared namespace, so one
+// user's `exec` never lands in another's guest.
+func (b *remoteBackend) guest(ctx context.Context, id string) (remote.Guest, error) {
+	if err := b.requireOwner(); err != nil {
+		return remote.Guest{}, err
+	}
+	if !remoteNamePattern.MatchString(id) {
+		return remote.Guest{}, fmt.Errorf("%w: %q", ErrNotFound, id)
+	}
+	g, err := b.host.Get(ctx, id)
+	if err != nil {
+		return remote.Guest{}, b.mapErr(err, id)
+	}
+	if g.Labels.Owner != b.owner {
+		return remote.Guest{}, fmt.Errorf("%w: %q belongs to owner %q on this %s host, not to you (%q)", ErrNotFound, id, g.Labels.Owner, b.kind, b.owner)
+	}
+	return g, nil
+}
+
+// requireOwner refuses work that acts on or labels guests when no owner is
+// known. Reap and doctor never need one.
+func (b *remoteBackend) requireOwner() error {
+	if b.owner == "" {
+		return fmt.Errorf("no owner label: set %s", remote.EnvOwner)
+	}
+	return nil
+}
+
+// mapErr turns a remote error into the backend error the CLI knows.
+func (b *remoteBackend) mapErr(err error, id string) error {
+	switch {
+	case errors.Is(err, remote.ErrNotFound):
+		return fmt.Errorf("%w: %q", ErrNotFound, id)
+	case errors.Is(err, remote.ErrExists):
+		return fmt.Errorf("%w: %q", ErrExists, id)
+	case errors.Is(err, remote.ErrSnapshotNotFound):
+		return fmt.Errorf("%w: %w", ErrSnapshotNotFound, err)
+	case errors.Is(err, remote.ErrSnapshotExists):
+		return fmt.Errorf("%w: %w", ErrSnapshotExists, err)
+	case errors.Is(err, remote.ErrUnsupported):
+		return fmt.Errorf("%w: %w", ErrNotSupported, err)
+	}
+	return err
+}
+
+// agentClient reaches the guest agent through the hypervisor's control plane.
+func (b *remoteBackend) agentClient(id string) agent.Client {
+	return agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
+		return b.host.DialAgent(ctx, id)
+	}}
+}
+
+// OwnsImages is false: the remote drivers boot the shared bundle's disk.
+func (b *remoteBackend) OwnsImages(config.Config) bool { return false }
+
+// checkRemoteSetup refuses what a remote guest cannot do, so the mistake shows
+// at create. The shared checks cover the guest OS; the rest is remote-only.
+func checkRemoteSetup(kind string, m *image.Manifest, c config.Config) error {
+	if m.Disk == "" {
+		return fmt.Errorf("%s needs an image with a bootable disk (disk_format qcow2 or raw); it cannot boot a bare kernel, because a kernel file on this machine is not visible to the hypervisor", kind)
+	}
+	if m.DiskFormat != "qcow2" && m.DiskFormat != "raw" {
+		return fmt.Errorf("%s needs a qcow2 or raw disk, the image has %q", kind, m.DiskFormat)
+	}
+	if m.Arch != "amd64" {
+		return fmt.Errorf("%s runs amd64 guests only, the image is %s", kind, m.Arch)
+	}
+	for i, mt := range c.Mounts {
+		if mt.Mode != config.MountCopy {
+			return fmt.Errorf("%w: mounts[%d]: a share mount cannot cross the network to a %s host; use mode: copy", ErrNotSupported, i, kind)
+		}
+	}
+	if len(c.Ports) > 0 {
+		return fmt.Errorf("%w: ports: a remote guest has no host loopback to forward to; reach it on the lab network instead", ErrNotSupported)
+	}
+	if err := checkMounts(m.GuestOS(), c.Mounts, ""); err != nil {
+		return err
+	}
+	return checkProvision(m.GuestOS(), c.Provision)
+}
+
+// Create uploads the image's base disk to the hypervisor (once per image) and
+// defines a stopped guest over it, labelled so `reap` can find it.
+func (b *remoteBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
+	c := spec.Config
+	switch {
+	case !remoteNamePattern.MatchString(c.Name):
+		return VM{}, fmt.Errorf("invalid vm name %q", c.Name)
+	case spec.ImagePath == "":
+		return VM{}, errors.New("create: no image path")
+	}
+	manifest, err := image.LoadManifest(spec.ImagePath)
+	if err != nil {
+		return VM{}, err
+	}
+	if err := checkRemoteSetup(b.kind, manifest, c); err != nil {
+		return VM{}, err
+	}
+	mounts, err := resolveMounts(c.Mounts)
+	if err != nil {
+		return VM{}, err
+	}
+	if g, err := b.host.Get(ctx, c.Name); err == nil {
+		return VM{}, fmt.Errorf("%w: %q (owner %q) on this %s host", ErrExists, c.Name, g.Labels.Owner, b.kind)
+	} else if !errors.Is(err, remote.ErrNotFound) {
+		return VM{}, err
+	}
+	diskPath := filepath.Join(spec.ImagePath, manifest.Disk)
+	sum, err := b.hashDisk(diskPath)
+	if err != nil {
+		return VM{}, fmt.Errorf("read base disk: %w", err)
+	}
+	if err := b.requireOwner(); err != nil {
+		return VM{}, err
+	}
+	labels := remote.NewLabels(b.owner, b.now(), b.ttl)
+	err = b.host.Create(ctx, remote.CreateSpec{
+		Name: c.Name, CPUs: c.Resources.CPUs, MemoryMiB: uint64(c.Resources.Memory / config.MiB),
+		DiskBytes: uint64(c.Resources.Disk), Disk: diskPath, DiskFormat: manifest.DiskFormat, DiskSHA256: sum,
+		Network: c.Network.Mode != config.NetworkNone, Labels: labels,
+	})
+	if err != nil {
+		return VM{}, fmt.Errorf("create vm: %w", b.mapErr(err, c.Name))
+	}
+	rec := &remoteRecord{
+		ID: c.Name, Created: labels.Created, ImagePath: spec.ImagePath, GuestOS: manifest.GuestOS(),
+		Exec: c.ExecDefaults(), Mounts: mounts, Provision: c.Provision,
+	}
+	if err := b.save(rec); err != nil {
+		_ = b.host.Delete(context.WithoutCancel(ctx), c.Name)
+		return VM{}, err
+	}
+	return VM{ID: c.Name, Name: c.Name}, nil
+}
+
+// Start boots the guest and returns once the guest agent answers through the
+// control plane, so exec works as soon as it returns. It is a no-op for a guest
+// that is already running.
+func (b *remoteBackend) Start(ctx context.Context, id string) error {
+	g, err := b.guest(ctx, id)
+	if err != nil {
+		return err
+	}
+	if g.State == remote.StateRunning {
+		return nil
+	}
+	rec, err := b.load(id)
+	if err != nil {
+		return err
+	}
+	if err := b.host.Start(ctx, id); err != nil {
+		return fmt.Errorf("start vm: %w", b.mapErr(err, id))
+	}
+	if err := b.agentClient(id).WaitReady(ctx, bootTimeout()); err != nil {
+		_ = b.Stop(context.WithoutCancel(ctx), id)
+		return fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on the guest's first serial port; see docs/backends/%s.md", err, b.kind)
+	}
+	if err := b.setup(ctx, rec); err != nil {
+		_ = b.Stop(context.WithoutCancel(ctx), id)
+		return err
+	}
+	return nil
+}
+
+// setup copies the copy mounts and runs the provision steps, each once.
+func (b *remoteBackend) setup(ctx context.Context, rec *remoteRecord) error {
+	client := b.agentClient(rec.ID)
+	guestOS := rec.GuestOS
+	if guestOS == "" {
+		guestOS = image.OSLinux
+	}
+	if !rec.Copied {
+		copied := false
+		for _, mt := range rec.Mounts {
+			if !mt.isCopy() {
+				continue
+			}
+			copied = true
+			if err := copyMount(ctx, client, guestOS, mt); err != nil {
+				return fmt.Errorf("copy %s to %s: %w", mt.Source, mt.Target, err)
+			}
+		}
+		if copied {
+			rec.Copied = true
+			if err := b.save(rec); err != nil {
+				return err
+			}
+		}
+	}
+	if rec.Provisioned || len(rec.Provision) == 0 {
+		return nil
+	}
+	if err := runProvision(ctx, client, guestOS, rec.Provision); err != nil {
+		return err
+	}
+	rec.Provisioned = true
+	return b.save(rec)
+}
+
+// Stop powers the guest off at once, like pulling the plug.
+func (b *remoteBackend) Stop(ctx context.Context, id string) error {
+	if _, err := b.guest(ctx, id); err != nil {
+		return err
+	}
+	if err := b.host.Stop(ctx, id); err != nil {
+		return fmt.Errorf("stop vm: %w", b.mapErr(err, id))
+	}
+	return nil
+}
+
+// StopGraceful asks the guest OS to shut down through the hypervisor, waits up
+// to grace, then powers it off.
+func (b *remoteBackend) StopGraceful(ctx context.Context, id string, grace time.Duration) error {
+	if _, err := b.guest(ctx, id); err != nil {
+		return err
+	}
+	if err := b.host.Shutdown(ctx, id, grace); err != nil {
+		return fmt.Errorf("shut down vm: %w", b.mapErr(err, id))
+	}
+	return nil
+}
+
+// Delete removes the guest, its disks and the local record. A guest already
+// gone from the hypervisor is not an error; only the record is cleaned up.
+func (b *remoteBackend) Delete(ctx context.Context, id string) error {
+	if _, err := b.guest(ctx, id); err != nil {
+		if errors.Is(err, ErrNotFound) && remoteNamePattern.MatchString(id) {
+			if _, herr := b.host.Get(ctx, id); errors.Is(herr, remote.ErrNotFound) {
+				return os.RemoveAll(b.dir(id))
+			}
+		}
+		return err
+	}
+	if err := b.host.Delete(ctx, id); err != nil && !errors.Is(err, remote.ErrNotFound) {
+		return fmt.Errorf("delete vm: %w", b.mapErr(err, id))
+	}
+	return os.RemoveAll(b.dir(id))
+}
+
+func (b *remoteBackend) requireRunning(ctx context.Context, id string) error {
+	g, err := b.guest(ctx, id)
+	if err != nil {
+		return err
+	}
+	if g.State != remote.StateRunning {
+		return fmt.Errorf("vm %q is not running", id)
+	}
+	return nil
+}
+
+func (b *remoteBackend) requireStopped(ctx context.Context, id string) error {
+	g, err := b.guest(ctx, id)
+	if err != nil {
+		return err
+	}
+	if g.State == remote.StateRunning {
+		return fmt.Errorf("%w: %q", ErrRunning, id)
+	}
+	return nil
+}
+
+// Exec runs a command in the guest through the agent and waits for it.
+func (b *remoteBackend) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
+	if err := b.requireRunning(ctx, id); err != nil {
+		return ExecResult{}, err
+	}
+	rec, err := b.load(id)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
+		return ExecResult{}, err
+	}
+	resp, err := b.agentClient(id).Exec(ctx, req.Command, req.Env, req.Dir, req.User)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	return ExecResult{ExitCode: resp.ExitCode, Stdout: resp.Stdout, Stderr: resp.Stderr}, nil
+}
+
+// ExecStream runs a command in the guest through the agent and streams its
+// output, with stdin and a terminal when the request asks for them.
+func (b *remoteBackend) ExecStream(ctx context.Context, id string, req ExecRequest, stdout, stderr io.Writer) (int, error) {
+	if err := b.requireRunning(ctx, id); err != nil {
+		return 0, err
+	}
+	rec, err := b.load(id)
+	if err != nil {
+		return 0, err
+	}
+	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
+		return 0, err
+	}
+	return execStreamIO(ctx, b.agentClient(id), req, stdout, stderr)
+}
+
+// Copy moves a file or directory between host and guest through the agent.
+func (b *remoteBackend) Copy(ctx context.Context, id string, req CopyRequest) error {
+	if err := b.requireRunning(ctx, id); err != nil {
+		return err
+	}
+	if req.ToGuest {
+		return b.agentClient(id).Put(ctx, req.HostPath, req.GuestPath)
+	}
+	return b.agentClient(id).Get(ctx, req.GuestPath, req.HostPath)
+}
+
+// Snapshot records the stopped guest's disk state under name on the hypervisor.
+func (b *remoteBackend) Snapshot(ctx context.Context, id, name string) (Snapshot, error) {
+	if err := b.requireStopped(ctx, id); err != nil {
+		return Snapshot{}, err
+	}
+	if err := b.host.Snapshot(ctx, id, name); err != nil {
+		return Snapshot{}, fmt.Errorf("snapshot: %w", b.mapErr(err, id))
+	}
+	snaps, err := b.Snapshots(ctx, id)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	for _, s := range snaps {
+		if s.Name == name {
+			return s, nil
+		}
+	}
+	return Snapshot{ID: name, Name: name}, nil
+}
+
+// Snapshots lists the guest's snapshots, oldest first.
+func (b *remoteBackend) Snapshots(ctx context.Context, id string) ([]Snapshot, error) {
+	if _, err := b.guest(ctx, id); err != nil {
+		return nil, err
+	}
+	snaps, err := b.host.Snapshots(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("snapshots: %w", b.mapErr(err, id))
+	}
+	out := make([]Snapshot, 0, len(snaps))
+	for _, s := range snaps {
+		out = append(out, Snapshot{ID: s.Name, Name: s.Name, Created: s.Created})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
+	return out, nil
+}
+
+// Restore returns the stopped guest's disk to the named snapshot.
+func (b *remoteBackend) Restore(ctx context.Context, id, name string) error {
+	if err := b.requireStopped(ctx, id); err != nil {
+		return err
+	}
+	if err := b.host.Restore(ctx, id, name); err != nil {
+		return fmt.Errorf("restore: %w", b.mapErr(err, id))
+	}
+	return nil
+}
+
+// DeleteSnapshot removes a snapshot and frees the space only it used.
+func (b *remoteBackend) DeleteSnapshot(ctx context.Context, id, name string) error {
+	if _, err := b.guest(ctx, id); err != nil {
+		return err
+	}
+	if err := b.host.DeleteSnapshot(ctx, id, name); err != nil {
+		return fmt.Errorf("delete snapshot: %w", b.mapErr(err, id))
+	}
+	return nil
+}
+
+// Clone creates the stopped guest name from a copy of id's disk. The copy is
+// made on the hypervisor, copy-on-write where its storage supports that.
+func (b *remoteBackend) Clone(ctx context.Context, id, name string) (VM, error) {
+	if !remoteNamePattern.MatchString(name) {
+		return VM{}, fmt.Errorf("invalid vm name %q", name)
+	}
+	if err := b.requireStopped(ctx, id); err != nil {
+		return VM{}, err
+	}
+	if _, err := b.host.Get(ctx, name); err == nil {
+		return VM{}, fmt.Errorf("%w: %q", ErrExists, name)
+	} else if !errors.Is(err, remote.ErrNotFound) {
+		return VM{}, err
+	}
+	rec, err := b.load(id)
+	if err != nil {
+		return VM{}, err
+	}
+	if err := b.requireOwner(); err != nil {
+		return VM{}, err
+	}
+	labels := remote.NewLabels(b.owner, b.now(), b.ttl)
+	if err := b.host.Clone(ctx, id, name, labels); err != nil {
+		return VM{}, fmt.Errorf("clone: %w", b.mapErr(err, id))
+	}
+	child := *rec
+	child.ID, child.Created = name, labels.Created
+	if err := b.save(&child); err != nil {
+		_ = b.host.Delete(context.WithoutCancel(ctx), name)
+		return VM{}, err
+	}
+	return VM{ID: name, Name: name}, nil
+}
+
+// Status reports the guest's state as the hypervisor sees it.
+func (b *remoteBackend) Status(ctx context.Context, id string) (Status, error) {
+	g, err := b.guest(ctx, id)
+	if err != nil {
+		return Status{}, err
+	}
+	return statusOf(g), nil
+}
+
+func statusOf(g remote.Guest) Status {
+	st := StateUnknown
+	switch g.State {
+	case remote.StateRunning:
+		st = StateRunning
+	case remote.StateStopped:
+		st = StateStopped
+	}
+	return Status{VM: VM{ID: g.Name, Name: g.Name}, State: st, Addr: g.Addr}
+}
+
+// List returns this owner's guests on the hypervisor, sorted by name.
+func (b *remoteBackend) List(ctx context.Context) ([]Status, error) {
+	if err := b.requireOwner(); err != nil {
+		return nil, err
+	}
+	gs, err := b.host.List(ctx)
+	if err != nil {
+		return nil, b.mapErr(err, "")
+	}
+	out := []Status{}
+	for _, g := range gs {
+		if g.Labels.Owner == b.owner {
+			out = append(out, statusOf(g))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].VM.Name < out[j].VM.Name })
+	return out, nil
+}
+
+// Screenshot captures the guest display as PNG, where the hypervisor can.
+func (b *remoteBackend) Screenshot(ctx context.Context, id string) ([]byte, error) {
+	if err := b.requireRunning(ctx, id); err != nil {
+		return nil, err
+	}
+	png, err := b.host.Screenshot(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("screenshot: %w", b.mapErr(err, id))
+	}
+	return png, nil
+}
+
+// Input sends guest-only keyboard or pointer input, where the hypervisor can.
+func (b *remoteBackend) Input(ctx context.Context, id string, ev InputEvent) error {
+	if err := validateInput(ev); err != nil {
+		return err
+	}
+	if err := b.requireRunning(ctx, id); err != nil {
+		return err
+	}
+	if ev.Kind == input.KindClick && ev.Button == "" {
+		ev.Button = input.ButtonLeft
+	}
+	err := b.host.Input(ctx, id, remote.InputEvent{Kind: ev.Kind, Keys: ev.Keys, X: ev.X, Y: ev.Y, Button: ev.Button})
+	if err != nil {
+		return fmt.Errorf("input: %w", b.mapErr(err, id))
+	}
+	return nil
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path) //nolint:gosec // the bundle's disk, resolved by the image store
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// cachedDiskSHA256 hashes a base disk once: the digest is remembered under the
+// home directory, keyed by the file's size and modification time, because a
+// multi-gigabyte image would otherwise be read in full on every create.
+func (b *remoteBackend) cachedDiskSHA256(path string) (string, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	key := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d", path, fi.Size(), fi.ModTime().UnixNano())))
+	cache := filepath.Join(b.home, "remote", "hashes", hex.EncodeToString(key[:16]))
+	if data, err := os.ReadFile(cache); err == nil && len(data) == sha256.Size*2 { //nolint:gosec // path built from a digest
+		return string(data), nil
+	}
+	sum, err := fileSHA256(path)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(cache), 0o700); err == nil {
+		_ = os.WriteFile(cache, []byte(sum), 0o600)
+	}
+	return sum, nil
+}
+
+// Pause is not supported on a remote hypervisor: freezing a shared lab guest
+// is left to its operators. The guest check keeps the owner isolation rule.
+func (b *remoteBackend) Pause(ctx context.Context, id string) error {
+	if _, err := b.guest(ctx, id); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: pause is not available on a %s host", ErrNotSupported, b.kind)
+}
+
+// Resume is not supported on a remote hypervisor; see Pause.
+func (b *remoteBackend) Resume(ctx context.Context, id string) error {
+	if _, err := b.guest(ctx, id); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: resume is not available on a %s host", ErrNotSupported, b.kind)
+}

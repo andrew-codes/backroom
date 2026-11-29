@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/remote"
 )
 
 // Factory builds a driver on first use.
@@ -21,9 +23,13 @@ type Factory func() (Backend, error)
 // driver that owns the VM by asking each in turn.
 type Router struct {
 	def       string
-	order     []string // default first, then the rest by name
+	order     []string // default first, then local drivers by name, then remote drivers by name
 	factories map[string]Factory
 	built     map[string]Backend
+	remote    map[string]bool
+	// OnWarn, when set, receives a line for each remote driver that could not
+	// be listed, so one unreachable hypervisor does not hide the local guests.
+	OnWarn func(string)
 }
 
 var (
@@ -31,6 +37,7 @@ var (
 	_ ImagePuller = (*Router)(nil)
 
 	_ GracefulStopper = (*Router)(nil)
+	_ Reaper          = (*Router)(nil)
 )
 
 // NewRouter returns a Router over the named drivers. def must be a key of
@@ -47,7 +54,25 @@ func NewRouter(def string, factories map[string]Factory) (*Router, error) {
 		}
 	}
 	sort.Strings(rest)
-	return &Router{def: def, order: append(order, rest...), factories: factories, built: map[string]Backend{}}, nil
+	return &Router{def: def, order: append(order, rest...), factories: factories, built: map[string]Backend{}, remote: map[string]bool{}}, nil
+}
+
+// MarkRemote declares that the named drivers reach a hypervisor over the
+// network. They are asked last, so a local guest never waits on a lab host, and
+// an error from one cannot hide a guest a local driver owns.
+func (r *Router) MarkRemote(names ...string) {
+	for _, n := range names {
+		if _, ok := r.factories[n]; ok && n != r.def {
+			r.remote[n] = true
+		}
+	}
+	sort.SliceStable(r.order[1:], func(i, j int) bool {
+		a, b := r.order[1+i], r.order[1+j]
+		if r.remote[a] != r.remote[b] {
+			return !r.remote[a]
+		}
+		return a < b
+	})
 }
 
 // extraDrivers are drivers a platform registers from its own files (firecracker
@@ -78,7 +103,18 @@ func Routed() (Backend, error) {
 			factories[name] = f
 		}
 	}
-	return NewRouter(def.Name(), factories)
+	remoteNames := []string{}
+	for name, f := range remoteDrivers(remote.SystemSource()) {
+		factories[name] = f
+		remoteNames = append(remoteNames, name)
+	}
+	r, err := NewRouter(def.Name(), factories)
+	if err != nil {
+		return nil, err
+	}
+	r.MarkRemote(remoteNames...)
+	r.OnWarn = func(msg string) { fmt.Fprintln(os.Stderr, "warning: "+msg) }
+	return r, nil
 }
 
 // Name is "router"; the drivers behind it have their own names.
@@ -105,29 +141,38 @@ func (r *Router) get(name string) (Backend, error) {
 //   - A driver that reports the VM wins.
 //   - ErrNotFound from a driver that does implement Status is authoritative,
 //     so it beats ErrNotImplemented from a stub.
-//   - Any other error is returned as is.
+//   - Any other error is returned as is, except from a remote driver: those are
+//     asked last and an error from one (the lab is down, a credential expired)
+//     is returned only when no driver found the VM, because the VM may be there.
 func (r *Router) owner(ctx context.Context, id string) (Backend, error) {
-	var notFound, notImpl error
+	var notFound, notImpl, remoteErr error
 	for _, name := range r.order {
 		b, err := r.get(name)
-		if err != nil {
-			return nil, err
+		if err == nil {
+			_, err = b.Status(ctx, id)
+			if err == nil {
+				return b, nil
+			}
 		}
-		_, err = b.Status(ctx, id)
 		switch {
-		case err == nil:
-			return b, nil
 		case errors.Is(err, ErrNotFound):
 			notFound = err
 		case errors.Is(err, ErrNotImplemented):
 			if notImpl == nil {
 				notImpl = err
 			}
+		case r.remote[name]:
+			if remoteErr == nil {
+				remoteErr = fmt.Errorf("%s: %w", name, err)
+			}
 		default:
 			return nil, err
 		}
 	}
-	if notFound != nil {
+	switch {
+	case remoteErr != nil:
+		return nil, remoteErr
+	case notFound != nil:
 		return nil, notFound
 	}
 	return nil, notImpl
@@ -342,11 +387,15 @@ func (r *Router) List(ctx context.Context) ([]Status, error) {
 	implemented := false
 	for _, name := range r.order {
 		b, err := r.get(name)
-		if err != nil {
-			return nil, err
+		var vms []Status
+		if err == nil {
+			vms, err = b.List(ctx)
 		}
-		vms, err := b.List(ctx)
 		if errors.Is(err, ErrNotImplemented) {
+			continue
+		}
+		if err != nil && r.remote[name] {
+			r.warn(fmt.Sprintf("%s: %v", name, err))
 			continue
 		}
 		if err != nil {
@@ -360,4 +409,43 @@ func (r *Router) List(ctx context.Context) ([]Status, error) {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].VM.Name < out[j].VM.Name })
 	return out, nil
+}
+
+func (r *Router) warn(msg string) {
+	if r.OnWarn != nil {
+		r.OnWarn(msg)
+	}
+}
+
+// Reap sweeps every remote driver. A driver that fails is reported in the
+// returned error after the others have been swept; what was reaped is returned
+// either way. It returns ErrNotImplemented when no remote driver is configured.
+func (r *Router) Reap(ctx context.Context, opts ReapOptions) ([]Reaped, error) {
+	var out []Reaped
+	var errs []error
+	found := false
+	for _, name := range r.order {
+		if !r.remote[name] {
+			continue
+		}
+		b, err := r.get(name)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			continue
+		}
+		rp, ok := b.(Reaper)
+		if !ok {
+			continue
+		}
+		found = true
+		got, err := rp.Reap(ctx, opts)
+		out = append(out, got...)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		}
+	}
+	if !found && len(errs) == 0 {
+		return nil, fmt.Errorf("reap: no remote backend is configured (set the BACKROOM_PROXMOX_* or BACKROOM_LIBVIRT_* settings): %w", ErrNotImplemented)
+	}
+	return out, errors.Join(errs...)
 }

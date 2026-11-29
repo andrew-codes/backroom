@@ -91,7 +91,7 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 	}
 
 	var checks []Check
-	if !slices.Contains(offered, name) {
+	if !slices.Contains(offered, name) && !isRemote(name) {
 		checks = []Check{missing("backend-available", fmt.Sprintf("the %s backend is not available on %s", name, h.OS()), availHint(h.OS(), offered))}
 		r.Backends = []Backend{finish(name, from == "default", checks)}
 		return r
@@ -115,6 +115,8 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 		checks = append(checkVirtualBox(ctx, h, img.Manifest), desktopConfigChecks(name, c)...)
 	case config.BackendVMware:
 		checks = append(checkVMware(h, img.Manifest), desktopConfigChecks(name, c)...)
+	case config.BackendProxmox, config.BackendLibvirt:
+		checks = checkRemote(h, name, h.Remote(ctx, name))
 	}
 	if name == config.BackendContainer {
 		// The image is an OCI reference the container tool pulls on first use,
@@ -127,7 +129,7 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 		checks = append(checks, imageChecks(h, name, c.Image, ref, img)...)
 	}
 	checks = append(checks, definitionChecks(name, c, img)...)
-	b := finish(name, name == offered[0], checks)
+	b := finish(name, len(offered) > 0 && name == offered[0], checks)
 	r.Backends = []Backend{b}
 	r.Ready = b.Ready
 	return r
@@ -299,6 +301,8 @@ func bundleProblem(h Host, backend string, m *image.Manifest) string {
 		case m.Arch != h.Arch():
 			return fmt.Sprintf("a WSL 2 distro runs on the host kernel; this image is %s and the host is %s", m.Arch, h.Arch())
 		}
+	case config.BackendProxmox, config.BackendLibvirt:
+		return remoteBundleProblem(backend, m.Disk, m.DiskFormat, m.Arch)
 	}
 	return ""
 }
@@ -331,6 +335,9 @@ func bundleHint(backend string, m *image.Manifest) string {
 	}
 	if backend == config.BackendUTM {
 		return "use a Linux bundle with a qcow2 or raw disk that boots under UEFI and no kernel, or set backend: qemu"
+	}
+	if isRemote(backend) {
+		return "use an amd64 bundle with a qcow2 or raw disk; a kernel-only bundle cannot run on " + backend
 	}
 	return "use a bundle with disk_format qcow2 or raw, or set backend: hyperv or wsl2 on a Windows host"
 }

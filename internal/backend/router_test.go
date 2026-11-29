@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/remote"
 )
 
 // fake is a Backend that knows a fixed set of VMs and records Create calls.
@@ -399,5 +400,229 @@ func TestStubPauseIsNotImplemented(t *testing.T) {
 		if !errors.Is(err, ErrNotImplemented) {
 			t.Errorf("stub: %v", err)
 		}
+	}
+}
+
+// remoteFake is a fake that also reaps, standing in for a remote driver.
+type remoteFake struct {
+	*fake
+	statusErr error
+	reaped    []Reaped
+	reapErr   error
+	lastOpts  ReapOptions
+}
+
+func (r *remoteFake) Status(ctx context.Context, id string) (Status, error) {
+	if r.statusErr != nil {
+		return Status{}, r.statusErr
+	}
+	return r.fake.Status(ctx, id)
+}
+
+func (r *remoteFake) Reap(_ context.Context, opts ReapOptions) ([]Reaped, error) {
+	r.lastOpts = opts
+	return r.reaped, r.reapErr
+}
+
+func remoteRouter(t *testing.T, local Backend, rem Backend) (*Router, *[]string) {
+	t.Helper()
+	r, err := NewRouter("vz", map[string]Factory{
+		"vz":      func() (Backend, error) { return newFake("vz"), nil },
+		"qemu":    func() (Backend, error) { return local, nil },
+		"libvirt": func() (Backend, error) { return rem, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.MarkRemote("libvirt", "nope", "vz")
+	var warns []string
+	r.OnWarn = func(s string) { warns = append(warns, s) }
+	return r, &warns
+}
+
+func TestRouterAsksRemoteDriversLast(t *testing.T) {
+	r, _ := remoteRouter(t, newFake("qemu", "local"), newFake("libvirt", "lab"))
+	if got := strings.Join(r.order, ","); got != "vz,qemu,libvirt" {
+		t.Fatalf("order = %s", got)
+	}
+	// "libvirt" sorts before "qemu"; a local VM must be found without asking it.
+	broken := &remoteFake{fake: newFake("libvirt"), statusErr: errors.New("lab down")}
+	r, _ = remoteRouter(t, newFake("qemu", "local"), broken)
+	if st, err := r.Status(context.Background(), "local"); err != nil || st.VM.ID != "local" {
+		t.Errorf("local VM with the lab down = %+v, %v", st, err)
+	}
+}
+
+func TestRouterRemoteErrorOnlyWhenNothingFoundIt(t *testing.T) {
+	broken := &remoteFake{fake: newFake("libvirt"), statusErr: errors.New("lab down")}
+	r, _ := remoteRouter(t, newFake("qemu"), broken)
+	_, err := r.Status(context.Background(), "ghost")
+	if err == nil || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "libvirt: lab down") {
+		t.Errorf("an unreachable lab must not look like not-found: %v", err)
+	}
+	// A factory that fails (bad settings) behaves the same.
+	r2, err := NewRouter("vz", map[string]Factory{
+		"vz":      func() (Backend, error) { return newFake("vz"), nil },
+		"libvirt": func() (Backend, error) { return nil, errors.New("BACKROOM_LIBVIRT_URI is invalid") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.MarkRemote("libvirt")
+	if _, err := r2.Status(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "invalid") {
+		t.Errorf("factory failure = %v", err)
+	}
+	// Found in the lab.
+	r3, _ := remoteRouter(t, newFake("qemu"), newFake("libvirt", "lab"))
+	if _, err := r3.Status(context.Background(), "lab"); err != nil {
+		t.Errorf("lab VM = %v", err)
+	}
+	// A real not-found everywhere stays not-found.
+	if _, err := r3.Status(context.Background(), "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("ghost = %v", err)
+	}
+}
+
+func TestRouterListSkipsFailingRemote(t *testing.T) {
+	broken := &remoteFake{fake: newFake("libvirt")}
+	broken.listErr = errors.New("lab down")
+	r, warns := remoteRouter(t, newFake("qemu", "local"), broken)
+	got, err := r.List(context.Background())
+	if err != nil || len(got) != 1 || got[0].VM.Name != "local" {
+		t.Fatalf("List = %+v, %v", got, err)
+	}
+	if len(*warns) != 1 || !strings.Contains((*warns)[0], "lab down") {
+		t.Errorf("warnings = %v", *warns)
+	}
+	// With no OnWarn the failure is still skipped.
+	r.OnWarn = nil
+	if _, err := r.List(context.Background()); err != nil {
+		t.Errorf("List without a warning sink = %v", err)
+	}
+	// A failing local driver still fails the list.
+	bad := newFake("qemu")
+	bad.listErr = errors.New("disk")
+	r2, _ := remoteRouter(t, bad, newFake("libvirt"))
+	if _, err := r2.List(context.Background()); err == nil {
+		t.Error("a local list failure must surface")
+	}
+}
+
+func TestRouterReap(t *testing.T) {
+	rem := &remoteFake{fake: newFake("libvirt"), reaped: []Reaped{{Driver: "libvirt", Name: "old", Deleted: true}}}
+	r, _ := remoteRouter(t, newFake("qemu"), rem)
+	got, err := r.Reap(context.Background(), ReapOptions{DryRun: true, Owner: "ann"})
+	if err != nil || len(got) != 1 || got[0].Name != "old" || !rem.lastOpts.DryRun || rem.lastOpts.Owner != "ann" {
+		t.Errorf("Reap = %+v, %v (opts %+v)", got, err, rem.lastOpts)
+	}
+	rem.reapErr = errors.New("api down")
+	got, err = r.Reap(context.Background(), ReapOptions{})
+	if err == nil || !strings.Contains(err.Error(), "libvirt: api down") || len(got) != 1 {
+		t.Errorf("Reap with a failing driver = %+v, %v", got, err)
+	}
+	// Nothing remote configured.
+	none, err := NewRouter("vz", map[string]Factory{"vz": func() (Backend, error) { return newFake("vz"), nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := none.Reap(context.Background(), ReapOptions{}); !errors.Is(err, ErrNotImplemented) {
+		t.Errorf("no remote drivers = %v", err)
+	}
+	// A remote driver that cannot be built is reported.
+	broken, err := NewRouter("vz", map[string]Factory{
+		"vz":      func() (Backend, error) { return newFake("vz"), nil },
+		"libvirt": func() (Backend, error) { return nil, errors.New("bad settings") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken.MarkRemote("libvirt")
+	if _, err := broken.Reap(context.Background(), ReapOptions{}); err == nil || !strings.Contains(err.Error(), "bad settings") {
+		t.Errorf("unbuildable remote = %v", err)
+	}
+	// A remote driver without Reap is skipped.
+	plain, err := NewRouter("vz", map[string]Factory{
+		"vz":      func() (Backend, error) { return newFake("vz"), nil },
+		"libvirt": func() (Backend, error) { return newFake("libvirt"), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain.MarkRemote("libvirt")
+	if _, err := plain.Reap(context.Background(), ReapOptions{}); !errors.Is(err, ErrNotImplemented) {
+		t.Errorf("no Reaper = %v", err)
+	}
+}
+
+func TestRemoteDriversFromEnvironment(t *testing.T) {
+	env := map[string]string{}
+	src := remote.Source{Getenv: func(k string) string { return env[k] }, Now: time.Now}
+	if got := remoteDrivers(src); len(got) != 0 {
+		t.Fatalf("unconfigured hosts offer %d drivers", len(got))
+	}
+	env["BACKROOM_PROXMOX_URL"] = "https://pve:8006"
+	got := remoteDrivers(src)
+	if len(got) != 1 {
+		t.Fatalf("drivers = %v", got)
+	}
+	if _, err := got["proxmox"](); err == nil || !strings.Contains(err.Error(), "BACKROOM_PROXMOX_TOKEN_ID") {
+		t.Errorf("an incomplete kind must explain itself: %v", err)
+	}
+	env["BACKROOM_PROXMOX_TOKEN_ID"] = "u@pve!t"
+	env["BACKROOM_PROXMOX_TOKEN_SECRET"] = "x"
+	env["BACKROOM_PROXMOX_NODE"] = "n"
+	env["BACKROOM_PROXMOX_STORAGE"] = "s"
+	t.Setenv("BACKROOM_HOME", t.TempDir())
+	nb, err := remoteDrivers(src)["proxmox"]()
+	if err != nil {
+		t.Fatalf("an ownerless profile must still build for reap and doctor: %v", err)
+	}
+	if _, err := nb.List(t.Context()); err == nil || !strings.Contains(err.Error(), "BACKROOM_REMOTE_OWNER") {
+		t.Errorf("an ownerless backend must refuse to list: %v", err)
+	}
+	env["BACKROOM_REMOTE_OWNER"] = "ci-1"
+	t.Setenv("BACKROOM_HOME", t.TempDir())
+	b, err := remoteDrivers(src)["proxmox"]()
+	if err != nil || b.Name() != "proxmox" {
+		t.Fatalf("proxmox = %v, %v", b, err)
+	}
+	env["BACKROOM_LIBVIRT_URI"] = "qemu+ssh://root@kvm/system"
+	b, err = remoteDrivers(src)["libvirt"]()
+	if err != nil || b.Name() != "libvirt" {
+		t.Fatalf("libvirt = %v, %v", b, err)
+	}
+	if _, err := openRemote(remote.Profile{Kind: "bogus"}, src); err == nil {
+		t.Error("an unknown kind should fail")
+	}
+}
+
+func TestRoutedOffersConfiguredRemoteDrivers(t *testing.T) {
+	t.Setenv("BACKROOM_HOME", t.TempDir())
+	t.Setenv(remote.EnvCredentials, "")
+	for _, k := range []string{"BACKROOM_PROXMOX_URL", "BACKROOM_LIBVIRT_URI"} {
+		t.Setenv(k, "")
+	}
+	b, err := Routed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := b.(*Router)
+	if len(r.remote) != 0 {
+		t.Fatalf("unconfigured hosts must not offer remote drivers: %v", r.remote)
+	}
+	t.Setenv("BACKROOM_LIBVIRT_URI", "qemu:///session")
+	b, err = Routed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = b.(*Router)
+	if !r.remote["libvirt"] || r.order[len(r.order)-1] != "libvirt" || r.OnWarn == nil {
+		t.Fatalf("remote = %v, order = %v", r.remote, r.order)
+	}
+	// The warning sink writes a line to stderr.
+	r.OnWarn("lab down")
+	// A definition that names it resolves to the remote driver.
+	if got, err := r.get("libvirt"); err != nil || got.Name() != "libvirt" {
+		t.Errorf("get = %v, %v", got, err)
 	}
 }

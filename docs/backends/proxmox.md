@@ -1,0 +1,84 @@
+---
+title: Proxmox VE
+order: 7
+---
+
+# Proxmox VE
+
+The `proxmox` backend runs guests on a Proxmox VE host or cluster node through its REST API, so CI and agents can share lab capacity. One `backroom.yaml` selects it with `backend: proxmox`.
+
+## Requirements
+
+- Proxmox VE 8.2 or newer (it creates disks with `import-from`), reachable over https from the machine that runs backroom.
+- An API token with a privilege separation role that covers `VM.Allocate`, `VM.Config.*`, `VM.PowerMgmt`, `VM.Console`, `VM.Snapshot`, `VM.Audit` and `Datastore.AllocateSpace` and `Datastore.AllocateTemplate` on the node and storages. Create one in the web UI under Datacenter, Permissions, API Tokens.
+- A file storage with the `import` content type (default `local`: Datacenter, Storage, edit, Content) for the uploaded base disk, and a storage for the guest disks (for example `local-lvm`).
+- A bootable amd64 Linux disk image bundle (`disk_format` qcow2 or raw) whose guest runs the backroom agent on its first serial port (`ttyS0`) and boots with SeaBIOS, or UEFI when `BACKROOM_PROXMOX_BIOS=ovmf`. A kernel-only bundle such as `minimal` cannot run here, because an API token cannot set the `args` a direct kernel boot needs.
+
+## Settings
+
+All settings come from the environment, or from the `proxmox:` section of a YAML credentials file named by `BACKROOM_REMOTE_CREDENTIALS` (mode 0600; backroom refuses a file other users can read). `BACKROOM_PROXMOX_TOKEN_SECRET_FILE` names a file holding the secret, for orchestrators that mount secrets. They are never written to `backroom.yaml`, the local record or an error message. Without `BACKROOM_PROXMOX_URL` and the other required ones the backend is not offered, and `doctor --config` names what is missing.
+
+| Variable | File key | Meaning |
+| --- | --- | --- |
+| `BACKROOM_PROXMOX_URL` | `url` | `https://pve.lab:8006`, required |
+| `BACKROOM_PROXMOX_TOKEN_ID` | `token_id` | `user@realm!tokenname`, required |
+| `BACKROOM_PROXMOX_TOKEN_SECRET` | `token_secret` | the token's secret, required (or `..._SECRET_FILE`) |
+| `BACKROOM_PROXMOX_NODE` | `node` | node that runs the guests, required |
+| `BACKROOM_PROXMOX_STORAGE` | `storage` | storage for guest disks, required |
+| `BACKROOM_PROXMOX_IMPORT_STORAGE` | `import_storage` | file storage with `import` content, default `local` |
+| `BACKROOM_PROXMOX_BRIDGE` | `bridge` | bridge for the guest NIC, default `vmbr0` |
+| `BACKROOM_PROXMOX_BIOS` | `bios` | `seabios` (default) or `ovmf` |
+| `BACKROOM_PROXMOX_CA_FILE` | `ca_file` | PEM CA that signed the server certificate |
+| `BACKROOM_PROXMOX_FINGERPRINT` | `fingerprint` | SHA-256 fingerprint to pin the server certificate to |
+| `BACKROOM_PROXMOX_INSECURE` | `insecure` | `1` turns certificate verification off |
+| `BACKROOM_REMOTE_TTL` | | lifetime of a guest before `reap` may delete it, default `8h`, `0` for never |
+| `BACKROOM_REMOTE_OWNER` | | owner label, default the user name; create, list and per-guest commands need it when no user name is set, as in most CI containers; reap and doctor do not |
+
+## TLS
+
+The server certificate is verified against the system roots by default. A fresh Proxmox has a self-signed certificate, so pick one of:
+
+- `BACKROOM_PROXMOX_CA_FILE=/path/ca.pem` to trust your own CA.
+- `BACKROOM_PROXMOX_FINGERPRINT=AA:BB:...` to pin the certificate (the SHA-256 fingerprint shown in Datacenter, Nodes, Certificates). The connection fails if the server presents any other.
+- `BACKROOM_PROXMOX_INSECURE=1` to skip verification. Anyone on the path can then read the API token, `doctor` warns, and plain `http` is refused unless this is set.
+
+## How it works
+
+- `up` uploads the image's base disk to the import storage once (named after its digest, so the next `up` from the same image uploads nothing), creates a VM with a `scsi0` disk imported from it and grown to `resources.disk`, a virtio NIC on the bridge (none with `network.mode: none`) and `serial0` as a socket. VM ids come from the cluster's next free id.
+- The guest agent protocol runs on the guest's first serial port. backroom opens it through the API: a `termproxy` ticket for `serial0` and a websocket to `vncwebsocket`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput (about 100 KB/s). Each request opens one connection.
+- Each guest carries tags with its owner and expiry (`backroom`, `bk-owner-...`, `bk-expires-...`). `ls`, `status`, `exec` and the other commands see only the guests of your owner. See [reaping leaked guests](#reaping-leaked-guests).
+- Proxmox allows two guests with one name, which two simultaneous creates of the same name can produce. backroom then refuses to act on that name (including `reap`, which reports the error) rather than guess; remove the extra guest by hand.
+- `snapshot` and `restore` use Proxmox snapshots without RAM state; `branch` is a full clone (copy-on-write only when the storage does that). The guest must be stopped.
+- `down` powers the guest off and destroys it with its disks; with `stop_timeout` set it asks the guest to shut down first.
+- `mounts` with `mode: copy` and `provision` work, over the agent.
+
+## What is not supported
+
+These return a `not_supported` error (exit code 1); nothing is silently ignored:
+
+- `screenshot` and `input`: Proxmox has no screenshot or pointer API that an API token can use.
+- `ports` and `mounts` with `mode: share`: a remote guest has no host loopback to forward to and no shared directory with your machine. Reach the guest on the lab network, or use `mode: copy`.
+
+Windows and arm64 guests are not supported.
+
+## Reaping leaked guests
+
+A killed job can leave a guest on shared hardware. Every guest has a TTL; `backroom reap --dry-run` lists the expired ones of every owner and `backroom reap` deletes them. See [reap](../cli/index.md#reap). `backroom doctor` warns when expired guests exist.
+
+## Try it
+
+```sh
+export BACKROOM_PROXMOX_URL=https://pve.lab:8006
+export BACKROOM_PROXMOX_TOKEN_ID='backroom@pve!ci'
+export BACKROOM_PROXMOX_TOKEN_SECRET_FILE=$HOME/.config/backroom/pve-token
+export BACKROOM_PROXMOX_NODE=pve1 BACKROOM_PROXMOX_STORAGE=local-lvm
+export BACKROOM_PROXMOX_FINGERPRINT=AA:BB:CC:...
+backroom doctor --config backroom.yaml
+backroom up && backroom exec web -- uname -a && backroom down
+```
+
+To check the API calls and the serial relay without an image, run the live test, which boots a 512-byte boot sector that echoes the serial port:
+
+```sh
+BACKROOM_E2E_REMOTE=proxmox go test -run TestLiveHost -v ./internal/remote/
+```

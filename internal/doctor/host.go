@@ -2,14 +2,17 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/hyperv"
 	"github.com/andrew-codes/backroom/internal/qemu"
+	"github.com/andrew-codes/backroom/internal/remote"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
@@ -39,6 +42,9 @@ type Host interface {
 	// MacOSAgentReady reports whether that macOS base image carries the guest
 	// agent, which provision and copy mounts need. False when unknown.
 	MacOSAgentReady(ref config.ImageRef) bool
+	// Remote reads the settings of a remote kind and asks its hypervisor; see
+	// RemoteProbe. It never returns a secret.
+	Remote(ctx context.Context, kind string) RemoteProbe
 }
 
 // SystemHost is the real machine.
@@ -119,4 +125,32 @@ func (SystemHost) MacOSAgentReady(ref config.ImageRef) bool {
 		return false
 	}
 	return img.AgentReady
+}
+
+// Remote implements Host.
+func (SystemHost) Remote(ctx context.Context, kind string) RemoteProbe {
+	src := remote.SystemSource()
+	p, err := remote.LoadProfile(src, kind)
+	switch {
+	case errors.Is(err, remote.ErrNotConfigured):
+		return RemoteProbe{}
+	case err != nil:
+		return RemoteProbe{Err: err}
+	}
+	probe := RemoteProbe{
+		Configured: true, Origin: p.Origin, Insecure: p.Insecure(), Pinned: p.Get(remote.SetFingerprint) != "",
+		CAFile: p.Get(remote.SetCAFile) != "", TTL: p.TTL, Now: time.Now(),
+	}
+	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
+	defer cancel()
+	host, err := remote.Open(p, src)
+	if err != nil {
+		probe.CheckErr = err
+		return probe
+	}
+	if probe.CheckErr = host.Check(ctx); probe.CheckErr != nil {
+		return probe
+	}
+	probe.Guests, probe.ListErr = host.List(ctx)
+	return probe
 }

@@ -34,7 +34,7 @@ Errors go to stderr. With `--output json` they look like this:
 {"error": {"code": "invalid_config", "message": "invalid config: name: ...", "details": ["name: ..."]}}
 ```
 
-`code` is one of `error`, `invalid_config`, `not_implemented` (planned, not built yet), `not_supported` (the backend cannot do it by design or on its platform, for example `screenshot` on `firecracker` or on a WSL 2 distro; it exits 1), `not_found` (unknown VM or image) or `exists`, `running` or `paused` (the VM is paused and the command needs it running). See [Pause, resume and display](../backends/pause-display.md) for what `not_supported` covers.
+`code` is one of `error`, `invalid_config`, `not_implemented` (planned, not built yet), `not_supported` (the backend cannot do it by design or on its platform, for example `screenshot` on `firecracker`, on a WSL 2 distro or on `proxmox`; it exits 1; see [Proxmox](../backends/proxmox.md#what-is-not-supported)), `not_found` (unknown VM or image) or `exists`, `running` or `paused` (the VM is paused and the command needs it running). See [Pause, resume and display](../backends/pause-display.md) for what `not_supported` covers.
 
 ## Commands
 
@@ -56,12 +56,13 @@ Errors go to stderr. With `--output json` they look like this:
 | `ls`, `list` | works on Linux | List VMs |
 | `exec <name> -- <cmd...>` | works on Linux | Run a command in a VM |
 | `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
-| `screenshot <name>` | works on Linux; `container` and `wsl2` have no display and return `not_supported` | Capture the guest display as a PNG |
-| `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz` and `hyperv`; keys and text only on `virtualbox`; keys, text and click on `utm` (no move); `container`, `wsl2` and `vmware` return `not_supported` | Send keyboard and mouse input to the guest display |
-| `cp <src> <dst>` | works with the `qemu`, `container`, `wsl2`, `virtualbox`, `vmware` and `utm` backends | Copy files between host and VM |
-| `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware` and `utm` | Save, list and delete disk snapshots of a VM |
-| `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware` and `utm` | Return a VM's disk to a snapshot |
-| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware` and `utm` (a full copy on `wsl2`) | Create a VM from a copy-on-write copy of another |
+| `screenshot <name>` | works on Linux and `libvirt`; `container` and `wsl2` have no display and return `not_supported` | Capture the guest display as a PNG |
+| `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz`, `hyperv` and `libvirt`; keys and text only on `virtualbox`; keys, text and click on `utm` (no move); `container`, `wsl2` and `vmware` return `not_supported` | Send keyboard and mouse input to the guest display |
+| `cp <src> <dst>` | works with the `qemu`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` backends | Copy files between host and VM |
+| `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Save, list and delete disk snapshots of a VM |
+| `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Return a VM's disk to a snapshot |
+| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` (a full copy on `wsl2`) | Create a VM from a copy-on-write copy of another |
+| `reap` | works with `proxmox` and `libvirt` | Delete guests leaked on a remote hypervisor |
 
 Commands marked stub validate their arguments and then return exit code 2.
 
@@ -147,6 +148,7 @@ Checks every backend this OS offers and says whether it is ready, with the reaso
 - macOS: `vz` (Apple silicon, macOS 13 or newer, `backroom-vzhost` next to `backroom` and signed with the `com.apple.security.virtualization` entitlement, Rosetta) and `qemu` (`qemu-system-aarch64`, `qemu-img`) and `utm` (`osascript` and UTM 5 or newer).
 - Windows: `hyperv` (Windows PowerShell, the Hyper-V service, Administrator or Hyper-V Administrators rights) and `wsl2` (`wsl.exe` and a working WSL 2).
 - Every OS also lists `virtualbox` (`VBoxManage`) and `vmware` (`vmrun`) as optional fallbacks that are never the default. They are ready when their tool is found.
+- Any OS: `proxmox` and `libvirt`, listed only when their `BACKROOM_PROXMOX_*` or `BACKROOM_LIBVIRT_*` settings (or `BACKROOM_REMOTE_CREDENTIALS`) are present. Doctor reads the settings, asks the hypervisor over the network (reachable, credentials accepted, certificate verified) and warns about leaked guests past their TTL. `doctor --config` checks the backend a definition names even when nothing is configured, and says which variables to set. See [Proxmox](../backends/proxmox.md) and [libvirt](../backends/libvirt.md).
 
 Each check is `required` or optional. A missing required check makes its backend `NOT READY`. A missing optional check only warns, and says what it is for: `/dev/kvm` (without it guests run under slow software emulation), `swtpm`, the arm64 UEFI firmware and `packer` (Windows guests and building their images), the other `qemu-system` architecture, and Rosetta.
 
@@ -250,6 +252,23 @@ Input goes to the guest's virtual keyboard and pointer only. The host's focus, k
 - With `--output json` the result is `{"vm": "demo", "kind": "key", "sent": "key ctrl+c"}`.
 
 To check that a backend leaves the host alone, run `scripts/verify-no-host-focus.sh <name>` against a running VM. It compares the host's focused window and mouse position before and after driving the guest. It exits 0 when nothing changed, 1 when something did, and 2 when it could not tell (for example no X11 session or no Automation permission). Exit 2 is never a pass. See [Backends](../backends/index.md#host-focus).
+
+### reap
+
+```sh
+backroom reap --dry-run
+backroom reap
+backroom reap --owner ci-4 --all
+```
+
+Deletes the guests that the `proxmox` and `libvirt` backends created and left behind, for example when a CI job was killed before `down`. Each remote guest carries a label with its owner and its expiry (the TTL, `BACKROOM_REMOTE_TTL`, 8 hours by default), stored on the hypervisor, so `reap` works from any machine and finds guests made by any other. It never touches a guest without the backroom label.
+
+- With no flags it deletes the guests of every owner that are past their TTL.
+- `--owner <name>` limits the sweep to one owner. The name is lowercased and reduced to letters, digits and `-`, as in the label; a name with none of those is an error.
+- `--all` also deletes guests that have not expired. It needs `--owner`, so one command cannot take every guest on a shared host.
+- `--dry-run` lists what would go and deletes nothing. Run it first.
+
+A guest that fails to delete is shown with its error, the sweep carries on and the exit code is 1. With `--output json` the result is `{"dry_run": false, "guests": [{"driver", "name", "owner", "created", "expires", "expired", "deleted", "error"}]}`. Exit code 2 means no remote backend is configured.
 
 ### image import
 

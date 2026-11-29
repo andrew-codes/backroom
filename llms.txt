@@ -1,6 +1,6 @@
 # backroom
 
-> Go CLI that defines and controls ephemeral local VMs (Linux QEMU, macOS Apple Virtualization, Windows Hyper-V and WSL 2). JSON output (`--output json`) is the stable interface for agents.
+> Go CLI that defines and controls ephemeral local VMs (Linux QEMU, macOS Apple Virtualization, Windows Hyper-V and WSL 2, remote Proxmox and libvirt hosts). JSON output (`--output json`) is the stable interface for agents.
 
 ## Agent guides (use backroom)
 
@@ -19,6 +19,7 @@
 - [Linux guests on Windows (WSL 2)](docs/backends/wsl2.md)
 - [Pause, resume and display](docs/backends/pause-display.md): per-driver pause and the display section
 - [UTM guests on a Mac](docs/backends/utm.md)
+- [Proxmox VE](docs/backends/proxmox.md) and [remote libvirt](docs/backends/libvirt.md): guests on a hypervisor over the network
 - [Config versus image](docs/concepts/config-versus-image.md): the config schema
 - [Snapshots and branches](docs/concepts/snapshots-and-branches.md)
 - [Images](docs/images/index.md)

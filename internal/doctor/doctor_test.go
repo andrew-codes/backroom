@@ -31,7 +31,10 @@ type fakeHost struct {
 	hvErr    error
 	macImage bool
 	macAgent bool
+	remotes  map[string]RemoteProbe
 }
+
+func (f *fakeHost) Remote(_ context.Context, kind string) RemoteProbe { return f.remotes[kind] }
 
 func (f *fakeHost) OS() string                  { return f.os }
 func (f *fakeHost) Arch() string                { return f.arch }

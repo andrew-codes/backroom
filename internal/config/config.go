@@ -24,9 +24,11 @@ type Config struct {
 	Version int    `yaml:"version" json:"version"`
 	Name    string `yaml:"name" json:"name"`
 	// Backend optionally selects the driver for this guest: vz, hyperv, qemu,
-	// container, firecracker, wsl2 or utm. Empty means the platform default (vz on
+	// container, firecracker, wsl2, utm, proxmox or libvirt. Empty means the platform default (vz on
 	// macOS, hyperv on Windows, qemu on Linux). Windows guests on macOS use
 	// qemu; Linux guests on Windows can use wsl2.
+	// proxmox and libvirt run the guest on a remote hypervisor; where that is
+	// and how to log in come from the environment, never from this file.
 	Backend   string    `yaml:"backend,omitempty" json:"backend,omitempty"`
 	Image     ImageRef  `yaml:"image" json:"image"`
 	Resources Resources `yaml:"resources" json:"resources"`
@@ -68,6 +70,9 @@ const (
 	BackendVMware     = "vmware"
 	// BackendUTM drives UTM on macOS.
 	BackendUTM = "utm"
+	// BackendProxmox and BackendLibvirt are the remote drivers (decision 0033).
+	BackendProxmox = "proxmox"
+	BackendLibvirt = "libvirt"
 )
 
 // Network modes accepted by Network.Mode.

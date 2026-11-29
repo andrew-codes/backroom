@@ -80,7 +80,7 @@ func TestParseErrors(t *testing.T) {
 	}{
 		{"empty", "", "file is empty"},
 		{"unknown field", "version: 1\nname: a\nbogus: 1\nimage: {name: b, tag: t}\n", "bogus"},
-		{"bad backend", "version: 1\nname: a\nbackend: libvirt\nimage: {name: b, tag: t}\n", "backend:"},
+		{"bad backend", "version: 1\nname: a\nbackend: bogus\nimage: {name: b, tag: t}\n", "backend:"},
 		{"bad version", "version: 2\nname: a\nimage: {name: b, tag: t}\n", "version: must be 1"},
 		{"bad name", "version: 1\nname: Bad_Name\nimage: {name: b, tag: t}\n", "name:"},
 		{"no tag or digest", "version: 1\nname: a\nimage: {name: b}\n", "one of tag or digest"},
@@ -223,7 +223,7 @@ func TestFirecrackerExampleIsValid(t *testing.T) {
 }
 
 func TestParseBackend(t *testing.T) {
-	for _, b := range []string{"vz", "hyperv", "qemu", "container", "firecracker", "wsl2", "virtualbox", "vmware", "utm"} {
+	for _, b := range []string{"vz", "hyperv", "qemu", "container", "firecracker", "wsl2", "virtualbox", "vmware", "utm", "proxmox", "libvirt"} {
 		c, err := Parse([]byte("version: 1\nname: a\nbackend: " + b + "\nimage: {name: w, tag: t}\n"))
 		if err != nil || c.Backend != b {
 			t.Errorf("backend %s: %+v, %v", b, c, err)
