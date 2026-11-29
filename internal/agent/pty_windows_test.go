@@ -11,7 +11,7 @@ import (
 )
 
 // These tests run a real ConPTY. They only build for Windows; run them in a
-// Windows 10 1809 or later guest (see agent-docs/decisions/0023-windows-conpty.md).
+// Windows 10 1809 or later guest (see agent-docs/decisions/0024-windows-conpty.md).
 
 // deadline bounds one test, so a hung console fails that test quickly instead of
 // running into the go test timeout of the whole package.

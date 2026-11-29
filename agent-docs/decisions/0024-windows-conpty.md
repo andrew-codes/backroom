@@ -1,4 +1,4 @@
-# 0023 - Terminals in Windows guests (ConPTY)
+# 0024 - Terminals in Windows guests (ConPTY)
 
 Status: accepted (captain intent for issue 61). Supersedes the Windows part of 0016 ("Windows guests have no pseudo-terminal"). The protocol, flow control and CLI of 0016 are unchanged.
 
