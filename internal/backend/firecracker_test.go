@@ -921,6 +921,13 @@ func TestFirecrackerStopReportsTapRemovalFailure(t *testing.T) {
 	if _, running := r.livePID(r.vmDir("box")); running {
 		t.Error("firecracker still running")
 	}
+	r.net.downErr = nil
+	if err := r.Stop(ctx, "box"); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if r.net.liveTaps["bkfc0"] {
+		t.Error("the tap leaked after the failed Stop")
+	}
 }
 
 func TestFirecrackerSnapshotRestoreClone(t *testing.T) {

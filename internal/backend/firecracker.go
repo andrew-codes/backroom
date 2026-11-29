@@ -510,11 +510,9 @@ func (b *firecrackerBackend) Stop(ctx context.Context, id string) error {
 			stopErr = fmt.Errorf("vm %q: firecracker process %d did not exit", id, pid)
 		}
 	}
-	b.stopForwarder(dir)
-	if err := b.netDown(ctx, rec, dir); err != nil && stopErr == nil {
+	if err := b.releaseStale(ctx, rec, dir); err != nil && stopErr == nil {
 		stopErr = err
 	}
-	b.cleanRuntimeFiles(dir)
 	if stopErr != nil {
 		return stopErr
 	}
