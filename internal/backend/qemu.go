@@ -282,7 +282,7 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 
 	if restore != nil {
 		if err := b.continueRestored(ctx, dir, pid); err != nil {
-			_ = b.Stop(context.WithoutCancel(ctx), id) // a state not yet used stays saved
+			b.abortRestore(dir, pid)
 			return fmt.Errorf("start %s from its saved state: %w\n%s%s", id, err, tail(logPath), restoreHint(id))
 		}
 	}
@@ -359,6 +359,17 @@ func (b *qemuBackend) buildMachine(ctx context.Context, id string, rec *vmRecord
 		}
 	}
 	return m, nil
+}
+
+// abortRestore ends a qemu that failed to load a saved state, leaving the
+// saved state in place: the guest never ran, so the state is still valid.
+func (b *qemuBackend) abortRestore(dir string, pid int) {
+	if pidAlive(pid, dir) {
+		killPID(pid)
+		waitGone(pid, dir, 5*time.Second)
+	}
+	b.stopSwtpm(dir)
+	b.cleanRuntimeFiles(dir)
 }
 
 // Stop powers the VM off immediately, like pulling the plug; VMs are
