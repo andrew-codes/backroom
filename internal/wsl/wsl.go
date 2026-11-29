@@ -141,17 +141,19 @@ func wrap(op string, err error) error {
 
 // Names lists the backroom distros that are registered, sorted.
 func (c Client) Names(ctx context.Context) ([]string, error) {
-	return c.list(ctx, "--list", "--quiet")
+	return c.list(ctx, "no installed distributions", "--list", "--quiet")
 }
 
 // Running lists the backroom distros that are running, sorted.
 func (c Client) Running(ctx context.Context) ([]string, error) {
-	return c.list(ctx, "--list", "--running", "--quiet")
+	return c.list(ctx, "no running distributions", "--list", "--running", "--quiet")
 }
 
 // A listing with nothing to show exits non-zero with a sentence. The exact
 // code is unverified against a real wsl.exe: 1 and 0xFFFFFFFF (-1 as a signed
-// 32-bit value, which Go may report either way) are the known candidates.
+// 32-bit value, which Go may report either way) are the known candidates. The
+// code alone is not trusted, since 1 is also a generic failure: the output
+// must carry the English sentence too, so a non-English wsl.exe fails closed.
 const (
 	emptyListExit               = 1
 	emptyListExitUnsigned int64 = 0xFFFFFFFF
@@ -161,17 +163,18 @@ func isEmptyListExit(code int) bool {
 	return code == emptyListExit || code == -1 || int64(code) == emptyListExitUnsigned
 }
 
-// list runs a listing. An empty-list exit that printed no backroom distro is
-// an empty list; every other failure is an error, so callers never mistake a
+// list runs a listing. An empty-list exit that printed emptyText and no
+// backroom distro is an empty list; every other failure is an error, so callers never mistake a
 // broken wsl.exe for "no distros".
-func (c Client) list(ctx context.Context, args ...string) ([]string, error) {
+func (c Client) list(ctx context.Context, emptyText string, args ...string) ([]string, error) {
 	text, err := c.run(ctx, args...)
 	names := ParseNames(text)
 	if err == nil {
 		return names, nil
 	}
 	var ee *ExitError
-	if errors.As(err, &ee) && isEmptyListExit(ee.Code) && len(names) == 0 {
+	if errors.As(err, &ee) && isEmptyListExit(ee.Code) && len(names) == 0 &&
+		strings.Contains(strings.ToLower(text), emptyText) {
 		return names, nil
 	}
 	return nil, wrap("list", err)

@@ -216,10 +216,26 @@ func TestListing(t *testing.T) {
 	}
 	// The other known empty-list codes.
 	for _, code := range []int{-1, 4294967295} {
-		f.replies["--list"] = reply{out: utf16le("There is no distribution.\r\n"), err: &ExitError{Code: code}}
+		f.replies["--list"] = reply{out: utf16le("Windows Subsystem for Linux has no installed distributions.\r\n"), err: &ExitError{Code: code}}
 		if names, err := c.Names(context.Background()); err != nil || len(names) != 0 {
 			t.Errorf("Names with exit %d = %v, %v", code, names, err)
 		}
+	}
+	// The empty-list code without the sentence is a failure.
+	for _, code := range []int{1, 4294967295} {
+		f.replies["--list"] = reply{out: utf16le("Wsl/Service/E_FAIL\r\n"), err: &ExitError{Code: code}}
+		if _, err := c.Names(context.Background()); err == nil {
+			t.Errorf("Names read exit %d without the sentence as empty", code)
+		}
+		f.replies["--list"] = reply{err: &ExitError{Code: code}}
+		if _, err := c.Running(context.Background()); err == nil {
+			t.Errorf("Running read exit %d without output as empty", code)
+		}
+	}
+	// Each listing accepts only its own sentence.
+	f.replies["--list"] = reply{out: utf16le("There are no running distributions.\r\n"), err: &ExitError{Code: 1}}
+	if _, err := c.Names(context.Background()); err == nil {
+		t.Error("Names accepted the running sentence")
 	}
 	// A listing that fails but printed distros is not trusted.
 	f.replies["--list"] = reply{out: []byte("backroom-a\n"), err: &ExitError{Code: 1}}
