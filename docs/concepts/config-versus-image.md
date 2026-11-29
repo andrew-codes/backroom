@@ -49,6 +49,7 @@ The config never contains image data, and this repository distributes no images.
 | `resources.disk` | Disk size, such as `20GiB` (min `1GiB`) | `20GiB` |
 | `mounts` | Host directories shared into or copied into the guest (`source` with `$VAR`, `target`, `mode`, `readonly`, `owner`) | none |
 | `ports` | Host to guest forwards (`host`, `guest`, `protocol` of `tcp` or `udp`) | none |
+| `network.mode` | `nat` (the guest reaches the outside world, the host reaches it through `ports`) or `none` (no network device at all) | `nat` |
 | `provision` | Ordered steps run after first boot (`name`, `run`, `shell`, `user`, `env`, `timeout`) | none |
 | `env` | Environment variables `exec` sets in the guest | none |
 | `workdir` | Absolute guest directory `exec` runs in | the agent's own |
@@ -78,3 +79,17 @@ A secret is a reference, never a value. `from_env` names a host environment vari
 Precedence for one `exec`, lowest first: `env`, `secrets`, then `--env`. `--dir` and `--user` replace `workdir` and `user`.
 
 Unknown fields are rejected so typos fail loudly. Run [`backroom config validate`](../cli/index.md) to check a file.
+
+### Network
+
+`network.mode` sets what network the guest gets.
+
+```yaml
+network:
+  mode: none
+```
+
+- `nat` is the default and the behavior before the field existed: the guest reaches the outside world through NAT and the host reaches it only through `ports`.
+- `none` gives the guest no network device, so it cannot reach anything, including the host. `exec`, `cp` and `screenshot` still work because the guest agent talks over a serial port or vsock, not the network. `ports` with `none` is a validation error.
+
+Every driver enforces both modes: `qemu` leaves out the NIC, `vz` attaches no network device, and `hyperv` removes the VM's network adapter. On `hyperv`, `nat` means the host's `Default Switch` (a NAT switch) unless `BACKROOM_HYPERV_SWITCH` names another switch; that switch's own rules then apply. Per-host allow-lists are not part of this field yet.

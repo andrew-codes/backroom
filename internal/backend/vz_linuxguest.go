@@ -53,6 +53,7 @@ func (v *vz) createLinux(id, imgDir string, c config.Config) (VM, error) {
 		Image:   c.Image.Name + ":" + orDefault(c.Image.Tag),
 		GuestOS: vzstore.GuestLinux,
 		Exec:    c.ExecDefaults(),
+		Network: c.Network.Mode,
 	}
 	clone := func(name, as string) error {
 		if err := v.sys.Clone(filepath.Join(imgDir, name), filepath.Join(dir, as)); err != nil {

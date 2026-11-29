@@ -80,6 +80,7 @@ Notes:
 
 - `mounts` appear in the guest under `/Volumes/My Shared Files/<directory name>`. `target` is not used on macOS.
 - `disk` larger than the base image grows the virtual disk; grow the guest's APFS container yourself (`diskutil apfs resizeContainer`) if you need the space.
+- `network.mode: none` removes the guest network device; `nat` is the default.
 - `provision`, `ports` and `mode: copy` mounts work, as in [the other backends](index.md#linux-qemukvm). Provision steps and copies go through the guest agent, so the image must have it (`scripts/vz/guest-install.sh`); without it `up` is refused when the config uses either. The agent runs as root, and `sh`, `bash` and `powershell` (`pwsh`, which macOS does not ship) are the shells; `cmd` is refused. A copy lands as root-owned files. `$VAR` in a mount `source` expands from the host environment.
 - `ports` listen on `127.0.0.1` of the host, TCP and UDP, and relay to the guest's address on the NAT network, which backroom finds in the macOS DHCP leases (`/var/db/dhcpd_leases`) by the MAC address it gave the VM. A host port that is taken fails `up`. A connection made before the guest has an address is closed. The forwards live as long as the VM runs.
 - `resources.cpus` and `resources.memory` must meet the minimums of the restore image; `up` fails with an error naming the key to raise. The default memory is usually too small, so set `resources.memory`.

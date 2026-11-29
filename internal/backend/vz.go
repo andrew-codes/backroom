@@ -167,8 +167,9 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		ID: id, Name: c.Name,
 		CPUs: uint(max(c.Resources.CPUs, 1)), Memory: uint64(c.Resources.Memory),
 		Width: 1920, Height: 1080, PPI: 144,
-		Image: c.Image.Name + ":" + orDefault(c.Image.Tag),
-		Exec:  c.ExecDefaults(),
+		Image:   c.Image.Name + ":" + orDefault(c.Image.Tag),
+		Exec:    c.ExecDefaults(),
+		Network: c.Network.Mode,
 	}
 	if err := applyVZDefinition(&sp, c); err != nil {
 		return VM{}, err

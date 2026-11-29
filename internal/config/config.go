@@ -26,11 +26,13 @@ type Config struct {
 	// Backend optionally selects the driver for this guest: vz, hyperv or
 	// qemu. Empty means the platform default (vz on macOS, hyperv on Windows,
 	// qemu on Linux). Windows guests on macOS use qemu.
-	Backend   string      `yaml:"backend,omitempty" json:"backend,omitempty"`
-	Image     ImageRef    `yaml:"image" json:"image"`
-	Resources Resources   `yaml:"resources" json:"resources"`
-	Mounts    []Mount     `yaml:"mounts,omitempty" json:"mounts,omitempty"`
-	Ports     []Port      `yaml:"ports,omitempty" json:"ports,omitempty"`
+	Backend   string    `yaml:"backend,omitempty" json:"backend,omitempty"`
+	Image     ImageRef  `yaml:"image" json:"image"`
+	Resources Resources `yaml:"resources" json:"resources"`
+	Mounts    []Mount   `yaml:"mounts,omitempty" json:"mounts,omitempty"`
+	Ports     []Port    `yaml:"ports,omitempty" json:"ports,omitempty"`
+	// Network sets how the guest reaches the network: nat (the default) or none.
+	Network   Network     `yaml:"network,omitempty" json:"network,omitzero"`
 	Provision []Provision `yaml:"provision,omitempty" json:"provision,omitempty"`
 	// Secrets are named values read from the host when a command runs. The
 	// file only references where a value lives; it never holds the value.
@@ -52,6 +54,33 @@ const (
 	BackendHyperV = "hyperv"
 	BackendQEMU   = "qemu"
 )
+
+// Network modes accepted by Network.Mode.
+const (
+	// NetworkNAT gives the guest a NAT network: it reaches the outside world
+	// and the host can reach it only through port forwards. The default.
+	NetworkNAT = "nat"
+	// NetworkNone gives the guest no network device at all. The guest agent
+	// does not use the network, so exec, cp and the rest still work.
+	NetworkNone = "none"
+)
+
+// Network is the guest's network setup.
+type Network struct {
+	// Mode is NetworkNAT or NetworkNone. Empty means NetworkNAT.
+	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`
+}
+
+// EffectiveMode returns the mode with the default applied.
+func (n Network) EffectiveMode() string {
+	if n.Mode == "" {
+		return NetworkNAT
+	}
+	return n.Mode
+}
+
+// IsZero reports whether the section is unset, so omitzero drops it.
+func (n Network) IsZero() bool { return n.Mode == "" }
 
 // ImageRef points at a base image in the local image store. At least one of
 // Tag or Digest is required; Digest pins the image content exactly.

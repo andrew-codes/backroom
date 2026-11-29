@@ -84,6 +84,21 @@ func TestScriptErrorHintsAtPermissions(t *testing.T) {
 	}
 }
 
+func TestCreateVMNoNetwork(t *testing.T) {
+	r := &recorder{}
+	if err := (PowerShell{r}).CreateVM(context.Background(), VMSpec{Name: "web", NoNetwork: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.scripts[0], `Get-VMNetworkAdapter -VMName 'backroom-web' | Remove-VMNetworkAdapter`) {
+		t.Errorf("script must remove the adapters:\n%s", r.scripts[0])
+	}
+	r = &recorder{}
+	_ = (PowerShell{r}).CreateVM(context.Background(), VMSpec{Name: "web"})
+	if strings.Contains(r.scripts[0], "Remove-VMNetworkAdapter") {
+		t.Errorf("default keeps the adapter:\n%s", r.scripts[0])
+	}
+}
+
 func TestCreateVMScript(t *testing.T) {
 	r := &recorder{}
 	err := PowerShell{r}.CreateVM(context.Background(), VMSpec{

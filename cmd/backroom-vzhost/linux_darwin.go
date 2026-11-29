@@ -57,18 +57,9 @@ func buildLinuxConfig(dir string, sp vzstore.Spec) (*vz.VirtualMachineConfigurat
 		cfg.SetStorageDevicesVirtualMachineConfiguration([]vz.StorageDeviceConfiguration{blk})
 	}
 
-	nat, err := vz.NewNATNetworkDeviceAttachment()
-	if err != nil {
+	if err := configureNetwork(cfg, sp); err != nil {
 		return nil, err
 	}
-	nic, err := vz.NewVirtioNetworkDeviceConfiguration(nat)
-	if err != nil {
-		return nil, err
-	}
-	if err := setMAC(nic, sp.MAC); err != nil {
-		return nil, err
-	}
-	cfg.SetNetworkDevicesVirtualMachineConfiguration([]*vz.VirtioNetworkDeviceConfiguration{nic})
 
 	kb, err := vz.NewUSBKeyboardConfiguration()
 	if err != nil {
