@@ -39,9 +39,12 @@ type Request struct {
 	// Kind, Keys, X and Y describe an input event (op input): kind is "key",
 	// "type", "click" or "move"; X and Y are guest pixels from the top-left.
 	Kind string `json:"kind,omitempty"`
-	Keys string `json:"keys,omitempty"`
-	X    int    `json:"x,omitempty"`
-	Y    int    `json:"y,omitempty"`
+	// GraceMS (op stop) is how long the guest may take to shut down cleanly
+	// before it is forced off, in milliseconds. Zero means the host's default.
+	GraceMS int64  `json:"grace_ms,omitempty"`
+	Keys    string `json:"keys,omitempty"`
+	X       int    `json:"x,omitempty"`
+	Y       int    `json:"y,omitempty"`
 }
 
 // Response answers one Request.

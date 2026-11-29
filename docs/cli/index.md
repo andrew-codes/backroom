@@ -63,6 +63,12 @@ Commands marked stub validate their arguments and then return exit code 2.
 
 Resolves the image named in the definition from the local store (it fails with `not_found` if it was never imported), creates the VM if it does not exist, starts it and waits until the guest agent answers. It is safe to repeat. `mounts` are attached and `provision` steps run (once, on the first boot) before `up` returns; a failing step fails `up`. See [Backends](../backends/index.md#linux-qemukvm).
 
+With `--wait`, `up` then runs the definition's [`ready` probe](../concepts/config-versus-image.md#ready-probe) in the guest until it exits 0, so a script can start using the guest as soon as `up` returns. If the probe still fails after its `retries` attempts, `up` exits 1 and the error names the probe and the last failure; the VM is left running so you can look at it. Without a `ready` block it returns at once, since the guest agent already answered. With `--output json` it prints the status plus `ready` and `attempts`.
+
+### down
+
+Stops and deletes the VM. When the definition sets `stop_timeout` and names this VM, `down` first asks the guest OS to shut down and waits up to that long, then forces it off. The setting is read from `--config` only when the VM being removed is the one the definition names; otherwise each driver's own stop behavior applies. A driver that cannot ask a guest to shut down fails with exit code 2 and leaves the VM alone instead of ignoring the setting. The `qemu` driver sends an ACPI power-down, `vz` asks the guest to stop, and `hyperv` uses the shutdown integration service; the guest must act on the request (a minimal image without an init that handles ACPI power-down is forced off after the timeout).
+
 ### cp
 
 ```sh

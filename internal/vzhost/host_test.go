@@ -230,3 +230,20 @@ func TestStopOpAndServeOverSocket(t *testing.T) {
 	}
 	_ = l.Close()
 }
+
+func TestDispatchStopHonoursGrace(t *testing.T) {
+	m := &fakeMachine{state: StateRunning, canRequest: true} // ignores the request
+	h := newHost(m)
+	h.Grace = time.Hour // would hang the test if the request's grace were ignored
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpStop, GraceMS: 20}); !r.OK {
+		t.Fatalf("stop: %+v", r)
+	}
+	select {
+	case <-h.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop ignored the requested grace")
+	}
+	if !m.forced {
+		t.Error("want ForceStop after the requested grace")
+	}
+}

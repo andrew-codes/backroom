@@ -359,18 +359,37 @@ func (v *vz) call(id string, req vzctl.Request) (vzctl.Response, error) {
 
 // Stop shuts the guest down and waits for its host process to exit.
 func (v *vz) Stop(ctx context.Context, id string) error {
+	return v.stop(ctx, id, 0)
+}
+
+// StopGraceful is Stop with the guest given grace to shut down cleanly before
+// the host process forces it off.
+func (v *vz) StopGraceful(ctx context.Context, id string, grace time.Duration) error {
+	return v.stop(ctx, id, grace)
+}
+
+// stop asks the host process to stop the guest. A zero grace keeps the host's
+// own default; otherwise the wait for the process to exit covers grace plus
+// the usual stop allowance.
+func (v *vz) stop(ctx context.Context, id string, grace time.Duration) error {
 	if _, err := v.load(id); err != nil {
 		return err
 	}
 	if !v.store.PIDAlive(id, v.sys.PIDAlive) {
 		return nil
 	}
-	if resp, err := v.call(id, vzctl.Request{Op: vzctl.OpStop}); err != nil {
+	req := vzctl.Request{Op: vzctl.OpStop}
+	wait := v.timeouts.stop
+	if grace > 0 {
+		req.GraceMS = grace.Milliseconds()
+		wait += grace
+	}
+	if resp, err := v.call(id, req); err != nil {
 		return fmt.Errorf("stop: %w", err)
 	} else if err := resp.Err(); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(v.timeouts.stop)
+	deadline := time.Now().Add(wait)
 	for v.store.PIDAlive(id, v.sys.PIDAlive) {
 		if time.Now().After(deadline) {
 			return errors.New("timed out waiting for the VM to stop")

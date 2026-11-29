@@ -1,0 +1,10 @@
+# 0015 - Ready probe, stop_timeout and up --wait
+
+Status: accepted (captain intent for issue 9). Adds an optional interface next to `Backend`, which 0003 says to change only with a record.
+
+- Why: `up` returns when the guest agent answers, not when the workload inside is usable, and `down` powered qemu and Hyper-V guests off with no chance to flush. Callers need a definition-level notion of ready and a clean-stop budget.
+- Config: `ready` (`command` argv, `interval` default 2s, `timeout` per attempt default 10s, `retries` failed attempts allowed, default 30) and `stop_timeout` (a duration, zero means each driver's own behavior). Defaults are applied in `applyDefaults`; the argv is required and negative durations or counts are rejected.
+- Probe: runs in the CLI (`internal/cli/ready.go`) through `Backend.Exec`, so it works on every driver and needs no interface change. A non-zero exit, an exec error or a per-attempt timeout counts as a failed attempt. `up` without `--wait` never runs it. `--wait` without a `ready` block returns at once. On failure `up` exits 1 and leaves the VM running.
+- Stop: optional `backend.GracefulStopper.StopGraceful(ctx, id, grace)`. It asks the guest OS to shut down, waits up to `grace`, then forces the VM off. `qemu` sends QMP `system_powerdown` then falls back to `Stop`; `hyperv` runs `Stop-VM -Force` (shutdown integration service) bounded by `grace`, then `StopVM`; `vz` sends `OpStop` with `GraceMS`, which the host process uses in place of its default grace. `Router` forwards and returns `ErrNotImplemented` for a driver without it, so `down` fails (exit 2) instead of ignoring `stop_timeout`.
+- Scope: `down` reads `stop_timeout` from `--config` only when the definition's `name` equals the VM being removed. The value is not stored in the VM record. `Stop` and `Delete` are unchanged, so `run` cleanup and failure paths still force off at once.
+- Not done: `run` does not honor `stop_timeout`; no `--wait-timeout` flag (bound the wait with `retries`, `interval`, `timeout`).

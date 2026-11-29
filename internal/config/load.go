@@ -67,6 +67,17 @@ func (c *Config) applyDefaults() {
 			c.Mounts[i].Mode = MountShare
 		}
 	}
+	if r := c.Ready; r != nil {
+		if r.Interval == 0 {
+			r.Interval = Duration(DefaultReadyInterval)
+		}
+		if r.Timeout == 0 {
+			r.Timeout = Duration(DefaultReadyTimeout)
+		}
+		if r.Retries == 0 {
+			r.Retries = DefaultReadyRetries
+		}
+	}
 	for i := range c.Ports {
 		if c.Ports[i].Protocol == "" {
 			c.Ports[i].Protocol = "tcp"

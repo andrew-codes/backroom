@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/andrew-codes/backroom/internal/config"
 )
@@ -122,6 +123,16 @@ type ImageOwner interface {
 	// OwnsImages reports whether the driver that would create cfg manages its
 	// own images.
 	OwnsImages(cfg config.Config) bool
+}
+
+// GracefulStopper is implemented by drivers that can ask the guest OS to shut
+// down and wait for it before forcing the VM off. It backs the definition's
+// stop_timeout; a driver without it makes `down` fail rather than ignore the
+// setting.
+type GracefulStopper interface {
+	// StopGraceful asks the guest to shut down cleanly, waits up to grace for
+	// it, then powers the VM off. A guest that is not running is a no-op.
+	StopGraceful(ctx context.Context, id string, grace time.Duration) error
 }
 
 // Backend drives one virtualization platform. Implementations must be safe

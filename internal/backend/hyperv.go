@@ -34,6 +34,7 @@ type hypervControl interface {
 	CreateVM(ctx context.Context, s hyperv.VMSpec) error
 	StartVM(ctx context.Context, name string) error
 	StopVM(ctx context.Context, name string) error
+	ShutdownVM(ctx context.Context, name string) error
 	RemoveVM(ctx context.Context, name string) error
 	VMStates(ctx context.Context) (map[string]string, error)
 	Screenshot(ctx context.Context, name string) (hyperv.Thumbnail, error)
@@ -275,6 +276,19 @@ func (b *hypervBackend) Stop(ctx context.Context, id string) error {
 		return b.save(dir, rec)
 	}
 	return nil
+}
+
+// StopGraceful asks Hyper-V to shut the guest down through its integration
+// services, waits up to grace, then turns it off. A guest without the shutdown
+// service fails the request at once and is turned off.
+func (b *hypervBackend) StopGraceful(ctx context.Context, id string, grace time.Duration) error {
+	if _, _, err := b.load(id); err != nil {
+		return err
+	}
+	sctx, cancel := context.WithTimeout(ctx, grace)
+	_ = b.ctl.ShutdownVM(sctx, id)
+	cancel()
+	return b.Stop(ctx, id)
 }
 
 // Delete removes the VM from Hyper-V and deletes all of its files.

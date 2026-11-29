@@ -92,6 +92,18 @@ func (f *fakeHyperV) StopVM(_ context.Context, name string) error {
 	return nil
 }
 
+func (f *fakeHyperV) ShutdownVM(_ context.Context, name string) error {
+	if err := f.do("shutdown", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.states[name]; ok {
+		f.states[name] = "Off"
+	}
+	return nil
+}
+
 func (f *fakeHyperV) RemoveVM(_ context.Context, name string) error {
 	if err := f.do("remove", name); err != nil {
 		return err
@@ -630,5 +642,34 @@ func TestHyperVExecDefaults(t *testing.T) {
 	}
 	if _, err := b.ExecStream(ctx, "web", ExecRequest{Command: []string{"x"}}, nil, nil); err == nil || !strings.Contains(err.Error(), "HOST_TOKEN is not set") {
 		t.Errorf("ExecStream missing secret err = %v", err)
+	}
+}
+
+func TestHyperVStopGraceful(t *testing.T) {
+	b, fake := newTestHyperV(t, agentDial)
+	ctx := context.Background()
+	if err := b.StopGraceful(ctx, "nope", time.Second); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown vm: %v", err)
+	}
+	if _, err := b.Create(ctx, hvSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.StopGraceful(ctx, "web", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Join(fake.calls, ",")
+	if !strings.Contains(calls, "shutdown web") || !strings.Contains(calls, "stop web") {
+		t.Errorf("want a clean shutdown request, then the forced stop: %s", calls)
+	}
+	if st, _ := b.Status(ctx, "web"); st.State != StateStopped {
+		t.Errorf("state = %s", st.State)
+	}
+	// A guest that cannot shut down cleanly is still turned off.
+	fake.setFail("shutdown", errors.New("no integration service"))
+	if err := b.StopGraceful(ctx, "web", time.Second); err != nil {
+		t.Fatalf("fallback: %v", err)
 	}
 }

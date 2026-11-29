@@ -39,6 +39,11 @@ type Config struct {
 	Env     map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
 	Workdir string            `yaml:"workdir,omitempty" json:"workdir,omitempty"`
 	User    string            `yaml:"user,omitempty" json:"user,omitempty"`
+	// Ready is the probe `up --wait` runs until the guest is usable.
+	Ready *Ready `yaml:"ready,omitempty" json:"ready,omitempty"`
+	// StopTimeout is how long `down` lets the guest OS shut down cleanly
+	// before forcing it off. Zero keeps each driver's default.
+	StopTimeout Duration `yaml:"stop_timeout,omitempty" json:"stop_timeout,omitempty"`
 }
 
 // Backend names accepted by Config.Backend.
@@ -112,6 +117,26 @@ type Provision struct {
 	Env     map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
 	Timeout Duration          `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 }
+
+// Ready is a command run inside the guest until it exits 0. `up --wait` blocks
+// on it, so a caller knows the guest is usable, not just booted.
+type Ready struct {
+	// Command is the argv run in the guest, for example ["systemctl", "is-system-running"].
+	Command []string `yaml:"command" json:"command"`
+	// Interval is the pause between attempts. Default 2s.
+	Interval Duration `yaml:"interval,omitempty" json:"interval,omitempty"`
+	// Timeout bounds one attempt; a hung command counts as a failed attempt. Default 10s.
+	Timeout Duration `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	// Retries is the number of attempts allowed to fail before giving up. Default 30.
+	Retries int `yaml:"retries,omitempty" json:"retries,omitempty"`
+}
+
+// Defaults for Ready fields left unset.
+const (
+	DefaultReadyInterval = 2 * time.Second
+	DefaultReadyTimeout  = 10 * time.Second
+	DefaultReadyRetries  = 30
+)
 
 // Size is a byte count written as "<integer><MiB|GiB|TiB>", for example "4GiB".
 type Size uint64

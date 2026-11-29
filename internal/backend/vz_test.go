@@ -847,3 +847,36 @@ func TestVZExpandsMountSource(t *testing.T) {
 		t.Errorf("undefined: %v", err)
 	}
 }
+
+func TestVZStopGraceful(t *testing.T) {
+	ctx := context.Background()
+	v, fs := fixture(t, true)
+	if err := v.StopGraceful(ctx, "nope", time.Second); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown vm: %v", err)
+	}
+	if _, err := v.Create(ctx, spec("g2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.StopGraceful(ctx, "g2", time.Second); err != nil {
+		t.Fatalf("a stopped vm is a no-op: %v", err)
+	}
+	if err := v.Start(ctx, "g2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.StopGraceful(ctx, "g2", 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if running, _ := v.store.Running(fs.PIDAlive); len(running) != 0 {
+		t.Errorf("host still running: %v", running)
+	}
+	// The wait for the host process covers the grace period.
+	if err := v.Start(ctx, "g2"); err != nil {
+		t.Fatal(err)
+	}
+	fs.stuck = true
+	v.timeouts.stop = 10 * time.Millisecond
+	start := time.Now()
+	if err := v.StopGraceful(ctx, "g2", 150*time.Millisecond); err == nil || time.Since(start) < 150*time.Millisecond {
+		t.Errorf("want a timeout after the grace period, got %v after %v", err, time.Since(start))
+	}
+}
