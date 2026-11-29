@@ -58,8 +58,10 @@ type Report struct {
 const (
 	minMacOS = 13
 	vzEntKey = "com.apple.security.virtualization"
-	// timeout bounds every external command a check runs.
+	// timeout bounds the external commands the macOS checks run.
 	timeout = 15 * time.Second
+	// hypervTimeout bounds the Hyper-V query; a cold powershell.exe start is slow.
+	hypervTimeout = 60 * time.Second
 	forWin  = "Windows guests"
 	forArm  = "arm64 guests"
 	forBld  = "building Windows images"
@@ -69,8 +71,6 @@ const (
 // Run checks every backend this host's OS offers. Report.Ready is true when
 // at least one of them is ready.
 func Run(ctx context.Context, h Host) Report {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	r := Report{OS: h.OS(), Arch: h.Arch()}
 	switch h.OS() {
 	case "linux":
@@ -194,6 +194,8 @@ func uefiCheck(h Host, qemuBin Check) Check {
 }
 
 func checkVZ(ctx context.Context, h Host) []Check {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	var checks []Check
 	if h.Arch() != "arm64" {
 		checks = append(checks, missing("apple-silicon", "the vz backend needs an Apple silicon Mac, this is "+h.Arch(), "use the qemu backend or another host"))
@@ -282,6 +284,8 @@ func checkHyperV(ctx context.Context, h Host) []Check {
 		return checks
 	}
 	checks = append(checks, ok("powershell", "powershell.exe"))
+	ctx, cancel := context.WithTimeout(ctx, hypervTimeout)
+	defer cancel()
 	p, err := h.HyperV(ctx)
 	if err != nil {
 		return append(checks, missing("hyper-v", "could not query Hyper-V: "+errText(err), feature))
