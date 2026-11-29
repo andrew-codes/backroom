@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/andrew-codes/backroom/internal/config"
 )
 
 func hvVM(t *testing.T, b *hypervBackend, name string) {
@@ -108,6 +110,14 @@ func TestHyperVBranch(t *testing.T) {
 	ctx := context.Background()
 	b, fake := newTestHyperV(t, deadDial)
 	hvVM(t, b, "src")
+	withRec, _, err := b.load("src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withRec.Ports = []config.Port{{Host: config.PortRange{Start: 8080, End: 8080}, Guest: config.PortRange{Start: 80, End: 80}}}
+	if err := b.save(b.vmDir("src"), withRec); err != nil {
+		t.Fatal(err)
+	}
 	vm, err := b.Clone(ctx, "src", "kid")
 	if err != nil || vm.ID != "kid" {
 		t.Fatalf("Clone = %+v, %v", vm, err)
@@ -117,7 +127,7 @@ func TestHyperVBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if src.Base == "" || kid.Base != src.Base || kid.State != StateCreated || kid.CPUs != 2 || len(kid.Snapshots) != 0 {
+	if src.Base == "" || kid.Base != src.Base || kid.State != StateCreated || kid.CPUs != 2 || len(kid.Snapshots) != 0 || len(kid.Ports) != 0 || len(src.Ports) != 1 {
 		t.Errorf("src = %+v kid = %+v", src, kid)
 	}
 	if fake.state("kid") != "Off" || fake.count("create kid") != 1 {

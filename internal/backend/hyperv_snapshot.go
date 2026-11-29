@@ -185,6 +185,7 @@ func (b *hypervBackend) Clone(ctx context.Context, id, name string) (VM, error) 
 	child := *rec
 	child.ID, child.Created, child.State = name, time.Now().UTC(), StateCreated
 	child.Snapshots = nil
+	child.Ports = nil
 	if err := b.save(childDir, &child); err != nil {
 		_ = b.ctl.RemoveVM(context.WithoutCancel(ctx), name)
 		return VM{}, err
