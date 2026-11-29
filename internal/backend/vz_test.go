@@ -895,3 +895,17 @@ func TestVZStopGraceful(t *testing.T) {
 		t.Errorf("want a timeout after the grace period, got %v after %v", err, time.Since(start))
 	}
 }
+
+func TestVZCreateRecordsNetworkMode(t *testing.T) {
+	for mode, want := range map[string]string{"": "", "nat": "nat", "none": "none"} {
+		v, _ := fixture(t, true)
+		cs := spec("n1")
+		cs.Config.Network.Mode = mode
+		if _, err := v.Create(context.Background(), cs); err != nil {
+			t.Fatal(err)
+		}
+		if sp, err := v.store.LoadSpec("n1"); err != nil || sp.Network != want {
+			t.Errorf("mode %q: spec network = %q, %v", mode, sp.Network, err)
+		}
+	}
+}
