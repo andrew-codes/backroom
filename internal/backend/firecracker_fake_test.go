@@ -22,6 +22,7 @@ import (
 	"github.com/andrew-codes/backroom/internal/firecracker"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/portfwd"
+	"github.com/andrew-codes/backroom/internal/remote"
 )
 
 // The tests of the firecracker driver run the real driver against a fake
@@ -34,6 +35,9 @@ import (
 const (
 	envFakeFC      = "BACKROOM_FAKE_FIRECRACKER"
 	envFakePortfwd = "BACKROOM_TEST_PORTFWD"
+	// envFakeRemoteChan makes this binary run the remote channel helper against
+	// a fake hypervisor whose guest runs the real agent.
+	envFakeRemoteChan = "BACKROOM_TEST_REMOTECHAN"
 	// Behaviours of the fake, set by the tests.
 	envFakeFail    = "BACKROOM_FAKE_FC_FAIL"    // API path that answers 400
 	envFakeNoAgent = "BACKROOM_FAKE_FC_NOAGENT" // never serve the vsock
@@ -47,6 +51,22 @@ func TestMain(m *testing.M) {
 		defer stop()
 		if err := portfwd.RunHelper(ctx, os.Args[2:], os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "portfwd:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	case os.Getenv(envFakeRemoteChan) == "silent":
+		time.Sleep(time.Minute) // a helper that never reports ready
+		os.Exit(0)
+	case os.Getenv(envFakeRemoteChan) != "":
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+		defer stop()
+		err := runRemoteChannel(ctx, os.Args[2:], os.Stderr, func(_, name string) (remote.Host, error) {
+			h := newFakeRemoteHost()
+			h.guests[name] = &remote.Guest{Name: name, State: remote.StateRunning}
+			return h, nil
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "remotechan:", err)
 			os.Exit(1)
 		}
 		os.Exit(0)

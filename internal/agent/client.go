@@ -42,6 +42,19 @@ func (c Client) Ping(ctx context.Context) error {
 	return nil
 }
 
+// Features asks the agent what it supports; see the Feature constants. An agent
+// built before features existed answers none.
+func (c Client) Features(ctx context.Context) ([]string, error) {
+	resp, err := c.do(ctx, Request{Op: OpPing})
+	if err != nil {
+		return nil, err
+	}
+	if resp.Error != "" {
+		return nil, errors.New(resp.Error)
+	}
+	return resp.Features, nil
+}
+
 // WaitReady pings until the agent answers, the context ends or timeout passes.
 func (c Client) WaitReady(ctx context.Context, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)

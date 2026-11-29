@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -21,9 +22,9 @@ import (
 
 // fakeRemoteHost is an in-memory hypervisor behind remote.Host.
 type fakeRemoteHost struct {
-	mu      sync.Mutex
-	kind    string
-	guests  map[string]*remote.Guest
+	mu     sync.Mutex
+	kind   string
+	guests map[string]*remote.Guest
 	// dups are extra guests that share a name with another one, as two creates
 	// that raced leave on Proxmox. By-name calls refuse them like the real host.
 	dups    []*remote.Guest
@@ -54,6 +55,12 @@ func (f *fakeRemoteHost) do(op, name string) error {
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, op+" "+name)
 	return f.fail[op]
+}
+
+func (f *fakeRemoteHost) dialCountNow() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dialCount
 }
 
 func (f *fakeRemoteHost) count(call string) int {
@@ -1142,5 +1149,125 @@ func TestRemoteReapKeepsRecordWhileADuplicateRemains(t *testing.T) {
 	if _, err := os.Stat(b.dir("dup")); err != nil {
 		t.Errorf("the record of a name that still has a guest must stay: %v", err)
 >>>>>>> 9edba1c (Reap removes same-named Proxmox guests by vmid)
+	}
+}
+
+// fakeChannel stands in for the helper process that forwards a guest's ports.
+type fakeChannel struct {
+	mu    sync.Mutex
+	calls []fakeChannelCall
+	err   error
+}
+
+type fakeChannelCall struct {
+	dir, kind, name string
+	forwards        []config.Forward
+}
+
+func (f *fakeChannel) Start(_ context.Context, dir, kind, name string, fw []config.Forward) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fakeChannelCall{dir, kind, name, fw})
+	return 4242, f.err
+}
+
+func portsSpec(t *testing.T, name string) CreateSpec {
+	t.Helper()
+	spec := rSpec(t, name)
+	spec.Config.Ports = []config.Port{
+		{Host: config.Single(18080), Guest: config.Single(80)},
+		{Host: config.PortRange{Start: 15000, End: 15001}, Guest: config.PortRange{Start: 5000, End: 5001}, Protocol: "udp"},
+	}
+	return spec
+}
+
+func TestRemoteStartForwardsPortsAfterTheAgentIsReady(t *testing.T) {
+	b, _ := newTestRemote(t)
+	ch := &fakeChannel{}
+	b.chans = ch
+	ctx := context.Background()
+	if _, err := b.Create(ctx, portsSpec(t, "web")); err != nil {
+		t.Fatalf("a ports entry is accepted at create: %v", err)
+	}
+	rec, err := b.load("web")
+	if err != nil || len(rec.Ports) != 2 {
+		t.Fatalf("record ports = %+v, %v", rec.Ports, err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.calls) != 1 {
+		t.Fatalf("helper started %d times, want 1", len(ch.calls))
+	}
+	got := ch.calls[0]
+	want := []config.Forward{{Host: 18080, Guest: 80}, {Host: 15000, Guest: 5000, Protocol: "udp"}, {Host: 15001, Guest: 5001, Protocol: "udp"}}
+	if got.kind != "proxmox" || got.name != "web" || got.dir != b.dir("web") || !reflect.DeepEqual(got.forwards, want) {
+		t.Errorf("helper call = %+v, want forwards %+v", got, want)
+	}
+	// up is idempotent: a guest that already runs gets its forwards re-checked,
+	// and the helper (not alive here) is started again.
+	if err := b.Start(ctx, "web"); err != nil || len(ch.calls) != 2 {
+		t.Errorf("start of a running guest: %v, %d helper starts", err, len(ch.calls))
+	}
+}
+
+func TestRemoteStartWithoutPortsStartsNoHelper(t *testing.T) {
+	b, _ := newTestRemote(t)
+	ch := &fakeChannel{}
+	b.chans = ch
+	ctx := context.Background()
+	if _, err := b.Create(ctx, rSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil || len(ch.calls) != 0 {
+		t.Errorf("start = %v, helper starts = %d", err, len(ch.calls))
+	}
+}
+
+func TestRemoteStartStopsTheGuestWhenPortsCannotBeForwarded(t *testing.T) {
+	b, fake := newTestRemote(t)
+	b.chans = &fakeChannel{err: errors.New("forward 127.0.0.1:18080 to guest port 80: address already in use")}
+	ctx := context.Background()
+	if _, err := b.Create(ctx, portsSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	err := b.Start(ctx, "web")
+	if err == nil || !strings.Contains(err.Error(), "port forwards") || !strings.Contains(err.Error(), "address already in use") {
+		t.Fatalf("start = %v", err)
+	}
+	if st, _ := b.Status(ctx, "web"); st.State != StateStopped {
+		t.Errorf("state = %s; a guest whose ports failed must not keep running", st.State)
+	}
+	if fake.count("stop web") != 1 {
+		t.Errorf("stop calls = %d", fake.count("stop web"))
+	}
+}
+
+func TestRemoteCloneBindsNoPorts(t *testing.T) {
+	b, _ := newTestRemote(t)
+	b.chans = &fakeChannel{}
+	ctx := context.Background()
+	if _, err := b.Create(ctx, portsSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Clone(ctx, "web", "web2"); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := b.load("web2"); err != nil || len(rec.Ports) != 0 {
+		t.Errorf("clone record ports = %+v, %v; its host ports are the parent's", rec.Ports, err)
+	}
+}
+
+func TestRemotePortsRefusedWhereTheHelperCannotRun(t *testing.T) {
+	old := remotePortsAvailable
+	remotePortsAvailable = false
+	defer func() { remotePortsAvailable = old }()
+	b, fake := newTestRemote(t)
+	_, err := b.Create(context.Background(), portsSpec(t, "web"))
+	if !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "Linux or macOS") {
+		t.Fatalf("create = %v, want ErrNotSupported naming the host OS", err)
+	}
+	if len(fake.created) != 0 {
+		t.Error("a refused definition must not reach the hypervisor")
 	}
 }
