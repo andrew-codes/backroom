@@ -60,7 +60,7 @@ func waitReady(ctx context.Context, b backend.Backend, name string, r *config.Re
 }
 
 // probeOnce runs the probe command once. The probe never gets the definition's
-// secrets (decision 0024). A non-empty detail means it failed.
+// secrets (decision 0025). A non-empty detail means it failed.
 func probeOnce(ctx context.Context, b backend.Backend, name string, r *config.Ready) (int, string) {
 	actx, cancel := context.WithTimeout(ctx, time.Duration(r.Timeout))
 	defer cancel()

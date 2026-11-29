@@ -1,4 +1,4 @@
-# 0024 - Idempotent up and a ready probe without secrets
+# 0025 - Idempotent up and a ready probe without secrets
 
 Status: accepted (captain intent for issues 67 and 68). Amends 0015 and 0011.
 
