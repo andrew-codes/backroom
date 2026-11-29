@@ -364,7 +364,9 @@ func (b *firecrackerBackend) Start(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	b.cleanRuntimeFiles(dir)
+	if err := b.releaseStale(ctx, rec, dir); err != nil {
+		return err
+	}
 	logPath := filepath.Join(dir, "firecracker.log")
 	_ = os.Remove(logPath) // each boot has its own log; the driver's notes and firecracker's output share it
 
@@ -616,7 +618,7 @@ func (b *firecrackerBackend) Copy(ctx context.Context, id string, req CopyReques
 
 // Status reports the VM's state, checking that a "running" VM still is. Addr is
 // the guest's address on the host's tap.
-func (b *firecrackerBackend) Status(_ context.Context, id string) (Status, error) {
+func (b *firecrackerBackend) Status(ctx context.Context, id string) (Status, error) {
 	rec, dir, err := b.load(id)
 	if err != nil {
 		return Status{}, err
@@ -625,7 +627,9 @@ func (b *firecrackerBackend) Status(_ context.Context, id string) (Status, error
 		rec.State = StateRunning
 	} else if rec.State == StateRunning {
 		rec.State = StateStopped // firecracker went away without a Stop
-		b.cleanRuntimeFiles(dir)
+		if err := b.releaseStale(ctx, rec, dir); err != nil {
+			return Status{}, err
+		}
 		if err := b.save(dir, rec); err != nil {
 			return Status{}, err
 		}
@@ -689,6 +693,17 @@ func (b *firecrackerBackend) cleanRuntimeFiles(dir string) {
 	for _, f := range []string{"api.sock", "vsock.sock", "firecracker.pid", "portfwd.pid", "portfwd.ready", "net.up"} {
 		_ = os.Remove(filepath.Join(dir, f))
 	}
+}
+
+// releaseStale frees what a firecracker that died without Stop left behind:
+// the port forward helper and the tap, then the runtime files.
+func (b *firecrackerBackend) releaseStale(ctx context.Context, rec *fcRecord, dir string) error {
+	b.stopForwarder(dir)
+	if err := b.netDown(ctx, rec, dir); err != nil {
+		return err
+	}
+	b.cleanRuntimeFiles(dir)
+	return nil
 }
 
 // stopForwarder ends the port forward helper of the VM, if any.
