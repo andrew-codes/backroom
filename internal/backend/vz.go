@@ -463,6 +463,9 @@ func (v *vz) Screenshot(_ context.Context, id string) ([]byte, error) {
 
 // Input sends keyboard or pointer events to the guest display only.
 func (v *vz) Input(_ context.Context, id string, ev InputEvent) error {
+	if ev.Kind == "click" && ev.Button != "" && ev.Button != "left" {
+		return fmt.Errorf("vz backend: input: only the left button is supported, not %q", ev.Button)
+	}
 	if err := v.running(id); err != nil {
 		return err
 	}

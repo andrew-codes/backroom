@@ -528,7 +528,7 @@ func waitGone(pid int, dir string, d time.Duration) bool {
 }
 
 func (b *qemuBackend) cleanRuntimeFiles(dir string) {
-	for _, f := range []string{"qmp.sock", "agent.sock", "qemu.pid", "screen.ppm", tpmSocket, swtpmPID} {
+	for _, f := range []string{"qmp.sock", "agent.sock", "qemu.pid", "screen.ppm", "size.ppm", tpmSocket, swtpmPID} {
 		_ = os.Remove(filepath.Join(dir, f))
 	}
 }

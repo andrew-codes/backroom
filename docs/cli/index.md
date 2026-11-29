@@ -53,6 +53,7 @@ Errors go to stderr. With `--output json` they look like this:
 | `exec <name> -- <cmd...>` | works on Linux | Run a command in a VM |
 | `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
 | `screenshot <name>` | works on Linux | Capture the guest display as a PNG |
+| `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz` and `hyperv` | Send keyboard and mouse input to the guest display |
 | `cp <src> <dst>` | works with the `qemu` backend | Copy files between host and VM |
 | `snapshot create\|ls\|rm` | works on `qemu`, `hyperv` and `vz` | Save, list and delete disk snapshots of a VM |
 | `restore <snapshot> [vm]` | works on `qemu`, `hyperv` and `vz` | Return a VM's disk to a snapshot |
@@ -207,6 +208,26 @@ Disk-level, copy-on-write copies; see [Snapshots and branches](../concepts/snaps
 - `snapshot ls` prints name and creation time; `--output json` prints `{"vm", "snapshots": [{"id", "name", "created"}]}`. `snapshot rm` works on a running VM.
 - `restore` discards every write since the snapshot and keeps the snapshot, so it can be restored again. The VM is left stopped.
 - `branch` creates the new VM stopped, with the source's resources, mounts and exec defaults, and none of its snapshots or host port forwards (a branch must not bind the same host ports as its source). Start it with `backroom up <new-vm>`.
+
+### input
+
+```sh
+backroom input key demo ctrl+alt+delete    # one key, with optional modifiers
+backroom input type demo "ls -l"$'\n'       # text, one key press per character
+backroom input move demo 640 360           # guest pointer to x,y
+backroom input click demo 640 360          # move, then click
+backroom input click demo 640 360 --button right
+```
+
+Input goes to the guest's virtual keyboard and pointer only. The host's focus, keyboard and cursor are never used, so you can keep working while a guest is driven.
+
+- `key` takes one key with modifiers joined by `+`: `shift`, `ctrl`, `alt` and `super` (`cmd` and `win` are aliases). Keys are letters, digits, US punctuation, `enter`, `tab`, `space`, `backspace`, `delete`, `escape`, `insert`, `home`, `end`, `pageup`, `pagedown`, the arrows and `f1` to `f12`.
+- `type` assumes a US keyboard layout. A newline presses `enter`. A character that is not on a US keyboard is an error and nothing is sent.
+- `x` and `y` are guest display pixels from the top-left. Take a [screenshot](#screenshot) to see the size. A point outside the display is an error.
+- `--button` is `left` (default), `right` or `middle`. The `vz` backend only supports `left` and says so.
+- With `--output json` the result is `{"vm": "demo", "kind": "key", "sent": "key ctrl+c"}`.
+
+To check that a backend leaves the host alone, run `scripts/verify-no-host-focus.sh <name>` against a running VM. It compares the host's focused window and mouse position before and after driving the guest. It exits 0 when nothing changed, 1 when something did, and 2 when it could not tell (for example no X11 session or no Automation permission). Exit 2 is never a pass. See [Backends](../backends/index.md#host-focus).
 
 ### image import
 

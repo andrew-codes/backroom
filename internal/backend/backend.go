@@ -5,7 +5,7 @@
 // on linux. A definition can pick another driver the platform offers with its
 // backend field (qemu on darwin runs Windows guests); Router does the
 // dispatch. The qemu driver implements create, start, stop, delete, exec,
-// status, list and screenshot; every other operation, and the other drivers,
+// status, list, screenshot and input; every other operation, and the other drivers,
 // are stubs that return ErrNotImplemented until real support lands.
 package backend
 
@@ -117,11 +117,17 @@ type Snapshot struct {
 }
 
 // InputEvent is synthetic keyboard or pointer input sent to the guest only,
-// never to the host, so the host's focus and cursor are untouched.
+// never to the host, so the host's focus and cursor are untouched. The kinds
+// and key specs are defined by internal/input.
 type InputEvent struct {
 	Kind string // "key", "type", "click" or "move"
+	// Keys is a key spec such as "ctrl+c" for kind key, and the text to type
+	// for kind type.
 	Keys string
+	// X and Y are guest display pixels from the top-left, for click and move.
 	X, Y int
+	// Button is "left", "right" or "middle" for click; empty means left.
+	Button string
 }
 
 // PullOptions tunes ImagePuller.PullImage.

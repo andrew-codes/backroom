@@ -38,6 +38,8 @@ type hypervControl interface {
 	RemoveVM(ctx context.Context, name string) error
 	VMStates(ctx context.Context) (map[string]string, error)
 	Screenshot(ctx context.Context, name string) (hyperv.Thumbnail, error)
+	SendKeys(ctx context.Context, name string, acts []hyperv.KeyAction) error
+	SendPointer(ctx context.Context, name string, x, y, button int) error
 }
 
 var _ hypervControl = hyperv.PowerShell{}

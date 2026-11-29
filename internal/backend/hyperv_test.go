@@ -28,6 +28,8 @@ type fakeHyperV struct {
 	diskSize uint64
 	fail     map[string]error
 	thumb    hyperv.Thumbnail
+	keys     []hyperv.KeyAction
+	pointer  [3]int
 	// onStart runs when StartVM is called, to simulate the guest.
 	onStart func(name string)
 }
@@ -213,9 +215,6 @@ func TestHyperVIdentity(t *testing.T) {
 	ctx := context.Background()
 	if err := b.Copy(ctx, "x", CopyRequest{}); !errors.Is(err, ErrNotImplemented) {
 		t.Errorf("Copy err = %v", err)
-	}
-	if err := b.Input(ctx, "x", InputEvent{}); !errors.Is(err, ErrNotImplemented) {
-		t.Errorf("Input err = %v", err)
 	}
 }
 

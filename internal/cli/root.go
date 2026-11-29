@@ -105,6 +105,7 @@ func newRoot(d Deps) (*cobra.Command, *options) {
 		newBranchCmd(d, opts),
 		newScreenshotCmd(d, opts),
 		newDoctorCmd(d, opts),
+		newInputCmd(d, opts),
 	)
 	return root, opts
 }

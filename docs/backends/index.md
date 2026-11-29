@@ -11,17 +11,21 @@ backroom talks directly to the hypervisor built into each operating system. Each
 | --- | --- | --- | --- |
 | macOS | Apple Virtualization | `vz` | works for macOS guests: up, down, status, list, exec, screenshot, input, provision, ports, copy mounts; see [macOS guests](macos.md) |
 | macOS | Apple Virtualization, arm64 Linux guests | `vz` | works: up, down, status, list, exec, screenshot, input, provision, ports, copy mounts; see [Linux guests on a Mac](linux-on-macos.md) |
-| macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 and arm64 Linux guests | `qemu` | works: up, down, status, list, exec, cp, screenshot; mounts and provision on Linux guests, copy mounts on Windows guests |
-| Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot |
-| Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, cp, screenshot, mounts, provision, ports; amd64 and arm64 guests |
+| macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 and arm64 Linux guests | `qemu` | works: up, down, status, list, exec, cp, screenshot, input; mounts and provision on Linux guests, copy mounts on Windows guests |
+| Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot, input |
+| Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, cp, screenshot, input, mounts, provision, ports; amd64 and arm64 guests |
 
 All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, restore, branch (copy-on-write), status, screenshot and input. Snapshot, restore and branch are disk-level on every backend; see [Snapshots and branches](../concepts/snapshots-and-branches.md).
 
 Each backend must keep the host usable: input and screenshots target the guest only and never move the host cursor or take focus.
 
+## Host focus
+
+`scripts/verify-no-host-focus.sh [-b bin/backroom] [-c backroom.yaml] <name>` checks this against a running VM on any backend. It reads the host's focused window and pointer position twice to be sure the reading is stable, drives the guest (screenshot, key, type, move, click), reads them again and compares. macOS uses `osascript`, Linux needs an X11 session and `xdotool`, Windows (Git Bash) uses PowerShell. If the host cannot be probed it exits 2 and says why; it does not pass. Leave the mouse and windows alone while it runs.
+
 ## Linux (QEMU/KVM)
 
-Implemented today: create, start, stop, delete, exec, copy, status, list, screenshot, snapshot, restore and branch, and the `mounts`, `ports` and `provision` parts of the config. Input still returns "not implemented".
+Implemented today: create, start, stop, delete, exec, copy, status, list, screenshot, input, snapshot, restore and branch, and the `mounts`, `ports` and `provision` parts of the config.
 
 Requirements:
 
@@ -42,13 +46,14 @@ How it works:
 - `provision` steps run once, on the first boot after the mounts are in place, in the order written. `shell` picks the interpreter: `sh` (`/bin/sh -c`, the default on Linux), `bash`, `powershell` (`powershell.exe`, the default on Windows; `pwsh` on a Linux guest) or `cmd` (`cmd.exe /D /C`, Windows only). A shell the guest does not have is refused at `up`. `user` runs the step as that guest account (Linux guests; the default is the agent's own, root). The top-level `env`, `workdir` and `user` are for `exec` and do not apply to provision steps. A step that exits non-zero, or exceeds its `timeout`, fails `up`: the VM is stopped and the error carries the step name and the tail of its output. The next `up` starts it again and runs every step from the first, so write steps that are safe to repeat. The steps and mounts are stored when the VM is created, so a changed definition applies after `down` and `up`.
 - `cp` copies a file or directory between host and guest with the rules of `cp -r` (see the [CLI reference](../cli/index.md#cp)). The VM must be running.
 - `screenshot` uses QEMU's QMP `screendump` on a virtual VGA card, so it captures the guest display only.
+- `input` goes through QMP (`send-key` and `input-send-event`) to a USB keyboard and a USB tablet that every guest has (arm64 guests need the USB keyboard; amd64 guests also have PS/2). The tablet is an absolute pointer, so `click 640 360` lands on that pixel. The guest kernel needs USB HID (`xhci_pci`, `usbhid`) for the keyboard and tablet to do anything. A VM created before this feature has no tablet; run `down` and `up` again.
 - `down` powers the guest off immediately, like pulling the plug. VMs are ephemeral, so the guest does not get to flush.
 - `snapshot`, `restore` and `branch` freeze the qcow2 overlay into a read-only layer under `<state dir>/layers/` and put a new empty overlay on top. They need `qemu-img`.
 - Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 2 minutes.
 
 ## Windows (Hyper-V)
 
-Implemented today: create, start, stop, delete, exec, status, list, screenshot, snapshot, restore and branch. Copy and input still return "not implemented", as do `mounts` (share and copy), `provision` and `ports` in the config (the VM is not created if the config uses them).
+Implemented today: create, start, stop, delete, exec, status, list, screenshot, input, snapshot, restore and branch. Copy still returns "not implemented", as do `mounts` (share and copy), `provision` and `ports` in the config (the VM is not created if the config uses them).
 
 Requirements:
 
@@ -64,6 +69,7 @@ How it works:
 - The guest connects to the `Default Switch` when the host has one (Windows 10 and 11 do, Server does not), else it has no network. Set `BACKROOM_HYPERV_SWITCH` to use another virtual switch.
 - `exec` talks to the backroom guest agent over the guest's COM1, which Hyper-V exposes to the host as the named pipe `\\.\pipe\backroom-<name>`. No guest network is needed, and it works for Windows and Linux guests alike. `up` returns once the agent answers.
 - `screenshot` asks Hyper-V for a frame of the guest's video console (`GetVirtualSystemThumbnailImage`), so it captures the guest display only and never opens `vmconnect`.
+- `input` uses the hypervisor's virtual keyboard and mouse (`Msvm_Keyboard` and `Msvm_SyntheticMouse`), not a console window, so no `vmconnect` opens and the host cursor stays put. It has been unit-tested against a fake host; it has not yet been run against a real Hyper-V guest.
 - `down` turns the VM off immediately, like pulling the plug, then removes it from Hyper-V and deletes its files.
 - `snapshot`, `restore` and `branch` freeze the differencing VHDX into a read-only layer under `<state dir>/layers/` and create a new differencing disk at the same path; a branch is a new VM over the same layer. The VM must be `Off`. This path has unit tests but has not been run against a live Hyper-V host yet.
 - Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 2 minutes.

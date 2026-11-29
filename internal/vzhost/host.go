@@ -5,6 +5,7 @@
 package vzhost
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -139,6 +140,14 @@ func (h *Host) proxy(c net.Conn) {
 	go pipe(g, c)
 	go pipe(c, g)
 	<-done
+}
+
+// CheckPoint reports an error when pixel (x, y) is outside a w by h display.
+func CheckPoint(x, y, w, h int) error {
+	if x < 0 || y < 0 || x >= w || y >= h {
+		return fmt.Errorf("point %d,%d is outside the %dx%d guest display", x, y, w, h)
+	}
+	return nil
 }
 
 const typeDelay = 15 * time.Millisecond

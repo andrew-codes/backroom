@@ -311,6 +311,9 @@ func TestVZLifecycle(t *testing.T) {
 	if err := v.Input(ctx, "t1", InputEvent{Kind: "type", Keys: "ok"}); err != nil {
 		t.Errorf("input: %v", err)
 	}
+	if err := v.Input(ctx, "t1", InputEvent{Kind: "click", Button: "right"}); err == nil || !strings.Contains(err.Error(), "left button") {
+		t.Errorf("right click err = %v", err)
+	}
 	if err := v.Input(ctx, "t1", InputEvent{Kind: "bogus"}); err == nil {
 		t.Error("bad input kind should fail")
 	}
