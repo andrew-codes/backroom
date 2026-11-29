@@ -16,20 +16,20 @@ import (
 	"testing"
 )
 
-// fakeQMP serves the QMP protocol on dir/qmp.sock and records each command.
-type fakeQMP struct {
+// inputQMP serves the QMP protocol on dir/qmp.sock and records each command.
+type inputQMP struct {
 	mu   sync.Mutex
 	cmds []string
 	fail map[string]bool
 }
 
-func (f *fakeQMP) commands() []string {
+func (f *inputQMP) commands() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.cmds...)
 }
 
-func serveQMP(t *testing.T, dir string, f *fakeQMP) {
+func serveQMP(t *testing.T, dir string, f *inputQMP) {
 	t.Helper()
 	ln, err := net.Listen("unix", filepath.Join(dir, "qmp.sock"))
 	if err != nil {
@@ -96,7 +96,7 @@ func TestQEMUInput(t *testing.T) {
 	b := newTestBackend(t)
 	ctx := context.Background()
 	dir := runningQEMU(t, b, "vm1")
-	f := &fakeQMP{}
+	f := &inputQMP{}
 	serveQMP(t, dir, f)
 
 	steps := []struct {
