@@ -1,5 +1,5 @@
 #!/bin/sh
-# Verify `ports` on a remote backend end to end with the real CLI (decision 0034):
+# Verify `ports` on a remote backend end to end with the real CLI (decision 0036):
 # a host port on 127.0.0.1 reaches a service on the guest's loopback through the
 # agent channel, TCP and UDP, while `exec` and other connections run at once, and
 # the helper that carries it comes and goes with the guest. On Proxmox it also
