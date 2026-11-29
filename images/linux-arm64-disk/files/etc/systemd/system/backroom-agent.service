@@ -1,7 +1,7 @@
 [Unit]
 Description=backroom guest agent
-After=systemd-udevd.service
-Wants=systemd-udevd.service
+After=systemd-udevd.service systemd-udev-trigger.service
+Wants=systemd-udevd.service systemd-udev-trigger.service
 
 [Service]
 ExecStart=/usr/local/sbin/backroom-agent-start
