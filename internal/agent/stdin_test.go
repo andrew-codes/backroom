@@ -130,11 +130,13 @@ func TestExecStreamStdinPingFailure(t *testing.T) {
 	}
 }
 
+// The commands sleep before exiting: on macOS a pty can drop output still
+// buffered when the child exits.
 func TestExecStreamTTYRunsOnATerminal(t *testing.T) {
 	skipWindows(t)
 	c := serveOn(t)
 	var out syncBuf
-	code, err := c.ExecStreamIO(context.Background(), []string{"sh", "-c", `test -t 0 && test -t 1 && test -t 2 && echo tty "$TERM"; stty size; echo err >&2; exit 7`}, nil, "", "",
+	code, err := c.ExecStreamIO(context.Background(), []string{"sh", "-c", `test -t 0 && test -t 1 && test -t 2 && echo tty "$TERM"; stty size; echo err >&2; sleep 0.2; exit 7`}, nil, "", "",
 		StreamIO{TTY: true, Size: Size{Rows: 30, Cols: 100}, Stdout: &out})
 	if err != nil || code != 7 {
 		t.Fatalf("code=%d err=%v out=%q", code, err, out.String())
@@ -145,13 +147,13 @@ func TestExecStreamTTYRunsOnATerminal(t *testing.T) {
 	}
 	// The request's env wins over the TERM default.
 	out = syncBuf{}
-	if _, err := c.ExecStreamIO(context.Background(), []string{"sh", "-c", "echo $TERM"}, map[string]string{"TERM": "vt100"}, "", "",
+	if _, err := c.ExecStreamIO(context.Background(), []string{"sh", "-c", "echo $TERM; sleep 0.2"}, map[string]string{"TERM": "vt100"}, "", "",
 		StreamIO{TTY: true, Stdout: &out}); err != nil || out.String() != "vt100\r\n" {
 		t.Errorf("err=%v out=%q", err, out.String())
 	}
 	// No size asked: 24 by 80.
 	out = syncBuf{}
-	if _, err := c.ExecStreamIO(context.Background(), []string{"stty", "size"}, nil, "", "", StreamIO{TTY: true, Stdout: &out}); err != nil || out.String() != "24 80\r\n" {
+	if _, err := c.ExecStreamIO(context.Background(), []string{"sh", "-c", "stty size; sleep 0.2"}, nil, "", "", StreamIO{TTY: true, Stdout: &out}); err != nil || out.String() != "24 80\r\n" {
 		t.Errorf("err=%v out=%q", err, out.String())
 	}
 }
