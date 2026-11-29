@@ -140,14 +140,14 @@ func (b *qemuBackend) Restore(ctx context.Context, id, name string) error {
 		return err
 	}
 	rec.Provisioned, rec.Copied = snap.Provisioned, snap.Copied
+	if err := b.save(dir, rec); err != nil {
+		return err
+	}
 	fw := snapshotFirmwareDir(dir, name)
 	for _, f := range firmwareState {
 		if err := replaceTree(filepath.Join(fw, f), filepath.Join(dir, f)); err != nil {
 			return err
 		}
-	}
-	if err := b.save(dir, rec); err != nil {
-		return err
 	}
 	b.collectLayers()
 	return nil
@@ -226,6 +226,7 @@ func (b *qemuBackend) Clone(ctx context.Context, id, name string) (VM, error) {
 	child := *rec
 	child.ID, child.Created, child.State = name, time.Now().UTC(), StateCreated
 	child.Snapshots = nil
+	child.Ports = nil
 	if err := b.save(childDir, &child); err != nil {
 		return VM{}, err
 	}

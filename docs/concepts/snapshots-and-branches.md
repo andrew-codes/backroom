@@ -27,7 +27,9 @@ After `restore` the VM is left stopped. Run `backroom up` to boot it again; `pro
 
 ## Branches share an identity
 
-A branch has the same hostname, machine id, SSH host keys and Windows SID as its source, because its disk is the same. macOS guests get a new hardware machine identifier. Regenerate whatever must be unique inside the guest before running several branches side by side on one network.
+A branch has the same hostname, machine id, SSH host keys and Windows SID as its source, because its disk is the same. macOS guests get a new hardware machine identifier. On `qemu`, a branch does not inherit the source's `ports` forwards, so a source and its branches can run together without fighting over host ports. Remapping forwards for a branch is not supported yet.
+
+Regenerate whatever must be unique inside the guest before running several branches side by side on one network.
 
 ## How it works
 

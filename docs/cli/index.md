@@ -178,7 +178,7 @@ Disk-level, copy-on-write copies; see [Snapshots and branches](../concepts/snaps
 - `snapshot create` fails with code `exists` if the name is taken. Names are letters, digits, `.`, `_` and `-`, up to 63 characters.
 - `snapshot ls` prints name and creation time; `--output json` prints `{"vm", "snapshots": [{"id", "name", "created"}]}`. `snapshot rm` works on a running VM.
 - `restore` discards every write since the snapshot and keeps the snapshot, so it can be restored again. The VM is left stopped.
-- `branch` creates the new VM stopped, with the source's resources, mounts and exec defaults, and none of its snapshots. Start it with `backroom up <new-vm>`.
+- `branch` creates the new VM stopped, with the source's resources, mounts and exec defaults, and none of its snapshots or host port forwards (a branch must not bind the same host ports as its source). Start it with `backroom up <new-vm>`.
 
 ### image import
 

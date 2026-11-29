@@ -8,10 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/andrew-codes/backroom/internal/config"
 )
 
 // needQemuImg skips tests that run the real qemu-img, which is what proves the
@@ -433,5 +436,69 @@ func TestQEMURestoreRewindsFirstBootState(t *testing.T) {
 		if rec, _, _ := b.load("boot"); rec.Provisioned != want || rec.Copied != want {
 			t.Errorf("after restoring %s: provisioned %v copied %v", name, rec.Provisioned, rec.Copied)
 		}
+	}
+}
+
+func TestQEMUBranchDropsPortForwards(t *testing.T) {
+	ctx := context.Background()
+	b := newTestBackend(t)
+	dir, _ := seedDisk(t, b, "src")
+	rec, _, err := b.load("src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Ports = []config.Port{{Host: config.PortRange{Start: 8080, End: 8080}, Guest: config.PortRange{Start: 80, End: 80}}}
+	if err := b.save(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"kid1", "kid2"} {
+		if _, err := b.Clone(ctx, "src", name); err != nil {
+			t.Fatal(err)
+		}
+		kid, _, err := b.load(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(kid.Ports) != 0 {
+			t.Errorf("%s inherited port forwards: %v", name, kid.Ports)
+		}
+	}
+	if src, _, _ := b.load("src"); len(src.Ports) != 1 {
+		t.Errorf("source lost its port forwards: %v", src.Ports)
+	}
+}
+
+func TestQEMURestoreFailureKeepsRecordInStep(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs permission checks")
+	}
+	ctx := context.Background()
+	b := newTestBackend(t)
+	dir, _ := seedDisk(t, b, "vm")
+	if err := os.WriteFile(filepath.Join(dir, uefiVarsFile), []byte("vars"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Snapshot(ctx, "vm", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Clone(ctx, "vm", "other"); err != nil { // moves vm onto a newer layer
+		t.Fatal(err)
+	}
+	saved := filepath.Join(snapshotFirmwareDir(dir, "s1"), uefiVarsFile)
+	if err := os.Chmod(saved, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(saved, 0o600) })
+
+	if err := b.Restore(ctx, "vm", "s1"); err == nil {
+		t.Fatal("Restore succeeded despite an unreadable firmware copy")
+	}
+	rec, _, err := b.load("vm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := rec.find("s1")
+	if rec.Base != rec.Snapshots[snap].Layer {
+		t.Errorf("record base %q is stale; disk sits on %q", rec.Base, rec.Snapshots[snap].Layer)
 	}
 }
