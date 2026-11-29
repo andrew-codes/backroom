@@ -793,3 +793,50 @@ func TestVZExecDefaults(t *testing.T) {
 		t.Errorf("exec stream missing secret err = %v", err)
 	}
 }
+
+func TestVZRejectsWhatItCannotHonour(t *testing.T) {
+	ctx := context.Background()
+	v, _ := fixture(t, true)
+	for name, tt := range map[string]struct {
+		edit    func(*config.Config)
+		want    string
+		notImpl bool
+	}{
+		"provision": {func(c *config.Config) { c.Provision = []config.Provision{{Name: "p", Run: "true"}} }, "provision steps", true},
+		"ports": {func(c *config.Config) {
+			c.Ports = []config.Port{{Host: config.PortRange{Start: 8000, End: 8001}, Guest: config.PortRange{Start: 80, End: 81}, Protocol: "tcp"}}
+		}, "port forwards", true},
+		"copy mount": {func(c *config.Config) { c.Mounts[0].Mode = config.MountCopy; c.Mounts[0].ReadOnly = false }, "mounts[0] has mode copy", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := spec("rej-" + strings.ReplaceAll(name, " ", ""))
+			tt.edit(&s.Config)
+			_, err := v.Create(ctx, s)
+			if err == nil || !strings.Contains(err.Error(), tt.want) || errors.Is(err, ErrNotImplemented) != tt.notImpl {
+				t.Fatalf("err = %v", err)
+			}
+			if _, err := os.Stat(v.store.VMDir(s.Config.Name)); err == nil {
+				t.Error("a rejected create left a VM directory")
+			}
+		})
+	}
+}
+
+func TestVZExpandsMountSource(t *testing.T) {
+	ctx := context.Background()
+	v, _ := fixture(t, true)
+	t.Setenv("BR_VZ_SRC", "/srv/x")
+	s := spec("exp")
+	s.Config.Mounts = []config.Mount{{Source: "$BR_VZ_SRC/code", Target: "/w"}}
+	if _, err := v.Create(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if sp, _ := v.store.LoadSpec("exp"); len(sp.Mounts) != 1 || sp.Mounts[0].Source != "/srv/x/code" {
+		t.Errorf("mounts = %+v", sp.Mounts)
+	}
+	s = spec("exp2")
+	s.Config.Mounts = []config.Mount{{Source: "$BR_VZ_UNSET", Target: "/w"}}
+	if _, err := v.Create(ctx, s); err == nil || !strings.Contains(err.Error(), "BR_VZ_UNSET is not defined") {
+		t.Errorf("undefined: %v", err)
+	}
+}

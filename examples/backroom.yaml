@@ -11,12 +11,21 @@ resources:
   memory: 8GiB
   disk: 40GiB
 mounts:
+  # share (the default) shows the host directory live in the guest.
   - source: .
     target: /work
     readonly: true
+  # copy puts a copy in the guest on first boot; later changes stay where they are.
+  # $VAR and ${VAR} expand from the host environment (never a secret).
+  - source: $HOME
+    target: /seed
+    mode: copy
 ports:
   - host: 8080
     guest: 80
+  # A range forwards each host port to the guest port at the same offset.
+  - host: 9000-9009
+    guest: 9000-9009
 env:
   CI: "true"
 workdir: /work
@@ -31,3 +40,9 @@ provision:
   - name: install-tools
     run: apt-get update && apt-get install -y curl
     timeout: 10m
+  - name: warm-cache
+    shell: bash
+    user: builder
+    run: |
+      set -euo pipefail
+      curl -fsS https://example.com > /dev/null

@@ -63,24 +63,52 @@ type Resources struct {
 	Disk   Size `yaml:"disk" json:"disk"`
 }
 
-// Mount shares a host directory into the guest.
+// Mount modes accepted by Mount.Mode.
+const (
+	// MountShare exposes the host directory live: changes show on both sides.
+	MountShare = "share"
+	// MountCopy copies the host directory into the guest once, on first boot.
+	// Later changes on either side stay on that side.
+	MountCopy = "copy"
+)
+
+// Mount brings a host directory into the guest.
 type Mount struct {
-	Source   string `yaml:"source" json:"source"`
-	Target   string `yaml:"target" json:"target"`
+	// Source is a host directory. It may use $VAR or ${VAR} for a defined host
+	// environment variable (never a secret); $$ is a literal dollar sign.
+	Source string `yaml:"source" json:"source"`
+	Target string `yaml:"target" json:"target"`
+	// Mode is "share" (the default) or "copy".
+	Mode     string `yaml:"mode,omitempty" json:"mode,omitempty"`
 	ReadOnly bool   `yaml:"readonly,omitempty" json:"readonly,omitempty"`
 }
 
-// Port forwards a host port to a guest port.
+// Port forwards host ports to guest ports. Host and Guest are each a port or
+// a range of the same length, for example 8000-8010 to 9000-9010.
 type Port struct {
-	Host     int    `yaml:"host" json:"host"`
-	Guest    int    `yaml:"guest" json:"guest"`
-	Protocol string `yaml:"protocol,omitempty" json:"protocol,omitempty"`
+	Host     PortRange `yaml:"host" json:"host"`
+	Guest    PortRange `yaml:"guest" json:"guest"`
+	Protocol string    `yaml:"protocol,omitempty" json:"protocol,omitempty"`
 }
+
+// Shells accepted by Provision.Shell.
+const (
+	ShellSh         = "sh"
+	ShellBash       = "bash"
+	ShellPowerShell = "powershell"
+	ShellCmd        = "cmd"
+)
 
 // Provision is one step run inside the guest after first boot.
 type Provision struct {
-	Name    string            `yaml:"name" json:"name"`
-	Run     string            `yaml:"run" json:"run"`
+	Name string `yaml:"name" json:"name"`
+	Run  string `yaml:"run" json:"run"`
+	// Shell runs Run: sh, bash, powershell or cmd. Empty means sh on a Linux
+	// guest and powershell on a Windows guest.
+	Shell string `yaml:"shell,omitempty" json:"shell,omitempty"`
+	// User runs the step as this guest account; empty means the agent's own
+	// (root). The top-level user is for exec and does not apply here.
+	User    string            `yaml:"user,omitempty" json:"user,omitempty"`
 	Env     map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
 	Timeout Duration          `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 }

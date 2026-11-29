@@ -47,7 +47,7 @@ The config never contains image data, and this repository distributes no images.
 | `resources.cpus` | Virtual CPUs, 1 to 256 | `2` |
 | `resources.memory` | Memory, such as `4GiB` (min `256MiB`) | `2GiB` |
 | `resources.disk` | Disk size, such as `20GiB` (min `1GiB`) | `20GiB` |
-| `mounts` | Host directories shared into the guest (`source`, `target`, `readonly`) | none |
+| `mounts` | Host directories shared into or copied into the guest (`source` with `$VAR`, `target`, `mode`, `readonly`) | none |
 | `ports` | Host to guest forwards (`host`, `guest`, `protocol` of `tcp` or `udp`) | none |
 | `provision` | Ordered steps run after first boot (`name`, `run`, `env`, `timeout`) | none |
 | `env` | Environment variables `exec` sets in the guest | none |

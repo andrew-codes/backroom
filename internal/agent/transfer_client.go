@@ -23,6 +23,17 @@ func newXfer() (string, error) {
 // the rules of cp: into guestPath when it is an existing directory, else as
 // guestPath. The tree is streamed in ChunkSize requests.
 func (c Client) Put(ctx context.Context, hostPath, guestPath string) error {
+	return c.put(ctx, hostPath, guestPath, "")
+}
+
+// PutAs is Put with the copied tree named name instead of after hostPath. With
+// an existing guest directory dir it lands at dir/name, so PutAs(host, "/a",
+// "b") fills /a/b with the contents of host.
+func (c Client) PutAs(ctx context.Context, hostPath, dir, name string) error {
+	return c.put(ctx, hostPath, dir, name)
+}
+
+func (c Client) put(ctx context.Context, hostPath, guestPath, name string) error {
 	if _, err := os.Lstat(hostPath); err != nil {
 		return err
 	}
@@ -31,7 +42,7 @@ func (c Client) Put(ctx context.Context, hostPath, guestPath string) error {
 		return err
 	}
 	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(packTar(pw, hostPath)) }()
+	go func() { pw.CloseWithError(packTar(pw, hostPath, name)) }()
 	defer func() { _ = pr.Close() }()
 
 	br := bufio.NewReaderSize(pr, ChunkSize)

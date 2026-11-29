@@ -110,6 +110,9 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if err != nil {
 		return VM{}, err
 	}
+	if err := checkVZConfig(c); err != nil {
+		return VM{}, err
+	}
 	if _, err := v.store.LoadSpec(id); err == nil {
 		return VM{}, fmt.Errorf("%w: %q; remove it with `backroom down %s`", ErrExists, id, id)
 	}
@@ -177,11 +180,29 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	return VM{ID: id, Name: c.Name}, nil
 }
 
-// vzMounts resolves the definition's mounts to absolute host directories.
+// checkVZConfig rejects the parts of a definition the vz driver cannot honour,
+// so a VM is never created with a setting silently ignored.
+func checkVZConfig(c config.Config) error {
+	switch {
+	case len(c.Provision) > 0:
+		return fmt.Errorf("vz backend: create with provision steps: %w; use backend: qemu for a Linux guest", ErrNotImplemented)
+	case len(c.Ports) > 0:
+		return fmt.Errorf("vz backend: create with port forwards: %w; use backend: qemu for a Linux guest", ErrNotImplemented)
+	}
+	for i, m := range c.Mounts {
+		if m.Mode == config.MountCopy {
+			return fmt.Errorf("vz backend: mounts[%d] has mode copy; vz only shares directories (virtio-fs), so use mode share or backend: qemu for a Linux guest", i)
+		}
+	}
+	return nil
+}
+
+// vzMounts resolves the definition's mounts to absolute host directories,
+// expanding $VAR in each source from the host environment.
 func vzMounts(in []config.Mount) ([]vzstore.Mount, error) {
 	var out []vzstore.Mount
 	for _, m := range in {
-		abs, err := filepath.Abs(m.Source)
+		abs, err := m.ResolveSource()
 		if err != nil {
 			return nil, err
 		}

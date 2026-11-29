@@ -62,6 +62,11 @@ func (c *Config) applyDefaults() {
 	if c.Resources.Disk == 0 {
 		c.Resources.Disk = DefaultDisk
 	}
+	for i := range c.Mounts {
+		if c.Mounts[i].Mode == "" {
+			c.Mounts[i].Mode = MountShare
+		}
+	}
 	for i := range c.Ports {
 		if c.Ports[i].Protocol == "" {
 			c.Ports[i].Protocol = "tcp"

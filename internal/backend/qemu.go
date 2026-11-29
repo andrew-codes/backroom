@@ -72,21 +72,27 @@ type vmRecord struct {
 	Ports     []config.Port `json:"ports,omitempty"`
 	// Exec holds the definition's exec defaults: secret references, not values.
 	Exec config.ExecDefaults `json:"exec,omitzero"`
-	// Mounts are the host directories shared into the guest, with absolute
-	// sources, applied on every boot.
+	// Mounts are the host directories brought into the guest, with absolute
+	// sources. Shares are mounted on every boot; copies are made once.
 	Mounts []vmMount `json:"mounts,omitempty"`
+	// Copied is set once the copy mounts were made on first boot.
+	Copied bool `json:"copied,omitempty"`
 	// Provision are the first-boot steps; Provisioned is set once they all ran.
 	Provision   []config.Provision `json:"provision,omitempty"`
 	Provisioned bool               `json:"provisioned,omitempty"`
 	State       State              `json:"state"`
 }
 
-// vmMount is one host directory shared into the guest.
+// vmMount is one host directory brought into the guest. Mode is share or
+// copy; records from before modes existed have none and are shares.
 type vmMount struct {
 	Source   string `json:"source"`
 	Target   string `json:"target"`
+	Mode     string `json:"mode,omitempty"`
 	ReadOnly bool   `json:"readonly,omitempty"`
 }
+
+func (m vmMount) isCopy() bool { return m.Mode == config.MountCopy }
 
 func (b *qemuBackend) vmDir(id string) string { return filepath.Join(paths.VMs(b.home), id) }
 
@@ -139,6 +145,9 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	}
 	if manifest.GuestOS() == image.OSWindows && len(c.Mounts) > 0 {
 		return VM{}, errors.New("mounts need a Linux guest: Windows has no virtio-9p driver in the image")
+	}
+	if err := checkProvision(manifest.GuestOS(), c.Provision); err != nil {
+		return VM{}, err
 	}
 	mounts, err := resolveMounts(c.Mounts)
 	if err != nil {
@@ -240,6 +249,9 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 		OS:          manifest.GuestOS(),
 	}
 	for i, mt := range rec.Mounts {
+		if mt.isCopy() {
+			continue // copied in by setup, not shared
+		}
 		m.Shares = append(m.Shares, qemu.Share{Tag: qemu.ShareTag(i), Path: mt.Source, ReadOnly: mt.ReadOnly})
 	}
 	if manifest.Kernel != "" {

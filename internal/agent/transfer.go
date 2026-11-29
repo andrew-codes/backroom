@@ -19,10 +19,13 @@ import (
 
 // packTar writes src, a file or a directory tree, to w as a tar stream. It
 // stores regular files and directories; anything else (symlinks, devices,
-// sockets, pipes) is an error, since it cannot be copied meaningfully.
-func packTar(w io.Writer, src string) error {
+// sockets, pipes) is an error, since it cannot be copied meaningfully. The
+// top-level entry is named top, or after src when top is empty.
+func packTar(w io.Writer, src, top string) error {
 	src = filepath.Clean(src)
-	top := filepath.Base(src)
+	if top == "" {
+		top = filepath.Base(src)
+	}
 	tw := tar.NewWriter(w)
 	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

@@ -1,6 +1,6 @@
 # 0011 - Exec defaults and secrets
 
-Status: accepted (captain intent for issue 6). The rest of issue 6 (provision `shell` and `user`, port ranges, mount `$VAR` and `mode`) is not covered here.
+Status: accepted (captain intent for issue 6). The rest of issue 6 is decision 0014.
 
 - Config: `env`, `workdir`, `user` and `secrets[]` (`name` plus one of `from_env`, `from_file`). The file holds references, never values; a secret name also in `env` fails validation.
 - Persistence: `config.ExecDefaults` (`Config.ExecDefaults()`) is stored in each driver's record (`vmRecord.Exec`, `hypervRecord.Exec`, `vzstore.Spec.Exec`). It has secret references only, so `exec <name>` needs no definition file. `config.Load` makes relative `from_file` paths absolute against the definition's directory before they are stored.

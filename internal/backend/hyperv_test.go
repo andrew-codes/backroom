@@ -243,7 +243,7 @@ func TestHyperVCreateRejects(t *testing.T) {
 	}{
 		"mounts":    {mut(func(s *CreateSpec) { s.Config.Mounts = []config.Mount{{Source: "a", Target: "b"}} }), true, ""},
 		"provision": {mut(func(s *CreateSpec) { s.Config.Provision = []config.Provision{{Name: "a", Run: "b"}} }), true, ""},
-		"ports":     {mut(func(s *CreateSpec) { s.Config.Ports = []config.Port{{Host: 1, Guest: 2}} }), true, ""},
+		"ports":     {mut(func(s *CreateSpec) { s.Config.Ports = []config.Port{{Host: config.Single(1), Guest: config.Single(2)}} }), true, ""},
 		"bad name":  {mut(func(s *CreateSpec) { s.Config.Name = "Bad_Name" }), false, "invalid vm name"},
 		"no image":  {mut(func(s *CreateSpec) { s.ImagePath = "" }), false, "no image path"},
 		"no mfst":   {mut(func(s *CreateSpec) { s.ImagePath = t.TempDir() }), false, "manifest"},

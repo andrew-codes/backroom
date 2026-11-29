@@ -96,7 +96,7 @@ func TestParseErrors(t *testing.T) {
 		{"duplicate target", "version: 1\nname: a\nimage: {name: b, tag: t}\nmounts: [{source: a, target: /w}, {source: b, target: /w}]\n", "duplicate target"},
 		{"bad port", "version: 1\nname: a\nimage: {name: b, tag: t}\nports: [{host: 0, guest: 70000}]\n", "ports[0].host"},
 		{"bad protocol", "version: 1\nname: a\nimage: {name: b, tag: t}\nports: [{host: 1, guest: 2, protocol: sctp}]\n", "protocol"},
-		{"duplicate port", "version: 1\nname: a\nimage: {name: b, tag: t}\nports: [{host: 1, guest: 2}, {host: 1, guest: 3}]\n", "forwarded twice"},
+		{"duplicate port", "version: 1\nname: a\nimage: {name: b, tag: t}\nports: [{host: 1, guest: 2}, {host: 1, guest: 3}]\n", "overlaps"},
 		{"step missing fields", "version: 1\nname: a\nimage: {name: b, tag: t}\nprovision: [{}]\n", "provision[0].name"},
 		{"step missing run", "version: 1\nname: a\nimage: {name: b, tag: t}\nprovision: [{name: x}]\n", "provision[0].run"},
 		{"duplicate step", "version: 1\nname: a\nimage: {name: b, tag: t}\nprovision: [{name: x, run: a}, {name: x, run: b}]\n", "duplicate step"},

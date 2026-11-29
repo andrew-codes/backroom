@@ -77,36 +77,8 @@ func (c *Config) Validate() error {
 		add("resources.disk: must be at least 1GiB, got %s", c.Resources.Disk)
 	}
 
-	targets := map[string]bool{}
-	for i, m := range c.Mounts {
-		if m.Source == "" {
-			add("mounts[%d].source: required", i)
-		}
-		if !strings.HasPrefix(m.Target, "/") {
-			add("mounts[%d].target: %q must be an absolute guest path", i, m.Target)
-		} else if targets[m.Target] {
-			add("mounts[%d].target: duplicate target %q", i, m.Target)
-		}
-		targets[m.Target] = true
-	}
-
-	seenPorts := map[string]bool{}
-	for i, pt := range c.Ports {
-		if pt.Host < 1 || pt.Host > 65535 {
-			add("ports[%d].host: must be 1-65535, got %d", i, pt.Host)
-		}
-		if pt.Guest < 1 || pt.Guest > 65535 {
-			add("ports[%d].guest: must be 1-65535, got %d", i, pt.Guest)
-		}
-		if pt.Protocol != "tcp" && pt.Protocol != "udp" {
-			add("ports[%d].protocol: must be tcp or udp, got %q", i, pt.Protocol)
-		}
-		key := fmt.Sprintf("%s/%d", pt.Protocol, pt.Host)
-		if seenPorts[key] {
-			add("ports[%d]: host port %s is forwarded twice", i, key)
-		}
-		seenPorts[key] = true
-	}
+	p = append(p, c.validateMounts()...)
+	p = append(p, c.validatePorts()...)
 
 	steps := map[string]bool{}
 	for i, s := range c.Provision {
@@ -118,6 +90,14 @@ func (c *Config) Validate() error {
 		steps[s.Name] = true
 		if strings.TrimSpace(s.Run) == "" {
 			add("provision[%d].run: required", i)
+		}
+		switch s.Shell {
+		case "", ShellSh, ShellBash, ShellPowerShell, ShellCmd:
+		default:
+			add("provision[%d].shell: %q must be sh, bash, powershell or cmd", i, s.Shell)
+		}
+		if s.User != "" && !userPattern.MatchString(s.User) {
+			add("provision[%d].user: %q must be a user name or numeric id", i, s.User)
 		}
 		if s.Timeout < 0 {
 			add("provision[%d].timeout: must not be negative", i)
