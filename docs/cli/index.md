@@ -41,6 +41,7 @@ Errors go to stderr. With `--output json` they look like this:
 | Command | Status | Purpose |
 | --- | --- | --- |
 | `version` | works | Print version, commit, build date and platform |
+| `doctor` | works | Check which backends are ready on this host and what to install when one is not |
 | `config validate [file]` | works | Validate a VM definition |
 | `image ls` | works | List images in the local image store |
 | `image import <file\|url> <name>[:tag]` | works | Verify and add an image bundle to the local store |
@@ -96,6 +97,46 @@ Creates a throwaway VM from the definition file, starts it, runs one command and
 - The VM is deleted whether the command succeeds, fails or the run is interrupted with Ctrl-C or SIGTERM. An interrupt stops the command, keeps the output shown so far and exits 130. If the delete itself fails, the error names the VM so you can run `backroom down <name>`.
 - `--keep` skips the delete and prints the VM name on stderr, for inspecting a failure.
 - Like `exec`, `run` has no stdin and no TTY, and flags after `--` belong to the guest command. It also applies the definition's `env`, `secrets`, `workdir` and `user` the same way; `--env` and `--dir` override them, and there is no `--user`.
+
+### doctor
+
+```sh
+backroom doctor
+backroom doctor --output json
+```
+
+Checks every backend this OS offers and says whether it is ready, with the reason and the exact fix for anything missing. It only reads the host and changes nothing, so run it first on a new machine or in a script before `up`.
+
+- Linux: `qemu` (the `qemu-system` binary for the host architecture, `qemu-img`, access to `/dev/kvm`).
+- macOS: `vz` (Apple silicon, macOS 13 or newer, `backroom-vzhost` next to `backroom` and signed with the `com.apple.security.virtualization` entitlement, Rosetta) and `qemu` (`qemu-system-aarch64`, `qemu-img`).
+- Windows: `hyperv` (Windows PowerShell, the Hyper-V service, Administrator or Hyper-V Administrators rights).
+
+Each check is `required` or optional. A missing required check makes its backend `NOT READY`. A missing optional check only warns, and says what it is for: `/dev/kvm` (without it guests run under slow software emulation), `swtpm`, the arm64 UEFI firmware and `packer` (Windows guests and building their images), the other `qemu-system` architecture, and Rosetta.
+
+The exit code is 0 when at least one backend is ready and 1 when none is, so a script can gate on it. With `--output json` the report goes to stdout in both cases:
+
+```json
+{
+  "os": "darwin",
+  "arch": "arm64",
+  "ready": true,
+  "backends": [
+    {
+      "name": "vz",
+      "default": true,
+      "ready": false,
+      "reason": "backroom-vzhost: backroom-vzhost not found next to backroom or on PATH",
+      "checks": [
+        {"name": "backroom-vzhost", "status": "fail", "required": true,
+         "detail": "backroom-vzhost not found next to backroom or on PATH",
+         "hint": "make build  # builds and signs bin/backroom-vzhost; keep it next to backroom or set BACKROOM_VZHOST"}
+      ]
+    }
+  ]
+}
+```
+
+`status` is `ok`, `warn` or `fail`. `hint` is present on every check that is not `ok` and has a known fix. `default` marks the backend `up` uses when the definition sets no `backend`.
 
 ### screenshot
 
