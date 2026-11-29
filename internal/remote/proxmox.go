@@ -453,11 +453,11 @@ func (c *Proxmox) Create(ctx context.Context, spec CreateSpec) error {
 		return err
 	}
 	if err := c.do(ctx, http.MethodPost, c.nodePath("/qemu"), c.createParams(spec, vmid, file)); err != nil {
-		c.cleanup(vmid)
+		c.cleanup(vmid, spec.Name)
 		return fmt.Errorf("create guest %q: %w", spec.Name, err)
 	}
 	if err := c.growDisk(ctx, vmid, spec.DiskBytes); err != nil {
-		c.cleanup(vmid)
+		c.cleanup(vmid, spec.Name)
 		return fmt.Errorf("grow disk of %q: %w", spec.Name, err)
 	}
 	return nil
@@ -492,9 +492,18 @@ func (c *Proxmox) createParams(spec CreateSpec, vmid int, file string) url.Value
 
 // cleanup removes a half-created guest. It runs on a detached context so a
 // cancelled create still cleans up, and its own failure is only best effort.
-func (c *Proxmox) cleanup(vmid int) {
+// It only removes a guest still named name, so a vmid another run claimed first
+// is left alone.
+func (c *Proxmox) cleanup(vmid int, name string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	var cfg map[string]any
+	if err := c.get(ctx, c.vmPath(vmid, "/config"), nil, &cfg); err != nil {
+		return
+	}
+	if got, _ := cfg["name"].(string); got != name {
+		return
+	}
 	_ = c.do(ctx, http.MethodDelete, c.vmPath(vmid, ""), url.Values{"purge": {"1"}, "destroy-unreferenced-disks": {"1"}})
 }
 
@@ -746,13 +755,13 @@ func (c *Proxmox) Clone(ctx context.Context, name, newName string, labels Labels
 	}
 	if err := c.do(ctx, http.MethodPost, c.vmPath(src.VMID, "/clone"),
 		url.Values{"newid": {strconv.Itoa(id)}, "name": {newName}, "full": {"1"}}); err != nil {
-		c.cleanup(id)
+		c.cleanup(id, newName)
 		return fmt.Errorf("clone %q: %w", name, vmErr(err, name))
 	}
 	// The clone carries the source's tags; replace them with the new labels.
 	if err := c.do(ctx, http.MethodPut, c.vmPath(id, "/config"),
 		url.Values{"tags": {strings.Join(labels.Tags(), ";")}}); err != nil {
-		c.cleanup(id)
+		c.cleanup(id, newName)
 		return fmt.Errorf("label clone %q: %w", newName, err)
 	}
 	return nil

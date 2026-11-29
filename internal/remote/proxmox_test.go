@@ -271,7 +271,11 @@ func (f *fakePVE) vmCall(w http.ResponseWriter, r *http.Request, id int, rest st
 		delete(f.vms, id)
 		reply(w, f.upid("qmdestroy", id))
 	case rest == "/config" && r.Method == http.MethodGet:
-		reply(w, vm.cfg)
+		cfg := map[string]string{"name": vm.name}
+		for k, v := range vm.cfg {
+			cfg[k] = v
+		}
+		reply(w, cfg)
 	case rest == "/config" && r.Method == http.MethodPut:
 		vm.tags = r.PostForm.Get("tags")
 		reply(w, nil)
@@ -754,6 +758,20 @@ func TestProxmoxClone(t *testing.T) {
 	}
 	if f.byName("other") != nil {
 		t.Error("failed clone left a guest")
+	}
+}
+
+func TestProxmoxCleanupSparesForeignGuest(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	vm := f.add(&fakeVM{id: 900, name: "winner", tags: ""})
+	c.cleanup(900, "loser")
+	if f.byName("winner") == nil {
+		t.Fatal("cleanup destroyed a guest it does not own")
+	}
+	c.cleanup(vm.id, "winner")
+	if f.byName("winner") != nil {
+		t.Error("cleanup left its own guest")
 	}
 }
 

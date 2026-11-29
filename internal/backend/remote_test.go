@@ -519,6 +519,12 @@ func TestRemoteStartFailures(t *testing.T) {
 		case "Status":
 			_, err = b.Status(ctx, "ghost")
 		}
+		if op == "Delete" {
+			if err != nil {
+				t.Errorf("Delete on a missing guest = %v", err)
+			}
+			continue
+		}
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s on a missing guest = %v", op, err)
 		}

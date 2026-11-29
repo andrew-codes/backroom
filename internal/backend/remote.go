@@ -320,6 +320,11 @@ func (b *remoteBackend) StopGraceful(ctx context.Context, id string, grace time.
 // gone from the hypervisor is not an error; only the record is cleaned up.
 func (b *remoteBackend) Delete(ctx context.Context, id string) error {
 	if _, err := b.guest(ctx, id); err != nil {
+		if errors.Is(err, ErrNotFound) && remoteNamePattern.MatchString(id) {
+			if _, herr := b.host.Get(ctx, id); errors.Is(herr, remote.ErrNotFound) {
+				return os.RemoveAll(b.dir(id))
+			}
+		}
 		return err
 	}
 	if err := b.host.Delete(ctx, id); err != nil && !errors.Is(err, remote.ErrNotFound) {
