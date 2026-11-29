@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/andrew-codes/backroom/internal/backend"
+	"github.com/andrew-codes/backroom/internal/remote"
 )
 
 func newReapCmd(d Deps, opts *options) *cobra.Command {
@@ -27,6 +28,11 @@ func newReapCmd(d Deps, opts *options) *cobra.Command {
 			rp, ok := b.(backend.Reaper)
 			if !ok {
 				return fmt.Errorf("reap: the %s backend has no remote guests: %w", b.Name(), backend.ErrNotImplemented)
+			}
+			if ro.Owner != "" {
+				if ro.Owner = remote.CleanOwner(ro.Owner); ro.Owner == "" {
+					return errors.New("reap: --owner has no letters or digits to match an owner label")
+				}
 			}
 			if ro.All && ro.Owner == "" {
 				return errors.New("reap: --all takes every guest of every owner; add --owner <name> (see the owner column of `reap --dry-run`) to say whose")

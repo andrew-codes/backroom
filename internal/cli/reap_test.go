@@ -68,6 +68,21 @@ func TestReapJSONAndEmpty(t *testing.T) {
 	}
 }
 
+func TestReapOwnerIsNormalized(t *testing.T) {
+	rb := &reapBackend{Backend: backend.NewStub("x")}
+	if code, _, errText := execWith(t, reapDeps(rb), "reap", "--owner", "CI_Bot", "--dry-run"); code != ExitOK {
+		t.Fatalf("code %d, %q", code, errText)
+	}
+	if rb.opts.Owner != "ci-bot" {
+		t.Errorf("owner = %q, want the label form ci-bot", rb.opts.Owner)
+	}
+	rb.opts = backend.ReapOptions{Owner: "untouched"}
+	code, _, errText := execWith(t, reapDeps(rb), "reap", "--owner", "!!!", "--all")
+	if code != ExitError || !strings.Contains(errText, "--owner") || rb.opts.Owner != "untouched" {
+		t.Errorf("an owner that cleans to nothing must not sweep everyone: code %d, %q, opts %+v", code, errText, rb.opts)
+	}
+}
+
 func TestReapErrors(t *testing.T) {
 	// --all without --owner is refused before anything is deleted.
 	rb := &reapBackend{Backend: backend.NewStub("x")}
