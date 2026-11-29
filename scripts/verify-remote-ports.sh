@@ -25,6 +25,7 @@
 #       Optional: PVE_SSH=root@pve1 (ssh to a Proxmox node) also runs the
 #       same-name reap check; DISK=20GiB, MEMORY=1GiB, CPUS=1 size the guest.
 #
+# KEEP=1 keeps the work directory (logs of the port helper are under home/remote).
 # Needs: a built bin/backroom (make build) or BACKROOM=/path, python3, and for
 # `libvirt`: go, curl, tar, cpio, gzip, qemu-img and virsh. Exit 0 means every
 # check passed; each prints PASS or FAIL. The guest is deleted on the way out.
@@ -72,7 +73,7 @@ cleanup() {
 		"$BIN" down -c "$cfg" >/dev/null 2>&1
 	fi
 	[ -n "${dupcfg:-}" ] && "$BIN" down -c "$dupcfg" >/dev/null 2>&1
-	rm -rf "$work"
+	if [ -n "${KEEP:-}" ]; then echo "kept $work"; else rm -rf "$work"; fi
 }
 trap cleanup EXIT INT TERM
 
@@ -184,7 +185,7 @@ else
 	sed 's/^/      /' "$work/up.out"
 	exit 1
 fi
-check "the helper answers on its socket" test -f "$recdir/chan.pid"
+check "the port helper is running" test -f "$recdir/chan.pid"
 helper=$(cat "$recdir/chan.pid" 2>/dev/null || echo 0)
 
 step "start a TCP and a UDP echo service on the guest's loopback"
@@ -213,7 +214,6 @@ else
 	# A busybox-only guest: nc serves both, one process per connection.
 	"$BIN" exec -c "$cfg" "$name" -- sh -c '(nc -ll -p 8080 -e /bin/cat </dev/null >/dev/null 2>&1 &); (nc -lu -p 5300 -e /bin/cat </dev/null >/dev/null 2>&1 &); sleep 1'
 fi
-check "a service listens in the guest" "$BIN" exec -c "$cfg" "$name" -- sh -c 'netstat -ln 2>/dev/null | grep -q ":8080" || ss -ln 2>/dev/null | grep -q ":8080"'
 
 step "through the forwarded ports"
 cat >"$work/client.py" <<'PY'

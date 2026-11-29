@@ -272,6 +272,33 @@ func writeChanReady(path string, err error) error {
 	return err
 }
 
+// agentReadyTimeout is how long the helper keeps asking the agent what it
+// supports. A console can swallow the first bytes written after it attaches,
+// so one ping may go unanswered; WaitReady-style retries settle that.
+var agentReadyTimeout = 90 * time.Second
+
+// agentFeatures pings until the agent answers, with a short timeout per try,
+// and returns the features it advertises.
+func agentFeatures(ctx context.Context, c agent.Client, total time.Duration) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, total)
+	defer cancel()
+	var last error
+	for {
+		tctx, tcancel := context.WithTimeout(ctx, 5*time.Second)
+		feats, err := c.Features(tctx)
+		tcancel()
+		if err == nil {
+			return feats, nil
+		}
+		last = err
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("no answer after %s: %w", total, last)
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
 // serveChannel holds the guest's console through a broker, serves the other
 // commands on o.Sock and forwards o.Forwards through tunnels.
 func serveChannel(ctx context.Context, host remote.Host, o chanOptions) error {
@@ -297,9 +324,7 @@ func serveChannel(ctx context.Context, host remote.Host, o chanOptions) error {
 
 	client := agent.Client{Dial: broker.Dial}
 	if len(o.Forwards) > 0 {
-		fctx, fcancel := context.WithTimeout(ctx, 60*time.Second)
-		feats, err := client.Features(fctx)
-		fcancel()
+		feats, err := agentFeatures(ctx, client, agentReadyTimeout)
 		if err != nil {
 			return writeChanReady(o.Ready, fmt.Errorf("reach the guest agent: %w", err))
 		}

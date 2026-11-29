@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -454,5 +455,26 @@ func TestExecChannelUsesAShortSocketForALongRecordDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(sock); !errors.Is(err, os.ErrNotExist) {
 		t.Error("the fallback socket is left behind")
+	}
+}
+
+// A console can swallow what is written just after it attaches, so the helper
+// asks again instead of failing on the first unanswered ping.
+func TestAgentFeaturesRetriesUntilTheAgentAnswers(t *testing.T) {
+	tries := 0
+	c := agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
+		tries++
+		if tries < 3 {
+			return nil, errors.New("console not attached yet")
+		}
+		return agentDial(ctx, "web")
+	}}
+	feats, err := agentFeatures(context.Background(), c, 30*time.Second)
+	if err != nil || !slices.Contains(feats, agent.FeatureTunnel) || tries != 3 {
+		t.Fatalf("features = %v, %v after %d tries", feats, err, tries)
+	}
+	dead := agent.Client{Dial: func(context.Context) (io.ReadWriteCloser, error) { return nil, errors.New("no console") }}
+	if _, err := agentFeatures(context.Background(), dead, 600*time.Millisecond); err == nil || !strings.Contains(err.Error(), "no console") {
+		t.Errorf("a console that never works = %v", err)
 	}
 }
