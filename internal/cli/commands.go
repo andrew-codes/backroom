@@ -304,6 +304,9 @@ func newExecCmd(d Deps, opts *options) *cobra.Command {
 			"With --output json, stdout carries one {exit_code, stdout, stderr} document once the command ends or is interrupted; the exit code is still propagated.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
+			if err := checkTTYOutput(opts); err != nil {
+				return err
+			}
 			// With flag parsing stopped at the VM name, a separating "--" is
 			// still in args.
 			command := args[1:]

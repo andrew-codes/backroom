@@ -43,6 +43,15 @@ func terminalSize(files ...*os.File) backend.TermSize {
 	return backend.TermSize{}
 }
 
+// checkTTYOutput rejects -t with --output json; it needs only the flags, so
+// callers run it before any backend work.
+func checkTTYOutput(opts *options) error {
+	if opts.tty && opts.output == formatJSON {
+		return errors.New("--tty cannot be combined with --output json")
+	}
+	return nil
+}
+
 // prepareInput connects the CLI's stdin and terminal to req, right before the
 // command starts, and returns what undoes it.
 //
@@ -55,8 +64,8 @@ func prepareInput(ctx context.Context, d Deps, opts *options, req *backend.ExecR
 	restore = func() {}
 	in := terminalFile(d.In)
 	if opts.tty {
-		if opts.output == formatJSON {
-			return restore, errors.New("--tty cannot be combined with --output json")
+		if err := checkTTYOutput(opts); err != nil {
+			return restore, err
 		}
 		req.TTY = true
 		out := terminalFile(d.Out)

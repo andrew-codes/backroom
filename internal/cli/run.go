@@ -56,6 +56,9 @@ func newRunCmd(d Deps, opts *options) *cobra.Command {
 			"With --keep the VM is left running and its name is printed on stderr.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkTTYOutput(opts); err != nil {
+				return err
+			}
 			command := args
 			if command[0] == "--" {
 				command = command[1:]
