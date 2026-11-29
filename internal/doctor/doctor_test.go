@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -155,7 +156,7 @@ func darwinHost() *fakeHost {
 	return &fakeHost{
 		os: "darwin", arch: "arm64", exe: "/opt/bk/backroom",
 		tools:   tools("qemu-system-aarch64", "qemu-img", "swtpm", "packer"),
-		paths:   map[string]bool{"/opt/bk/backroom-vzhost": true, rosettaRuntime: true},
+		paths:   map[string]bool{filepath.Join("/opt/bk", "backroom-vzhost"): true, rosettaRuntime: true},
 		outputs: map[string]string{"sw_vers": "15.1\n", "codesign": "<key>" + vzEntKey + "</key>"},
 		uefi:    true,
 	}
@@ -262,7 +263,7 @@ func TestDarwinVZFailures(t *testing.T) {
 	})
 	t.Run("no rosetta", func(t *testing.T) {
 		h := darwinHost()
-		h.paths = map[string]bool{"/opt/bk/backroom-vzhost": true}
+		h.paths = map[string]bool{filepath.Join("/opt/bk", "backroom-vzhost"): true}
 		b := backendNamed(t, Run(context.Background(), h), "vz")
 		c := find(t, b, "rosetta")
 		if !b.Ready || c.Status != StatusWarn || !strings.Contains(c.Hint, "install-rosetta") {
