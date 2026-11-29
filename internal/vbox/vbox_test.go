@@ -292,31 +292,6 @@ func TestParseHelpers(t *testing.T) {
 	if StateOf("a=1\nVMState=\"running\"\n") != "running" || StateOf("none") != "" {
 		t.Error("StateOf")
 	}
-	snaps := "SnapshotName=\"base\"\nSnapshotUUID=\"u\"\nSnapshotName-1=\"child\"\nSnapshotName-1-1=\"leaf\"\nCurrentSnapshotName=\"leaf\"\n"
-	if got := ParseSnapshots(snaps); !reflect.DeepEqual(got, []string{"base", "child", "leaf"}) {
-		t.Errorf("ParseSnapshots = %q", got)
-	}
-}
-
-func TestHostSnapshotsAndVersion(t *testing.T) {
-	ctx := context.Background()
-	r := desktop.Ref{ID: "web"}
-	f := &fakeRunner{replies: map[string][]reply{"snapshot backroom-web list": {{out: "SnapshotName=\"a\"\n"}}, "--version": {{out: "7.1.4r165100\n"}}}}
-	m := newManage(f)
-	if got, err := m.HostSnapshots(ctx, r); err != nil || !reflect.DeepEqual(got, []string{"a"}) {
-		t.Errorf("HostSnapshots = %v, %v", got, err)
-	}
-	if v, err := m.Version(ctx); err != nil || v != "7.1.4r165100" {
-		t.Errorf("Version = %q, %v", v, err)
-	}
-	f = &fakeRunner{replies: map[string][]reply{"snapshot": {{err: failure("This machine does not have any snapshots")}}}}
-	if got, err := newManage(f).HostSnapshots(ctx, r); err != nil || got != nil {
-		t.Errorf("no snapshots: %v, %v", got, err)
-	}
-	f = &fakeRunner{replies: map[string][]reply{"snapshot": {{err: failure("other")}}}}
-	if _, err := newManage(f).HostSnapshots(ctx, r); err == nil {
-		t.Error("other failures are reported")
-	}
 }
 
 func TestClone(t *testing.T) {

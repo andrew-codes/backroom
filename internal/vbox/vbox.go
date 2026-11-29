@@ -391,33 +391,3 @@ func (m *Manage) Keys(ctx context.Context, r desktop.Ref, presses []input.Press)
 func (m *Manage) Pointer(context.Context, desktop.Ref, int, int, int) error {
 	return fmt.Errorf("virtualbox: pointer input: VBoxManage cannot move the guest pointer without the host's: %w", desktop.ErrNotSupported)
 }
-
-// ParseSnapshots returns the snapshot names in `snapshot list --machinereadable`
-// output, in the order VirtualBox prints them (oldest first).
-func ParseSnapshots(out string) []string {
-	var names []string
-	for _, p := range kv(out) {
-		if p[0] == "SnapshotName" || strings.HasPrefix(p[0], "SnapshotName-") {
-			names = append(names, p[1])
-		}
-	}
-	return names
-}
-
-// HostSnapshots lists a VM's snapshot names; a VM with none is an empty list.
-func (m *Manage) HostSnapshots(ctx context.Context, r desktop.Ref) ([]string, error) {
-	out, err := m.run(ctx, "snapshot", HostName(r.ID), "list", "--machinereadable")
-	if err != nil {
-		if strings.Contains(hostcmd.Output(err), "does not have any snapshots") {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return ParseSnapshots(out), nil
-}
-
-// Version is the VBoxManage version string, such as 7.1.4r165100.
-func (m *Manage) Version(ctx context.Context) (string, error) {
-	out, err := m.run(ctx, "--version")
-	return strings.TrimSpace(out), err
-}
