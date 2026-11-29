@@ -81,6 +81,7 @@ func Run(ctx context.Context, h Host) Report {
 		r.Backends = []Backend{
 			finish(config.BackendVZ, true, checkVZ(ctx, h)),
 			finish(config.BackendQEMU, false, checkQEMU(h)),
+			finish(config.BackendContainer, false, checkContainer(ctx, h)),
 		}
 	case "windows":
 		r.Backends = []Backend{finish(config.BackendHyperV, true, checkHyperV(ctx, h))}
@@ -134,6 +135,63 @@ func tool(h Host, name, hint string) Check {
 		return missing(name, name+" not found on PATH", hint)
 	}
 	return ok(name, p)
+}
+
+// minContainerMacOS is the oldest macOS that runs Apple's container tool: it
+// needs the networking of macOS 26.
+const minContainerMacOS = 26
+
+// containerHint says how to get the container tool.
+const containerHint = "download the signed installer from https://github.com/apple/container/releases and run it, then `container system start`"
+
+// checkContainer is the check list for the container backend: Apple silicon,
+// macOS 26, the container tool and its running system services.
+func checkContainer(ctx context.Context, h Host) []Check {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var checks []Check
+	if h.Arch() != "arm64" {
+		checks = append(checks, missing("apple-silicon", "the container backend needs an Apple silicon Mac, this is "+h.Arch(), "use the qemu backend or another host"))
+	} else {
+		checks = append(checks, ok("apple-silicon", "arm64"))
+	}
+	checks = append(checks, containerMacOSCheck(ctx, h))
+	tool, path := "container", h.Getenv("BACKROOM_CONTAINER")
+	if path != "" {
+		tool = path
+		if !h.Exists(path) {
+			return append(checks, missing("container", "BACKROOM_CONTAINER="+path+" does not exist", containerHint))
+		}
+	} else {
+		var err error
+		if path, err = h.LookPath("container"); err != nil {
+			return append(checks, missing("container", "container not found on PATH", containerHint))
+		}
+	}
+	checks = append(checks, ok("container", path))
+	if out, err := h.Output(ctx, tool, "system", "status"); err != nil {
+		detail := "the container system services are not running"
+		if t := strings.TrimSpace(out); t != "" {
+			detail += ": " + t
+		}
+		checks = append(checks, missing("container-system", detail, "container system start"))
+	} else {
+		checks = append(checks, ok("container-system", "running"))
+	}
+	return checks
+}
+
+func containerMacOSCheck(ctx context.Context, h Host) Check {
+	out, err := h.Output(ctx, "sw_vers", "-productVersion")
+	ver := strings.TrimSpace(out)
+	if err != nil || ver == "" {
+		return missing("macos-version", "could not read the macOS version with sw_vers", "")
+	}
+	major, _ := strconv.Atoi(strings.SplitN(ver, ".", 2)[0])
+	if major < minContainerMacOS {
+		return missing("macos-version", fmt.Sprintf("macOS %s is too old for the container tool, need %d or newer", ver, minContainerMacOS), "update macOS")
+	}
+	return ok("macos-version", "macOS "+ver)
 }
 
 func checkQEMU(h Host) []Check {

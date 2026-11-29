@@ -7,5 +7,9 @@ import "github.com/andrew-codes/backroom/internal/config"
 // optionalDrivers are the drivers besides the platform default that this
 // platform can offer to a definition's backend field.
 func optionalDrivers() map[string]Factory {
-	return map[string]Factory{config.BackendQEMU: newQEMUDefault}
+	out := map[string]Factory{config.BackendQEMU: newQEMUDefault}
+	for name, f := range containerDrivers() {
+		out[name] = f
+	}
+	return out
 }

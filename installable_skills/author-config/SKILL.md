@@ -9,12 +9,13 @@ description: Use when you must write or fix a backroom.yaml - the VM definition 
 
 ## Which backend and guest
 
-The `backend` field picks the driver per guest: `vz`, `hyperv` or `qemu`. Leave it out for the host default.
+The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu` or `container`. Leave it out for the host default.
 
 | Host | Guest | Backend | Default |
 | --- | --- | --- | --- |
 | macOS (Apple silicon) | macOS, arm64 Linux | `vz` | yes |
 | macOS (Apple silicon) | arm64 Linux, Windows 11 ARM64 | `qemu` | set `backend: qemu` |
+| macOS 26 (Apple silicon) | Linux from an OCI image (`image.name` is a registry reference) | `container` | set `backend: container`. No screenshot or input, no `network: none`. Not run live for this guide |
 | Linux | amd64 or arm64 Linux | `qemu` | yes |
 | Windows | Windows or Linux x86-64 (vhdx image) | `hyperv` | yes |
 

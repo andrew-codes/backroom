@@ -15,6 +15,7 @@
 - [CLI reference](docs/cli/index.md): commands, flags, exit codes
 - [Backends](docs/backends/index.md): what works on each host
 - [Linux guests on a Mac](docs/backends/linux-on-macos.md)
+- [Linux guests with Apple's container tool](docs/backends/container.md)
 - [Config versus image](docs/concepts/config-versus-image.md): the config schema
 - [Snapshots and branches](docs/concepts/snapshots-and-branches.md)
 - [Images](docs/images/index.md)
