@@ -22,15 +22,6 @@ func deadline(t *testing.T) context.Context {
 	return ctx
 }
 
-// deadline bounds one test, so a hung console fails that test quickly instead of
-// running into the go test timeout of the whole package.
-func deadline(t *testing.T) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	t.Cleanup(cancel)
-	return ctx
-}
-
 func TestConPTYAdvertisedAndRunsACommand(t *testing.T) {
 	found := false
 	for _, f := range features() {
