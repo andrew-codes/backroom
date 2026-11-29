@@ -234,8 +234,9 @@ type Reconciler interface {
 }
 
 // StateSaver is implemented by drivers that can save a running VM's memory and
-// device state to disk, so the VM survives `down`-less restarts: a host
-// reboot, the owning process dying, or backroom being upgraded. It is optional
+// device state to disk, so the VM survives a host
+// reboot, the owning process dying, or backroom being upgraded (not `down`, which
+// deletes the VM, its disk and the saved state). It is optional
 // on purpose: a driver without it makes `pause --save` fail with
 // ErrNotSupported (the docs list which drivers have it).
 //
