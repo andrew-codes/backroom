@@ -5,7 +5,7 @@ description: Use when you need several backroom VMs at once - parallel test runs
 
 # Run several guests in parallel
 
-Three patterns, from simplest to most flexible. All were run live against an arm64 Linux guest on `vz` on a Mac.
+Three patterns, from simplest to most flexible. All were run live against an arm64 Linux guest on `vz` on a Mac, on the repo's disk-backed image (`make linux-arm64-disk-image`), so guest state is real.
 
 ## Which backend and guest
 
@@ -20,7 +20,7 @@ Three patterns, from simplest to most flexible. All were run live against an arm
 | Windows | Windows, Linux x86-64 | `hyperv` | needs an elevated session. Not run live for this guide |
 | Windows | Linux | `wsl2` | guests share one VM and kernel; a snapshot or branch is a full copy. Not run live for this guide |
 
-Verified live: Linux on `vz`. Others come from the project docs.
+Verified live: Linux on `vz`, including all three patterns on the disk-backed image. The same image also passed snapshot, restore and branch on `qemu`. Others come from the project docs.
 
 ## Prerequisites
 
@@ -68,7 +68,7 @@ Rules:
 - `restore <snapshot> [vm]` puts the disk back and leaves the VM stopped; run `up <vm>` after. A snapshot belongs to the VM it was taken on, so `restore base lx1-b` fails with `snapshot not found` when `base` was made on another VM.
 - Snapshots hold the disk only, never memory or processes. A branch boots fresh.
 - Branches share hostname, machine id and SSH host keys with the source. Regenerate what must be unique before running them on one network.
-- A disk-less image (such as the repo's minimal arm64 Linux image, which runs from an initramfs) keeps nothing across snapshot and restore. Use an image with a real disk when you need state to persist. Not run live here: snapshot state persistence on a disk image.
+- A disk-less image (such as the repo's minimal arm64 Linux image, which runs from an initramfs) keeps nothing across snapshot and restore. Use an image with a real disk when you need state to persist, such as the repo's `make linux-arm64-disk-image`. Verified on that image: a file written before `snapshot create` was in `w1` and `w2`, each branch's own write stayed out of the other, and `restore` dropped writes made after the snapshot.
 
 ## Pattern 3: separate definitions
 

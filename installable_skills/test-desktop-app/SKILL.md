@@ -28,9 +28,9 @@ Do not use it for work a plain process can do. Use the host directly.
 | Windows | Windows or Linux x86-64 | `hyperv` | up, exec, screenshot, input, mounts, provision, ports. No `cp`. Needs an elevated session |
 | Windows | Linux, host architecture | `wsl2` (`backend: wsl2`) | no display: `screenshot` and `input` fail with `not_supported`, so it cannot test a desktop app. Use it for command-line work, see `docs/backends/wsl2.md` |
 
-Verified live for this guide: an arm64 Linux guest on `vz` on a Mac. macOS guests, Windows guests and Hyper-V were not run (they need images or a Windows host); their rows come from the project docs. Hyper-V `input` is unit-tested but has not been run against a real guest.
+Verified live for this guide: an arm64 Linux guest on `vz` on a Mac, including a real X11 desktop session on the repo's disk-backed image (`make linux-arm64-disk-image`): `up --wait`, launching `xcalc` as an unprivileged user, `screenshot` showing the window, and `input move` plus `input click` computing 7 x 6 = 42 in it, checked in a second screenshot. The same image also boots on `qemu` (`backend: qemu`) and its screenshot shows the same session. macOS guests, Windows guests and Hyper-V were not run (they need images or a Windows host); their rows come from the project docs. Hyper-V `input` is unit-tested but has not been run against a real guest.
 
-Known limits: the image bundle comes from you (backroom ships none; the repo can build a minimal arm64 Linux console image with `make linux-arm64-image`, which has no desktop, so use a guest image that has the display stack your app needs). `input type` assumes a US layout. On `vz` only the left mouse button works. Windows guests take `exec -t` (ConPTY, needs an image with a current agent) and reject `user`. The guest display is fixed at 1280 by 800 on `vz` Linux guests.
+Known limits: the image bundle comes from you (backroom ships none; the repo can build a minimal arm64 Linux console image with `make linux-arm64-image`, which has no desktop and keeps no state, and a disk-backed arm64 Linux image with Xorg, `xterm`, `xcalc` and a `builder` user with `make linux-arm64-disk-image`; otherwise use a guest image that has the display stack your app needs). `input type` assumes a US layout. On `vz` only the left mouse button works. Windows guests take `exec -t` (ConPTY, needs an image with a current agent) and reject `user`. The guest display is fixed at 1280 by 800 on `vz` Linux guests.
 
 ## Prerequisites
 
@@ -62,7 +62,7 @@ Use `--output json` everywhere you parse results. Take the VM name from `name:` 
    - Live host directory: `mode: share` (the default). It works on `qemu` and Hyper-V Linux guests. On `vz` it is attached as virtio-fs tag `backroom` and you mount it yourself: `backroom exec <name> -- mount -t virtiofs backroom /mnt`.
    - After boot with `cp` (`qemu` only): `backroom cp ./app.bin <name>:/tmp/app.bin`.
 
-3. Launch the app in the background so `exec` returns. The guest agent returns when the command exits, so background it and send output to a file:
+3. Launch the app in the background so `exec` returns. On the repo's disk-backed image the display is `:0` and apps run as `builder`: `backroom exec <name> -- sh -c 'runuser -u builder -- env DISPLAY=:0 nohup xcalc > /tmp/app.log 2>&1 &'`. In general: The guest agent returns when the command exits, so background it and send output to a file:
 
    ```sh
    backroom exec <name> -- sh -c 'nohup /app/run > /tmp/app.log 2>&1 &'
@@ -85,7 +85,7 @@ Use `--output json` everywhere you parse results. Take the VM name from `name:` 
    backroom input move <name> 100 100
    ```
 
-   Each prints what it sent (`--output json`: `{"vm", "kind", "sent"}`). A key or character backroom cannot type, or a point outside the display, is an error and nothing is sent.
+   On an X11 guest, `input move <name> X Y` first, then `input click <name> X Y`: a click that also has to move the pointer is ignored by some toolkits (xcalc). Each prints what it sent (`--output json`: `{"vm", "kind", "sent"}`). A key or character backroom cannot type, or a point outside the display, is an error and nothing is sent.
 
 6. Check the result with commands, not just pixels:
 

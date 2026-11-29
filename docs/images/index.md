@@ -58,7 +58,7 @@ KERNEL=/path/to/vmlinuz BUSYBOX=/path/to/static/busybox sh images/minimal/build.
 
 `KERNEL` is an x86-64 bzImage, `BUSYBOX` a static x86-64 busybox binary, and `KMODULES` the kernel's module directory (`usr/lib/modules/<version>`), from which the network and 9p drivers are taken; without it the guest has no network and no mounts. `AGENT` can point at a prebuilt static `linux/amd64` `backroom-agent`. The build also needs `zstd` for Ubuntu's compressed modules.
 
-For an arm64 Linux guest on a Mac, `make linux-arm64-image` builds the equivalent image from Debian's arm64 kernel. See [Linux guests on a Mac](../backends/linux-on-macos.md).
+For an arm64 Linux guest on a Mac, `make linux-arm64-image` builds the equivalent image from Debian's arm64 kernel. See [Linux guests on a Mac](../backends/linux-on-macos.md). That image has no persistent disk. `make linux-arm64-disk-image` builds a disk-backed one with a desktop that keeps state across snapshot, restore and branch: see [Disk-backed arm64 Linux with a desktop](linux-arm64-disk.md).
 
 ## Import and use it
 

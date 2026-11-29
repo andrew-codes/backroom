@@ -5,6 +5,7 @@ BIN_DIR             := bin
 E2E_IMAGE           := $(BIN_DIR)/e2e-image.tar.gz
 LINUX_ARM64_IMAGE   := $(BIN_DIR)/linux-arm64-image.tar.gz
 FIRECRACKER_IMAGE   := $(BIN_DIR)/firecracker-image.tar.gz
+LINUX_ARM64_DISK_IMAGE := $(BIN_DIR)/linux-arm64-disk-image.tar.gz
 E2E_COVER           := e2e-coverage.out
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -15,7 +16,7 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 # Cross-compile matrix: GOOS/GOARCH pairs.
 TARGETS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-.PHONY: help agent-windows-arm64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image e2e-arm64 firecracker-image e2e-firecracker test-vz-linux-integration codeql codeql-changed vet-changed lint-changed test-changed fmt-changed fmt-check-changed
+.PHONY: help agent-windows-arm64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image e2e-arm64 firecracker-image e2e-firecracker test-vz-linux-integration linux-arm64-disk-image e2e-arm64-disk test-vz-linux-disk-integration codeql codeql-changed vet-changed lint-changed test-changed fmt-changed fmt-check-changed
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -95,6 +96,16 @@ e2e-arm64: linux-arm64-image ## Boot an arm64 Linux guest on qemu and drive it t
 
 test-vz-linux-integration: build linux-arm64-image ## Boot real arm64 Linux guests on vz (darwin/arm64 only; see docs/backends/linux-on-macos.md)
 	BACKROOM_VZ_LINUX_IMAGE=$(abspath $(LINUX_ARM64_IMAGE)) BACKROOM_VZHOST=$(CURDIR)/$(BIN_DIR)/backroom-vzhost go test -count=1 -timeout 20m -run TestVZLinuxIntegration -v ./internal/backend
+
+linux-arm64-disk-image: ## Build the disk-backed arm64 Linux guest image with a display stack (needs Docker running linux/arm64 containers, Go)
+	@mkdir -p $(BIN_DIR)
+	sh images/linux-arm64-disk/build.sh $(LINUX_ARM64_DISK_IMAGE)
+
+e2e-arm64-disk: linux-arm64-disk-image ## Boot the disk-backed arm64 Linux image on qemu and check snapshot, restore and branch keep guest files (needs qemu-system-aarch64)
+	BACKROOM_E2E_ARM64_DISK_IMAGE=$(abspath $(LINUX_ARM64_DISK_IMAGE)) go test -count=1 -timeout 20m -run E2EArm64Disk -v ./internal/cli
+
+test-vz-linux-disk-integration: build linux-arm64-disk-image ## Boot the disk-backed arm64 Linux image on vz: state across snapshot, restore and branch, and a screenshot of the X display (darwin/arm64 only)
+	BACKROOM_VZ_LINUX_DISK_IMAGE=$(abspath $(LINUX_ARM64_DISK_IMAGE)) BACKROOM_VZHOST=$(CURDIR)/$(BIN_DIR)/backroom-vzhost go test -count=1 -timeout 20m -run TestVZLinuxDiskIntegration -v ./internal/backend
 
 codeql: ## Run CodeQL on the whole repo like the CodeQL workflow (needs the codeql CLI; fails on any alert)
 	sh scripts/codeql.sh
