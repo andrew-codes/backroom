@@ -195,7 +195,13 @@ func describe(ref config.ImageRef) string {
 }
 
 func (s Store) refPath(name, tag string) string {
-	return filepath.Join(s.Root, "refs", url.PathEscape(name), tag)
+	return filepath.Join(s.Root, "refs", escapeName(name), tag)
+}
+
+// escapeName makes an image name safe as one directory name on every OS: a
+// registry host:port would otherwise put a colon in a Windows path.
+func escapeName(name string) string {
+	return strings.ReplaceAll(url.PathEscape(name), ":", "%3A")
 }
 
 func (s Store) readRef(name, tag string) (string, error) {

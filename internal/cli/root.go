@@ -15,6 +15,7 @@ import (
 	"github.com/andrew-codes/backroom/internal/doctor"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/paths"
+	"github.com/andrew-codes/backroom/internal/registry"
 )
 
 const (
@@ -35,6 +36,9 @@ type Deps struct {
 	Images func() (image.Store, error)
 	// Host describes the machine for doctor. Nil means the real host.
 	Host doctor.Host
+	// Registry builds the registry client for image push and pull and for the
+	// automatic pull in up. Nil means registry.New.
+	Registry func(registry.Options) *registry.Client
 }
 
 type options struct {
@@ -56,6 +60,9 @@ func run(args []string, d Deps) int {
 	}
 	if d.Images == nil {
 		d.Images = defaultStore
+	}
+	if d.Registry == nil {
+		d.Registry = registry.New
 	}
 	root, opts := newRoot(d)
 	root.SetArgs(args)

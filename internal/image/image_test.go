@@ -285,3 +285,65 @@ func TestManifestWindowsARM64(t *testing.T) {
 		}
 	}
 }
+
+func TestCommitTagAndHas(t *testing.T) {
+	s := Store{Root: t.TempDir()}
+	staged := t.TempDir()
+	for n, b := range map[string]string{"manifest.json": `{"schema":1,"arch":"amd64","kernel":"k"}`, "k": "kernel"} {
+		if err := os.WriteFile(filepath.Join(staged, n), []byte(b), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dg := "sha256:" + strings.Repeat("a", 64)
+	if s.Has(dg) {
+		t.Fatal("empty store has the image")
+	}
+	e, err := s.Commit(staged, dg, "localhost:5000/team/img", "1.0")
+	if err != nil || !s.Has(dg) || e.Size == 0 {
+		t.Fatalf("commit: %+v %v", e, err)
+	}
+	// The ref file name must not hold a colon: Windows cannot create one.
+	list, err := s.List()
+	if err != nil || len(list) != 1 || list[0].Name != "localhost:5000/team/img" || list[0].Tag != "1.0" {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	if strings.Contains(s.refPath("localhost:5000/team/img", "1.0"), ":5000") {
+		t.Fatal("ref path keeps the colon")
+	}
+	if _, err := s.Tag("other", "2", dg); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := s.Tag("other", "", dg); err != nil || e.Tag != "" {
+		t.Fatalf("tagless: %+v %v", e, err)
+	}
+	if _, err := s.Tag("other", "2", "sha256:"+strings.Repeat("b", 64)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("tag of a missing image: %v", err)
+	}
+	if _, err := s.Tag("other", "2", "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("tag of a bad digest: %v", err)
+	}
+	if _, err := s.Commit(staged, "nope", "x", "1"); err == nil {
+		t.Fatal("bad digest accepted")
+	}
+	if _, err := s.Commit(staged, dg, "BAD NAME", "1"); err == nil {
+		t.Fatal("bad name accepted")
+	}
+	other := "sha256:" + strings.Repeat("d", 64)
+	if _, err := s.Commit(t.TempDir(), other, "x", "1"); err == nil {
+		t.Fatal("bundle without a manifest accepted")
+	}
+	if _, err := s.PullDir("nope"); err == nil {
+		t.Fatal("bad digest accepted by PullDir")
+	}
+	dir, err := s.PullDir(dg)
+	if err != nil || !strings.HasSuffix(dir, "pull-"+strings.Repeat("a", 64)) {
+		t.Fatalf("pull dir = %q, %v", dir, err)
+	}
+	// A commit of an already stored digest keeps the stored bundle and still tags.
+	again := t.TempDir()
+	_ = os.WriteFile(filepath.Join(again, "manifest.json"), []byte(`{"schema":1,"arch":"amd64","kernel":"k"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(again, "k"), []byte("kernel"), 0o600)
+	if _, err := s.Commit(again, dg, "x", ""); err != nil {
+		t.Fatal(err)
+	}
+}

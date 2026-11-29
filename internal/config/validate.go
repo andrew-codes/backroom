@@ -18,7 +18,7 @@ func (e *ValidationError) Error() string {
 
 var (
 	vmNamePattern    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	imageNamePattern = regexp.MustCompile(`^[a-z0-9]+([._/-][a-z0-9]+)*$`)
+	imageNamePattern = regexp.MustCompile(`^([a-z0-9]+([._-][a-z0-9]+)*:[0-9]{1,5}/)?[a-z0-9]+([._/-][a-z0-9]+)*$`)
 	tagPattern       = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 	digestPattern    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	envNamePattern   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -33,7 +33,7 @@ func (r ImageRef) Validate() []string {
 	add := func(format string, args ...any) { p = append(p, fmt.Sprintf(format, args...)) }
 	switch {
 	case !imageNamePattern.MatchString(r.Name):
-		add("image.name: %q must be lowercase letters, digits and . _ / - separators", r.Name)
+		add("image.name: %q must be lowercase letters, digits and . _ / - separators, optionally after a host:port/ prefix", r.Name)
 	case r.Tag == "" && r.Digest == "":
 		add("image: one of tag or digest is required")
 	}

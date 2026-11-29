@@ -62,6 +62,8 @@ For an arm64 Linux guest on a Mac, `make linux-arm64-image` builds the equivalen
 
 ## Import and use it
 
+To share a bundle through an OCI registry instead of a file, see [Registry images](registry.md).
+
 ```sh
 backroom image import minimal.tar.gz minimal:1.0 --digest sha256:<digest printed by the build>
 backroom image ls
