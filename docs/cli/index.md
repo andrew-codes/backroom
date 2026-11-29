@@ -156,7 +156,7 @@ Giving `--config` (or `-c`) with a file narrows the report to what that definiti
 
 - Only the backend the definition selects: its `backend` field, else the host default. A backend this OS does not offer fails with `backend-available`.
 - The image: `image` fails when the image is not in the store (the hint is the `backroom image import` command) and `image-backend` fails when the backend cannot boot it. The Hyper-V backend needs a `vhdx` disk, the qemu backend refuses a `vhdx` disk, and the vz backend needs an arm64 Linux bundle with a raw disk or a macOS base image.
-- What the guest needs, as required checks: the `qemu-system` binary for the image's architecture and `qemu-img`; `swtpm` for a Windows guest; the arm64 UEFI firmware for a Windows guest or an arm64 image that boots from its disk. The host-wide extras (`packer`, Rosetta, the other `qemu-system` architecture) are left out; `/dev/kvm` stays a warning.
+- What the guest needs, as required checks: the `qemu-system` binary for the image's architecture and `qemu-img`; `swtpm` for an arm64 Windows guest; the arm64 UEFI firmware for a Windows guest or an arm64 image that boots from its disk. The host-wide extras (`packer`, Rosetta, the other `qemu-system` architecture) are left out; `/dev/kvm` stays a warning.
 
 The exit code is 0 when the definition can run here and 1 when it cannot. The JSON report has the same shape as above with one backend and a `config` object:
 

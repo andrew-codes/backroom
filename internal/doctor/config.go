@@ -123,7 +123,7 @@ func availHint(osName string, offered []string) string {
 
 // checkQEMUFor is the qemu check list for one guest: the qemu-system binary
 // of the image's architecture, and swtpm and UEFI firmware where the guest
-// boots that way. Without a readable manifest it asks for what any guest of
+// boots that way (both arm64 only). Without a readable manifest it asks for what any guest of
 // this host's architecture needs.
 func checkQEMUFor(h Host, m *image.Manifest) []Check {
 	arch := h.Arch()
@@ -142,7 +142,7 @@ func checkQEMUFor(h Host, m *image.Manifest) []Check {
 	if m == nil {
 		return checks
 	}
-	if m.GuestOS() == image.OSWindows {
+	if m.GuestOS() == image.OSWindows && m.Arch == "arm64" {
 		checks = append(checks, tool(h, "swtpm", swtpmHint(h)))
 	}
 	if m.Arch == "arm64" && (m.GuestOS() == image.OSWindows || m.Kernel == "") {

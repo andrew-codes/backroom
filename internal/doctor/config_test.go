@@ -41,6 +41,16 @@ func TestConfigWindowsGuestOnMac(t *testing.T) {
 	}
 }
 
+func TestConfigAMD64WindowsGuestNeedsNoSwtpm(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	r := RunConfig(context.Background(), h, cfgFor("qemu"), bundle("windows", "amd64", "qcow2", false))
+	for _, c := range r.Backends[0].Checks {
+		if c.Name == "swtpm" {
+			t.Errorf("amd64 guest does not start swtpm: %+v", c)
+		}
+	}
+}
+
 func TestConfigWindowsGuestNeedsSwtpmAndUEFI(t *testing.T) {
 	h := darwinHost()
 	delete(h.tools, "swtpm")
