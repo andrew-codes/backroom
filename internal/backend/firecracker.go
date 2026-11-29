@@ -701,7 +701,7 @@ func (b *firecrackerBackend) releaseStale(ctx context.Context, rec *fcRecord, di
 	keep, _ := os.ReadFile(filepath.Join(dir, "net.up")) //nolint:gosec // inside the vm dir
 	b.cleanRuntimeFiles(dir)
 	if err != nil {
-		_ = os.WriteFile(filepath.Join(dir, "net.up"), keep, 0o600)
+		_ = os.WriteFile(filepath.Join(dir, "net.up"), keep, 0o600) //nolint:gosec // inside the vm dir, built by the driver
 	}
 	return err
 }
