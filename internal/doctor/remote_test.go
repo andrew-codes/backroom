@@ -3,11 +3,13 @@ package doctor
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/remote"
 )
 
@@ -182,4 +184,68 @@ func TestSystemHostRemoteUnreachable(t *testing.T) {
 	if strings.Contains(p.CheckErr.Error(), "s3cret-value") {
 		t.Errorf("the secret leaked into %v", p.CheckErr)
 	}
+}
+
+func kernelBundle(cmdline string) ImageInfo {
+	return ImageInfo{Kind: ImageBundle, Manifest: &image.Manifest{Schema: 1, Arch: "amd64", Kernel: "vmlinuz", Initrd: "initrd.img", Cmdline: cmdline}}
+}
+
+func TestKernelOnlyBundleOnRemote(t *testing.T) {
+	h := linuxHost()
+	h.remotes[config.BackendProxmox] = goodProbe()
+	h.remotes[config.BackendLibvirt] = goodProbe()
+
+	t.Run("proxmox says why it cannot", func(t *testing.T) {
+		r := RunConfig(context.Background(), h, cfgFor("proxmox"), kernelBundle("console=tty0"))
+		if r.Ready {
+			t.Fatal("a kernel-only bundle must not be ready on proxmox")
+		}
+		ib := find(t, r.Backends[0], "image-backend")
+		if ib.Status != StatusFail {
+			t.Fatalf("image-backend = %+v", ib)
+		}
+		for _, want := range []string{"args", "root@pam", "API token"} {
+			if !strings.Contains(ib.Detail, want) {
+				t.Errorf("detail lacks %q: %q", want, ib.Detail)
+			}
+		}
+		if !strings.Contains(ib.Hint, "linux-amd64-disk-image") {
+			t.Errorf("hint = %q", ib.Hint)
+		}
+	})
+	t.Run("libvirt boots it", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("the libvirt driver needs a pty, so a Windows host is never ready")
+		}
+		r := RunConfig(context.Background(), h, cfgFor("libvirt"), kernelBundle("console=tty0"))
+		if !r.Ready {
+			t.Fatalf("not ready: %+v", r.Backends[0].Checks)
+		}
+		if ib := find(t, r.Backends[0], "image-backend"); ib.Status != StatusOK {
+			t.Errorf("image-backend = %+v", ib)
+		}
+	})
+	t.Run("a console on the agent port is caught", func(t *testing.T) {
+		r := RunConfig(context.Background(), h, cfgFor("libvirt"), kernelBundle("console=ttyS0,115200"))
+		ib := find(t, r.Backends[0], "image-backend")
+		if r.Ready || ib.Status != StatusFail || !strings.Contains(ib.Detail, "console=tty0") {
+			t.Errorf("ready %v, image-backend = %+v", r.Ready, ib)
+		}
+	})
+	t.Run("the host report states the kernel-boot capability", func(t *testing.T) {
+		r := Run(context.Background(), h)
+		got := map[string]Check{}
+		for _, b := range r.Backends {
+			if b.Name == config.BackendProxmox || b.Name == config.BackendLibvirt {
+				got[b.Name] = find(t, b, "kernel-boot")
+			}
+		}
+		if c := got[config.BackendLibvirt]; c.Status != StatusOK {
+			t.Errorf("libvirt kernel-boot = %+v", c)
+		}
+		c := got[config.BackendProxmox]
+		if c.Status == StatusOK || c.Required || !strings.Contains(c.Detail, "root@pam") {
+			t.Errorf("proxmox kernel-boot = %+v", c)
+		}
+	})
 }

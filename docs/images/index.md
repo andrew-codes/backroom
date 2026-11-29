@@ -60,6 +60,8 @@ KERNEL=/path/to/vmlinuz BUSYBOX=/path/to/static/busybox sh images/minimal/build.
 
 For an arm64 Linux guest on a Mac, `make linux-arm64-image` builds the equivalent image from Debian's arm64 kernel. See [Linux guests on a Mac](../backends/linux-on-macos.md). That image has no persistent disk. `make linux-arm64-disk-image` builds a disk-backed one with a desktop that keeps state across snapshot, restore and branch: see [Disk-backed arm64 Linux with a desktop](linux-arm64-disk.md).
 
+For an amd64 Linux guest with a bootable disk, which the [Proxmox](../backends/proxmox.md) and [libvirt](../backends/libvirt.md) backends need, `make linux-amd64-disk-image` builds a Debian disk image that runs the agent on `ttyS0`: see [Bootable amd64 Linux disk image](linux-amd64-disk.md). The `minimal` image above is kernel-only, so it runs on libvirt (the kernel and initramfs are uploaded as pool volumes) but not on Proxmox.
+
 ## Import and use it
 
 To share a bundle through an OCI registry instead of a file, see [Registry images](registry.md).

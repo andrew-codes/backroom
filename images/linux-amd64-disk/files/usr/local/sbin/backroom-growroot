@@ -1,0 +1,21 @@
+#!/bin/sh
+# Grow the root partition and filesystem to fill the disk. The host grows the
+# raw disk when resources.disk is larger than the image; this makes the guest
+# use it. A no-op when the partition already ends at the end of the disk.
+set -u
+root=$(findmnt -n -o SOURCE /) || exit 0
+case $root in
+/dev/*) ;;
+*) root=$(readlink -f "$root") ;;
+esac
+disk=/dev/$(lsblk -n -o PKNAME "$root" | head -n 1)
+part=$(cat "/sys/class/block/$(basename "$root")/partition")
+[ -b "$disk" ] && [ -n "$part" ] || exit 0
+sgdisk -e "$disk" >/dev/null 2>&1
+last=$(sgdisk -p "$disk" 2>/dev/null | awk -v p="$part" '$1==p {print $3}')
+free=$(sgdisk -p "$disk" 2>/dev/null | awk '/last usable sector/ {print $NF}')
+[ -n "$last" ] && [ -n "$free" ] && [ "$last" -lt "$free" ] || exit 0
+guid=$(sgdisk -i "$part" "$disk" | awk '/Partition unique GUID/ {print $4}')
+sgdisk -d "$part" -n "$part:0:0" -t "$part:8300" -c "$part:root" -u "$part:$guid" "$disk" >/dev/null
+partx -u "$disk"
+resize2fs "$root" >/dev/null 2>&1

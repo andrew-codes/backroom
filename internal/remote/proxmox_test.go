@@ -633,6 +633,31 @@ func TestProxmoxCreateVariants(t *testing.T) {
 	}
 }
 
+func TestProxmoxRefusesKernelBoot(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	var kb KernelBooter = c
+	err := kb.KernelBoot()
+	if !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("KernelBoot = %v, want ErrUnsupported", err)
+	}
+	for _, want := range []string{"args", "root@pam", "API token", "linux-amd64-disk-image"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the reason must mention %q: %v", want, err)
+		}
+	}
+	spec := testSpec(t, "kern")
+	spec.Kernel = spec.Disk
+	spec.Disk, spec.DiskFormat, spec.DiskSHA256 = "", "", ""
+	before := len(f.calls)
+	if err := c.Create(context.Background(), spec); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("Create = %v, want ErrUnsupported", err)
+	}
+	if len(f.calls) != before {
+		t.Errorf("a refused kernel boot made API calls: %v", f.calls[before:])
+	}
+}
+
 func TestProxmoxCreateErrors(t *testing.T) {
 	f := newFakePVE(t)
 	c := newTestHost(t, f, nil)

@@ -1,0 +1,11 @@
+[Unit]
+Description=grow the root filesystem to the disk size
+After=local-fs.target
+Before=backroom-agent.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/backroom-growroot
+
+[Install]
+WantedBy=multi-user.target

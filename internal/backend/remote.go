@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
@@ -161,16 +162,31 @@ func (b *remoteBackend) agentClient(id string) agent.Client {
 	}}
 }
 
+// kernelBoot is nil when the host can boot a bare kernel and initramfs, and
+// else the typed not-supported error that says why.
+func (b *remoteBackend) kernelBoot() error {
+	if kb, ok := b.host.(remote.KernelBooter); ok {
+		return b.mapErr(kb.KernelBoot(), "")
+	}
+	return fmt.Errorf("%w: %s cannot boot a bare kernel and initramfs; use an image with a qcow2 or raw disk", ErrNotSupported, b.kind)
+}
+
 // OwnsImages is false: the remote drivers boot the shared bundle's disk.
 func (b *remoteBackend) OwnsImages(config.Config) bool { return false }
 
 // checkRemoteSetup refuses what a remote guest cannot do, so the mistake shows
 // at create. The shared checks cover the guest OS; the rest is remote-only.
-func checkRemoteSetup(kind string, m *image.Manifest, c config.Config) error {
+func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config.Config) error {
 	if m.Disk == "" {
-		return fmt.Errorf("%s needs an image with a bootable disk (disk_format qcow2 or raw); it cannot boot a bare kernel, because a kernel file on this machine is not visible to the hypervisor", kind)
-	}
-	if m.DiskFormat != "qcow2" && m.DiskFormat != "raw" {
+		// A bare kernel and initramfs: the host uploads both to storage the
+		// hypervisor reads, or says why it cannot.
+		if kernelBoot != nil {
+			return kernelBoot
+		}
+		if strings.Contains(m.Cmdline, "console=ttyS0") {
+			return fmt.Errorf("the image's kernel command line sends the console to ttyS0, the port the guest agent uses; use console=tty0")
+		}
+	} else if m.DiskFormat != "qcow2" && m.DiskFormat != "raw" {
 		return fmt.Errorf("%s needs a qcow2 or raw disk, the image has %q", kind, m.DiskFormat)
 	}
 	if m.Arch != "amd64" {
@@ -204,7 +220,7 @@ func (b *remoteBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	if err != nil {
 		return VM{}, err
 	}
-	if err := checkRemoteSetup(b.kind, manifest, c); err != nil {
+	if err := checkRemoteSetup(b.kind, b.kernelBoot(), manifest, c); err != nil {
 		return VM{}, err
 	}
 	mounts, err := resolveMounts(c.Mounts)
@@ -216,20 +232,34 @@ func (b *remoteBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	} else if !errors.Is(err, remote.ErrNotFound) {
 		return VM{}, err
 	}
-	diskPath := filepath.Join(spec.ImagePath, manifest.Disk)
-	sum, err := b.hashDisk(diskPath)
-	if err != nil {
-		return VM{}, fmt.Errorf("read base disk: %w", err)
+	cs := remote.CreateSpec{
+		Name: c.Name, CPUs: c.Resources.CPUs, MemoryMiB: uint64(c.Resources.Memory / config.MiB),
+		DiskBytes: uint64(c.Resources.Disk), Network: c.Network.Mode != config.NetworkNone,
+	}
+	if manifest.Disk != "" {
+		cs.Disk = filepath.Join(spec.ImagePath, manifest.Disk)
+		cs.DiskFormat = manifest.DiskFormat
+		if cs.DiskSHA256, err = b.hashDisk(cs.Disk); err != nil {
+			return VM{}, fmt.Errorf("read base disk: %w", err)
+		}
+	} else {
+		cs.Kernel, cs.Cmdline = filepath.Join(spec.ImagePath, manifest.Kernel), manifest.Cmdline
+		if cs.KernelSHA256, err = b.hashDisk(cs.Kernel); err != nil {
+			return VM{}, fmt.Errorf("read kernel: %w", err)
+		}
+		if manifest.Initrd != "" {
+			cs.Initrd = filepath.Join(spec.ImagePath, manifest.Initrd)
+			if cs.InitrdSHA256, err = b.hashDisk(cs.Initrd); err != nil {
+				return VM{}, fmt.Errorf("read initrd: %w", err)
+			}
+		}
 	}
 	if err := b.requireOwner(); err != nil {
 		return VM{}, err
 	}
 	labels := remote.NewLabels(b.owner, b.now(), b.ttl)
-	err = b.host.Create(ctx, remote.CreateSpec{
-		Name: c.Name, CPUs: c.Resources.CPUs, MemoryMiB: uint64(c.Resources.Memory / config.MiB),
-		DiskBytes: uint64(c.Resources.Disk), Disk: diskPath, DiskFormat: manifest.DiskFormat, DiskSHA256: sum,
-		Network: c.Network.Mode != config.NetworkNone, Labels: labels,
-	})
+	cs.Labels = labels
+	err = b.host.Create(ctx, cs)
 	if err != nil {
 		return VM{}, fmt.Errorf("create vm: %w", b.mapErr(err, c.Name))
 	}
