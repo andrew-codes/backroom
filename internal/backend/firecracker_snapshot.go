@@ -12,7 +12,7 @@ import (
 )
 
 // Snapshots and branches of a firecracker VM copy its raw disk (decision
-// 0021): Firecracker attaches a raw file, which has no overlay format to
+// 0022): Firecracker attaches a raw file, which has no overlay format to
 // layer, so each snapshot is a file of its own, a reflink where the
 // filesystem has them and a sparse copy elsewhere. A snapshot lives in
 // <vm>/snapshots/<name>/disk.img, so deleting the VM deletes its snapshots.

@@ -25,7 +25,7 @@ import (
 )
 
 // The firecracker driver boots Linux guests as Firecracker microVMs. See
-// agent-docs/decisions/0021-firecracker-driver.md for what it can and cannot
+// agent-docs/decisions/0022-firecracker-driver.md for what it can and cannot
 // do and why.
 
 // EnvFirecrackerBin names the firecracker binary when it is not on PATH.

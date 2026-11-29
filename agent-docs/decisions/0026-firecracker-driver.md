@@ -1,4 +1,4 @@
-# 0021 - Firecracker driver
+# 0022 - Firecracker driver
 
 Status: accepted (captain intent for issue 18). Refines 0003, 0005 and 0008. Follows the behavior contract of the qemu driver (issue 13).
 

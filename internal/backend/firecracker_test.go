@@ -166,7 +166,7 @@ func fcSpec(t *testing.T, name, img string, mutate ...func(*config.Config)) Crea
 	return CreateSpec{Config: c, ImagePath: img}
 }
 
-func mustCreate(t *testing.T, b Backend, spec CreateSpec) {
+func fcMustCreate(t *testing.T, b Backend, spec CreateSpec) {
 	t.Helper()
 	if _, err := b.Create(context.Background(), spec); err != nil {
 		t.Fatal(err)
@@ -279,7 +279,7 @@ func TestFirecrackerCreateRejects(t *testing.T) {
 func TestFirecrackerCreateDiskAndDuplicates(t *testing.T) {
 	r := newFCRig(t)
 	img := goodBundle(t)
-	mustCreate(t, r, fcSpec(t, "box", img))
+	fcMustCreate(t, r, fcSpec(t, "box", img))
 	dir := r.vmDir("box")
 	data, err := os.ReadFile(filepath.Join(dir, "disk.img"))
 	if err != nil {
@@ -322,7 +322,7 @@ func TestFirecrackerCreateSocketPathTooLong(t *testing.T) {
 func TestFirecrackerLifecycleWithNetwork(t *testing.T) {
 	r := newFCRig(t)
 	ctx := context.Background()
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 	if err := r.Start(ctx, "box"); err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +464,7 @@ func TestFirecrackerNetworkNone(t *testing.T) {
 	r := newFCRig(t)
 	ctx := context.Background()
 	img := fcBundleDir(t, bundleOpts{arch: hostGuestArch(), kernel: true})
-	mustCreate(t, r, fcSpec(t, "box", img, func(c *config.Config) { c.Network.Mode = config.NetworkNone }))
+	fcMustCreate(t, r, fcSpec(t, "box", img, func(c *config.Config) { c.Network.Mode = config.NetworkNone }))
 	if rec := r.mustRecord(t, "box"); rec.NetIndex != nil {
 		t.Errorf("a network-less vm got subnet %d", *rec.NetIndex)
 	}
@@ -500,7 +500,7 @@ func TestFirecrackerNetworkNone(t *testing.T) {
 func TestFirecrackerStartLogsNetworkWarning(t *testing.T) {
 	r := newFCRig(t)
 	r.net.warning = "the guest cannot reach beyond this host: no iptables"
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 	if err := r.Start(context.Background(), "box"); err != nil {
 		t.Fatal(err)
 	}
@@ -568,7 +568,7 @@ func TestFirecrackerPortForwardsStartBeforeBoot(t *testing.T) {
 	r := newFCRig(t)
 	r.fwd.nextPID = 0
 	ctx := context.Background()
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
 		c.Ports = []config.Port{{Host: config.Single(8080), Guest: config.Single(80)}, {Host: config.PortRange{Start: 9000, End: 9001}, Guest: config.PortRange{Start: 9100, End: 9101}, Protocol: "udp"}}
 	}))
 	if err := r.Start(ctx, "box"); err != nil {
@@ -595,7 +595,7 @@ func TestFirecrackerPortForwardsStartBeforeBoot(t *testing.T) {
 func TestFirecrackerPortForwardFailureFailsStart(t *testing.T) {
 	r := newFCRig(t)
 	r.fwd.err = errors.New("address already in use")
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
 		c.Ports = []config.Port{{Host: config.Single(8080), Guest: config.Single(80)}}
 	}))
 	err := r.Start(context.Background(), "box")
@@ -614,7 +614,7 @@ func TestFirecrackerPortForwardFailureFailsStart(t *testing.T) {
 func TestFirecrackerNetUpFailure(t *testing.T) {
 	r := newFCRig(t)
 	r.net.upErr = errors.New("operation not permitted")
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 	err := r.Start(context.Background(), "box")
 	if err == nil || !strings.Contains(err.Error(), "operation not permitted") {
 		t.Fatalf("err = %v", err)
@@ -628,7 +628,7 @@ func TestFirecrackerStartFailures(t *testing.T) {
 	t.Run("api fault", func(t *testing.T) {
 		r := newFCRig(t)
 		t.Setenv(envFakeFail, "/boot-source")
-		mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+		fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 		err := r.Start(context.Background(), "box")
 		if err == nil || !strings.Contains(err.Error(), "injected fault") || !strings.Contains(err.Error(), "firecracker.log") {
 			t.Fatalf("err = %v", err)
@@ -643,7 +643,7 @@ func TestFirecrackerStartFailures(t *testing.T) {
 	t.Run("monitor dies", func(t *testing.T) {
 		r := newFCRig(t)
 		t.Setenv(envFakeCrash, "1")
-		mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+		fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 		start := time.Now()
 		err := r.Start(context.Background(), "box")
 		if err == nil || !strings.Contains(err.Error(), "Kernel panic") {
@@ -657,7 +657,7 @@ func TestFirecrackerStartFailures(t *testing.T) {
 		r := newFCRig(t)
 		t.Setenv(envFakeNoAgent, "1")
 		t.Setenv(EnvBootTimeout, "1s")
-		mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+		fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 		err := r.Start(context.Background(), "box")
 		if err == nil || !strings.Contains(err.Error(), "guest did not become ready") {
 			t.Fatalf("err = %v", err)
@@ -669,7 +669,7 @@ func TestFirecrackerStartFailures(t *testing.T) {
 	t.Run("no binary", func(t *testing.T) {
 		r := newFCRig(t)
 		r.bin = func() (string, error) { return "", errors.New("firecracker not found on PATH") }
-		mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+		fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 		if err := r.Start(context.Background(), "box"); err == nil || !strings.Contains(err.Error(), "not found") {
 			t.Fatalf("err = %v", err)
 		}
@@ -677,7 +677,7 @@ func TestFirecrackerStartFailures(t *testing.T) {
 	t.Run("binary will not run", func(t *testing.T) {
 		r := newFCRig(t)
 		r.bin = func() (string, error) { return filepath.Join(t.TempDir(), "missing"), nil }
-		mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+		fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 		if err := r.Start(context.Background(), "box"); err == nil || !strings.Contains(err.Error(), "start firecracker") {
 			t.Fatalf("err = %v", err)
 		}
@@ -685,7 +685,7 @@ func TestFirecrackerStartFailures(t *testing.T) {
 	t.Run("image vanished", func(t *testing.T) {
 		r := newFCRig(t)
 		img := goodBundle(t)
-		mustCreate(t, r, fcSpec(t, "box", img))
+		fcMustCreate(t, r, fcSpec(t, "box", img))
 		_ = os.Remove(filepath.Join(img, "manifest.json"))
 		if err := r.Start(context.Background(), "box"); err == nil {
 			t.Fatal("started without a manifest")
@@ -717,7 +717,7 @@ func TestFirecrackerProvisionAndCopyMounts(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(src, "seed.txt"), []byte("seeded"), 0o600)
 	target := filepath.Join(work, "copied")
 	marker := filepath.Join(work, "provisioned")
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
 		c.Mounts = []config.Mount{{Source: src, Target: target, Mode: config.MountCopy}}
 		c.Provision = []config.Provision{{Name: "mark", Run: `cat ` + filepath.Join(target, "seed.txt") + ` > ` + marker}}
 	}))
@@ -746,7 +746,7 @@ func TestFirecrackerProvisionAndCopyMounts(t *testing.T) {
 
 func TestFirecrackerFailedProvisionFailsStart(t *testing.T) {
 	r := newFCRig(t)
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
 		c.Provision = []config.Provision{{Name: "boom", Run: "echo nope >&2; exit 4"}}
 	}))
 	err := r.Start(context.Background(), "box")
@@ -765,7 +765,7 @@ func TestFirecrackerFailedCopyMountFailsStart(t *testing.T) {
 	r := newFCRig(t)
 	src := t.TempDir()
 	_ = os.Symlink("/etc/passwd", filepath.Join(src, "link")) // cp refuses symlinks
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
 		c.Mounts = []config.Mount{{Source: src, Target: filepath.Join(t.TempDir(), "t"), Mode: config.MountCopy}}
 	}))
 	if err := r.Start(context.Background(), "box"); err == nil || !strings.Contains(err.Error(), "copy "+src) {
@@ -779,7 +779,7 @@ func TestFirecrackerFailedCopyMountFailsStart(t *testing.T) {
 func TestFirecrackerExecDefaults(t *testing.T) {
 	r := newFCRig(t)
 	ctx := context.Background()
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
 		c.Env = map[string]string{"GREETING": "hello"}
 	}))
 	if err := r.Start(ctx, "box"); err != nil {
@@ -798,7 +798,7 @@ func TestFirecrackerExecDefaults(t *testing.T) {
 func TestFirecrackerScreenshotAndInputAreNotSupported(t *testing.T) {
 	r := newFCRig(t)
 	ctx := context.Background()
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 	if _, err := r.Screenshot(ctx, "box"); !errors.Is(err, ErrNotSupported) || errors.Is(err, ErrNotImplemented) {
 		t.Errorf("screenshot: %v", err)
 	}
@@ -813,7 +813,7 @@ func TestFirecrackerScreenshotAndInputAreNotSupported(t *testing.T) {
 func TestFirecrackerStatusNoticesADeadVM(t *testing.T) {
 	r := newFCRig(t)
 	ctx := context.Background()
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 	if err := r.Start(ctx, "box"); err != nil {
 		t.Fatal(err)
 	}
@@ -840,7 +840,7 @@ func TestFirecrackerStopGraceful(t *testing.T) {
 			r := newFCRig(t)
 			ctx := context.Background()
 			img := fcBundleDir(t, bundleOpts{arch: arch, kernel: true})
-			mustCreate(t, r, fcSpec(t, "box", img, func(c *config.Config) { c.Network.Mode = config.NetworkNone }))
+			fcMustCreate(t, r, fcSpec(t, "box", img, func(c *config.Config) { c.Network.Mode = config.NetworkNone }))
 			if err := r.Start(ctx, "box"); err != nil {
 				t.Fatal(err)
 			}
@@ -866,7 +866,7 @@ func TestFirecrackerStopGraceful(t *testing.T) {
 	}
 	t.Run("stopped vm", func(t *testing.T) {
 		r := newFCRig(t)
-		mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+		fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 		if err := r.StopGraceful(context.Background(), "box", time.Second); err != nil {
 			t.Fatal(err)
 		}
@@ -876,7 +876,7 @@ func TestFirecrackerStopGraceful(t *testing.T) {
 func TestFirecrackerStopReportsTapRemovalFailure(t *testing.T) {
 	r := newFCRig(t)
 	ctx := context.Background()
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 	if err := r.Start(ctx, "box"); err != nil {
 		t.Fatal(err)
 	}
@@ -894,7 +894,7 @@ func TestFirecrackerStopReportsTapRemovalFailure(t *testing.T) {
 func TestFirecrackerSnapshotRestoreClone(t *testing.T) {
 	r := newFCRig(t)
 	ctx := context.Background()
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
 		c.Ports = []config.Port{{Host: config.Single(8080), Guest: config.Single(80)}}
 		c.Provision = []config.Provision{{Name: "p", Run: "true"}}
 	}))
@@ -994,7 +994,7 @@ func TestFirecrackerSnapshotRestoresFirstBootState(t *testing.T) {
 	ctx := context.Background()
 	work := t.TempDir()
 	marker := filepath.Join(work, "ran")
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
 		c.Provision = []config.Provision{{Name: "p", Run: "echo x >> " + marker}}
 	}))
 	// Snapshot before the first boot: restoring it makes provision run again.
@@ -1028,7 +1028,7 @@ func TestFirecrackerSnapshotWithoutDisk(t *testing.T) {
 	r := newFCRig(t)
 	ctx := context.Background()
 	img := fcBundleDir(t, bundleOpts{arch: hostGuestArch(), kernel: true, initrd: true})
-	mustCreate(t, r, fcSpec(t, "box", img, func(c *config.Config) { c.Network.Mode = config.NetworkNone }))
+	fcMustCreate(t, r, fcSpec(t, "box", img, func(c *config.Config) { c.Network.Mode = config.NetworkNone }))
 	if _, err := r.Snapshot(ctx, "box", "s"); err != nil {
 		t.Fatal(err)
 	}
@@ -1047,7 +1047,7 @@ func TestFirecrackerListIsSorted(t *testing.T) {
 	r := newFCRig(t)
 	img := goodBundle(t)
 	for _, n := range []string{"zed", "alpha", "mid"} {
-		mustCreate(t, r, fcSpec(t, n, img))
+		fcMustCreate(t, r, fcSpec(t, n, img))
 	}
 	// A stray file and a directory that is not a VM are ignored.
 	_ = os.WriteFile(filepath.Join(r.vmsDir(), "stray"), nil, 0o600)
@@ -1067,7 +1067,7 @@ func TestFirecrackerSubnetAllocation(t *testing.T) {
 	r := newFCRig(t)
 	img := goodBundle(t)
 	for i, n := range []string{"a", "b", "c"} {
-		mustCreate(t, r, fcSpec(t, n, img))
+		fcMustCreate(t, r, fcSpec(t, n, img))
 		if got := *r.mustRecord(t, n).NetIndex; got != i {
 			t.Errorf("%s got subnet %d, want %d", n, got, i)
 		}
@@ -1076,7 +1076,7 @@ func TestFirecrackerSubnetAllocation(t *testing.T) {
 	if err := r.Delete(context.Background(), "b"); err != nil {
 		t.Fatal(err)
 	}
-	mustCreate(t, r, fcSpec(t, "d", img))
+	fcMustCreate(t, r, fcSpec(t, "d", img))
 	if got := *r.mustRecord(t, "d").NetIndex; got != 1 {
 		t.Errorf("d got subnet %d, want 1", got)
 	}
@@ -1085,7 +1085,7 @@ func TestFirecrackerSubnetAllocation(t *testing.T) {
 func TestFirecrackerSubnetMarkers(t *testing.T) {
 	r := newFCRig(t)
 	img := goodBundle(t)
-	mustCreate(t, r, fcSpec(t, "live", img))
+	fcMustCreate(t, r, fcSpec(t, "live", img))
 	marker := func(i int) string { return filepath.Join(r.netDir(), strconv.Itoa(i)) }
 	old := time.Now().Add(-time.Hour)
 
@@ -1224,7 +1224,7 @@ func TestFirecrackerRealForwarderStopsWithTheVM(t *testing.T) {
 	// The guest address is not reachable here, so only the binding is checked.
 	host := freeTCPPort(t)
 	ctx := context.Background()
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t), func(c *config.Config) {
 		c.Ports = []config.Port{{Host: config.Single(host), Guest: config.Single(80)}}
 	}))
 	if err := r.Start(ctx, "box"); err != nil {
@@ -1401,7 +1401,7 @@ func TestFirecrackerCorruptRecord(t *testing.T) {
 func TestFirecrackerDeleteOfRunningVMStopsIt(t *testing.T) {
 	r := newFCRig(t)
 	ctx := context.Background()
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 	if err := r.Start(ctx, "box"); err != nil {
 		t.Fatal(err)
 	}
@@ -1419,7 +1419,7 @@ func TestFirecrackerDeleteOfRunningVMStopsIt(t *testing.T) {
 
 func TestFirecrackerStartWithACancelledContext(t *testing.T) {
 	r := newFCRig(t)
-	mustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
+	fcMustCreate(t, r, fcSpec(t, "box", goodBundle(t)))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := r.Start(ctx, "box"); err == nil {
