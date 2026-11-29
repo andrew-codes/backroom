@@ -81,6 +81,9 @@ func checkContainerDefinition(c config.Config) error {
 	}
 	for i, m := range c.Mounts {
 		if m.Mode != config.MountCopy {
+			if src := expandedSource(m); strings.Contains(src, ",") || strings.Contains(m.Target, ",") {
+				return fmt.Errorf("mounts[%d]: the container tool takes a mount as a comma separated list, so source %q and target %q cannot contain a comma", i, src, m.Target)
+			}
 			if st, err := os.Stat(expandedSource(m)); err != nil || !st.IsDir() {
 				return fmt.Errorf("mounts[%d]: source %q is not a directory on this host", i, m.Source)
 			}

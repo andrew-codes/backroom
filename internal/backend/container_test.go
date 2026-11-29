@@ -287,6 +287,22 @@ func TestContainerCreateRejects(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+	t.Run("comma in share path", func(t *testing.T) {
+		b, _ := newTestContainer(t)
+		c := testContainerConfig("dev")
+		src := filepath.Join(t.TempDir(), "a,b")
+		if err := os.Mkdir(src, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		c.Mounts = []config.Mount{{Source: src, Target: "/w"}}
+		if _, err := b.Create(ctx, CreateSpec{Config: c}); err == nil || !strings.Contains(err.Error(), "comma") {
+			t.Fatalf("err = %v", err)
+		}
+		c.Mounts = []config.Mount{{Source: t.TempDir(), Target: "/w,x"}}
+		if _, err := b.Create(ctx, CreateSpec{Config: c}); err == nil || !strings.Contains(err.Error(), "comma") {
+			t.Fatalf("target err = %v", err)
+		}
+	})
 	t.Run("bad shell", func(t *testing.T) {
 		b, _ := newTestContainer(t)
 		c := testContainerConfig("dev")
