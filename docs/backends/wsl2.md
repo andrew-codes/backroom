@@ -113,7 +113,7 @@ WSL 2 already forwards a port a guest listens on to `localhost` on the host, whe
 
 ### Snapshots and branches
 
-`snapshot` runs `wsl --export` to a tar archive under `<state dir>/wsl2/<name>/snapshots/`; `restore` unregisters the distro and imports that archive again, which keeps the snapshot; `branch` exports the source and imports it as a new distro. They are full copies of the file system, so each costs its size in disk and time, unlike the copy-on-write snapshots of the other backends, and the VM must be stopped (`--stop` does that). A branch keeps its source's `provision` and `mounts`, but no snapshots, and not its `ports`, so two guests do not claim the same host port.
+`snapshot` runs `wsl --export` to a tar archive under `<state dir>/wsl2/<name>/snapshots/`; `restore` unregisters the distro and imports that archive again, which keeps the snapshot (if the import fails, run `restore` again: it imports without the unregister step); `branch` exports the source and imports it as a new distro. They are full copies of the file system, so each costs its size in disk and time, unlike the copy-on-write snapshots of the other backends, and the VM must be stopped (`--stop` does that). A branch keeps its source's `provision` and `mounts`, but no snapshots, and not its `ports`, so two guests do not claim the same host port.
 
 ## Verify on a Windows host
 
