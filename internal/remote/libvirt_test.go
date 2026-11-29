@@ -31,7 +31,8 @@ type fakeVirsh struct {
 	shot        []byte
 	qmp         []string
 	qmpErr      string
-	stubborn    bool // shutdown never completes
+	stubborn    bool   // shutdown never completes
+	onLockWait  func() // runs once when a lock create is refused
 }
 
 type fakeDom struct {
@@ -171,6 +172,13 @@ func (f *fakeVirsh) Run(_ context.Context, args []string, _ io.Reader) ([]byte, 
 		return nil, nil
 	case "vol-create-as":
 		name := a[1]
+		if _, ok := f.vols[name]; ok {
+			if f.onLockWait != nil && strings.HasSuffix(name, ".lock") {
+				f.onLockWait()
+				f.onLockWait = nil
+			}
+			return nil, errors.New("error: Failed to create vol " + name + "\nerror: storage volume '" + name + "' exists already")
+		}
 		backing := ""
 		for i, x := range a {
 			if x == "--backing-vol" {
@@ -465,6 +473,27 @@ func TestLibvirtCreateFailures(t *testing.T) {
 		}
 		if len(f.vols) != 0 {
 			t.Fatalf("leaked volumes: %v", f.vols)
+		}
+	})
+	t.Run("create waits for a concurrent upload", func(t *testing.T) {
+		l, f := newTestLibvirt(t)
+		old := libvirtLockPoll
+		libvirtLockPoll = time.Millisecond
+		t.Cleanup(func() { libvirtLockPoll = old })
+		const img = "backroom-abababababababab.qcow2"
+		f.vols[img] = ""
+		f.vols[img+".lock"] = ""
+		f.onLockWait = func() {
+			delete(f.vols, img+".lock")
+		}
+		if err := l.Create(ctx, libvirtSpec(t, "a")); err != nil {
+			t.Fatal(err)
+		}
+		if f.uploads != 0 {
+			t.Fatalf("re-uploaded an image another run published: %d", f.uploads)
+		}
+		if _, ok := f.vols[img+".lock"]; ok {
+			t.Fatal("lock leaked")
 		}
 	})
 	t.Run("missing disk file", func(t *testing.T) {

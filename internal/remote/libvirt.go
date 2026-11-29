@@ -267,7 +267,37 @@ func libvirtLines(out []byte) []string {
 	return r
 }
 
+var (
+	libvirtLockPoll = 2 * time.Second
+	libvirtLockWait = 15 * time.Minute
+)
+
+// lockImage takes a pool-wide lock for one image by creating a marker volume,
+// which libvirt refuses to create twice. It waits while another run holds it.
+func (l *Libvirt) lockImage(ctx context.Context, lock string) error {
+	deadline := time.Now().Add(libvirtLockWait)
+	for {
+		_, err := l.virsh(ctx, "vol-create-as", l.pool, lock, "1B", "--format", "raw")
+		if err == nil {
+			return nil
+		}
+		if !libvirtErrIs(err, "exists already", "already exists") {
+			return fmt.Errorf("lock image volume: %w", err)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("image volume %q is still locked by another run; if none is running, delete it with virsh vol-delete: %w", lock, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(libvirtLockPoll):
+		}
+	}
+}
+
 // ensureImage uploads the base disk into the pool once and returns its volume.
+// The upload runs under a lock so a concurrent create never sees, or backs a
+// guest with, a half-uploaded volume.
 func (l *Libvirt) ensureImage(ctx context.Context, spec CreateSpec) (string, error) {
 	digest := spec.DiskSHA256
 	if len(digest) > 16 {
@@ -281,6 +311,13 @@ func (l *Libvirt) ensureImage(ctx context.Context, spec CreateSpec) (string, err
 		return "", fmt.Errorf("disk format %q is not supported (want qcow2 or raw)", format)
 	}
 	vol := libvirtPrefix + digest + "." + format
+	lock := vol + ".lock"
+	if err := l.lockImage(ctx, lock); err != nil {
+		return "", err
+	}
+	defer func() {
+		_, _ = l.virsh(context.WithoutCancel(ctx), "vol-delete", "--pool", l.pool, lock)
+	}()
 	if _, err := l.virsh(ctx, "vol-info", "--pool", l.pool, vol); err == nil {
 		return vol, nil
 	} else if !libvirtNoVol(err) {
@@ -294,7 +331,6 @@ func (l *Libvirt) ensureImage(ctx context.Context, spec CreateSpec) (string, err
 		return "", fmt.Errorf("create image volume: %w", err)
 	}
 	if _, err := l.virsh(ctx, "vol-upload", "--pool", l.pool, vol, spec.Disk); err != nil {
-		// Never leave a half-uploaded volume that a later create would trust.
 		_, _ = l.virsh(context.WithoutCancel(ctx), "vol-delete", "--pool", l.pool, vol)
 		return "", fmt.Errorf("upload image: %w", err)
 	}
