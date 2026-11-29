@@ -13,6 +13,15 @@ import (
 // These tests run a real ConPTY. They only build for Windows; run them in a
 // Windows 10 1809 or later guest (see agent-docs/decisions/0023-windows-conpty.md).
 
+// deadline bounds one test, so a hung console fails that test quickly instead of
+// running into the go test timeout of the whole package.
+func deadline(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
 func TestConPTYAdvertisedAndRunsACommand(t *testing.T) {
 	found := false
 	for _, f := range features() {
@@ -23,7 +32,7 @@ func TestConPTYAdvertisedAndRunsACommand(t *testing.T) {
 	}
 	c := serveOn(t)
 	var out syncBuf
-	code, err := c.ExecStreamIO(context.Background(), []string{"cmd.exe", "/c", "echo conpty-works & exit 3"}, nil, "", "",
+	code, err := c.ExecStreamIO(deadline(t), []string{"cmd.exe", "/c", "echo conpty-works & exit 3"}, nil, "", "",
 		StreamIO{TTY: true, Size: Size{Rows: 30, Cols: 100}, Stdout: &out})
 	if err != nil || code != 3 {
 		t.Fatalf("code=%d err=%v out=%q", code, err, out.String())
@@ -37,10 +46,14 @@ func TestConPTYInteractiveInputAndResize(t *testing.T) {
 	c := serveOn(t)
 	resize := make(chan Size, 1)
 	pr, pw := io.Pipe()
+	ctx := deadline(t)
+	// When the deadline passes nothing reads the pipe any more; closing it
+	// lets a blocked Write below return so the test fails instead of hanging.
+	go func() { <-ctx.Done(); _ = pr.Close() }()
 	var out syncBuf
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.ExecStreamIO(context.Background(), []string{"cmd.exe"}, nil, "", "",
+		_, err := c.ExecStreamIO(ctx, []string{"cmd.exe"}, nil, "", "",
 			StreamIO{TTY: true, Size: Size{Rows: 24, Cols: 80}, Resize: resize, Stdin: pr, Stdout: &out})
 		done <- err
 	}()
@@ -62,7 +75,7 @@ func TestConPTYInteractiveInputAndResize(t *testing.T) {
 
 func TestConPTYCancelStopsTheCommand(t *testing.T) {
 	c := serveOn(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(deadline(t))
 	var out syncBuf
 	done := make(chan error, 1)
 	go func() {
@@ -82,7 +95,7 @@ func TestConPTYCancelStopsTheCommand(t *testing.T) {
 
 func TestConPTYMissingProgram(t *testing.T) {
 	c := serveOn(t)
-	code, err := c.ExecStreamIO(context.Background(), []string{`C:\no\such\program.exe`}, nil, "", "", StreamIO{TTY: true})
+	code, err := c.ExecStreamIO(deadline(t), []string{`C:\no\such\program.exe`}, nil, "", "", StreamIO{TTY: true})
 	if err == nil || code != 127 {
 		t.Errorf("code=%d err=%v", code, err)
 	}
