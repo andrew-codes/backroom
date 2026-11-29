@@ -12,9 +12,12 @@ var secretSource config.SecretSource
 // Dir and User override workdir and user. Secret values only ever live in the
 // returned request; they are not logged, stored or put on a command line.
 func applyExecDefaults(d config.ExecDefaults, req ExecRequest) (ExecRequest, error) {
-	secrets, err := d.Resolve(secretSource)
-	if err != nil {
-		return ExecRequest{}, err
+	var secrets map[string]string
+	if !req.SkipSecrets {
+		var err error
+		if secrets, err = d.Resolve(secretSource); err != nil {
+			return ExecRequest{}, err
+		}
 	}
 	if len(d.Env) > 0 || len(secrets) > 0 || len(req.Env) > 0 {
 		env := make(map[string]string, len(d.Env)+len(secrets)+len(req.Env))

@@ -85,6 +85,11 @@ type ExecRequest struct {
 	Dir     string
 	// User runs the command as this guest user; empty means the agent's own.
 	User string
+	// SkipSecrets leaves the definition's secrets out of the environment, so a
+	// command that does not use them (the ready probe) neither needs their host
+	// variables or files nor fails when they are missing. env, workdir and user
+	// still apply.
+	SkipSecrets bool
 
 	// The fields below only apply to ExecStream. Stdin, when set, is copied to
 	// the command's standard input until it ends. TTY runs the command on a

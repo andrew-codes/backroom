@@ -70,7 +70,7 @@ ready:
   retries: 30    # failed attempts allowed before giving up, default 30
 ```
 
-`command` is an argv run directly in the guest with the agent's own user and environment, not through a shell; write `[sh, -c, "..."]` to use one. `backroom up --wait` runs it until it exits 0. After `retries` failed attempts it fails and prints the last exit code or error. Without `--wait`, `ready` is not run. Without a `ready` block, `--wait` returns once the guest agent answers.
+`command` is an argv run directly in the guest with the agent's own user and environment, not through a shell; write `[sh, -c, "..."]` to use one. `backroom up --wait` runs it until it exits 0. The probe never receives `secrets`, so an unset host variable or missing secret file does not affect it; `exec` and `run` still resolve them. After `retries` failed attempts it fails and prints the last exit code or error. Without `--wait`, `ready` is not run. Without a `ready` block, `--wait` returns once the guest agent answers.
 
 ### Secrets
 
