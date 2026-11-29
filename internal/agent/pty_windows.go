@@ -185,6 +185,11 @@ func createOnConsole(cmd *exec.Cmd, hpc windows.Handle) (*winProcess, error) {
 
 	si := windows.StartupInfoEx{ProcThreadAttributeList: attrs.List()}
 	si.Cb = uint32(unsafe.Sizeof(si))
+	// Name no standard handles, so the command takes them from the
+	// pseudo-console instead of inheriting this process's redirected ones
+	// (otherwise its output bypasses the console, as on a CI runner).
+	si.Flags = windows.STARTF_USESTDHANDLES
+	si.StdInput, si.StdOutput, si.StdErr = windows.InvalidHandle, windows.InvalidHandle, windows.InvalidHandle
 	var pi windows.ProcessInformation
 	// Suspended so the process is in its job before it can start children.
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_SUSPENDED)
