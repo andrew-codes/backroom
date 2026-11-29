@@ -15,6 +15,7 @@ import (
 	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
+	"github.com/andrew-codes/backroom/internal/registry"
 	"github.com/andrew-codes/backroom/internal/vzctl"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
@@ -80,6 +81,10 @@ func (v *vz) Name() string { return "vz" }
 func (v *vz) OwnsImages(cfg config.Config) bool {
 	if _, err := v.store.Resolve(cfg.Image.Name, cfg.Image.Tag); err == nil {
 		return true
+	}
+	if registry.LooksLikeRegistryRef(cfg.Image.Name) {
+		// Not cached yet: the CLI pulls it into the bundle store first.
+		return false
 	}
 	return v.hasBundle == nil || !v.hasBundle(cfg.Image)
 }

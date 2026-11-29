@@ -346,6 +346,9 @@ func TestVZOwnsImagesWithBundleStore(t *testing.T) {
 	if !v.OwnsImages(config.Config{Image: config.ImageRef{Name: "nowhere", Tag: "x"}}) {
 		t.Error("an unknown image stays with the driver, which explains where images come from")
 	}
+	if v.OwnsImages(config.Config{Image: config.ImageRef{Name: "localhost:5000/t/img", Tag: "1"}}) {
+		t.Error("a registry image missing from the stores is pulled by the CLI")
+	}
 }
 
 func TestVZCreateMissingImageExplainsBothSources(t *testing.T) {
