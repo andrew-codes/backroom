@@ -745,7 +745,14 @@ func TestStartChownFailureFailsStart(t *testing.T) {
 
 func fakeGuestClient(t *testing.T, g *fakeAgentGuest) agent.Client {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "a.sock")
+	// t.TempDir() embeds the test name, which pushes a unix socket path past
+	// the 104-byte limit on macOS; a short directory keeps it under.
+	sockDir, err := os.MkdirTemp("", "bg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "a.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
