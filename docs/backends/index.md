@@ -11,11 +11,12 @@ backroom talks directly to the hypervisor built into each operating system. Each
 | --- | --- | --- | --- |
 | macOS | Apple Virtualization | `vz` | works for macOS guests: up, down, status, list, exec, screenshot, input, provision, ports, copy mounts; see [macOS guests](macos.md) |
 | macOS | Apple Virtualization, arm64 Linux guests | `vz` | works: up, down, status, list, exec, screenshot, input, provision, ports, copy mounts; see [Linux guests on a Mac](linux-on-macos.md) |
+| macOS | Apple's `container` tool (a lightweight VM per OCI image), Linux guests | `container` | works: up, down, status, list, exec with stdin and terminal, cp, snapshot, restore, branch, mounts, provision, ports; no screenshot or input (no display); see [Apple's container tool](container.md) |
 | macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 and arm64 Linux guests | `qemu` | works: up, down, status, list, exec, cp, screenshot, input; mounts and provision on Linux guests, copy mounts on Windows guests |
 | Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot, input; mounts, provision and ports (see below) |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, cp, screenshot, input, mounts, provision, ports; amd64 and arm64 guests |
 
-All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, restore, branch (copy-on-write), status, screenshot and input. Snapshot, restore and branch are disk-level on every backend; see [Snapshots and branches](../concepts/snapshots-and-branches.md).
+All backends implement the same operations: create, start, stop, delete, exec, copy, snapshot, restore, branch (copy-on-write), status, screenshot and input. The one exception is the `container` backend, which has no display and answers screenshot and input with a `not_supported` error. Snapshot, restore and branch are disk-level on every backend; see [Snapshots and branches](../concepts/snapshots-and-branches.md).
 
 Each backend must keep the host usable: input and screenshots target the guest only and never move the host cursor or take focus.
 
@@ -128,6 +129,10 @@ Implemented: create, start, stop, delete, exec, status, list, screenshot and inp
 ## macOS (Apple Virtualization, Linux guests)
 
 The same `vz` backend also runs arm64 Linux guests, from an image bundle in the shared image store instead of a restore image, with no one-time setup by hand and no two-guest limit. See [Linux guests on a Mac](linux-on-macos.md).
+
+## macOS (Apple's container tool, Linux guests)
+
+The `container` backend runs Linux guests as containers of Apple's `container` tool, each a lightweight VM started from an OCI image. Pick it per guest with `backend: container`. See [Apple's container tool](container.md).
 
 ## macOS (QEMU, Windows guests)
 

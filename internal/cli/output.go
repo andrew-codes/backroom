@@ -22,6 +22,7 @@ const (
 const (
 	codeError          = "error"
 	codeNotImplemented = "not_implemented"
+	codeNotSupported   = "not_supported"
 	codeInvalidConfig  = "invalid_config"
 	codeNotFound       = "not_found"
 	codeExists         = "exists"
@@ -50,6 +51,8 @@ func classify(err error) (code string, details []string, exit int) {
 	switch {
 	case errors.Is(err, backend.ErrNotImplemented):
 		return codeNotImplemented, nil, ExitNotImplemented
+	case errors.Is(err, backend.ErrNotSupported):
+		return codeNotSupported, nil, ExitError
 	case errors.Is(err, backend.ErrNotFound), errors.Is(err, backend.ErrSnapshotNotFound), errors.Is(err, image.ErrNotFound):
 		return codeNotFound, nil, ExitError
 	case errors.Is(err, backend.ErrExists), errors.Is(err, backend.ErrSnapshotExists):

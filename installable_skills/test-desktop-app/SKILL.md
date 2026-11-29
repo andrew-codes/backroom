@@ -21,6 +21,7 @@ Do not use it for work a plain process can do. Use the host directly.
 | macOS (Apple silicon) | arm64 Linux | `vz` (default) | up, exec, screenshot, input, provision, ports, copy mounts. No `cp` |
 | macOS (Apple silicon) | macOS | `vz` (default) | same as above, at most two guests at once; needs a one-time base image (`backroom image pull`) |
 | macOS (Apple silicon) | arm64 Linux | `qemu` (`backend: qemu`) | up, exec, `cp`, screenshot, input, mounts, provision |
+| macOS 26 (Apple silicon) | Linux from an OCI image | `container` (`backend: container`) | up, exec, `cp`, mounts, provision, ports. No screenshot and no input (no display), so it cannot test a desktop app |
 | macOS (Apple silicon) | Windows 11 ARM64 | `qemu` (`backend: qemu`) | exec, `cp`, screenshot, input, copy mounts. You supply the image, see `docs/images/windows-arm64.md` |
 | Linux | amd64 or arm64 Linux | `qemu` | up, exec, `cp`, screenshot, input, mounts, provision, ports |
 | Windows | Windows or Linux x86-64 | `hyperv` | up, exec, screenshot, input, mounts, provision, ports. No `cp`. Needs an elevated session |

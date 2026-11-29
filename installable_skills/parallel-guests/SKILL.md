@@ -14,6 +14,7 @@ Three patterns, from simplest to most flexible. All were run live against an arm
 | macOS (Apple silicon) | arm64 Linux | `vz` (default) | no guest limit besides RAM and CPU. Three at once verified |
 | macOS (Apple silicon) | macOS | `vz` | at most two macOS guests at once (Apple's limit) |
 | macOS (Apple silicon) | arm64 Linux, Windows 11 ARM64 | `qemu` | each VM is its own process |
+| macOS 26 (Apple silicon) | Linux from an OCI image | `container` | one lightweight VM per container. Not run live for this guide |
 | Linux | amd64, arm64 Linux | `qemu` | KVM when `/dev/kvm` is readable, else slow software emulation |
 | Windows | Windows, Linux x86-64 | `hyperv` | needs an elevated session. Not run live for this guide |
 

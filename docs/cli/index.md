@@ -52,12 +52,12 @@ Errors go to stderr. With `--output json` they look like this:
 | `ls`, `list` | works on Linux | List VMs |
 | `exec <name> -- <cmd...>` | works on Linux | Run a command in a VM |
 | `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
-| `screenshot <name>` | works on Linux | Capture the guest display as a PNG |
-| `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz` and `hyperv` | Send keyboard and mouse input to the guest display |
-| `cp <src> <dst>` | works with the `qemu` backend | Copy files between host and VM |
-| `snapshot create\|ls\|rm` | works on `qemu`, `hyperv` and `vz` | Save, list and delete disk snapshots of a VM |
-| `restore <snapshot> [vm]` | works on `qemu`, `hyperv` and `vz` | Return a VM's disk to a snapshot |
-| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv` and `vz` | Create a VM from a copy-on-write copy of another |
+| `screenshot <name>` | works on Linux; `container` has no display and returns `not_supported` | Capture the guest display as a PNG |
+| `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz` and `hyperv`; `container` has no display and returns `not_supported` | Send keyboard and mouse input to the guest display |
+| `cp <src> <dst>` | works with the `qemu` and `container` backends | Copy files between host and VM |
+| `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz` and `container` | Save, list and delete disk snapshots of a VM |
+| `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz` and `container` | Return a VM's disk to a snapshot |
+| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz` and `container` | Create a VM from a copy-on-write copy of another |
 
 Commands marked stub validate their arguments and then return exit code 2.
 

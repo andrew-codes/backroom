@@ -22,6 +22,12 @@ import (
 // ErrNotImplemented is returned by every stub driver method.
 var ErrNotImplemented = errors.New("not implemented")
 
+// ErrNotSupported is returned when a driver cannot do something by design, as
+// opposed to ErrNotImplemented, which means it has not been written yet. The
+// container driver has no display, so screenshot and input fail this way; the
+// docs of each driver list what it does not support.
+var ErrNotSupported = errors.New("not supported by this backend")
+
 // ErrNotFound is returned when a VM id is unknown to the backend.
 var ErrNotFound = errors.New("vm not found")
 

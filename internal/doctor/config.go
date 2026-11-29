@@ -50,7 +50,7 @@ func backendsOf(osName string) []string {
 	case "linux":
 		return []string{config.BackendQEMU}
 	case "darwin":
-		return []string{config.BackendVZ, config.BackendQEMU}
+		return []string{config.BackendVZ, config.BackendQEMU, config.BackendContainer}
 	case "windows":
 		return []string{config.BackendHyperV}
 	}
@@ -99,8 +99,19 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 		checks = checkVZ(ctx, h)
 	case config.BackendHyperV:
 		checks = checkHyperV(ctx, h)
+	case config.BackendContainer:
+		checks = checkContainer(ctx, h)
 	}
-	checks = append(checks, imageChecks(name, c.Image, ref, img)...)
+	if name == config.BackendContainer {
+		// The image is an OCI reference the container tool pulls on first use,
+		// so there is no store to look in.
+		checks = append(checks, ok("image", ref+" is pulled by the container tool on first use"))
+		if c.Network.EffectiveMode() == config.NetworkNone {
+			checks = append(checks, missing("network-mode", "network.mode none is not supported by the container backend", "use mode nat, or the vz or qemu backend"))
+		}
+	} else {
+		checks = append(checks, imageChecks(name, c.Image, ref, img)...)
+	}
 	b := finish(name, name == offered[0], checks)
 	r.Backends = []Backend{b}
 	r.Ready = b.Ready
