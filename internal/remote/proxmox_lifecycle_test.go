@@ -104,6 +104,26 @@ func TestProxmoxCloneMustCarryTheRequestedName(t *testing.T) {
 	}
 }
 
+func TestProxmoxCloneCleansUpWhenTheReadBackFails(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	ctx := context.Background()
+	spec := testSpec(t, "src")
+	if err := c.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.cloneUnreadable = true
+	f.mu.Unlock()
+	err := c.Clone(ctx, "src", "src-c", spec.Labels)
+	if err == nil || !strings.Contains(err.Error(), "read back clone") {
+		t.Fatalf("Clone = %v", err)
+	}
+	if len(f.vms) != 1 {
+		t.Errorf("the clone was left behind after a failed read-back: %+v", f.vms)
+	}
+}
+
 func TestProxmoxDeleteReportsEveryFailure(t *testing.T) {
 	f := newFakePVE(t)
 	c := newTestHost(t, f, nil)

@@ -99,6 +99,7 @@ type fakePVE struct {
 	garbageLogin       bool     // answer the login with something other than OK
 	termLog            []string
 	cloneKeepsName     bool
+	cloneUnreadable    bool // the first config read of a claimed clone fails, once
 }
 
 func newFakePVE(t *testing.T) *fakePVE {
@@ -462,6 +463,12 @@ func (f *fakePVE) vmCall(w http.ResponseWriter, r *http.Request, id int, rest st
 		}
 		reply(w, f.upid("qmdestroy", id))
 	case rest == "/config" && r.Method == http.MethodGet:
+		if f.cloneUnreadable && vm.cfg["relabeled"] == "1" {
+			delete(vm.cfg, "relabeled")
+			f.cloneUnreadable = false
+			fail(w, http.StatusInternalServerError, "transient")
+			return
+		}
 		cfg := map[string]string{"name": vm.name}
 		if vm.template {
 			cfg["template"] = "1"
@@ -472,6 +479,9 @@ func (f *fakePVE) vmCall(w http.ResponseWriter, r *http.Request, id int, rest st
 		reply(w, cfg)
 	case rest == "/config" && r.Method == http.MethodPut:
 		vm.tags = r.PostForm.Get("tags")
+		if f.cloneUnreadable && strings.HasPrefix(vm.cfg["description"], "backroom-claim") {
+			vm.cfg["relabeled"] = "1"
+		}
 		reply(w, nil)
 	case rest == "/resize":
 		k := r.PostForm.Get("disk")
