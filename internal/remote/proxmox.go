@@ -11,16 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -43,11 +41,15 @@ type Proxmox struct {
 	node          string
 	storage       string
 	importStorage string
-	bridge        string
-	bios          string
-	windowsDisk   string
-	windowsNIC    string
-	hc            *http.Client
+	// importWork is the file-based storage with images content PVE extracts
+	// the disk from the OVA into (import-working-storage); empty means the
+	// import storage itself, which is PVE's default.
+	importWork  string
+	bridge      string
+	bios        string
+	windowsDisk string
+	windowsNIC  string
+	hc          *http.Client
 
 	// poll is the interval of task and state polling; keepalive the interval
 	// of the termproxy ping.
@@ -96,11 +98,12 @@ func newProxmox(p Profile, src Source, opts ...proxmoxOption) (*Proxmox, error) 
 		node:          p.Get(SetNode),
 		storage:       p.Get(SetStorage),
 		importStorage: p.Or(SetImportStorage, "local"),
+		importWork:    p.Get(SetImportWorkingStorage),
 		bridge:        p.Or(SetBridge, "vmbr0"),
 		bios:          p.Or(SetBIOS, "seabios"),
 		windowsDisk:   p.Or(SetWindowsDisk, DiskSATA),
 		windowsNIC:    p.Or(SetWindowsNIC, NICE1000E),
-		hc:            &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, Proxy: http.ProxyFromEnvironment}},
+		hc:            &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, Proxy: http.ProxyFromEnvironment, ExpectContinueTimeout: 3 * time.Second}},
 		poll:          time.Second,
 		keepalive:     30 * time.Second,
 	}
@@ -176,10 +179,22 @@ func (c *Proxmox) send(req *http.Request) (json.RawMessage, error) {
 // the JSON "message" member or in the status line.
 func apiMessage(resp *http.Response, body []byte) string {
 	var e struct {
-		Message string `json:"message"`
+		Message string            `json:"message"`
+		Errors  map[string]string `json:"errors"`
 	}
-	if json.Unmarshal(body, &e) == nil && e.Message != "" {
-		return strings.TrimSpace(e.Message)
+	if json.Unmarshal(body, &e) == nil && (e.Message != "" || len(e.Errors) > 0) {
+		// A rejected parameter answers "Parameter verification failed." and
+		// puts the reason in errors, keyed by the parameter.
+		msg := strings.TrimSpace(e.Message)
+		keys := make([]string, 0, len(e.Errors))
+		for k := range e.Errors {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			msg += fmt.Sprintf(" %s: %s;", k, strings.TrimSpace(e.Errors[k]))
+		}
+		return strings.TrimSpace(strings.TrimSuffix(msg, ";"))
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		return "unauthorized: check the token id and secret, and that the token has the privileges backroom needs"
@@ -225,23 +240,47 @@ func (c *Proxmox) Check(ctx context.Context) error {
 	if err := c.get(ctx, c.nodePath("/status"), nil, nil); err != nil {
 		return fmt.Errorf("node %q: %w", c.node, err)
 	}
-	for _, s := range []struct{ name, content, role string }{
-		{c.storage, "images", "disk storage"},
-		{c.importStorage, "import", "import storage"},
+	work := c.importStorage
+	workSetting := SetImportStorage
+	if c.importWork != "" {
+		work, workSetting = c.importWork, SetImportWorkingStorage
+	}
+	for _, s := range []struct {
+		name, content, role, setting string
+		fileBased                    bool
+	}{
+		{c.storage, "images", "disk storage", SetStorage, false},
+		{c.importStorage, "import", "import storage", SetImportStorage, false},
+		// PVE extracts the disk out of the OVA into this storage before it
+		// imports it, so it must be file based and hold disk images.
+		{work, "images", "import working storage", workSetting, true},
 	} {
 		var st struct {
 			Content string `json:"content"`
+			Type    string `json:"type"`
 		}
 		if err := c.get(ctx, c.nodePath("/storage/"+esc(s.name)+"/status"), nil, &st); err != nil {
 			return fmt.Errorf("%s %q: %w", s.role, s.name, err)
 		}
 		if !hasItem(st.Content, s.content) {
-			return fmt.Errorf("%s %q does not allow content type %q: enable it under Datacenter > Storage, or point %s at a storage that does",
-				s.role, s.name, s.content, EnvName(KindProxmox, map[string]string{"images": SetStorage, "import": SetImportStorage}[s.content]))
+			hint := ""
+			if s.fileBased {
+				hint = fmt.Sprintf(" (PVE extracts the OVA's disk into it: enable Disk image on storage %q, or set %s to another file based storage that allows it)", s.name, EnvName(KindProxmox, SetImportWorkingStorage))
+			}
+			return fmt.Errorf("%s %q does not allow content type %q: enable it under Datacenter > Storage, or point %s at a storage that does%s",
+				s.role, s.name, s.content, EnvName(KindProxmox, s.setting), hint)
+		}
+		if s.fileBased && st.Type != "" && !fileStorageTypes[st.Type] {
+			return fmt.Errorf("%s %q is a %s storage, not a file based one: PVE extracts the OVA's disk into a directory, so set %s to a dir, nfs, cifs, glusterfs or cephfs storage that allows disk images",
+				s.role, s.name, st.Type, EnvName(KindProxmox, SetImportWorkingStorage))
 		}
 	}
 	return nil
 }
+
+// fileStorageTypes are the PVE storage types with a path, which an OVA import
+// can extract into.
+var fileStorageTypes = map[string]bool{"dir": true, "nfs": true, "cifs": true, "glusterfs": true, "cephfs": true}
 
 // CheckGuest implements GuestChecker. Proxmox VE runs amd64 guests only; a
 // Windows guest needs the q35 machine type, and the storage for its EFI and TPM
@@ -412,69 +451,71 @@ func (c *Proxmox) nextID(ctx context.Context) (int, error) {
 	return id, nil
 }
 
-// importFile is the name the image's disk has in the import storage, keyed by
-// content so a second guest from the same image reuses the upload.
-func importFile(spec CreateSpec) (string, error) {
+// importOVA describes the OVA that carries the image's disk to the import
+// storage. PVE 8.3 takes only `.ova` files for an import upload (see
+// proxmox_ova.go), so the disk goes up wrapped in one, keyed by content so a
+// second guest from the same image reuses the upload.
+func importOVA(spec CreateSpec) (*ova, error) {
 	ext := spec.DiskFormat
 	if ext != "qcow2" && ext != "raw" {
-		return "", fmt.Errorf("proxmox imports qcow2 or raw disks, not %q", spec.DiskFormat)
+		return nil, fmt.Errorf("proxmox imports qcow2 or raw disks, not %q", spec.DiskFormat)
 	}
 	if len(spec.DiskSHA256) < 16 {
-		return "", errors.New("proxmox: the image disk needs a sha256 to key its upload")
+		return nil, errors.New("proxmox: the image disk needs a sha256 to key its upload")
 	}
-	return "backroom-" + spec.DiskSHA256[:16] + "." + ext, nil
+	return newOVA(spec.Disk, "backroom-"+spec.DiskSHA256[:16], ext)
 }
 
-func (c *Proxmox) ensureImported(ctx context.Context, spec CreateSpec, file string) error {
+func (c *Proxmox) ensureImported(ctx context.Context, o *ova) error {
 	var items []struct {
 		VolID string `json:"volid"`
 	}
 	if err := c.get(ctx, c.nodePath("/storage/"+esc(c.importStorage)+"/content"), url.Values{"content": {"import"}}, &items); err != nil {
 		return fmt.Errorf("list import storage %q: %w", c.importStorage, err)
 	}
-	want := c.importStorage + ":import/" + file
+	want := o.volume(c.importStorage)
 	for _, it := range items {
 		if it.VolID == want {
 			return nil
 		}
 	}
-	return c.upload(ctx, spec.Disk, file)
+	return c.upload(ctx, o)
 }
 
-func (c *Proxmox) upload(ctx context.Context, path, file string) error {
-	f, err := os.Open(filepath.Clean(path))
+// upload sends the OVA to the import storage. The request carries
+// Expect: 100-continue so a rejection (bad name, no permission, storage
+// without import content) comes back as the server's own message before the
+// disk is streamed, instead of a broken pipe halfway through it.
+func (c *Proxmox) upload(ctx context.Context, o *ova) error {
+	body, contentType, length, err := o.uploadBody()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
-	pr, pw := io.Pipe()
-	mw := multipart.NewWriter(pw)
-	go func() {
-		err := mw.WriteField("content", "import")
-		if err == nil {
-			var part io.Writer
-			part, err = mw.CreateFormFile("filename", file)
-			if err == nil {
-				_, err = io.Copy(part, f)
-			}
-		}
-		if err == nil {
-			err = mw.Close()
-		}
-		_ = pw.CloseWithError(err)
-	}()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+c.nodePath("/storage/"+esc(c.importStorage)+"/upload"), pr)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+c.nodePath("/storage/"+esc(c.importStorage)+"/upload"), body)
 	if err != nil {
-		_ = pr.Close()
+		_ = body.Close()
 		return err
 	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.ContentLength = length
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Expect", "100-continue")
 	data, err := c.send(req)
-	_ = pr.Close()
+	_ = body.Close()
 	if err != nil {
-		return fmt.Errorf("upload %s to storage %q: %w", file, c.importStorage, err)
+		if cutOff(err) {
+			err = fmt.Errorf("%w (the node closed the connection while the disk was being sent, which is how pveproxy refuses an upload before reading it: "+
+				"read the real reason in /var/log/pveproxy/access.log on the node, and check that storage %q lists the import content type, "+
+				"that the token may write to it (Datastore.AllocateTemplate) and that %s is allowed)", err, c.importStorage, o.file)
+		}
+		return fmt.Errorf("upload %s to storage %q: %w", o.file, c.importStorage, err)
 	}
 	return c.task(ctx, data)
+}
+
+// cutOff reports a connection the peer closed or reset while we were writing.
+func cutOff(err error) bool {
+	return errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		strings.Contains(err.Error(), "broken pipe") || strings.Contains(err.Error(), "connection reset")
 }
 
 // Create implements Host.
@@ -490,11 +531,11 @@ func (c *Proxmox) Create(ctx context.Context, spec CreateSpec) error {
 	if spec.ARM64() {
 		return fmt.Errorf("%w: Proxmox VE runs amd64 guests; run arm64 guests on a libvirt host (BACKROOM_LIBVIRT_URI)", ErrUnsupported)
 	}
-	file, err := importFile(spec)
+	o, err := importOVA(spec)
 	if err != nil {
 		return err
 	}
-	if err := c.ensureImported(ctx, spec, file); err != nil {
+	if err := c.ensureImported(ctx, o); err != nil {
 		return err
 	}
 	vmid, err := c.nextID(ctx)
@@ -502,7 +543,7 @@ func (c *Proxmox) Create(ctx context.Context, spec CreateSpec) error {
 		return err
 	}
 	claim := newClaim()
-	params := c.createParams(spec, vmid, file)
+	params := c.createParams(spec, vmid, o)
 	params.Set("description", claim)
 	if err := c.do(ctx, http.MethodPost, c.nodePath("/qemu"), params); err != nil {
 		c.cleanup(vmid, claim)
@@ -531,7 +572,7 @@ func (c *Proxmox) diskKey(spec CreateSpec) string {
 	return "sata0"
 }
 
-func (c *Proxmox) createParams(spec CreateSpec, vmid int, file string) url.Values {
+func (c *Proxmox) createParams(spec CreateSpec, vmid int, o *ova) url.Values {
 	key := c.diskKey(spec)
 	v := url.Values{
 		"vmid":    {strconv.Itoa(vmid)},
@@ -540,13 +581,16 @@ func (c *Proxmox) createParams(spec CreateSpec, vmid int, file string) url.Value
 		"cores":   {strconv.Itoa(spec.CPUs)},
 		"sockets": {"1"},
 		"ostype":  {"l26"},
-		key:       {c.storage + ":0,import-from=" + c.importStorage + ":import/" + file},
+		key:       {c.storage + ":0,import-from=" + o.diskVolume(c.importStorage)},
 		"boot":    {"order=" + key},
 		"serial0": {"socket"},
 		"vga":     {"std"},
 		"agent":   {"0"},
 		"onboot":  {"0"},
 		"tags":    {strings.Join(spec.Labels.Tags(), ";")},
+	}
+	if c.importWork != "" {
+		v.Set("import-working-storage", c.importWork)
 	}
 	nic := "virtio"
 	if spec.Windows() {

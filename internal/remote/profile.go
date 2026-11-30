@@ -37,23 +37,24 @@ const DefaultTTL = 8 * time.Hour
 // Setting names, shared by the environment (BACKROOM_<KIND>_<NAME>, upper
 // case) and the credentials file (<kind>: <name>: value).
 const (
-	SetURL           = "url"
-	SetTokenID       = "token_id"
-	SetTokenSecret   = "token_secret"
-	SetNode          = "node"
-	SetStorage       = "storage"
-	SetImportStorage = "import_storage"
-	SetBridge        = "bridge"
-	SetBIOS          = "bios"
-	SetURI           = "uri"
-	SetPool          = "pool"
-	SetNetwork       = "network"
-	SetDomainType    = "domain_type"
-	SetWindowsDisk   = "windows_disk"
-	SetWindowsNIC    = "windows_nic"
-	SetCAFile        = "ca_file"
-	SetFingerprint   = "fingerprint"
-	SetInsecure      = "insecure"
+	SetURL                  = "url"
+	SetTokenID              = "token_id"
+	SetTokenSecret          = "token_secret"
+	SetNode                 = "node"
+	SetStorage              = "storage"
+	SetImportStorage        = "import_storage"
+	SetImportWorkingStorage = "import_working_storage"
+	SetBridge               = "bridge"
+	SetBIOS                 = "bios"
+	SetURI                  = "uri"
+	SetPool                 = "pool"
+	SetNetwork              = "network"
+	SetDomainType           = "domain_type"
+	SetWindowsDisk          = "windows_disk"
+	SetWindowsNIC           = "windows_nic"
+	SetCAFile               = "ca_file"
+	SetFingerprint          = "fingerprint"
+	SetInsecure             = "insecure"
 )
 
 // secretFileSuffix: BACKROOM_<KIND>_TOKEN_SECRET_FILE names a file holding the
@@ -121,7 +122,7 @@ var required = map[string][]string{
 
 // settingsOf lists every setting a kind reads.
 var settingsOf = map[string][]string{
-	KindProxmox: {SetURL, SetTokenID, SetTokenSecret, SetNode, SetStorage, SetImportStorage, SetBridge, SetBIOS, SetWindowsDisk, SetWindowsNIC, SetCAFile, SetFingerprint, SetInsecure},
+	KindProxmox: {SetURL, SetTokenID, SetTokenSecret, SetNode, SetStorage, SetImportStorage, SetImportWorkingStorage, SetBridge, SetBIOS, SetWindowsDisk, SetWindowsNIC, SetCAFile, SetFingerprint, SetInsecure},
 	KindLibvirt: {SetURI, SetPool, SetNetwork, SetDomainType, SetWindowsDisk, SetWindowsNIC},
 }
 

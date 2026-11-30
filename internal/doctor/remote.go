@@ -115,7 +115,8 @@ func controlHint(kind string) string {
 	if kind == config.BackendLibvirt {
 		return "check the URI, the ssh key or TLS client certificate, and run: virsh -c \"$BACKROOM_LIBVIRT_URI\" version"
 	}
-	return "check the URL, the token (Datastore.AllocateSpace, VM.Allocate, VM.Config.*, VM.PowerMgmt, VM.Console, VM.Snapshot privileges) and the certificate settings"
+	return "check the URL, the token (Datastore.AllocateSpace, Datastore.AllocateTemplate, VM.Allocate, VM.Config.*, VM.PowerMgmt, VM.Console, VM.Snapshot privileges), the certificate settings, " +
+		"and the storages: the import storage needs the Import content type, and the import working storage (BACKROOM_PROXMOX_IMPORT_WORKING_STORAGE, default the import storage) a file based storage with Disk image content"
 }
 
 func virshHint(h Host) string {

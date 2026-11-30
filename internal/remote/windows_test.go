@@ -23,7 +23,7 @@ func TestProxmoxWindowsCreateParams(t *testing.T) {
 		"ostype": "win11", "machine": "q35", "bios": "ovmf", "cpu": "x86-64-v2-AES",
 		"efidisk0":  "local-lvm:1,efitype=4m,pre-enrolled-keys=1",
 		"tpmstate0": "local-lvm:1,version=v2.0",
-		"sata0":     "local-lvm:0,import-from=local:import/backroom-abababababababab.qcow2",
+		"sata0":     "local-lvm:0,import-from=local:import/backroom-abababababababab.ova/backroom-abababababababab.qcow2",
 		"boot":      "order=sata0", "serial0": "socket", "net0": "e1000e,bridge=vmbr0",
 	} {
 		if f.forms[k] != want {

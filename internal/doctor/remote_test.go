@@ -325,3 +325,15 @@ func TestSystemHostRemoteGuest(t *testing.T) {
 		t.Errorf("unreachable host: %v", err)
 	}
 }
+
+func TestRemoteProxmoxControlHintNamesImportStorages(t *testing.T) {
+	p := goodProbe()
+	p.CheckErr = errors.New(`import working storage "local" does not allow content type "images"`)
+	b := finish(config.BackendProxmox, false, checkRemote(linuxHost(), config.BackendProxmox, p))
+	c := find(t, b, "control-plane")
+	for _, want := range []string{"Datastore.AllocateTemplate", "BACKROOM_PROXMOX_IMPORT_WORKING_STORAGE", "Import content type"} {
+		if c.Status != StatusFail || !strings.Contains(c.Hint, want) {
+			t.Errorf("control-plane = %+v, want hint with %q", c, want)
+		}
+	}
+}
