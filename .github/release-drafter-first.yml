@@ -1,0 +1,11 @@
+# Release Drafter config for the first release, v0.1.0 only.
+#
+# draft-release.yml uses this config while the repository has no published
+# release and .github/release-notes-0.1.0.md exists. It passes version 0.1.0
+# and the curated notes file as the header, and this config has no template,
+# so the body is the curated notes and not a list of every merged PR.
+#
+# To retire it after v0.1.0 is published, delete this file and
+# release-notes-0.1.0.md. See docs/contributing/releases.md.
+name-template: "v$RESOLVED_VERSION"
+tag-template: "v$RESOLVED_VERSION"

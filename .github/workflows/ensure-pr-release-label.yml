@@ -1,0 +1,76 @@
+name: PR release label
+
+# pull_request_target (not pull_request) so the autolabeler has a writable
+# token on fork PRs too. Safe: this workflow never checks out or runs PR code.
+# Do not add a checkout step or run anything from the PR here.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  ensure-labels:
+    name: create release labels
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      # Creates any missing label so the autolabeler and reviewers can apply it.
+      # Existing labels keep their color and description. Same names as the
+      # version-resolver in .github/release-drafter.yml.
+      - name: Create missing labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          create() {
+            gh label create "$1" --color "$2" --description "$3" 2>/dev/null || true
+          }
+          create major "b60205" "Release: major version bump"
+          create breaking-change "b60205" "Release: breaking change, major version bump"
+          create minor "0e8a16" "Release: minor version bump"
+          create new-feature "0e8a16" "Release: new feature, minor version bump"
+          create enhancement "a2eeef" "Release: improvement, minor version bump"
+          create performance "0e8a16" "Release: performance, minor version bump"
+          create patch "fbca04" "Release: patch version bump"
+          create bugfix "d73a4a" "Release: bug fix, patch version bump"
+          create chore "fbca04" "Release: chore, patch version bump"
+          create ci "fbca04" "Release: CI change, patch version bump"
+          create dependencies "0366d6" "Release: dependency update, patch version bump"
+          create documentation "0075ca" "Release: documentation, patch version bump"
+          create refactor "fbca04" "Release: refactor, patch version bump"
+
+  autolabel:
+    name: auto-label from release-drafter config
+    needs: ensure-labels
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Apply autolabeler rules
+        uses: release-drafter/release-drafter/autolabeler@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
+        with:
+          config-name: release-drafter.yml
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  require-release-label:
+    name: require a version-resolvable label
+    needs: autolabel
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: mheap/github-action-required-labels@23e10fde7e062233401931a0eece796cd9bf3177 # v5.6.0
+        with:
+          mode: minimum
+          count: 1
+          # Keep in sync with version-resolver in .github/release-drafter.yml
+          # and the label list in the ensure-labels job above.
+          labels: >-
+            major, breaking-change,
+            minor, new-feature, enhancement, performance,
+            patch, bugfix, chore, ci, dependencies, documentation, refactor

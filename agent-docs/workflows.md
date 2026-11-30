@@ -99,3 +99,13 @@ Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh 
 2. Run the Linux-only files on Linux without KVM: `docker run --rm -v "$PWD":/src -w /src golang:1.26 go test ./internal/firecracker ./internal/backend ./internal/doctor ./internal/portfwd ./internal/cli`.
 3. `make firecracker-image` builds the minimal bundle. `make e2e-firecracker` and `scripts/firecracker-boot-bench.sh` need Linux, `/dev/kvm`, `firecracker` and root or passwordless sudo; they are for a person on a KVM host (see `docs/backends/firecracker.md`).
 4. Never call `ip`, `iptables` or `sysctl` outside `firecracker.Runner`, and never let a test touch the host network.
+
+## Change the release pipeline
+
+1. Files: `.github/release-drafter.yml` (notes and version-resolver), `.github/release-drafter-first.yml` and `.github/release-notes-0.1.0.md` (v0.1.0 only), and the workflows `ensure-pr-release-label.yml`, `draft-release.yml` and `release.yml`. Human description: `docs/contributing/releases.md`.
+2. The label lists in `version-resolver`, the `ensure-labels` job and the required-label check must match. Change all three together.
+3. `ensure-pr-release-label.yml` runs on `pull_request_target`. Never add a checkout or any step that runs pull request code.
+4. `release.yml` takes the version from the published release tag through `scripts/release-version.sh` (test: `make test-release-scripts`, run by `make test` and CI) and packages with `scripts/package-release.sh`. The macOS helpers are built by `make build-vz` on a macOS runner, ad hoc signed.
+5. Pin third-party actions by commit SHA with the tag in a comment, as `ci.yml` does.
+6. Check locally with `go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/<file>`. The runner-label warnings for the self-hosted workflows are expected.
+7. After v0.1.0 is published, delete `release-drafter-first.yml` and `release-notes-0.1.0.md`; `draft-release.yml` already ignores them once a release is published.

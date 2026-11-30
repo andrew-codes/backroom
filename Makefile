@@ -17,7 +17,7 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 # Cross-compile matrix: GOOS/GOARCH pairs.
 TARGETS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-.PHONY: help agent-windows-arm64 agent-windows-amd64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image e2e-arm64 firecracker-image e2e-firecracker test-vz-linux-integration linux-arm64-disk-image e2e-arm64-disk test-vz-linux-disk-integration codeql codeql-changed vet-changed lint-changed test-changed fmt-changed fmt-check-changed
+.PHONY: help test-release-scripts agent-windows-arm64 agent-windows-amd64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image e2e-arm64 firecracker-image e2e-firecracker test-vz-linux-integration linux-arm64-disk-image e2e-arm64-disk test-vz-linux-disk-integration codeql codeql-changed vet-changed lint-changed test-changed fmt-changed fmt-check-changed
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -31,8 +31,11 @@ vet: ## Run go vet
 vuln: ## Scan dependencies and stdlib for known vulnerabilities
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
-test: ## Run tests with the race detector
+test: test-release-scripts ## Run tests with the race detector
 	go test -race ./...
+
+test-release-scripts: ## Test the release version resolution script
+	sh scripts/release-version.test.sh
 
 cover: ## Run tests with race detector and write coverage.out
 	go test -race -covermode=atomic -coverprofile=$(COVERPROFILE) ./...
