@@ -94,12 +94,18 @@ source "qemu" "windows_arm64" {
   }
   cd_files = [
     "${path.root}/answer/bootstrap.ps1",
+    "${path.root}/answer/startup.nsh",
   ]
 
-  // UEFI shows "Press any key to boot from CD or DVD" for a few seconds. The
-  // key presses are repeated so one lands whatever the firmware start-up time.
-  boot_wait    = "3s"
-  boot_command = ["<spacebar><wait1><spacebar><wait1><spacebar><wait1><spacebar><wait1><spacebar><wait1><spacebar><wait1><spacebar><wait1><spacebar><wait1><spacebar><wait1><spacebar>"]
+  // UEFI shows "Press any key to boot from CD or DVD" for about five seconds
+  // after the firmware starts the Windows ISO, and the timing varies with host
+  // load. A missed prompt sends firmware to the UEFI shell. So press the
+  // spacebar every half second for 30 seconds: one press lands in the prompt,
+  // extra presses are harmless in WinPE and show up as empty lines in the shell.
+  // startup.nsh on the answer ISO starts the Windows boot manager from the shell
+  // if the prompt was missed anyway.
+  boot_wait    = "2s"
+  boot_command = [join("", [for i in range(60) : "<spacebar><wait500ms>"])]
 
   communicator   = "winrm"
   winrm_username = "Administrator"
