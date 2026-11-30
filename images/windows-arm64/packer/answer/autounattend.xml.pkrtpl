@@ -52,8 +52,11 @@
            WinPE: the 504 MB BKSTARTUP USB disk is Index 0 (it is found before
            the virtio disk) and the 64 GB system disk is Index 1. That order
            follows from the QEMU arguments in windows-arm64.pkr.hcl, so change
-           this ID if the devices there change. A RunSynchronous diskpart step
-           was tried and Setup never ran it, so partitioning is declarative. -->
+           this ID if the devices there change. If that order changes, DiskID 1
+           points at the wrong disk and Setup stops at "Select location to
+           install Windows 11". Keep it equal to the InstallTo DiskID below.
+           A RunSynchronous diskpart step was tried and Setup never ran it, so
+           partitioning is declarative. -->
       <DiskConfiguration>
         <Disk wcm:action="add">
           <DiskID>1</DiskID>
