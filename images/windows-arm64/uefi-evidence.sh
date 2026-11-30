@@ -13,7 +13,9 @@ dir=${1:-$here/packer/output/windows-arm64}
 
 echo "== console log: $dir/uefi-serial.log (last 80 lines)"
 if [ -f "$dir/uefi-serial.log" ]; then
-  tail -n 80 "$dir/uefi-serial.log" | sed 's/\r//g; s/\x1b\[[0-9;?=]*[A-Za-z]//g'
+  tail -n 80 "$dir/uefi-serial.log" | python3 -I -c '
+import re, sys
+sys.stdout.write(re.sub(r"\x1b\[[0-9;?=]*[A-Za-z]", "", sys.stdin.read().replace("\r", "")))'
 else
   echo "(missing: the build did not start QEMU, or it ran without the serial log)"
 fi

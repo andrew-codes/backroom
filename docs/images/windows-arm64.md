@@ -68,7 +68,19 @@ Packer waits up to `winrm_timeout` (90 minutes by default) for the guest to answ
 sh images/windows-arm64/build.sh --debug
 ```
 
-It waits 25 minutes, replaces the output of a previous debug run (`packer build -force`, so a rerun does not stop at "Output directory already exists" and always starts from a fresh UEFI variable store), keeps the VM running when the build fails and serves the screen on `vnc://127.0.0.1:5999` (macOS: Finder, Go, Connect to Server). Stop the VM afterwards with `pkill -f windows-arm64.qcow2`. Set `PACKER_LOG=1` to print the exact QEMU command line.
+It waits 25 minutes, replaces the output of a previous debug run (`packer build -force`, so a rerun does not stop at "Output directory already exists" and always starts from a fresh UEFI variable store), keeps the VM running when the build fails and serves the screen on `vnc://127.0.0.1:5999` (macOS: Finder, Go, Connect to Server). If the shell does not run the script on its own, scan the mappings by hand:
+
+```text
+for %i in fs0: fs1: fs2: fs3: fs4: fs5:
+  if exist %i\startup.nsh then
+    %i\startup.nsh
+  endif
+endfor
+```
+
+Or run `fsN:\startup.nsh` for the `BKSTARTUP` mapping.
+
+Stop the VM afterwards with `pkill -f windows-arm64.qcow2`. Set `PACKER_LOG=1` to print the exact QEMU command line.
 
 What the screen tells you:
 
@@ -81,7 +93,7 @@ What the screen tells you:
 
 The Windows ISO and the answer ISO are read-only ISO9660 and UDF discs. edk2 reads UDF (the Windows ISO, `FS0`) and FAT, but not a plain ISO9660 disc: the answer ISO appears in the shell's `map -r` table only as a `BLK` device with no `FS` mapping, so a `startup.nsh` on it can never run. Windows reads it fine, which is why `Autounattend.xml` and `bootstrap.ps1` stay there.
 
-`startup.nsh` therefore lives on a separate tiny FAT disk. The template attaches `packer/startup/` as a read-only QEMU `vvfat` disk (a FAT16 volume labelled `BKSTARTUP` that QEMU builds from the directory) on a `usb-storage` device. The shell runs `startup.nsh` from any file system it maps, so the disk's position in the mapping table does not matter. The shell still waits five seconds with "Press ESC in 5 seconds to skip startup.nsh" first. That countdown is the shell's default and is not an error, and nothing needs to be pressed.
+`startup.nsh` therefore lives on a separate tiny FAT disk. The template attaches `packer/startup/` as a read-only QEMU `vvfat` disk (a FAT16 volume labelled `BKSTARTUP` that QEMU builds from the directory) on a `usb-storage` device. The script is also copied to `EFI\BOOT\startup.nsh` on that disk. In a QEMU lab with the same edk2 firmware the shell ran `startup.nsh` from a later mapping (`FS1` or `FS2`, with a different FAT disk as `FS0`), but this is not yet verified on a real install, and an earlier build did not find the script on `FS1`. The script scans every mapping and does not assume its own number. The shell still waits five seconds with "Press ESC in 5 seconds to skip startup.nsh" first. That countdown is the shell's default and is not an error, and nothing needs to be pressed.
 
 Each time the shell starts, `startup.nsh`:
 

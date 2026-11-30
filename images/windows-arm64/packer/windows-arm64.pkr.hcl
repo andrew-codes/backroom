@@ -88,8 +88,10 @@ source "qemu" "windows_arm64" {
     ["-device", "scsi-cd,bus=virtio-win-bot.0,drive=virtio-win"],
     // The UEFI shell fallback. The shell reads FAT but not the ISO9660 answer
     // ISO, so startup.nsh sits on a tiny read-only FAT disk that QEMU builds on
-    // the fly from the startup directory (vvfat). The shell runs startup.nsh
-    // from any file system it maps, so the disk's position does not matter.
+    // the fly from the startup directory (vvfat). The script is also copied to
+    // EFI/BOOT/startup.nsh. That the shell runs it from a later mapping (FS1 or
+    // FS2) is seen only in a QEMU lab with the same edk2 firmware, not yet on
+    // a real install. The script scans every mapping and assumes no FS number.
     ["-blockdev", "driver=vvfat,node-name=bk-startup,dir=${abspath("${path.root}/startup")},fat-type=16,label=BKSTARTUP,read-only=on"],
     ["-device", "usb-storage,drive=bk-startup"],
     // Everything firmware and startup.nsh print goes to a log file next to the
