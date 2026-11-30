@@ -212,6 +212,16 @@ type ImageOwner interface {
 	OwnsImages(cfg config.Config) bool
 }
 
+// StartPreflighter is implemented by drivers that can tell, before creating a
+// VM, that starting it would be refused. `up` and `run` call it first so a
+// refused start leaves no VM behind. The macOS vz driver uses it for Apple's
+// two-guest limit.
+type StartPreflighter interface {
+	// PreflightStart returns the error Start would return for the VM that
+	// Create would build from spec, without creating anything.
+	PreflightStart(ctx context.Context, spec CreateSpec) error
+}
+
 // GracefulStopper is implemented by drivers that can ask the guest OS to shut
 // down and wait for it before forcing the VM off. It backs the definition's
 // stop_timeout; a driver without it makes `down` fail rather than ignore the
