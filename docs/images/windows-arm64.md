@@ -56,7 +56,7 @@ export PKR_VAR_build_password="$(openssl rand -base64 24)"
 sh images/windows-arm64/build.sh              # checks the tools, then packer init and build
 ```
 
-Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an answer file rendered in memory (never written to the repository), installs the virtio drivers and the agent, shuts down, and closes the build-only WinRM access and randomizes and disables the build account during the shutdown countdown. The result is `output/windows-arm64/windows-arm64.qcow2`.
+Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an answer file rendered in memory (never written to the repository), installs the virtio drivers and the agent, and shuts down. The shutdown closes the build-only WinRM access and randomizes and disables the build account first, and only then powers the VM off. The result is `output/windows-arm64/windows-arm64.qcow2`.
 
 The image is not sysprepped. backroom VMs are ephemeral copy-on-write copies that are never joined to a domain, so skipping generalize keeps boot fast and avoids first-boot setup screens. Every VM from one image therefore shares the same machine SID and computer name.
 
@@ -98,7 +98,7 @@ What the screen tells you:
 
 Packer sends `shutdown_command` over WinRM with the build account, so WinRM Basic auth, `AllowUnencrypted` and the Administrator account must still work at that moment. An earlier version closed all three in the last provisioner (`Complete-Image.ps1`), so the shutdown call failed with `http response error: 401 - invalid content type` and no image was written. The restart did not cause it: the lockdown ran after the restart and before the shutdown.
 
-Now `shutdown_command` runs `C:\backroom\Shutdown-Image.ps1`. It registers a one-shot SYSTEM task, `BackroomLockBuildAccess`, which waits 15 seconds and runs `Lock-BuildAccess.ps1`, then starts a 90 second shutdown and returns so Packer gets its exit code. The lockdown runs inside the countdown. If it fails it runs `shutdown /a`, so the build times out at `stepShutdown` instead of writing an image with open build access, and the cause is in `C:\Windows\Temp\backroom-lock.log`.
+Now `shutdown_command` runs `C:\backroom\Shutdown-Image.ps1`. It registers a one-shot SYSTEM task, `BackroomLockBuildAccess`, which waits 15 seconds, runs `Lock-BuildAccess.ps1` and returns so Packer gets its exit code. `Lock-BuildAccess.ps1` issues the shutdown itself, only after the lockdown succeeded. If it fails or never runs, the VM stays up and the build times out at `stepShutdown` instead of writing an image with open build access, and the cause is in `C:\Windows\Temp\backroom-lock.log`.
 
 Read the WinRM and account state from inside the guest, in PowerShell as Administrator (over VNC with `build.sh --debug`, or from the shell of a finished image with the account re-enabled by an offline edit):
 
