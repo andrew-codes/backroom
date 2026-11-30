@@ -100,7 +100,7 @@ source "qemu" "windows_arm64" {
   // UEFI shows "Press any key to boot from CD or DVD" for about five seconds
   // after the firmware starts the Windows ISO, and the timing varies with host
   // load. A missed prompt sends firmware to the UEFI shell. So press the up
-  // arrow every half second for 20 seconds: one press lands in the prompt.
+  // arrow every half second for 30 seconds: one press lands in the prompt.
   // Any key satisfies it, and the key must not be able to act on a Setup
   // dialog. The spacebar and Enter press the focused button, and Setup's
   // Cancel button is focused, so a stray press opens "Are you sure you want to
@@ -109,7 +109,7 @@ source "qemu" "windows_arm64" {
   // is installing. startup.nsh on the answer ISO starts the Windows boot
   // manager from the shell if the prompt was missed anyway.
   boot_wait    = "2s"
-  boot_command = [join("", [for i in range(40) : "<up><wait500ms>"])]
+  boot_command = [join("", [for i in range(60) : "<up><wait500ms>"])]
 
   communicator   = "winrm"
   winrm_username = "Administrator"
