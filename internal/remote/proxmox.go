@@ -992,6 +992,7 @@ func (c *Proxmox) Clone(ctx context.Context, name, newName string, labels Labels
 		Name string `json:"name"`
 	}
 	if err := c.get(ctx, c.vmPath(id, "/config"), nil, &cfg); err != nil {
+		c.cleanup(id, claim)
 		return fmt.Errorf("read back clone %q: %w", newName, err)
 	}
 	if cfg.Name != newName {
