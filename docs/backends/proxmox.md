@@ -9,9 +9,10 @@ The `proxmox` backend runs guests on a Proxmox VE host or cluster node through i
 
 ## Requirements
 
-- Proxmox VE 8.2 or newer (it creates disks with `import-from`), reachable over https from the machine that runs backroom.
+- Proxmox VE 8.3 or newer (it creates disks with `import-from` an OVA, which 8.3 introduced), reachable over https from the machine that runs backroom.
 - An API token with a privilege separation role that covers `VM.Allocate`, `VM.Config.*`, `VM.PowerMgmt`, `VM.Console`, `VM.Snapshot`, `VM.Audit` and `Datastore.AllocateSpace` and `Datastore.AllocateTemplate` on the node and storages. Create one in the web UI under Datacenter, Permissions, API Tokens.
 - A file storage with the `import` content type (default `local`: Datacenter, Storage, edit, Content) for the uploaded base disk, and a storage for the guest disks (for example `local-lvm`).
+- The same file storage, or another one named by `BACKROOM_PROXMOX_IMPORT_WORKING_STORAGE`, must also allow the `Disk image` content type: Proxmox unpacks the disk there before it copies it to the guest storage. `local` does not allow it by default; enable it under Datacenter, Storage, edit, Content. See [how the disk reaches Proxmox](#how-the-disk-reaches-proxmox).
 - A bootable amd64 disk image bundle (`disk_format` qcow2 or raw). A Linux guest runs the backroom agent on its first serial port (`ttyS0`) and boots with SeaBIOS, or UEFI when `BACKROOM_PROXMOX_BIOS=ovmf`; `make linux-amd64-disk-image` builds one, see [Bootable amd64 Linux disk image](../images/linux-amd64-disk.md). A Windows 11 guest runs it on COM1, see [Windows guests](#windows-guests). A kernel-only bundle such as `minimal` cannot run here, see [Kernel-only images](#kernel-only-images).
 
 ## Settings
@@ -26,6 +27,7 @@ All settings come from the environment, or from the `proxmox:` section of a YAML
 | `BACKROOM_PROXMOX_NODE` | `node` | node that runs the guests, required |
 | `BACKROOM_PROXMOX_STORAGE` | `storage` | storage for guest disks, required |
 | `BACKROOM_PROXMOX_IMPORT_STORAGE` | `import_storage` | file storage with `import` content, default `local` |
+| `BACKROOM_PROXMOX_IMPORT_WORKING_STORAGE` | `import_working_storage` | file storage with `Disk image` content that Proxmox unpacks the disk into, default the import storage |
 | `BACKROOM_PROXMOX_BRIDGE` | `bridge` | bridge for the guest NIC, default `vmbr0` |
 | `BACKROOM_PROXMOX_BIOS` | `bios` | `seabios` (default) or `ovmf`, for Linux guests; a Windows guest always uses `ovmf` |
 | `BACKROOM_PROXMOX_WINDOWS_DISK` | `windows_disk` | boot disk bus of a Windows guest: `sata` (default, needs no driver), `scsi` or `virtio` (need the virtio-win driver in the image) |
@@ -35,6 +37,16 @@ All settings come from the environment, or from the `proxmox:` section of a YAML
 | `BACKROOM_PROXMOX_INSECURE` | `insecure` | `1` turns certificate verification off |
 | `BACKROOM_REMOTE_TTL` | | lifetime of a guest before `reap` may delete it, default `8h`, `0` for never |
 | `BACKROOM_REMOTE_OWNER` | | owner label, default the user name; create, list and per-guest commands need it when no user name is set, as in most CI containers; reap and doctor do not |
+
+## How the disk reaches Proxmox
+
+Proxmox VE 8.3 accepts exactly one file type for an import upload: `.ova`. That is the rule in its source (`UPLOAD_IMPORT_EXT_RE_1` in `pve-storage`), and it applies to both the upload API and `download-url`. A bare `.qcow2` or `.raw` is refused with `HTTP 400 invalid filename or wrong extension`, whatever the token's privileges. So backroom wraps the guest disk in an OVA: a tar archive with a small `.ovf` descriptor and the disk, streamed straight from the image with no temporary copy, and uploaded with an API token alone. Nothing needs SSH, a root password, or a route from the node back to your machine.
+
+The guest is then created with `import-from=<storage>:import/backroom-<digest>.ova/backroom-<digest>.qcow2`. For a disk inside an OVA, Proxmox first extracts it into the import working storage (a regular file there, so that storage must be file based and allow `Disk image` content), then converts it onto the guest storage and deletes the extracted file. Plan for room for one extra copy of the disk, for the length of `up`. `backroom doctor` checks both storages.
+
+The request waits for the node's `100 Continue` before it sends the disk, so a refusal (a wrong name, a missing privilege, a storage without `Import` content) shows Proxmox's own message, for example `filename: invalid filename or wrong extension`, instead of `write: broken pipe`. If you still see a connection closed while the disk was being sent, read `/var/log/pveproxy/access.log` on the node.
+
+To see the rules on your own node: `grep -n 'UPLOAD_IMPORT_EXT_RE_1\|OVA_CONTENT_RE_1' /usr/share/perl5/PVE/Storage.pm`.
 
 ## TLS
 
@@ -46,7 +58,7 @@ The server certificate is verified against the system roots by default. A fresh 
 
 ## How it works
 
-- `up` uploads the image's base disk to the import storage once (named after its digest, so the next `up` from the same image uploads nothing), creates a VM with a `scsi0` disk imported from it and grown to `resources.disk`, a virtio NIC on the bridge (none with `network.mode: none`) and `serial0` as a socket. VM ids come from the cluster's next free id.
+- `up` uploads the image's base disk to the import storage once, wrapped in an OVA (named after the disk's digest, so the next `up` from the same image uploads nothing), creates a VM with a `scsi0` disk imported from it and grown to `resources.disk`, a virtio NIC on the bridge (none with `network.mode: none`) and `serial0` as a socket. VM ids come from the cluster's next free id.
 - The guest agent protocol runs on the guest's first serial port. backroom opens it through the API: a `termproxy` ticket for `serial0` and a websocket to `vncwebsocket`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput (about 100 KB/s). Each request opens one connection, or all of them share one while the guest has [forwarded ports](#forwarding-ports).
 - Each guest carries tags with its owner and expiry (`backroom`, `bk-owner-...`, `bk-expires-...`). `ls`, `status`, `exec` and the other commands see only the guests of your owner. See [reaping leaked guests](#reaping-leaked-guests).
 - Proxmox allows two guests with one name, which two simultaneous creates of the same name can produce. backroom then refuses to act on that name rather than guess, with one exception: `backroom reap` lists each of the guests by vmid and deletes the expired ones by vmid, so a same-named pair that outlived its TTL is cleaned up. A pair that has not expired is left for `--owner <name> --all` or for you to remove.

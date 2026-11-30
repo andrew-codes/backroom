@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"archive/tar"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -58,7 +59,10 @@ type fakePVE struct {
 
 	mu       sync.Mutex
 	vms      map[int]*fakeVM
-	imported map[string]bool
+	imported map[string]map[string]bool // .ova file -> member names
+	taskFail map[string]string          // upid -> exit status, set at upload
+	// local overrides: storage -> status "type"
+	storType map[string]string
 	uploads  int
 	nextID   int
 	taskN    int
@@ -86,7 +90,7 @@ func newFakePVE(t *testing.T) *fakePVE {
 	t.Helper()
 	f := &fakePVE{
 		machines: []map[string]string{{"id": "i440fx", "type": "i440fx"}, {"id": "q35", "type": "q35"}},
-		t:        t, vms: map[int]*fakeVM{}, imported: map[string]bool{}, nextID: 100,
+		t:        t, vms: map[int]*fakeVM{}, imported: map[string]map[string]bool{}, taskFail: map[string]string{}, storType: map[string]string{}, nextID: 100,
 		tasks: map[string]int{}, failOps: map[string]string{}, diskSize: "2G", badCtnt: map[string]string{},
 	}
 	f.srv = httptest.NewTLSServer(http.HandlerFunc(f.serve))
@@ -210,7 +214,7 @@ func (f *fakePVE) storage(w http.ResponseWriter, r *http.Request, m []string) {
 	name, what := m[1], m[2]
 	switch what {
 	case "status":
-		content := map[string]string{"local-lvm": "images,rootdir", "local": "iso,import"}[name]
+		content := map[string]string{"local-lvm": "images,rootdir", "local": "iso,import,images"}[name]
 		if c, ok := f.badCtnt[name]; ok {
 			content = c
 		}
@@ -218,7 +222,11 @@ func (f *fakePVE) storage(w http.ResponseWriter, r *http.Request, m []string) {
 			fail(w, http.StatusNotFound, "storage '"+name+"' does not exist")
 			return
 		}
-		reply(w, map[string]any{"content": content, "active": 1})
+		typ := map[string]string{"local-lvm": "lvmthin", "local": "dir"}[name]
+		if t, ok := f.storType[name]; ok {
+			typ = t
+		}
+		reply(w, map[string]any{"content": content, "active": 1, "type": typ})
 	case "content":
 		var items []map[string]string
 		for v := range f.imported {
@@ -226,19 +234,129 @@ func (f *fakePVE) storage(w http.ResponseWriter, r *http.Request, m []string) {
 		}
 		reply(w, items)
 	case "upload":
-		if err := r.ParseMultipartForm(1 << 20); err != nil {
-			fail(w, 400, err.Error())
-			return
-		}
-		fh := r.MultipartForm.File["filename"]
-		if r.FormValue("content") != "import" || len(fh) != 1 {
-			fail(w, 400, "bad upload")
-			return
-		}
-		f.uploads++
-		f.imported[fh[0].Filename] = true
-		reply(w, f.upid("imgcopy", 0))
+		f.upload(w, r)
 	}
+}
+
+// The rules below are the ones of pve-storage 8.3 (Storage.pm and
+// API2/Storage/Status.pm), not of this driver: an import upload takes only a
+// .ova named with the safe characters, the archive must hold an .ovf member,
+// and a guest imports a disk out of it by <storage>:import/<x>.ova/<disk>.
+var (
+	pveUploadImportRe = regexp.MustCompile(`^[a-zA-Z0-9\-.+=_]+\.ova$`)
+	pveOVADiskRe      = regexp.MustCompile(`^[ a-zA-Z0-9.+=_-]+\.(qcow2|raw|vmdk)$`)
+)
+
+// upload mirrors the upload API. A bad file name is refused from the form
+// header, before the body is read, and the connection is closed: a client
+// that streams the body without Expect: 100-continue sees a broken pipe, as
+// against a real node.
+func (f *fakePVE) upload(w http.ResponseWriter, r *http.Request) {
+	mr, err := r.MultipartReader()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	var content string
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			fail(w, 400, "bad upload: no file part")
+			return
+		}
+		if part.FormName() == "content" {
+			b, _ := io.ReadAll(part)
+			content = string(b)
+			continue
+		}
+		if part.FormName() != "filename" {
+			continue
+		}
+		name := part.FileName()
+		if content != "import" {
+			w.Header().Set("Connection", "close")
+			fail(w, 400, "Parameter verification failed.")
+			return
+		}
+		if !pveUploadImportRe.MatchString(name) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Connection", "close")
+			w.WriteHeader(400)
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": nil, "message": "Parameter verification failed.\n", "errors": map[string]string{"filename": "invalid filename or wrong extension"}})
+			return
+		}
+		members := map[string]bool{}
+		hasOVF := false
+		tr := tar.NewReader(part)
+		var terr error
+		for {
+			h, e := tr.Next()
+			if e != nil {
+				terr = e
+				break
+			}
+			members[h.Name] = true
+			hasOVF = hasOVF || strings.HasSuffix(h.Name, ".ovf")
+		}
+		_, _ = io.Copy(io.Discard, part)
+		f.uploads++
+		upid := f.upid("imgcopy", 0)
+		switch {
+		case terr != io.EOF:
+			f.taskFail[upid] = "ERROR: command 'tar -t -f' failed: " + terr.Error()
+		case !hasOVF:
+			f.taskFail[upid] = "ERROR: ova archive has no .ovf file inside"
+		default:
+			f.imported[name] = members
+		}
+		reply(w, upid)
+		return
+	}
+}
+
+// importFrom resolves a disk's import-from the way qemu-server does and
+// returns the failure PVE would raise, or "".
+func (f *fakePVE) importFrom(form url.Values, spec string) string {
+	i := strings.Index(spec, ",import-from=")
+	if i < 0 {
+		return ""
+	}
+	src := spec[i+len(",import-from="):]
+	store, vol, ok := strings.Cut(src, ":import/")
+	if !ok || store != "local" {
+		return "import-from " + src + " is not an import volume"
+	}
+	ovaName, disk, packed := strings.Cut(vol, ".ova/")
+	if !packed {
+		if _, ok := f.imported[vol]; !ok {
+			return "volume " + src + " does not exist"
+		}
+		return ""
+	}
+	ovaName += ".ova"
+	members, ok := f.imported[ovaName]
+	if !ok {
+		return "volume " + src + " does not exist"
+	}
+	if !pveOVADiskRe.MatchString(disk) || !members[disk] {
+		return "unable to parse directory volume name 'import/" + vol + "'"
+	}
+	work := form.Get("import-working-storage")
+	if work == "" {
+		work = store
+	}
+	content := map[string]string{"local-lvm": "images,rootdir", "local": "iso,import,images"}[work]
+	if c, ok := f.badCtnt[work]; ok {
+		content = c
+	}
+	typ := map[string]string{"local-lvm": "lvmthin", "local": "dir"}[work]
+	if t, ok := f.storType[work]; ok {
+		typ = t
+	}
+	if !hasItem(content, "images") || !fileStorageTypes[typ] {
+		return "import working storage '" + work + "' does not support 'images' content type or is not file based."
+	}
+	return ""
 }
 
 func (f *fakePVE) taskStatus(w http.ResponseWriter, upid string) {
@@ -253,6 +371,9 @@ func (f *fakePVE) taskStatus(w http.ResponseWriter, upid string) {
 		return
 	}
 	exit := "OK"
+	if msg, ok := f.taskFail[upid]; ok {
+		exit = msg
+	}
 	for op, msg := range f.failOps {
 		if strings.Contains(upid, ":"+op+":") {
 			exit = msg
@@ -266,6 +387,12 @@ func (f *fakePVE) createVM(w http.ResponseWriter, r *http.Request) {
 	f.forms = map[string]string{}
 	for k := range r.PostForm {
 		f.forms[k] = r.PostForm.Get(k)
+	}
+	for _, k := range []string{"scsi0", "sata0", "virtio0"} {
+		if msg := f.importFrom(r.PostForm, r.PostForm.Get(k)); msg != "" {
+			fail(w, 400, msg)
+			return
+		}
 	}
 	id, _ := strconv.Atoi(r.PostForm.Get("vmid"))
 	vm := f.add(&fakeVM{id: id, name: r.PostForm.Get("name"), tags: r.PostForm.Get("tags")})
@@ -527,7 +654,7 @@ func TestProxmoxCreateAndLifecycle(t *testing.T) {
 	}
 	for k, want := range map[string]string{
 		"name": "web", "memory": "1024", "cores": "2", "serial0": "socket", "net0": "virtio,bridge=vmbr0",
-		"scsi0": "local-lvm:0,import-from=local:import/backroom-abababababababab.qcow2", "boot": "order=scsi0",
+		"scsi0": "local-lvm:0,import-from=local:import/backroom-abababababababab.ova/backroom-abababababababab.qcow2", "boot": "order=scsi0",
 	} {
 		if f.forms[k] != want {
 			t.Errorf("form %s = %q, want %q", k, f.forms[k], want)
@@ -603,6 +730,7 @@ func TestProxmoxCreateVariants(t *testing.T) {
 	spec.Network = false
 	spec.DiskBytes = 0
 	spec.DiskFormat = "raw"
+	spec.DiskSHA256 = strings.Repeat("12", 32)
 	if err := c.Create(context.Background(), spec); err != nil {
 		t.Fatal(err)
 	}
@@ -612,7 +740,7 @@ func TestProxmoxCreateVariants(t *testing.T) {
 	if f.forms["bios"] != "ovmf" || !strings.HasPrefix(f.forms["efidisk0"], "local-lvm:1,efitype=4m") {
 		t.Errorf("ovmf forms: %v", f.forms)
 	}
-	if !strings.HasSuffix(f.forms["scsi0"], ".raw") {
+	if !strings.HasSuffix(f.forms["scsi0"], "/backroom-1212121212121212.raw") {
 		t.Errorf("scsi0 %q", f.forms["scsi0"])
 	}
 	// A disk already as large as asked is not resized.
