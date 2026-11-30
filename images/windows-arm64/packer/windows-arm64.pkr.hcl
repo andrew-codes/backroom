@@ -106,8 +106,10 @@ source "qemu" "windows_arm64" {
   // Cancel button is focused, so a stray press opens "Are you sure you want to
   // quit?" and the next one can answer Yes. Esc is Cancel too. The up arrow only
   // moves focus. The count stays bounded so the presses end long before Setup
-  // is installing. startup.nsh on the answer ISO starts the Windows boot
-  // manager from the shell if the prompt was missed anyway.
+  // is installing. startup.nsh on the answer ISO covers the shell: it starts the
+  // installed Windows boot manager when Setup's restart finds no boot entry
+  // (and leaves a fallback loader and entry behind), or Setup from the ISO if
+  // the prompt was missed before anything is installed.
   boot_wait    = "2s"
   boot_command = [join("", [for i in range(60) : "<up><wait500ms>"])]
 
