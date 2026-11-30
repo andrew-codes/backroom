@@ -49,11 +49,13 @@
         </RunSynchronousCommand>
         <!-- Partition the largest disk. No DiskConfiguration and no fixed DiskID:
              the small BKSTARTUP disk enumerates before the system disk, so any
-             fixed number can point at it. The answer ISO drive letter varies,
-             so scan for the script. See partition-disk.cmd. -->
+             fixed number can point at it. The answer ISO drive letter varies
+             (it was E: with BKSTARTUP on C:), so scan C: to Z: for the script.
+             The launcher logs to X:\bk-disk.log whether or not it finds the
+             script, so a missing script is visible. See partition-disk.cmd. -->
         <RunSynchronousCommand wcm:action="add">
           <Order>4</Order>
-          <Path>cmd.exe /c for %i in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do @if exist %i:\partition-disk.cmd call %i:\partition-disk.cmd</Path>
+          <Path>cmd.exe /c "(echo backroom: launcher started &amp; for %i in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do @if exist %i:\partition-disk.cmd (echo backroom: found script on %i: &amp; call %i:\partition-disk.cmd)) &gt;&gt; X:\bk-disk.log 2&gt;&amp;1"</Path>
         </RunSynchronousCommand>
       </RunSynchronous>
       <ImageInstall>
