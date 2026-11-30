@@ -60,6 +60,24 @@ Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an 
 
 The image is not sysprepped. backroom VMs are ephemeral copy-on-write copies that are never joined to a domain, so skipping generalize keeps boot fast and avoids first-boot setup screens. Every VM from one image therefore shares the same machine SID and computer name.
 
+## If the build stops at "Waiting for WinRM"
+
+Packer waits up to `winrm_timeout` (90 minutes by default) for the guest to answer WinRM on the forwarded port, then deletes the output directory. To see why, run the short diagnostic build:
+
+```sh
+sh images/windows-arm64/build.sh --debug
+```
+
+It waits 25 minutes, keeps the VM running when the build fails and serves the screen on `vnc://127.0.0.1:5999` (macOS: Finder, Go, Connect to Server). Stop the VM afterwards with `pkill -f windows-arm64.qcow2`. Set `PACKER_LOG=1` to print the exact QEMU command line.
+
+What the screen tells you:
+
+- **Blank screen or a UEFI shell**: the VM has no boot media. The QEMU command line must contain the system disk, both CD-ROMs (the Windows ISO and the answer ISO) and two `if=pflash` units. Never add a `-drive` entry to `qemuargs`: Packer replaces all of its own `-drive` arguments with it, which leaves the VM with no disk, no installer and no firmware. Attach extra media with `-blockdev` and `-device` as the template does.
+- **"Press any key to boot from CD or DVD"**: the boot keys missed the prompt. Raise `boot_wait` or add more `<spacebar><wait1>` pairs.
+- **Windows Setup asks for a disk, a key or a language**: the answer file was not found (the answer ISO label must be `BKANSWER`) or the `viostor` driver did not load. Check that the virtio-win ISO has `viostor\w11\ARM64`.
+- **"This PC can't run Windows 11"**: the `LabConfig` bypass keys in `autounattend.xml.pkrtpl` did not run.
+- **Windows is installed and signed in but WinRM never answers**: read `C:\Windows\Temp\backroom-bootstrap.log` in the guest. The usual causes are no network adapter (the `NetKVM` driver did not install, check Device Manager) and a Public network profile that blocks the firewall rule.
+
 ## Register the image
 
 Wrap the disk into an image bundle. A VHDX works too: the script converts it with `qemu-img convert`.
