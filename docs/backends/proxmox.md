@@ -61,6 +61,7 @@ The server certificate is verified against the system roots by default. A fresh 
 - `up` uploads the image's base disk to the import storage once, wrapped in an OVA (named after the disk's digest, so the next `up` from the same image uploads nothing), creates a VM with a `scsi0` disk imported from it and grown to `resources.disk`, a virtio NIC on the bridge (none with `network.mode: none`) and `serial0` as a socket. VM ids come from the cluster's next free id.
 - The guest agent protocol runs on the guest's first serial port. backroom opens it through the API: a `termproxy` ticket for `serial0` and a websocket to `vncwebsocket`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput (about 100 KB/s). Each request opens one connection, or all of them share one while the guest has [forwarded ports](#forwarding-ports).
 - Each guest carries tags with its owner and expiry (`backroom`, `bk-owner-...`, `bk-expires-...`). `ls`, `status`, `exec` and the other commands see only the guests of your owner. See [reaping leaked guests](#reaping-leaked-guests).
+- Proxmox publishes a new VM's name and status to the cluster resource list only when the node's statistics daemon next runs (about ten seconds), while its tags are there at once; backroom reads the name from the VM's own config until then, so a guest it just made is found by name immediately.
 - Proxmox allows two guests with one name, which two simultaneous creates of the same name can produce. backroom then refuses to act on that name rather than guess, with one exception: `backroom reap` lists each of the guests by vmid and deletes the expired ones by vmid, so a same-named pair that outlived its TTL is cleaned up. A pair that has not expired is left for `--owner <name> --all` or for you to remove.
 - `snapshot` and `restore` use Proxmox snapshots without RAM state; `branch` is a full clone (copy-on-write only when the storage does that). The guest must be stopped.
 - `down` powers the guest off and destroys it with its disks; with `stop_timeout` set it asks the guest to shut down first.
@@ -177,3 +178,29 @@ To check the API calls, the serial relay and the display without an image, run t
 ```sh
 BACKROOM_E2E_REMOTE=proxmox go test -run TestLiveHost -v ./internal/remote/
 ```
+
+The test removes its guests by vmid when it ends, and fails if one stays. If a run was killed, remove what it left on the node (the test names its guests `bk-live-<number>` and `bk-live-<number>-c`):
+
+```sh
+qm list | grep bk-live
+qm stop <vmid> --skiplock 1; qm destroy <vmid> --purge 1 --destroy-unreferenced-disks 1
+```
+
+or from your machine, which deletes by vmid whatever has passed its TTL (the test's guests live for an hour): `backroom reap --dry-run --owner live-test`, then `backroom reap --owner live-test --all` to remove them before then.
+
+### The serial relay does not answer
+
+Run the same test, or any command that reaches the guest, with `BACKROOM_REMOTE_DEBUG=1` and paste the lines that start with `backroom remote debug:`. They show each step of the relay and the first few frames each way, and never the ticket or the token secret:
+
+```text
+backroom remote debug: termproxy of "web" (vmid 101): user="root@pam!backroom" port=5900 ticket=<hidden, 74 bytes> upid=UPID:pve:...
+backroom remote debug: websocket upgrade of /nodes/pve/qemu/101/vncwebsocket?port=5900&vncticket=<hidden>: HTTP 101, subprotocol "binary"
+backroom remote debug: sending login line <user>:<ticket>\n with user="root@pam!backroom" ticket=<hidden, 74 bytes> (93 bytes in all)
+backroom remote debug: relay answered the login with 2 bytes "OK"
+backroom remote debug: dropped the console banner "starting serial terminal on interface serial0"
+```
+
+- Nothing after the login line, or `read ended: ... EOF`: the node's `termproxy` refused the ticket or `qm terminal` could not start. The error then carries the last lines of the node's task log of that termproxy (also under Datacenter > Tasks, "VNC Proxy"). The VM must be running, `serial0` must be `socket`, and the token needs `VM.Console` on `/vms/<vmid>`.
+- A `101` in `/var/log/pveproxy/access.log` only says pveproxy accepted the websocket; it answers before termproxy has read anything.
+- The relay opens one connection at a time to the serial socket. A second client (the web console's xterm.js, another `backroom` command, `qm terminal`) holds the first back until it leaves.
+- If the login and the banner are fine and the guest still does not answer, the guest is not listening on its first serial port: boot it and read what it prints on the VM's console in the web UI.
