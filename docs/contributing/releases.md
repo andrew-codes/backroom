@@ -77,4 +77,4 @@ The workflows cannot run in full before they are merged. After changing them:
 3. Publish the draft.
 4. Check that the `Release` workflow succeeds and the release has the six archives and `checksums.txt`, and that `backroom version` from an archive prints the release version.
 
-You can run the `Release` workflow by hand from the Actions tab. It builds and packages everything and attaches the archives to the run as an artifact, and it never touches a release. Locally, `sh scripts/release-version.test.sh` tests the version resolution, and `make build-all build-vz VERSION=0.0.0-test` followed by `sh scripts/package-release.sh 0.0.0-test bin dist` builds the same archives on an Apple silicon Mac.
+You can run the `Release` workflow by hand from the Actions tab. It builds and packages everything and attaches the archives to the run as an artifact, and it never touches a release. Locally, `make test-release-scripts` (also part of `make test` and run in CI) tests the version resolution, and `make build-all build-vz VERSION=0.0.0-test` followed by `sh scripts/package-release.sh 0.0.0-test bin dist` builds the same archives on an Apple silicon Mac.
