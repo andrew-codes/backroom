@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -17,11 +16,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
-
-	"github.com/coder/websocket"
 )
 
 // Proxmox is a Host over the Proxmox VE API with token authentication.
@@ -31,9 +27,9 @@ import (
 // node); termproxy relays that socket over a websocket, so every image that
 // runs the agent on ttyS0 works unchanged.
 //
-// Unverified against a real host: every endpoint, parameter and wire detail
-// below follows the PVE 8 API documentation and was exercised only against a
-// fake server (proxmox_test.go).
+// Every endpoint, parameter and wire detail follows the PVE sources (decisions
+// 0039 and 0040) and is exercised against a fake server (proxmox_test.go) that
+// holds it to the same rules; the live test is the check on a real node.
 type Proxmox struct {
 	base          string
 	wsBase        string
@@ -55,6 +51,12 @@ type Proxmox struct {
 	// of the termproxy ping.
 	poll      time.Duration
 	keepalive time.Duration
+	// settle is how long the serial relay waits after the console banner
+	// before it sends anything, and consoleWait how long the whole login may
+	// take; dbg prints the relay's diagnostics when BACKROOM_REMOTE_DEBUG asks.
+	settle      time.Duration
+	consoleWait time.Duration
+	dbg         *debugLog
 	// vncHold and vncTypePause override the key hold and typing pace of the
 	// display session when positive; tests shorten them.
 	vncHold, vncTypePause time.Duration
@@ -69,6 +71,10 @@ type proxmoxOption func(*Proxmox)
 
 func withFastPoll() proxmoxOption                 { return func(c *Proxmox) { c.poll = time.Millisecond } }
 func withKeepalive(d time.Duration) proxmoxOption { return func(c *Proxmox) { c.keepalive = d } }
+func withSettle(d time.Duration) proxmoxOption    { return func(c *Proxmox) { c.settle = d } }
+func withDebug(w io.Writer) proxmoxOption {
+	return func(c *Proxmox) { c.dbg = &debugLog{w: w} }
+}
 
 // NewProxmox builds the host from a resolved profile. TLS is verified as the
 // profile says (system roots, CA_FILE, FINGERPRINT, or the explicit INSECURE).
@@ -106,6 +112,9 @@ func newProxmox(p Profile, src Source, opts ...proxmoxOption) (*Proxmox, error) 
 		hc:            &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, Proxy: http.ProxyFromEnvironment, ExpectContinueTimeout: 3 * time.Second}},
 		poll:          time.Second,
 		keepalive:     30 * time.Second,
+		settle:        400 * time.Millisecond,
+		consoleWait:   30 * time.Second,
+		dbg:           debugFromEnv(),
 	}
 	for _, o := range opts {
 		o(c)
@@ -358,11 +367,57 @@ func (c *Proxmox) managed(ctx context.Context) ([]resource, error) {
 		if r.Node != c.node {
 			continue
 		}
+		if r.Name == "" || r.Status == "" || r.Status == "unknown" {
+			// Tags come from the VM config at once, but the name, status and
+			// template flag come from the node's statistics daemon, which
+			// publishes a new or changed VM only on its next round (about every
+			// ten seconds). Until then a guest this call just made has no name
+			// there, so it would look absent and a duplicate could be made.
+			if _, managed := ParseTags(splitTags(r.Tags)); !managed {
+				continue
+			}
+			filled, err := c.fillResource(ctx, r)
+			if err != nil {
+				if errors.Is(err, ErrNotFound) {
+					continue // destroyed since the listing
+				}
+				return nil, err
+			}
+			r = filled
+		}
 		if _, ok := r.guest(); ok {
 			out = append(out, r)
 		}
 	}
 	return out, nil
+}
+
+// fillResource completes a resource the statistics daemon has not published yet
+// from the VM's own config and status, which are always current.
+func (c *Proxmox) fillResource(ctx context.Context, r resource) (resource, error) {
+	var cfg struct {
+		Name     string          `json:"name"`
+		Template json.RawMessage `json:"template"`
+	}
+	if err := c.get(ctx, c.vmPath(r.VMID, "/config"), nil, &cfg); err != nil {
+		return r, vmErr(err, strconv.Itoa(r.VMID))
+	}
+	r.Name = cfg.Name
+	r.Template = 0
+	if t := strings.Trim(string(cfg.Template), `"`); t != "" && t != "0" && t != "null" {
+		r.Template = 1
+	}
+	st, err := c.state(ctx, r.VMID, r.Name)
+	if err != nil {
+		return r, err
+	}
+	switch st {
+	case StateRunning:
+		r.Status = "running"
+	case StateStopped:
+		r.Status = "stopped"
+	}
+	return r, nil
 }
 
 func (c *Proxmox) find(ctx context.Context, name string) (resource, error) {
@@ -417,7 +472,8 @@ func (c *Proxmox) waitTask(ctx context.Context, upid string) error {
 			return fmt.Errorf("task %s: %w", upid, err)
 		}
 		if st.Status == "stopped" {
-			if st.ExitStatus != "OK" {
+			// "WARNINGS: n" is a task that did its work and logged n warnings.
+			if st.ExitStatus != "OK" && !strings.HasPrefix(st.ExitStatus, "WARNINGS") {
 				return fmt.Errorf("proxmox task %s failed: %s", upid, st.ExitStatus)
 			}
 			return nil
@@ -743,10 +799,13 @@ func (c *Proxmox) Delete(ctx context.Context, name string) error {
 // destroy stops the VM and removes it with every disk it owns.
 func (c *Proxmox) destroy(ctx context.Context, r resource) error {
 	if err := c.stopVM(ctx, r, r.Name); err != nil {
-		return err
+		return fmt.Errorf("stop %q (vmid %d) before deleting it: %w", r.Name, r.VMID, err)
 	}
-	return vmErr(c.do(ctx, http.MethodDelete, c.vmPath(r.VMID, ""),
-		url.Values{"purge": {"1"}, "destroy-unreferenced-disks": {"1"}}), r.Name)
+	if err := c.do(ctx, http.MethodDelete, c.vmPath(r.VMID, ""),
+		url.Values{"purge": {"1"}, "destroy-unreferenced-disks": {"1"}}); err != nil {
+		return fmt.Errorf("delete %q (vmid %d): %w", r.Name, r.VMID, vmErr(err, r.Name))
+	}
+	return nil
 }
 
 // DeleteGuest implements Host. It addresses the VM by vmid, so it works when
@@ -926,6 +985,20 @@ func (c *Proxmox) Clone(ctx context.Context, name, newName string, labels Labels
 		c.cleanup(id, claim)
 		return fmt.Errorf("label clone %q: %w", newName, err)
 	}
+	// The clone must carry the name asked for; PVE names it from the request,
+	// and a clone that kept the source's name would be two guests one name
+	// refuses to address.
+	var cfg struct {
+		Name string `json:"name"`
+	}
+	if err := c.get(ctx, c.vmPath(id, "/config"), nil, &cfg); err != nil {
+		c.cleanup(id, claim)
+		return fmt.Errorf("read back clone %q: %w", newName, err)
+	}
+	if cfg.Name != newName {
+		c.cleanup(id, claim)
+		return fmt.Errorf("clone %q came out named %q (vmid %d): Proxmox did not apply the requested name", newName, cfg.Name, id)
+	}
 	return nil
 }
 
@@ -937,147 +1010,4 @@ const ProxmoxKernelBootReason = "Proxmox boots a bare kernel only through the VM
 // KernelBoot implements KernelBooter: it never can.
 func (*Proxmox) KernelBoot() error {
 	return fmt.Errorf("proxmox cannot boot a bare kernel and initramfs: %s: %w", ProxmoxKernelBootReason, ErrUnsupported)
-}
-
-// DialAgent implements Host. It asks termproxy for a relay of serial0, then
-// opens the websocket the relay serves.
-func (c *Proxmox) DialAgent(ctx context.Context, name string) (io.ReadWriteCloser, error) {
-	r, err := c.find(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	data, err := c.raw(ctx, http.MethodPost, c.vmPath(r.VMID, "/termproxy"), url.Values{"serial": {"serial0"}})
-	if err != nil {
-		return nil, fmt.Errorf("termproxy for %q: %w", name, vmErr(err, name))
-	}
-	var tp struct {
-		Port   json.Number `json:"port"`
-		Ticket string      `json:"ticket"`
-		User   string      `json:"user"`
-	}
-	if err := json.Unmarshal(data, &tp); err != nil || tp.Ticket == "" || tp.Port == "" {
-		return nil, fmt.Errorf("termproxy for %q: unexpected answer", name)
-	}
-	wsURL := c.wsBase + c.vmPath(r.VMID, "/vncwebsocket") + "?" + url.Values{"port": {tp.Port.String()}, "vncticket": {tp.Ticket}}.Encode()
-	ws, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
-		HTTPClient:   c.hc,
-		HTTPHeader:   http.Header{"Authorization": {c.auth}},
-		Subprotocols: []string{"binary"},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("open serial console of %q: %w", name, c.tlsHint(err))
-	}
-	ws.SetReadLimit(1 << 20)
-	conn := newTermConn(ws, c.keepalive)
-	if err := conn.handshake(ctx, tp.User, tp.Ticket); err != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("open serial console of %q: %w", name, err)
-	}
-	return conn, nil
-}
-
-// termChunk is the most payload bytes one termproxy input frame carries.
-const termChunk = 4096
-
-// frameInput wraps data as the termproxy input message "0:<len>:<data>".
-func frameInput(data []byte) []byte {
-	head := "0:" + strconv.Itoa(len(data)) + ":"
-	return append([]byte(head), data...)
-}
-
-// termConn is the serial console of a guest as a byte stream. Writes are
-// framed for termproxy; reads are the console's raw output.
-type termConn struct {
-	ws     *websocket.Conn
-	ctx    context.Context
-	cancel context.CancelFunc
-
-	rmu  sync.Mutex
-	rbuf []byte
-
-	once sync.Once
-}
-
-func newTermConn(ws *websocket.Conn, keepalive time.Duration) *termConn {
-	ctx, cancel := context.WithCancel(context.Background())
-	t := &termConn{ws: ws, ctx: ctx, cancel: cancel}
-	if keepalive > 0 {
-		go t.ping(keepalive)
-	}
-	return t
-}
-
-func (t *termConn) ping(every time.Duration) {
-	tick := time.NewTicker(every)
-	defer tick.Stop()
-	for {
-		select {
-		case <-t.ctx.Done():
-			return
-		case <-tick.C:
-			if t.ws.Write(t.ctx, websocket.MessageBinary, []byte("2")) != nil {
-				return
-			}
-		}
-	}
-}
-
-// handshake authenticates the relay with "<user>:<ticket>\n" and waits for OK.
-func (t *termConn) handshake(ctx context.Context, user, ticket string) error {
-	if err := t.ws.Write(ctx, websocket.MessageBinary, []byte(user+":"+ticket+"\n")); err != nil {
-		return err
-	}
-	_, msg, err := t.ws.Read(ctx)
-	if err != nil {
-		return fmt.Errorf("waiting for the console relay: %w", err)
-	}
-	if !bytes.HasPrefix(msg, []byte("OK")) {
-		return errors.New("the console relay refused the ticket")
-	}
-	// Console output may ride in the same message as the OK.
-	t.rbuf = append(t.rbuf, msg[2:]...)
-	return nil
-}
-
-// Read implements io.Reader.
-func (t *termConn) Read(p []byte) (int, error) {
-	t.rmu.Lock()
-	defer t.rmu.Unlock()
-	for len(t.rbuf) == 0 {
-		_, msg, err := t.ws.Read(t.ctx)
-		if err != nil {
-			if t.ctx.Err() != nil || websocket.CloseStatus(err) != -1 {
-				return 0, io.EOF
-			}
-			return 0, err
-		}
-		t.rbuf = msg
-	}
-	n := copy(p, t.rbuf)
-	t.rbuf = t.rbuf[n:]
-	return n, nil
-}
-
-// Write implements io.Writer, framing at most termChunk bytes per message.
-func (t *termConn) Write(p []byte) (int, error) {
-	written := 0
-	for len(p) > 0 {
-		n := min(len(p), termChunk)
-		if err := t.ws.Write(t.ctx, websocket.MessageBinary, frameInput(p[:n])); err != nil {
-			return written, err
-		}
-		written += n
-		p = p[n:]
-	}
-	return written, nil
-}
-
-// Close implements io.Closer.
-func (t *termConn) Close() error {
-	t.once.Do(func() {
-		t.cancel()
-		// The peer may already be gone; there is nothing to report then.
-		_ = t.ws.Close(websocket.StatusNormalClosure, "")
-	})
-	return nil
 }

@@ -2,6 +2,7 @@ package remote
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -47,8 +48,12 @@ type fakeVM struct {
 	status   string
 	template bool
 	broken   bool
-	snaps    []fakeSnap
-	cfg      map[string]string
+	// lag is a VM the node's statistics daemon has not published yet: the
+	// resource list shows it with a status of unknown and no name, as PVE does
+	// for about ten seconds after a VM appears. fakePVE.statd ends it.
+	lag   bool
+	snaps []fakeSnap
+	cfg   map[string]string
 }
 
 // fakePVE is a stateful in-memory stand-in for the parts of the PVE API the
@@ -84,6 +89,17 @@ type fakePVE struct {
 	// vncTicketless makes vncproxy answer without a ticket.
 	vncTicketless bool
 	machines      []map[string]string
+
+	// The serial relay. qmDelay is how long `qm terminal` takes to print its
+	// banner after termproxy said OK, cookedFor how long after that the pty
+	// stays a cooked, echoing terminal before socat makes it raw.
+	qmDelay, cookedFor time.Duration
+	bannerParts        []string // the banner, in the messages it arrives in; nil is the real one in one
+	silent             bool     // `qm terminal` never prints anything
+	garbageLogin       bool     // answer the login with something other than OK
+	termLog            []string
+	cloneKeepsName     bool
+	cloneUnreadable    bool // the first config read of a claimed clone fails, once
 }
 
 func newFakePVE(t *testing.T) *fakePVE {
@@ -92,6 +108,7 @@ func newFakePVE(t *testing.T) *fakePVE {
 		machines: []map[string]string{{"id": "i440fx", "type": "i440fx"}, {"id": "q35", "type": "q35"}},
 		t:        t, vms: map[int]*fakeVM{}, imported: map[string]map[string]bool{}, taskFail: map[string]string{}, storType: map[string]string{}, nextID: 100,
 		tasks: map[string]int{}, failOps: map[string]string{}, diskSize: "2G", badCtnt: map[string]string{},
+		qmDelay: 5 * time.Millisecond, cookedFor: 40 * time.Millisecond,
 	}
 	f.srv = httptest.NewTLSServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
@@ -148,6 +165,7 @@ func (f *fakePVE) upid(op string, id int) string {
 var (
 	vmRe   = regexp.MustCompile(`^/api2/json/nodes/pve1/qemu/(\d+)(/.*)?$`)
 	taskRe = regexp.MustCompile(`^/api2/json/nodes/pve1/tasks/(.+)/status$`)
+	logRe  = regexp.MustCompile(`^/api2/json/nodes/pve1/tasks/(.+)/log$`)
 	storRe = regexp.MustCompile(`^/api2/json/nodes/pve1/storage/([^/]+)/(status|content|upload)$`)
 )
 
@@ -183,6 +201,12 @@ func (f *fakePVE) serve(w http.ResponseWriter, r *http.Request) {
 		f.storage(w, r, storRe.FindStringSubmatch(p))
 	case taskRe.MatchString(p):
 		f.taskStatus(w, taskRe.FindStringSubmatch(p)[1])
+	case logRe.MatchString(p):
+		var lines []map[string]any
+		for i, l := range f.termLog {
+			lines = append(lines, map[string]any{"n": i + 1, "t": l})
+		}
+		reply(w, lines)
 	case vmRe.MatchString(p):
 		m := vmRe.FindStringSubmatch(p)
 		id, _ := strconv.Atoi(m[1])
@@ -195,12 +219,29 @@ func (f *fakePVE) serve(w http.ResponseWriter, r *http.Request) {
 func (f *fakePVE) resources(w http.ResponseWriter) {
 	out := []map[string]any{{"id": "node/pve1", "type": "node", "node": "pve1"}}
 	for _, v := range f.vms {
-		out = append(out, map[string]any{
+		e := map[string]any{
 			"id": fmt.Sprintf("qemu/%d", v.id), "type": "qemu", "vmid": v.id, "name": v.name,
 			"node": v.node, "status": v.status, "tags": v.tags, "template": b2i(v.template),
-		})
+		}
+		if v.lag {
+			// Tags are read from the config; the rest waits for pvestatd.
+			delete(e, "name")
+			delete(e, "template")
+			e["status"] = "unknown"
+		}
+		out = append(out, e)
 	}
 	reply(w, out)
+}
+
+// statd is the node's statistics daemon finishing a round: every VM it had not
+// published is now complete in the resource list.
+func (f *fakePVE) statd() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, v := range f.vms {
+		v.lag = false
+	}
 }
 
 func b2i(b bool) int {
@@ -395,7 +436,7 @@ func (f *fakePVE) createVM(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	id, _ := strconv.Atoi(r.PostForm.Get("vmid"))
-	vm := f.add(&fakeVM{id: id, name: r.PostForm.Get("name"), tags: r.PostForm.Get("tags")})
+	vm := f.add(&fakeVM{id: id, name: r.PostForm.Get("name"), tags: r.PostForm.Get("tags"), lag: true})
 	vm.cfg["description"] = r.PostForm.Get("description")
 	key := "scsi0"
 	for _, k := range []string{"sata0", "virtio0"} {
@@ -417,16 +458,30 @@ func (f *fakePVE) vmCall(w http.ResponseWriter, r *http.Request, id int, rest st
 	_ = r.ParseForm()
 	switch {
 	case rest == "" && r.Method == http.MethodDelete:
-		delete(f.vms, id)
+		if msg, bad := f.failOps["qmdestroy"]; !bad || msg == "OK" || strings.HasPrefix(msg, "WARNINGS") {
+			delete(f.vms, id) // a destroy task that fails leaves the guest
+		}
 		reply(w, f.upid("qmdestroy", id))
 	case rest == "/config" && r.Method == http.MethodGet:
+		if f.cloneUnreadable && vm.cfg["relabeled"] == "1" {
+			delete(vm.cfg, "relabeled")
+			f.cloneUnreadable = false
+			fail(w, http.StatusInternalServerError, "transient")
+			return
+		}
 		cfg := map[string]string{"name": vm.name}
+		if vm.template {
+			cfg["template"] = "1"
+		}
 		for k, v := range vm.cfg {
 			cfg[k] = v
 		}
 		reply(w, cfg)
 	case rest == "/config" && r.Method == http.MethodPut:
 		vm.tags = r.PostForm.Get("tags")
+		if f.cloneUnreadable && strings.HasPrefix(vm.cfg["description"], "backroom-claim") {
+			vm.cfg["relabeled"] = "1"
+		}
 		reply(w, nil)
 	case rest == "/resize":
 		k := r.PostForm.Get("disk")
@@ -446,7 +501,10 @@ func (f *fakePVE) vmCall(w http.ResponseWriter, r *http.Request, id int, rest st
 		reply(w, f.upid("qmshutdown", id))
 	case rest == "/clone":
 		nid, _ := strconv.Atoi(r.PostForm.Get("newid"))
-		cl := f.add(&fakeVM{id: nid, name: r.PostForm.Get("name"), tags: vm.tags})
+		cl := f.add(&fakeVM{id: nid, name: r.PostForm.Get("name"), tags: vm.tags, lag: true})
+		if f.cloneKeepsName {
+			cl.name = vm.name
+		}
 		cl.cfg["description"] = r.PostForm.Get("description")
 		f.nextID = nid + 1
 		reply(w, f.upid("qmclone", nid))
@@ -472,7 +530,11 @@ func (f *fakePVE) vmCall(w http.ResponseWriter, r *http.Request, id int, rest st
 	case rest == "/vncproxy":
 		f.vncProxy(w, r, vm)
 	case rest == "/termproxy":
-		reply(w, map[string]any{"port": 5900, "ticket": "PVEVNC:ticket+/=", "user": testTokID, "upid": "x"})
+		if r.PostForm.Get("serial") != "serial0" {
+			fail(w, http.StatusBadRequest, "Parameter verification failed.\nserial: value expected")
+			return
+		}
+		reply(w, map[string]any{"port": 5900, "ticket": "PVEVNC:ticket+/=", "user": testTokID, "upid": f.upid("vncproxy", id)})
 	default:
 		fail(w, http.StatusNotFound, "no route "+rest)
 	}
@@ -544,38 +606,139 @@ func (f *fakePVE) serveWS(w http.ResponseWriter, r *http.Request) {
 	f.gotProto = c.Subprotocol()
 	f.mu.Unlock()
 	defer func() { _ = c.CloseNow() }()
-	ctx := r.Context()
-	_, first, err := c.Read(ctx)
-	if err != nil {
+	f.termproxy(r.Context(), c)
+}
+
+// termproxy plays pve-xtermjs's termproxy and the `qm terminal` it runs, as
+// read from their source: the first bytes are "<user>:<ticket>\n" with the user
+// the termproxy call returned, anything else ends the connection without an
+// answer; "OK" follows; `qm terminal` prints its banner on the pty, and until
+// socat has made the pty raw a byte written is echoed by the line discipline
+// and never reaches the guest; after that input is parsed as termproxy parses
+// it and the guest (an echo) answers with raw output.
+func (f *fakePVE) termproxy(ctx context.Context, c *websocket.Conn) {
+	var in []byte
+	for !bytes.Contains(in, []byte("\n")) {
+		_, m, err := c.Read(ctx)
+		if err != nil {
+			return
+		}
+		in = append(in, m...)
+	}
+	i := bytes.IndexByte(in, '\n')
+	line, rest := string(in[:i]), in[i+1:]
+	f.mu.Lock()
+	garbage := f.garbageLogin
+	f.mu.Unlock()
+	if user, ticket, ok := strings.Cut(line, ":"); !ok || user != testTokID || ticket != "PVEVNC:ticket+/=" {
+		f.mu.Lock()
+		f.termLog = append(f.termLog, "failed reading ticket: authentication request failed")
+		f.mu.Unlock()
 		return
 	}
-	if string(first) != testTokID+":PVEVNC:ticket+/=\n" {
+	if garbage {
 		_ = c.Write(ctx, websocket.MessageBinary, []byte("NO"))
 		return
 	}
 	_ = c.Write(ctx, websocket.MessageBinary, []byte("OK"))
-	_ = c.Write(ctx, websocket.MessageBinary, []byte("login: "))
+	f.mu.Lock()
+	parts, silent, delay, cooked := f.bannerParts, f.silent, f.qmDelay, f.cookedFor
+	f.mu.Unlock()
+	if parts == nil {
+		parts = []string{"starting serial terminal on interface serial0\r\n"}
+	}
+	rawAt := time.Now().Add(delay + cooked)
+	go func() {
+		time.Sleep(delay)
+		for _, part := range parts {
+			if silent {
+				return
+			}
+			_ = c.Write(ctx, websocket.MessageBinary, []byte(part))
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	var p tpParser
+	feed := func(msg []byte) {
+		if string(msg) == "2" {
+			f.mu.Lock()
+			f.pings++
+			f.mu.Unlock()
+		}
+		if time.Now().Before(rawAt) {
+			// A cooked pty with echo on: the line discipline answers, the
+			// guest hears nothing.
+			_ = c.Write(ctx, websocket.MessageBinary, bytes.ReplaceAll(msg, []byte("\n"), []byte("\r\n")))
+			return
+		}
+		if out := p.feed(msg); len(out) > 0 {
+			_ = c.Write(ctx, websocket.MessageBinary, out)
+		}
+	}
+	if len(rest) > 0 {
+		feed(rest)
+	}
 	for {
 		_, msg, err := c.Read(ctx)
 		if err != nil {
 			return
 		}
-		if string(msg) == "2" {
-			f.mu.Lock()
-			f.pings++
-			f.mu.Unlock()
+		feed(msg)
+	}
+}
+
+// tpParser is termproxy's input parser (process_queue in main.rs): "0:<len>:"
+// starts len bytes of data, "1:<cols>:<rows>:" is a resize, any other byte is
+// skipped, which is how the "2" ping is ignored.
+type tpParser struct {
+	buf       []byte
+	remaining int
+}
+
+func (p *tpParser) feed(in []byte) []byte {
+	p.buf = append(p.buf, in...)
+	var out []byte
+	number := func() (int, bool) {
+		i := bytes.IndexByte(p.buf, ':')
+		if i < 0 {
+			return 0, false
+		}
+		n, err := strconv.Atoi(string(p.buf[:i]))
+		p.buf = p.buf[i+1:]
+		return n, err == nil
+	}
+	for {
+		if p.remaining > 0 {
+			n := min(p.remaining, len(p.buf))
+			out = append(out, p.buf[:n]...)
+			p.buf = p.buf[n:]
+			p.remaining -= n
+			if p.remaining > 0 {
+				return out
+			}
 			continue
 		}
-		parts := strings.SplitN(string(msg), ":", 3)
-		if len(parts) != 3 || parts[0] != "0" {
-			continue
+		if len(p.buf) < 2 {
+			return out
 		}
-		n, _ := strconv.Atoi(parts[1])
-		if n != len(parts[2]) {
-			_ = c.Write(ctx, websocket.MessageBinary, []byte("BADFRAME"))
-			continue
+		switch p.buf[0] {
+		case '0':
+			if bytes.IndexByte(p.buf, ':') < 0 {
+				return out
+			}
+			p.buf = p.buf[2:]
+			n, ok := number()
+			if !ok {
+				return out
+			}
+			p.remaining = n
+		case '1':
+			p.buf = p.buf[2:]
+			number()
+			number()
+		default:
+			p.buf = p.buf[1:]
 		}
-		_ = c.Write(ctx, websocket.MessageBinary, []byte(parts[2]))
 	}
 }
 
@@ -610,7 +773,7 @@ func pveProfile(f *fakePVE, extra map[string]string) Profile {
 
 func newTestHost(t *testing.T, f *fakePVE, extra map[string]string) *Proxmox {
 	t.Helper()
-	c, err := newProxmox(pveProfile(f, extra), srcFor(f), withFastPoll(), withKeepalive(5*time.Millisecond))
+	c, err := newProxmox(pveProfile(f, extra), srcFor(f), withFastPoll(), withKeepalive(5*time.Millisecond), withSettle(80*time.Millisecond))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1199,10 +1362,14 @@ func TestProxmoxDialAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	// Output that rode in with the OK is readable first.
-	buf := make([]byte, 7)
-	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "login: " {
-		t.Fatalf("banner %q, %v", buf, err)
+	// The banner `qm terminal` prints is not guest output: the first byte
+	// read is the first byte the guest sends.
+	if _, err := conn.Write([]byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 5)
+	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "first" {
+		t.Fatalf("first output %q, %v", buf, err)
 	}
 	f.mu.Lock()
 	proto := f.gotProto
@@ -1289,13 +1456,39 @@ func TestProxmoxDialAgentFailures(t *testing.T) {
 	// A relay that rejects the ticket answers something other than OK.
 	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/termproxy") {
-			reply(w, map[string]any{"port": 5900, "ticket": "PVEVNC:ticket+/=", "user": "someone-else"})
+			reply(w, map[string]any{"port": 5900, "ticket": "PVEVNC:ticket+/=", "user": "someone-else", "upid": "UPID:pve1:00000001:00000001:00000001:vncproxy:100:root@pam!bk:"})
 			return
 		}
 		f.serve(w, r)
 	})
-	if _, err := c.DialAgent(ctx, "con"); err == nil || !strings.Contains(err.Error(), "refused the ticket") {
+	_, err := c.DialAgent(ctx, "con")
+	if err == nil || !strings.Contains(err.Error(), "closed the connection after the login line") {
 		t.Errorf("bad ticket: %v", err)
+	}
+	// The reason termproxy logged on the node is in the error.
+	if err == nil || !strings.Contains(err.Error(), "authentication request failed") {
+		t.Errorf("task log missing: %v", err)
+	}
+	// A relay that answers the login with something else refuses it.
+	f.srv.Config.Handler = http.HandlerFunc(f.serve)
+	f.mu.Lock()
+	f.garbageLogin = true
+	f.mu.Unlock()
+	if _, err := c.DialAgent(ctx, "con"); err == nil || !strings.Contains(err.Error(), "refused the ticket") {
+		t.Errorf("garbage login: %v", err)
+	}
+	f.mu.Lock()
+	f.garbageLogin = false
+	f.mu.Unlock()
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/termproxy") {
+			reply(w, map[string]any{"port": 5900, "ticket": "PVEVNC:ticket+/=", "user": "someone-else", "upid": "UPID:x"})
+			return
+		}
+		f.serve(w, r)
+	})
+	if _, err := c.DialAgent(ctx, "con"); err == nil {
+		t.Error("a login as another user opened")
 	}
 	// A termproxy answer without a ticket is rejected.
 	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

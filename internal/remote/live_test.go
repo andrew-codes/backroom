@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -97,14 +98,14 @@ func TestLiveHost(t *testing.T) {
 	name := fmt.Sprintf("bk-live-%d", time.Now().Unix()%100000)
 	labels := NewLabels("live-test", time.Now(), time.Hour)
 	spec := CreateSpec{Name: name, CPUs: 1, MemoryMiB: 256, DiskBytes: 1 << 30, Disk: disk, DiskFormat: "qcow2", DiskSHA256: hex.EncodeToString(sum[:]), Network: false, Labels: labels}
+	clone := name + "-c"
+	// Whatever happens, remove the guests by id and say so when one stays: a
+	// delete by name refuses a name two guests share, and a swallowed error
+	// leaves the cluster with guests nobody knows about.
+	t.Cleanup(func() { cleanupLive(context.WithoutCancel(ctx), t, h, name, clone) })
 	if err := h.Create(ctx, spec); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	defer func() {
-		if err := h.Delete(context.WithoutCancel(ctx), name); err != nil && !errors.Is(err, ErrNotFound) {
-			t.Errorf("Delete: %v", err)
-		}
-	}()
 	if err := h.Create(ctx, spec); !errors.Is(err, ErrExists) {
 		t.Errorf("second Create = %v, want ErrExists", err)
 	}
@@ -134,17 +135,15 @@ func TestLiveHost(t *testing.T) {
 	if err := h.DeleteSnapshot(ctx, name, "s1"); err != nil {
 		t.Errorf("DeleteSnapshot: %v", err)
 	}
-	clone := name + "-c"
 	if err := h.Clone(ctx, name, clone, labels); err != nil {
 		t.Errorf("Clone: %v", err)
-	} else {
-		defer func() { _ = h.Delete(context.WithoutCancel(ctx), clone) }()
+	} else if c, err := h.Get(ctx, clone); err != nil || c.Name != clone || c.ID == g.ID {
+		t.Errorf("the clone is %+v, %v; want a guest named %q other than %s", c, err, clone, g.ID)
 	}
 
 	if err := h.Start(ctx, name); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	t.Cleanup(func() { _ = h.Stop(context.WithoutCancel(ctx), name) })
 	echoOverSerial(ctx, t, h, name)
 	if shot, err := h.Screenshot(ctx, name); err != nil {
 		t.Errorf("Screenshot: %v", err)
@@ -168,6 +167,61 @@ func TestLiveHost(t *testing.T) {
 	}
 }
 
+// cleanupLive deletes every guest named in names, by id, so two guests that
+// share a name are both removed, and fails the test for each that cannot be
+// removed or is still listed afterwards.
+func cleanupLive(ctx context.Context, t *testing.T, h Host, names ...string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	remove := func() []Guest {
+		all, err := h.List(ctx)
+		if err != nil {
+			t.Errorf("cleanup: List: %v", err)
+			return nil
+		}
+		var left []Guest
+		for _, g := range all {
+			for _, n := range names {
+				if g.Name != n {
+					continue
+				}
+				if err := h.DeleteGuest(ctx, g); err != nil && !errors.Is(err, ErrNotFound) {
+					t.Errorf("cleanup: delete %s (id %s): %v", g.Name, g.ID, err)
+					left = append(left, g)
+				}
+			}
+		}
+		return left
+	}
+	remove()
+	// The listing can trail the hypervisor by a few seconds; wait for it.
+	deadline := time.Now().Add(time.Minute)
+	for {
+		all, err := h.List(ctx)
+		if err != nil {
+			t.Errorf("cleanup: List: %v", err)
+			return
+		}
+		var still []string
+		for _, g := range all {
+			for _, n := range names {
+				if g.Name == n {
+					still = append(still, g.Name+" (id "+g.ID+")")
+				}
+			}
+		}
+		if len(still) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("cleanup: guests still on the host: %s", strings.Join(still, ", "))
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
 func hasGuest(gs []Guest, name string) bool {
 	for _, g := range gs {
 		if g.Name == name {
@@ -184,32 +238,43 @@ func echoOverSerial(ctx context.Context, t *testing.T, h Host, name string) {
 	t.Helper()
 	for round := range 2 {
 		var got []byte
+		var seen []string // what each attempt read instead of the echo
 		deadline := time.Now().Add(2 * time.Minute)
 		for time.Now().Before(deadline) && len(got) == 0 {
 			conn, err := h.DialAgent(ctx, name)
 			if err != nil {
+				seen = append(seen, "dial: "+err.Error())
 				time.Sleep(2 * time.Second)
 				continue
 			}
 			want := []byte(fmt.Sprintf("backroom-echo-%d\n", round))
 			if _, err := conn.Write(want); err != nil {
+				seen = append(seen, "write: "+err.Error())
 				_ = conn.Close()
 				continue
 			}
 			buf := make([]byte, len(want))
+			var n int
 			done := make(chan struct{})
-			go func() { _, _ = io.ReadFull(conn, buf); close(done) }()
+			go func() { n, _ = io.ReadFull(conn, buf); close(done) }()
 			select {
 			case <-done:
 				if bytes.Equal(buf, want) {
 					got = buf
+				} else {
+					seen = append(seen, fmt.Sprintf("read %q", buf[:n]))
 				}
 			case <-time.After(10 * time.Second):
+				seen = append(seen, "read: nothing within 10s")
 			}
 			_ = conn.Close()
 		}
 		if len(got) == 0 {
-			t.Fatalf("round %d: the serial relay never echoed (the guest may still be booting, or the relay is wrong)", round)
+			if len(seen) > 8 {
+				seen = seen[len(seen)-8:]
+			}
+			t.Fatalf("round %d: the serial relay never echoed (the guest may still be booting, or the relay is wrong); last attempts: %s\n"+
+				"rerun with %s=1 for the relay's handshake and first bytes", round, strings.Join(seen, "; "), DebugEnv)
 		}
 	}
 }
