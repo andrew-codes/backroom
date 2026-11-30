@@ -85,3 +85,21 @@ variable "output_directory" {
   default     = "output/windows-arm64"
   description = "Where Packer writes the built disk."
 }
+
+variable "winrm_timeout" {
+  type        = string
+  default     = "90m"
+  description = "How long Packer waits for WinRM. Use a short value such as 25m with build.sh --debug."
+}
+
+variable "headless" {
+  type        = bool
+  default     = true
+  description = "Run QEMU without a window. Packer always exposes the screen over VNC."
+}
+
+variable "vnc_port" {
+  type        = number
+  default     = 0
+  description = "Fixed VNC port for the VM screen. 0 lets Packer pick a free port in 5900-6000."
+}
