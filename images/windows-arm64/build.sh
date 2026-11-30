@@ -32,7 +32,9 @@ if [ "${1:-}" = "--debug" ]; then
   # Fail after 25 minutes and keep the VM running instead of deleting it, so you
   # can look at the screen: open vnc://127.0.0.1:5999 (macOS: Finder, Go,
   # Connect to Server). Stop the VM with `pkill -f windows-arm64.qcow2`.
+  # -force replaces the output directory (and so the UEFI variable store) left by
+  # the previous run, which -on-error=abort keeps for inspection.
   echo "debug build: VNC at vnc://127.0.0.1:5999, VM kept if the build fails" >&2
-  exec packer build -on-error=abort -var winrm_timeout=25m -var vnc_port=5999 .
+  exec packer build -force -on-error=abort -var winrm_timeout=25m -var vnc_port=5999 .
 fi
 exec packer build .

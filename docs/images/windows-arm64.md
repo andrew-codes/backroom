@@ -68,12 +68,13 @@ Packer waits up to `winrm_timeout` (90 minutes by default) for the guest to answ
 sh images/windows-arm64/build.sh --debug
 ```
 
-It waits 25 minutes, keeps the VM running when the build fails and serves the screen on `vnc://127.0.0.1:5999` (macOS: Finder, Go, Connect to Server). Stop the VM afterwards with `pkill -f windows-arm64.qcow2`. Set `PACKER_LOG=1` to print the exact QEMU command line.
+It waits 25 minutes, replaces the output of a previous debug run (`packer build -force`, so a rerun does not stop at "Output directory already exists" and always starts from a fresh UEFI variable store), keeps the VM running when the build fails and serves the screen on `vnc://127.0.0.1:5999` (macOS: Finder, Go, Connect to Server). Stop the VM afterwards with `pkill -f windows-arm64.qcow2`. Set `PACKER_LOG=1` to print the exact QEMU command line.
 
 What the screen tells you:
 
 - **Blank screen or a UEFI shell**: the VM has no boot media. The QEMU command line must contain the system disk, both CD-ROMs (the Windows ISO and the answer ISO) and two `if=pflash` units. Never add a `-drive` entry to `qemuargs`: Packer replaces all of its own `-drive` arguments with it, which leaves the VM with no disk, no installer and no firmware. Attach extra media with `-blockdev` and `-device` as the template does.
-- **"Press any key to boot from CD or DVD"**: the boot keys missed the prompt. Raise `boot_wait` or add more `<spacebar><wait1>` pairs.
+- **"Press any key to boot from CD or DVD"**: the boot keys missed the prompt. The template presses the spacebar every half second for 30 seconds after a 2 second `boot_wait`; raise `boot_wait` or the `range(60)` count in `boot_command` if your host is slower.
+- **UEFI Interactive Shell with the Windows ISO listed as a CD-ROM (for example `FS0`) and empty `Shell>` lines**: firmware tried the ISO, the key prompt expired and no boot entry was left. The ISO is `bootindex=1` so firmware tries it first. As a fallback the answer ISO carries `startup.nsh`, which the shell runs on its own: after its short countdown it starts `\efi\boot\bootaa64.efi` from the Windows ISO and Setup follows. To do it by hand, type `fs0:\efi\boot\bootaa64.efi` and press the spacebar at the prompt.
 - **Windows Setup asks for a disk or a language**: the answer file was not found (the answer ISO label must be `BKANSWER` and the file `Autounattend.xml` at its root) or the `viostor` driver did not load. Check that the virtio-win ISO has `viostor\w11\ARM64`.
 - **Windows Setup stops on the Product key page**: the answer file had no key. The build now always passes one: `PKR_VAR_windows_product_key` if set, otherwise the generic install key for `windows_image_name` (Home, Home N, Pro, Pro N, Enterprise and Education are known). The generic key installs but never activates. For any other edition name, set `windows_product_key`; without it `packer validate` fails on the missing key lookup. A "Support Link: Unable to open link" dialog on top is only Setup's help link failing without a network and can be ignored.
 - **"This PC can't run Windows 11"**: the `LabConfig` bypass keys in `autounattend.xml.pkrtpl` did not run.
