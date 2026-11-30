@@ -29,7 +29,7 @@ locals {
     "Windows 11 Enterprise" = "NPPR9-FWDCX-D2C8J-H872K-2YT43"
     "Windows 11 Education"  = "NW6C2-QMPVW-D7KKK-3GKT6-VCFB2"
   }
-  product_key = var.windows_product_key != "" ? var.windows_product_key : lookup(local.generic_product_keys, var.windows_image_name, "")
+  product_key = var.windows_product_key != "" ? var.windows_product_key : lookup(local.generic_product_keys, var.windows_image_name)
 
   // Rendered in memory and attached as a throwaway ISO. Never written to the repo.
   autounattend = templatefile(abspath("${path.root}/answer/autounattend.xml.pkrtpl"), {

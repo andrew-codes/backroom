@@ -37,7 +37,7 @@ variable "windows_product_key" {
   type        = string
   default     = ""
   sensitive   = true
-  description = "Optional Windows product key. Leave empty to install without activation."
+  description = "Windows product key. Leave empty to use the generic install key for windows_image_name (Windows 11 Home, Home N, Pro, Pro N, Enterprise, Education); it installs but never activates. Required for any other windows_image_name, otherwise packer validate fails."
 }
 
 variable "windows_locale" {
