@@ -56,7 +56,7 @@ export PKR_VAR_build_password="$(openssl rand -base64 24)"
 sh images/windows-arm64/build.sh              # checks the tools, then packer init and build
 ```
 
-Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an answer file rendered in memory (never written to the repository), installs the virtio drivers and the agent, removes the build-only WinRM access, randomizes and disables the build account and shuts down. The result is `output/windows-arm64/windows-arm64.qcow2`.
+Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an answer file rendered in memory (never written to the repository), installs the virtio drivers and the agent, and shuts down. The shutdown closes the build-only WinRM access and randomizes and disables the build account first, and only then powers the VM off. The result is `output/windows-arm64/windows-arm64.qcow2`.
 
 The image is not sysprepped. backroom VMs are ephemeral copy-on-write copies that are never joined to a domain, so skipping generalize keeps boot fast and avoids first-boot setup screens. Every VM from one image therefore shares the same machine SID and computer name.
 
@@ -93,6 +93,26 @@ What the screen tells you:
 - **Windows Setup stops on the Product key page**: the answer file had no key. The build now always passes one: `PKR_VAR_windows_product_key` if set, otherwise the generic install key for `windows_image_name` (Home, Home N, Pro, Pro N, Enterprise and Education are known). The generic key installs but never activates. For any other edition name, set `windows_product_key`; without it `packer validate` fails on the missing key lookup. A "Support Link: Unable to open link" dialog on top is only Setup's help link failing without a network and can be ignored.
 - **"This PC can't run Windows 11"**: the `LabConfig` bypass keys in `autounattend.xml.pkrtpl` did not run.
 - **Windows is installed and signed in but WinRM never answers**: read `C:\Windows\Temp\backroom-bootstrap.log` in the guest. The usual causes are no network adapter (the `NetKVM` driver did not install, check Device Manager) and a Public network profile that blocks the firewall rule.
+
+## If the build ends at "Failed to send shutdown command: 401"
+
+Packer sends `shutdown_command` over WinRM with the build account, so WinRM Basic auth, `AllowUnencrypted` and the Administrator account must still work at that moment. An earlier version closed all three in the last provisioner (`Complete-Image.ps1`), so the shutdown call failed with `http response error: 401 - invalid content type` and no image was written. The restart did not cause it: the lockdown ran after the restart and before the shutdown.
+
+Now `shutdown_command` runs `C:\backroom\Shutdown-Image.ps1`. It registers a one-shot SYSTEM task, `BackroomLockBuildAccess`, which waits 15 seconds, runs `Lock-BuildAccess.ps1` and returns so Packer gets its exit code. `Lock-BuildAccess.ps1` issues the shutdown itself, only after the lockdown succeeded. If it fails or never runs, the VM stays up and the build times out at `stepShutdown` instead of writing an image with open build access, and the cause is in `C:\Windows\Temp\backroom-lock.log`.
+
+Read the WinRM and account state from inside the guest, in PowerShell as Administrator (over VNC with `build.sh --debug`, or from the shell of a finished image with the account re-enabled by an offline edit):
+
+```powershell
+winrm get winrm/config/service/auth                 # Basic = true while building
+winrm get winrm/config/service                      # AllowUnencrypted = true while building
+Get-LocalUser Administrator | Format-List Name,Enabled,PasswordLastSet,PasswordExpires
+Get-NetFirewallRule -DisplayName backroom-build-winrm
+wevtutil qe Microsoft-Windows-WinRM/Operational /c:20 /rd:true /f:text
+Get-ScheduledTask BackroomLockBuildAccess           # present only before the lockdown has run
+Get-Content C:\Windows\Temp\backroom-lock.log
+```
+
+To verify a fix, run `sh images/windows-arm64/build.sh` and look for `Executing shutdown command: powershell ...Shutdown-Image.ps1` with no `401`, then `Cleaning up` and `windows-arm64.qcow2` in `output/windows-arm64/`. Boot the image and check that `Get-LocalUser Administrator` shows `Enabled False`, that port 5985 does not answer, and that `C:\Windows\Temp\backroom-lock.log` ends with `backroom build access closed`.
 
 ## How the shell fallback works
 

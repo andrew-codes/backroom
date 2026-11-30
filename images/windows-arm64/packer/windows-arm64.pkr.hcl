@@ -133,7 +133,11 @@ source "qemu" "windows_arm64" {
   winrm_insecure = true
   winrm_timeout  = var.winrm_timeout
 
-  shutdown_command = "shutdown /s /t 10 /f /d p:4:1 /c \"Packer shutdown\""
+  // Packer sends this over WinRM, so WinRM Basic auth and the Administrator
+  // account must still work here. Shutdown-Image.ps1 schedules the lockdown
+  // (Lock-BuildAccess.ps1) to run after this call returns, then starts the
+  // shutdown. Closing WinRM in a provisioner makes this call fail with 401.
+  shutdown_command = "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\backroom\\Shutdown-Image.ps1"
   shutdown_timeout = "15m"
 
   vm_name          = "windows-arm64.qcow2"
@@ -170,7 +174,8 @@ build {
     ]
   }
 
-  // Removes build leftovers, closes WinRM and disables the build account.
+  // Removes build leftovers. WinRM and the build account stay open until
+  // shutdown_command: Packer needs them for its own shutdown call.
   provisioner "powershell" {
     inline = [
       "& 'C:/backroom/Complete-Image.ps1'",
