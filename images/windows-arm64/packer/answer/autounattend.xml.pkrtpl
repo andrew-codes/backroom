@@ -47,17 +47,29 @@
           <Order>3</Order>
           <Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f</Path>
         </RunSynchronousCommand>
-        <!-- Partition the largest disk. No DiskConfiguration and no fixed DiskID:
-             the small BKSTARTUP disk enumerates before the system disk, so any
-             fixed number can point at it. The answer ISO drive letter varies
-             (it was E: with BKSTARTUP on C:), so scan C: to Z: for the script.
-             The launcher logs to X:\bk-disk.log whether or not it finds the
-             script, so a missing script is visible. See partition-disk.cmd. -->
-        <RunSynchronousCommand wcm:action="add">
-          <Order>4</Order>
-          <Path>cmd.exe /c "(echo backroom: launcher started &amp; for %i in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do @if exist %i:\partition-disk.cmd (echo backroom: found script on %i: &amp; call %i:\partition-disk.cmd)) &gt;&gt; X:\bk-disk.log 2&gt;&amp;1"</Path>
-        </RunSynchronousCommand>
       </RunSynchronous>
+      <!-- The system disk is DiskID 1. Setup's MOUPG log shows the disk order in
+           WinPE: the 504 MB BKSTARTUP USB disk is Index 0 (it is found before
+           the virtio disk) and the 64 GB system disk is Index 1. That order
+           follows from the QEMU arguments in windows-arm64.pkr.hcl, so change
+           this ID if the devices there change. A RunSynchronous diskpart step
+           was tried and Setup never ran it, so partitioning is declarative. -->
+      <DiskConfiguration>
+        <Disk wcm:action="add">
+          <DiskID>1</DiskID>
+          <WillWipeDisk>true</WillWipeDisk>
+          <CreatePartitions>
+            <CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>260</Size></CreatePartition>
+            <CreatePartition wcm:action="add"><Order>2</Order><Type>MSR</Type><Size>16</Size></CreatePartition>
+            <CreatePartition wcm:action="add"><Order>3</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition>
+          </CreatePartitions>
+          <ModifyPartitions>
+            <ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format><Label>System</Label></ModifyPartition>
+            <ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID></ModifyPartition>
+            <ModifyPartition wcm:action="add"><Order>3</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Label>Windows</Label></ModifyPartition>
+          </ModifyPartitions>
+        </Disk>
+      </DiskConfiguration>
       <ImageInstall>
         <OSImage>
           <WillShowUI>OnError</WillShowUI>
@@ -67,7 +79,10 @@
               <Value>${image_name}</Value>
             </MetaData>
           </InstallFrom>
-          <InstallToAvailablePartition>true</InstallToAvailablePartition>
+          <InstallTo>
+            <DiskID>1</DiskID>
+            <PartitionID>3</PartitionID>
+          </InstallTo>
         </OSImage>
       </ImageInstall>
       <UserData>

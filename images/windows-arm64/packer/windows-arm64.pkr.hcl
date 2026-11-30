@@ -105,7 +105,6 @@ source "qemu" "windows_arm64" {
   }
   cd_files = [
     "${path.root}/answer/bootstrap.ps1",
-    "${path.root}/answer/partition-disk.cmd",
   ]
 
   // UEFI shows "Press any key to boot from CD or DVD" for about five seconds
