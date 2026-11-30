@@ -38,6 +38,7 @@ var (
 
 	_ GracefulStopper = (*Router)(nil)
 	_ Reconciler      = (*Router)(nil)
+	_ StateSaver      = (*Router)(nil)
 	_ Reaper          = (*Router)(nil)
 )
 
@@ -355,6 +356,20 @@ func (r *Router) Pause(ctx context.Context, id string) error {
 		return err
 	}
 	return b.Pause(ctx, id)
+}
+
+// SaveState forwards to the owning driver, or fails with ErrNotSupported when
+// that driver cannot save a VM's memory to disk.
+func (r *Router) SaveState(ctx context.Context, id string) error {
+	b, err := r.owner(ctx, id)
+	if err != nil {
+		return err
+	}
+	s, ok := b.(StateSaver)
+	if !ok {
+		return fmt.Errorf("pause --save: the %s driver cannot save a VM to disk: %w", b.Name(), ErrNotSupported)
+	}
+	return s.SaveState(ctx, id)
 }
 
 // Resume forwards to the owning driver.

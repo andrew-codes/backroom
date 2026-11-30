@@ -12,8 +12,9 @@ import (
 	"github.com/andrew-codes/backroom/internal/backend"
 )
 
-// stopFirst stops the VM when --stop was given and it is running. Without the
-// flag a running VM is left alone and the driver refuses with ErrRunning.
+// stopFirst stops the VM when --stop was given and it is running or saved to
+// disk (stopping a saved VM discards its saved memory). Without the flag the VM
+// is left alone and the driver refuses with ErrRunning or ErrSaved.
 func stopFirst(ctx context.Context, b backend.Backend, name string, stop bool) error {
 	if !stop {
 		return nil
@@ -22,21 +23,24 @@ func stopFirst(ctx context.Context, b backend.Backend, name string, stop bool) e
 	if err != nil {
 		return err
 	}
-	if st.State != backend.StateRunning {
+	if st.State != backend.StateRunning && st.State != backend.StateSaved {
 		return nil
 	}
 	return b.Stop(ctx, name)
 }
 
-// hintStop tells the user how to get past a running VM.
+// hintStop tells the user how to get past a running or saved VM.
 func hintStop(err error) error {
-	if errors.Is(err, backend.ErrRunning) {
+	switch {
+	case errors.Is(err, backend.ErrRunning):
 		return fmt.Errorf("%w (pass --stop to stop it first; stopping powers the guest off without a clean shutdown)", err)
+	case errors.Is(err, backend.ErrSaved):
+		return fmt.Errorf("%w (pass --stop to discard the saved memory first; the VM then boots from its disk)", err)
 	}
 	return err
 }
 
-const stopFlagHelp = "stop the VM first if it is running"
+const stopFlagHelp = "stop the VM first if it is running, or discard its saved memory if it is saved to disk"
 
 func newSnapshotCmd(d Deps, opts *options) *cobra.Command {
 	cmd := &cobra.Command{

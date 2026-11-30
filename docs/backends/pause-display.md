@@ -17,14 +17,14 @@ A paused VM has stopped CPUs and keeps its memory in the host process, so `resum
 | `vz` (macOS hosts, macOS and Linux guests) | Virtualization framework pause and resume in the per-VM host process | `down` resumes the guest before it asks it to stop. |
 | `container` (macOS hosts, Linux guests) | not supported: the container tool cannot freeze a container, so `pause` and `resume` fail with `not_supported` | Use `down`, or the `vz` or `qemu` backend. |
 | `firecracker` (Linux hosts) | the Firecracker API, `PATCH /vm` with state `Paused` and `Resumed` | The state is recorded in the VM's `vm.json`. `down` with `stop_timeout` resumes the guest before it sends Ctrl+Alt+Del. |
-| `hyperv` (Windows hosts) | `Suspend-VM` and `Resume-VM` | Hyper-V reports the state `Paused`. `down` resumes the guest before it asks it to shut down. A VM in Hyper-V's `Saved` state (`Save-VM`) is not a backroom pause. |
+| `hyperv` (Windows hosts) | `Suspend-VM` and `Resume-VM` | Hyper-V reports the state `Paused`. `down` resumes the guest before it asks it to shut down. A VM in Hyper-V's `Saved` state is a [saved VM](pause-to-disk.md), not a pause. |
 | `utm` (macOS hosts, Linux guests) | not supported: the driver does not drive UTM's suspend, so `pause` and `resume` fail with `not_supported` | Use `down`, or the `vz` or `qemu` backend. |
 
 A VM that is not running fails with `vm "<name>" is not running`.
 
 While a VM is paused, `exec`, `run`, `cp`, `input` and `up` fail at once with the `paused` error (exit code 1) instead of hanging on a guest that cannot answer. `down` works. The `snapshot`, `restore` and `branch` verbs treat a paused VM as running and ask you to stop it first.
 
-Not done: saving the paused guest to disk so it survives `down` or a reboot (`saveMachineState` on `vz`, `Save-VM` on Hyper-V, a QEMU migration to a file). That is a different promise (a VM that can be started again from the saved state) and is left for later.
+To keep a VM across a host reboot or the owning process dying, save it to disk instead (`down` still deletes the VM, its disk and the saved state): [`pause --save`](pause-to-disk.md).
 
 ## Display
 

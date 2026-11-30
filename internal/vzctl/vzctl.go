@@ -33,6 +33,11 @@ const (
 	OpInput      = "input"
 	OpPause      = "pause"
 	OpResume     = "resume"
+	// OpSave pauses the guest, writes its memory and device state to the file
+	// named by Request.Path and then ends the host process, which takes the
+	// guest with it. The request fails, and the guest keeps running, if the
+	// state cannot be written.
+	OpSave = "save"
 )
 
 // Request is one command to the host process.
@@ -43,10 +48,12 @@ type Request struct {
 	Kind string `json:"kind,omitempty"`
 	// GraceMS (op stop) is how long the guest may take to shut down cleanly
 	// before it is forced off, in milliseconds. Zero means the host's default.
-	GraceMS int64  `json:"grace_ms,omitempty"`
-	Keys    string `json:"keys,omitempty"`
-	X       int    `json:"x,omitempty"`
-	Y       int    `json:"y,omitempty"`
+	GraceMS int64 `json:"grace_ms,omitempty"`
+	// Path (op save) is the file the state is written to.
+	Path string `json:"path,omitempty"`
+	Keys string `json:"keys,omitempty"`
+	X    int    `json:"x,omitempty"`
+	Y    int    `json:"y,omitempty"`
 }
 
 // Response answers one Request.
@@ -112,6 +119,23 @@ func Roundtrip(rw io.ReadWriter, req Request) (Response, error) {
 		return resp, err
 	}
 	return resp, nil
+}
+
+// SaveTimeout bounds how long the host process may take to write a saved state.
+const SaveTimeout = 10 * time.Minute
+
+// CallWithin is Call with a deadline on the whole exchange, for a request such
+// as save that legitimately takes a while.
+func CallWithin(path string, req Request, d time.Duration) (Response, error) {
+	c, err := net.DialTimeout("unix", path, 5*time.Second)
+	if err != nil {
+		return Response{}, err
+	}
+	defer func() { _ = c.Close() }()
+	if err := c.SetDeadline(time.Now().Add(d)); err != nil {
+		return Response{}, err
+	}
+	return Roundtrip(c, req)
 }
 
 // Call sends one request to the host process listening on the unix socket at

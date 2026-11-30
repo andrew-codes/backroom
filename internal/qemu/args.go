@@ -78,6 +78,10 @@ type Machine struct {
 	NoNetwork bool
 	// Shares are host directories exported to the guest over virtio-9p.
 	Shares []Share
+	// Incoming is a -incoming URI: the process loads a saved migration stream
+	// from it instead of booting, and stays paused (-S) so the caller can
+	// invalidate the saved state before the guest runs and writes its disk.
+	Incoming string
 }
 
 // Share is a host directory exported to the guest as a virtio-9p device with
@@ -106,6 +110,16 @@ func BinaryFor(arch string) string {
 // detached (-daemonize) with no display window: a virtual VGA card exists so
 // screendump works, but nothing is shown on the host.
 func (m Machine) Args() []string {
+	args := m.baseArgs()
+	if m.Incoming != "" {
+		args = append(args, "-incoming", m.Incoming, "-S")
+	}
+	return args
+}
+
+// baseArgs is the command line of the machine itself, the same whether it
+// boots or loads a saved state.
+func (m Machine) baseArgs() []string {
 	if m.Arch == ArchARM64 {
 		return m.argsARM64()
 	}

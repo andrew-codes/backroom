@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -32,6 +33,8 @@ type fakeMachine struct {
 	resumes     int
 	stoppedCh   chan struct{}
 	closeOnce   sync.Once
+	saveErr     error
+	saved       []string
 }
 
 func (f *fakeMachine) State() string { f.mu.Lock(); defer f.mu.Unlock(); return f.state }
@@ -90,6 +93,15 @@ func (f *fakeMachine) Resume() error {
 	f.resumes++
 	f.state = StateRunning
 	return nil
+}
+func (f *fakeMachine) SaveState(path string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.saveErr != nil {
+		return f.saveErr
+	}
+	f.saved = append(f.saved, path)
+	return os.WriteFile(path, []byte("memory"), 0o600)
 }
 func (f *fakeMachine) Screenshot() ([]byte, error) { return f.shot, f.err }
 func (f *fakeMachine) Key(k vzctl.Key, fl uint64) error {
@@ -337,5 +349,118 @@ func TestStopResumesAPausedGuest(t *testing.T) {
 	}
 	if m.forced {
 		t.Error("a clean stop must not force")
+	}
+}
+
+func TestSavePausesWritesAndEndsTheHost(t *testing.T) {
+	m := &fakeMachine{state: StateRunning}
+	h := newHost(m)
+	path := filepath.Join(t.TempDir(), "state")
+	r := h.Dispatch(vzctl.Request{Op: vzctl.OpSave, Path: path})
+	if !r.OK || m.pauses != 1 || len(m.saved) != 1 || m.saved[0] != path+".tmp" {
+		t.Fatalf("save: %+v pauses=%d saved=%v", r, m.pauses, m.saved)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "memory" {
+		t.Errorf("state file: %q %v", b, err)
+	}
+	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
+		t.Errorf("temporary file remains: %v", err)
+	}
+	if m.resumes != 0 {
+		t.Error("a saved guest must stay paused")
+	}
+	select {
+	case <-h.Done():
+		t.Error("Dispatch must not end the host; the connection handler does after replying")
+	default:
+	}
+}
+
+func TestSaveOverTheSocketEndsTheHostAfterReplying(t *testing.T) {
+	m := &fakeMachine{state: StateRunning}
+	h := newHost(m)
+	dir, err := os.MkdirTemp("/tmp", "bk")
+	if err != nil {
+		t.Skip("no /tmp")
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	sock := filepath.Join(dir, "c.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	go h.Serve(l)
+	resp, err := vzctl.Call(sock, vzctl.Request{Op: vzctl.OpSave, Path: filepath.Join(dir, "state")})
+	if err != nil || !resp.OK {
+		t.Fatalf("save: %v %+v", err, resp)
+	}
+	select {
+	case <-h.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("host did not end after a successful save")
+	}
+	if m.forced || m.requestedAt != 0 {
+		t.Error("a saved guest is not shut down; the process just ends")
+	}
+}
+
+func TestSaveOfAPausedGuestKeepsItPaused(t *testing.T) {
+	m := &fakeMachine{state: StatePaused}
+	r := newHost(m).Dispatch(vzctl.Request{Op: vzctl.OpSave, Path: filepath.Join(t.TempDir(), "state")})
+	if !r.OK || m.pauses != 0 || m.resumes != 0 {
+		t.Errorf("%+v pauses=%d resumes=%d", r, m.pauses, m.resumes)
+	}
+}
+
+func TestSaveFailureResumesTheGuest(t *testing.T) {
+	m := &fakeMachine{state: StateRunning, saveErr: errors.New("configuration not savable")}
+	dir := t.TempDir()
+	r := newHost(m).Dispatch(vzctl.Request{Op: vzctl.OpSave, Path: filepath.Join(dir, "state")})
+	if r.OK || r.Error != "save: configuration not savable" {
+		t.Errorf("got %+v", r)
+	}
+	if m.State() != StateRunning || m.resumes != 1 {
+		t.Errorf("a failed save must leave the guest running: state %s resumes %d", m.State(), m.resumes)
+	}
+	// An already paused guest stays paused after a failed save.
+	m = &fakeMachine{state: StatePaused, saveErr: errors.New("x")}
+	if r := newHost(m).Dispatch(vzctl.Request{Op: vzctl.OpSave, Path: filepath.Join(dir, "state")}); r.OK || m.State() != StatePaused {
+		t.Errorf("paused guest: %+v %s", r, m.State())
+	}
+}
+
+func TestSaveRefusals(t *testing.T) {
+	if r := newHost(&fakeMachine{state: StateRunning}).Dispatch(vzctl.Request{Op: vzctl.OpSave}); r.OK || !strings.Contains(r.Error, "no state file") {
+		t.Errorf("no path: %+v", r)
+	}
+	for _, st := range []string{StateStopped, "starting", StateError} {
+		m := &fakeMachine{state: st}
+		if r := newHost(m).Dispatch(vzctl.Request{Op: vzctl.OpSave, Path: filepath.Join(t.TempDir(), "s")}); r.OK || r.Error != "cannot save a guest that is "+st {
+			t.Errorf("%s: %+v", st, r)
+		}
+	}
+	m := &fakeMachine{state: StateRunning, err: errors.New("boom")}
+	if r := newHost(m).Dispatch(vzctl.Request{Op: vzctl.OpSave, Path: filepath.Join(t.TempDir(), "s")}); r.OK || r.Error != "pause: boom" {
+		t.Errorf("pause failure: %+v", r)
+	}
+}
+
+func TestSaveFailsWhenTheStateCannotBeSyncedOrMoved(t *testing.T) {
+	dir := t.TempDir()
+	// The destination is a non-empty directory, so the rename fails after the write succeeded.
+	dst := filepath.Join(dir, "state")
+	if err := os.MkdirAll(filepath.Join(dst, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m := &fakeMachine{state: StateRunning}
+	if r := newHost(m).Dispatch(vzctl.Request{Op: vzctl.OpSave, Path: dst}); r.OK || !strings.HasPrefix(r.Error, "save: ") {
+		t.Errorf("rename failure: %+v", r)
+	}
+	if m.State() != StateRunning {
+		t.Error("the guest must be resumed after a failed save")
+	}
+	if err := syncFile(filepath.Join(dir, "missing")); err == nil {
+		t.Error("syncFile of a missing file must fail")
 	}
 }

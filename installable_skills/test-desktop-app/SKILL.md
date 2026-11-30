@@ -129,6 +129,8 @@ For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one comma
 | `image ... not_found` | `backroom image import` the bundle, or fix `image:` in the definition |
 | `the guest agent did not answer in time` | the image does not run `backroom-agent`, or its kernel lacks virtio vsock. The error ends with the guest console. Raise the wait with `BACKROOM_BOOT_TIMEOUT=5m` |
 | `exec`, `input` or `cp` fails with code `paused` | the VM was paused: `backroom resume <name>` |
+| `exec`, `input` or `cp` fails with code `saved` | the VM was saved to disk with `pause --save`: `backroom resume <name>` |
+| `resume` or `up` fails with code `saved_stale` | the VM changed since it was saved; `backroom up --fresh <name>` discards the saved memory and boots from the disk |
 | screenshot is black | guest has not drawn yet, or has no virtio GPU driver; wait and retry |
 | `input` does nothing | guest kernel needs USB HID (`xhci_pci`, `usbhid`). A `qemu` VM created before input existed needs `down` then `up` |
 | `backroom-vzhost not found` on a Mac | run `make build` from the backroom repo and keep `backroom-vzhost` next to `backroom` |

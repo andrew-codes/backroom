@@ -23,6 +23,7 @@ import (
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/paths"
 	"github.com/andrew-codes/backroom/internal/qemu"
+	"github.com/andrew-codes/backroom/internal/savedstate"
 )
 
 // maxSocketPath is the shortest sun_path limit among Linux and the BSDs, less
@@ -245,7 +246,84 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 		return fmt.Errorf("%s not found on PATH; install QEMU (for example the qemu package, or qemu-system-x86)", binName)
 	}
 
+	restore, err := b.savedToRestore(ctx, id, rec, dir, manifest, bin)
+	if err != nil {
+		return err
+	}
 	b.cleanRuntimeFiles(dir)
+	m, err := b.buildMachine(ctx, id, rec, dir, manifest, bin, true)
+	if err != nil {
+		return err
+	}
+	if restore != nil {
+		m.Incoming = restore.uri
+	}
+
+	logPath := filepath.Join(dir, "qemu.log")
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // inside the vm dir
+	if err != nil {
+		b.stopSwtpm(dir)
+		return err
+	}
+	defer func() { _ = logFile.Close() }()
+	cmd := exec.CommandContext(ctx, bin, m.Args()...) //nolint:gosec // fixed binary, args built by qemu.Machine
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	cmd.Env = append(os.Environ(), qemuEnv...)
+	if err := cmd.Run(); err != nil {
+		b.stopSwtpm(dir)
+		return fmt.Errorf("start qemu: %w\n%s", err, tail(logPath))
+	}
+
+	pid, ok := b.livePID(dir)
+	if !ok {
+		b.stopSwtpm(dir)
+		return fmt.Errorf("qemu exited right after start\n%s", tail(logPath))
+	}
+
+	if restore != nil {
+		if err := b.continueRestored(ctx, dir, pid); err != nil {
+			b.abortRestore(dir, pid)
+			hint := restoreHint(id)
+			if _, ok, rerr := savedstate.Read(b.savedDir(dir)); rerr != nil || !ok {
+				hint = fmt.Sprintf("\nThe saved state was already used up. Boot the VM from its disk with `backroom up --fresh %s`.", id)
+			}
+			return fmt.Errorf("start %s from its saved state: %w\n%s%s", id, err, tail(logPath), hint)
+		}
+	}
+
+	// Stop waiting early if the process dies (for example a guest kernel panic).
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		for waitCtx.Err() == nil {
+			time.Sleep(500 * time.Millisecond)
+			if !pidAlive(pid, dir) {
+				cancel()
+			}
+		}
+	}()
+	client := agent.Client{Socket: filepath.Join(dir, "agent.sock")}
+	if err := client.WaitReady(waitCtx, qemuBootTimeout(manifest)); err != nil {
+		_ = b.Stop(context.WithoutCancel(ctx), id)
+		return fmt.Errorf("guest did not become ready (accel %s): %w\nqemu log %s:\n%s", m.Accel, err, logPath, tail(logPath))
+	}
+
+	if restore == nil {
+		// A restored guest has its mounts, copies and provisioning in memory already.
+		if err := b.setup(ctx, rec, dir, client); err != nil {
+			_ = b.Stop(context.WithoutCancel(ctx), id)
+			return err
+		}
+	}
+	rec.State = StateRunning
+	return b.save(dir, rec)
+}
+
+// buildMachine assembles the qemu machine of VM id from its record and image:
+// the same command line for a boot, a save and a restore, which is why a saved
+// state can be checked against it. launchTPM starts swtpm for a Windows guest;
+// a caller that only needs the command line passes false.
+func (b *qemuBackend) buildMachine(ctx context.Context, id string, rec *vmRecord, dir string, manifest *image.Manifest, bin string, launchTPM bool) (qemu.Machine, error) {
 	m := qemu.Machine{
 		Name:        id,
 		Arch:        manifest.Arch,
@@ -279,56 +357,23 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 			m.Initrd = filepath.Join(rec.ImagePath, manifest.Initrd)
 		}
 	}
-
 	if manifest.Arch == qemu.ArchARM64 {
-		if err := b.prepareARM64(ctx, dir, bin, manifest, &m); err != nil {
-			return err
+		if err := b.prepareARM64(ctx, dir, bin, manifest, &m, launchTPM); err != nil {
+			return m, err
 		}
 	}
+	return m, nil
+}
 
-	logPath := filepath.Join(dir, "qemu.log")
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // inside the vm dir
-	if err != nil {
-		b.stopSwtpm(dir)
-		return err
+// abortRestore ends a qemu that failed to load a saved state, leaving the
+// saved state in place: the guest never ran, so the state is still valid.
+func (b *qemuBackend) abortRestore(dir string, pid int) {
+	if pidAlive(pid, dir) {
+		killPID(pid)
+		waitGone(pid, dir, 5*time.Second)
 	}
-	defer func() { _ = logFile.Close() }()
-	cmd := exec.CommandContext(ctx, bin, m.Args()...) //nolint:gosec // fixed binary, args built by qemu.Machine
-	cmd.Stdout, cmd.Stderr = logFile, logFile
-	if err := cmd.Run(); err != nil {
-		b.stopSwtpm(dir)
-		return fmt.Errorf("start qemu: %w\n%s", err, tail(logPath))
-	}
-
-	pid, ok := b.livePID(dir)
-	if !ok {
-		b.stopSwtpm(dir)
-		return fmt.Errorf("qemu exited right after start\n%s", tail(logPath))
-	}
-
-	// Stop waiting early if the process dies (for example a guest kernel panic).
-	waitCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() {
-		for waitCtx.Err() == nil {
-			time.Sleep(500 * time.Millisecond)
-			if !pidAlive(pid, dir) {
-				cancel()
-			}
-		}
-	}()
-	client := agent.Client{Socket: filepath.Join(dir, "agent.sock")}
-	if err := client.WaitReady(waitCtx, qemuBootTimeout(manifest)); err != nil {
-		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return fmt.Errorf("guest did not become ready (accel %s): %w\nqemu log %s:\n%s", m.Accel, err, logPath, tail(logPath))
-	}
-
-	if err := b.setup(ctx, rec, dir, client); err != nil {
-		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return err
-	}
-	rec.State = StateRunning
-	return b.save(dir, rec)
+	b.stopSwtpm(dir)
+	b.cleanRuntimeFiles(dir)
 }
 
 // Stop powers the VM off immediately, like pulling the plug; VMs are
@@ -338,7 +383,15 @@ func (b *qemuBackend) Stop(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if pid, running := b.livePID(dir); running {
+	pid, running := b.livePID(dir)
+	if !running {
+		// A saved VM has no process; stopping it discards the saved memory,
+		// which is what powering it off means.
+		if err := savedstate.Discard(b.savedDir(dir)); err != nil {
+			return err
+		}
+	}
+	if running {
 		if q, err := qemu.DialQMP(ctx, filepath.Join(dir, "qmp.sock")); err == nil {
 			_, _ = q.Execute("quit", nil) // the connection drops as qemu exits
 			_ = q.Close()
@@ -399,7 +452,7 @@ func (b *qemuBackend) Exec(ctx context.Context, id string, req ExecRequest) (Exe
 		return ExecResult{}, err
 	}
 	if _, running := b.livePID(dir); !running {
-		return ExecResult{}, fmt.Errorf("vm %q is not running", id)
+		return ExecResult{}, b.notRunning(id, dir)
 	}
 	if rec.State == StatePaused {
 		return ExecResult{}, pausedErr(id)
@@ -422,7 +475,7 @@ func (b *qemuBackend) Copy(ctx context.Context, id string, req CopyRequest) erro
 		return err
 	}
 	if _, running := b.livePID(dir); !running {
-		return fmt.Errorf("vm %q is not running", id)
+		return b.notRunning(id, dir)
 	}
 	if rec.State == StatePaused {
 		return pausedErr(id)
@@ -444,7 +497,7 @@ func (b *qemuBackend) ExecStream(ctx context.Context, id string, req ExecRequest
 		return 0, err
 	}
 	if _, running := b.livePID(dir); !running {
-		return 0, fmt.Errorf("vm %q is not running", id)
+		return 0, b.notRunning(id, dir)
 	}
 	if rec.State == StatePaused {
 		return 0, pausedErr(id)
@@ -465,7 +518,9 @@ func (b *qemuBackend) Status(_ context.Context, id string) (Status, error) {
 		if rec.State != StatePaused {
 			rec.State = StateRunning
 		}
-	} else if rec.State == StateRunning || rec.State == StatePaused {
+	} else if savedstate.Has(b.savedDir(dir)) {
+		rec.State = StateSaved
+	} else if rec.State == StateRunning || rec.State == StatePaused || rec.State == StateSaved {
 		rec.State = StateStopped // qemu went away without a Stop
 		b.cleanRuntimeFiles(dir)
 		if err := b.save(dir, rec); err != nil {
@@ -510,7 +565,7 @@ func (b *qemuBackend) Screenshot(ctx context.Context, id string) ([]byte, error)
 		return nil, err
 	}
 	if _, running := b.livePID(dir); !running {
-		return nil, fmt.Errorf("vm %q is not running", id)
+		return nil, b.notRunning(id, dir)
 	}
 	q, err := qemu.DialQMP(ctx, filepath.Join(dir, "qmp.sock"))
 	if err != nil {

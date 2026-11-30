@@ -97,6 +97,39 @@ func (f *pauseFake) Resume(_ context.Context, id string) error {
 	return f.err
 }
 
+// saveFake is a driver that can save a VM to disk.
+type saveFake struct {
+	*fake
+	saved []string
+	err   error
+}
+
+func (f *saveFake) SaveState(_ context.Context, id string) error {
+	f.saved = append(f.saved, id)
+	return f.err
+}
+
+func TestRouterSaveStateForwardsToOwnerAndRefusesDriversWithoutIt(t *testing.T) {
+	ctx := context.Background()
+	vz := &saveFake{fake: newFake("vz", "mac")}
+	q := newFake("qemu", "win") // does not implement StateSaver
+	r := newTestRouter(t, vz, q)
+	if err := r.SaveState(ctx, "mac"); err != nil || len(vz.saved) != 1 || vz.saved[0] != "mac" {
+		t.Fatalf("forward: %v %v", err, vz.saved)
+	}
+	err := r.SaveState(ctx, "win")
+	if !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "qemu driver") {
+		t.Errorf("driver without saving: %v", err)
+	}
+	if err := r.SaveState(ctx, "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown vm: %v", err)
+	}
+	vz.err = errors.New("disk full")
+	if err := r.SaveState(ctx, "mac"); err == nil || err.Error() != "disk full" {
+		t.Errorf("driver error: %v", err)
+	}
+}
+
 func newTestRouter(t *testing.T, vz, q Backend) *Router {
 	t.Helper()
 	r, err := NewRouter("vz", map[string]Factory{

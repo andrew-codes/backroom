@@ -42,9 +42,9 @@ func (b *qemuBackend) seedUEFIVars(dir, imagePath string, m *image.Manifest) err
 }
 
 // prepareARM64 fills in the firmware fields of m, for a guest that boots from
-// UEFI, and starts swtpm for a Windows guest. A Linux guest with a kernel boots
+// UEFI, and (with launchTPM) starts swtpm for a Windows guest. A Linux guest with a kernel boots
 // directly and needs neither.
-func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, manifest *image.Manifest, m *qemu.Machine) error {
+func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, manifest *image.Manifest, m *qemu.Machine, launchTPM bool) error {
 	if manifest.GuestOS() == image.OSLinux && manifest.Kernel != "" {
 		return nil
 	}
@@ -60,8 +60,10 @@ func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, manifes
 	if manifest.GuestOS() != image.OSWindows {
 		return nil
 	}
-	if err := b.startSwtpm(ctx, dir); err != nil {
-		return err
+	if launchTPM {
+		if err := b.startSwtpm(ctx, dir); err != nil {
+			return err
+		}
 	}
 	m.TPMSocket = filepath.Join(dir, tpmSocket)
 	return nil

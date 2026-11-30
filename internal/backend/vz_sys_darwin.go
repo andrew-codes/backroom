@@ -93,8 +93,12 @@ func (darwinSys) Clone(src, dst string) error {
 	return copyFile(src, dst)
 }
 
-func (darwinSys) Spawn(host, dir string, log *os.File) (<-chan error, error) {
-	cmd := exec.Command(host, "run", "--dir", dir) //nolint:gosec // trusted helper
+func (darwinSys) Spawn(host, dir, restore string, log *os.File) (<-chan error, error) {
+	args := []string{"run", "--dir", dir}
+	if restore != "" {
+		args = append(args, "--restore", restore)
+	}
+	cmd := exec.Command(host, args...) //nolint:gosec // trusted helper
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {

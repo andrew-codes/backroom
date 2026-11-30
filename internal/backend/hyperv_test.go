@@ -123,6 +123,26 @@ func (f *fakeHyperV) ResumeVM(_ context.Context, name string) error {
 	return nil
 }
 
+func (f *fakeHyperV) SaveVM(_ context.Context, name string) error {
+	if err := f.do("save", name); err != nil {
+		return err
+	}
+	f.set(name, "Saved")
+	return nil
+}
+
+func (f *fakeHyperV) DiscardSavedState(_ context.Context, name string) error {
+	if err := f.do("discard", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.states[name] == "Saved" {
+		f.states[name] = "Off"
+	}
+	return nil
+}
+
 func (f *fakeHyperV) ShutdownVM(_ context.Context, name string) error {
 	if err := f.do("shutdown", name); err != nil {
 		return err
@@ -859,22 +879,22 @@ func TestHyperVPauseFailures(t *testing.T) {
 	if err := b.Start(ctx, "web"); err != nil {
 		t.Fatal(err)
 	}
-	ctl.fail["pause"] = errors.New("hyper-v said no")
+	ctl.setFail("pause", errors.New("hyper-v said no"))
 	if err := b.Pause(ctx, "web"); err == nil || !strings.Contains(err.Error(), "pause vm: hyper-v said no") {
 		t.Errorf("pause failure: %v", err)
 	}
 	if st, _ := b.Status(ctx, "web"); st.State != StateRunning {
 		t.Errorf("a failed pause left the state %v", st.State)
 	}
-	delete(ctl.fail, "pause")
+	ctl.setFail("pause", nil)
 	if err := b.Pause(ctx, "web"); err != nil {
 		t.Fatal(err)
 	}
-	ctl.fail["resume"] = errors.New("nope")
+	ctl.setFail("resume", errors.New("nope"))
 	if err := b.Resume(ctx, "web"); err == nil || !strings.Contains(err.Error(), "resume vm: nope") {
 		t.Errorf("resume failure: %v", err)
 	}
-	ctl.fail["states"] = errors.New("powershell down")
+	ctl.setFail("states", errors.New("powershell down"))
 	if err := b.Pause(ctx, "web"); err == nil {
 		t.Error("pause must fail when Hyper-V cannot be asked")
 	}

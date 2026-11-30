@@ -1,0 +1,110 @@
+---
+title: Pause to disk
+order: 4
+---
+
+# Pause to disk
+
+`backroom pause --save` writes a running VM's memory to disk and stops it. The VM then survives a host reboot, `backroom` being upgraded, or the process that owns the guest dying. It does not survive `down`: `down` deletes the VM, its disk and everything with it, and a saved state is only valid for that VM's disk. An optional way to stop a VM while keeping its saved state is tracked in #117. `resume` (or `up`) starts it again where it left off, with every guest process still running. A plain [`pause`](pause-display.md) keeps the memory in the host process and loses it with the process.
+
+```sh
+backroom up                    # boot and prepare the guest
+backroom exec demo -- ./warm-up.sh
+backroom pause --save          # demo: saved
+# ... reboot the host, or close the terminal, or wait a week ...
+backroom resume                # demo: running, where it was
+```
+
+The VM's state is `saved`. It has no process and holds no host memory, only the memory file (about the size of the memory the guest actually used) next to the VM's disk.
+
+## What works where
+
+| Driver | `pause --save` | How |
+| --- | --- | --- |
+| `vz` (Apple silicon, macOS 14 or newer; Linux and macOS guests) | yes | The Virtualization framework's `saveMachineState` and `restoreMachineState`. The per-VM host process writes `saved/state` and exits. |
+| `qemu` (Linux and macOS hosts, every guest) | yes | A QMP `migrate` to a file (QEMU 8.2 and newer, `exec:cat` before), then a start with `-incoming`. |
+| `hyperv` (Windows hosts) | yes, without share mounts | `Save-VM`, which leaves the VM in Hyper-V's `Saved` state, and `Start-VM`. Not run on a real Hyper-V host yet; see [what was verified](#what-was-verified). |
+| `firecracker`, `container`, `utm`, `virtualbox`, `vmware`, `wsl2`, `proxmox`, `libvirt` | no | `pause --save` fails with the `not_supported` error. Planned: [firecracker](https://github.com/andrew-codes/backroom/issues/108), [utm, virtualbox and vmware](https://github.com/andrew-codes/backroom/issues/109), [proxmox and libvirt](https://github.com/andrew-codes/backroom/issues/110). |
+
+`backroom doctor` has an optional `save-state` check for `vz` and `qemu`: it says whether this host can do it, and, for QEMU, whether the installed version saves straight to a file.
+
+## Commands
+
+| Command | On a saved VM |
+| --- | --- |
+| `pause --save [name]` | Saves a running (or paused) VM. A VM that is already saved is left alone. If saving fails the VM keeps running and the error says why. |
+| `resume [name]`, `up [name]` | Start it again from the saved state, after checking that it still matches (below). They wait for the guest agent like any start. |
+| `up --fresh [name]` | Discard the saved memory and boot the VM from its disk. Like every stop in backroom this is a power cut for the guest, which does not get to flush, so run `sync` in it before `pause --save` when you may want to boot its disk afterwards. |
+| `status`, `ls` | Show `saved`. |
+| `exec`, `run`, `cp`, `input`, `screenshot`, `pause` | Fail with the `saved` error (exit 1), which names `backroom resume`. |
+| `snapshot`, `restore`, `branch` | Fail with the `saved` error, since they change the disk the memory belongs to. Pass `--stop` to discard the memory first. |
+| `down` | Deletes the VM and its saved state. |
+
+## When a saved state is refused
+
+A guest's memory only fits the exact disk, firmware and machine it came from. Before `resume` or `up` starts anything, backroom checks that none of them changed, and refuses with the `saved_stale` error (exit 1) when one did. The saved state is kept, never deleted behind your back, and the error names every reason:
+
+```text
+error: saved state does not match the vm: "demo": disk.qcow2 changed since it was saved (restored, snapshotted or written); the saved state was kept and not used; run `backroom up --fresh demo` to discard it and boot the VM from its disk
+```
+
+| What changed since the save | Result |
+| --- | --- |
+| The VM's disk, UEFI variables, auxiliary storage, TPM state or boot files were written, restored or replaced | `saved_stale` |
+| On `qemu` and `hyperv`, the image the disk is layered on was replaced (`image import` over the same name) | `saved_stale` |
+| The machine settings (CPUs, memory, devices, display, switch) differ, or QEMU was upgraded | `saved_stale` |
+| A `snapshot`, `restore` or `branch` was tried | refused with `saved`; nothing changed |
+| `backroom.yaml` was edited | nothing: a definition is read when the VM is created, so an existing VM is unaffected. Remake the VM with `down` and `up`, which also deletes its saved state |
+| The state file or its manifest is missing, damaged or from another driver | `saved_stale` |
+| A state left by a save that was interrupted | ignored and removed; the VM boots from its disk |
+
+On `vz`, a state that the macOS framework itself refuses to restore (another macOS version) fails the start with the framework's error and keeps the state. On `hyperv`, a `Saved` VM that backroom did not save (`Save-VM` by hand, or Hyper-V Manager) is refused the same way, since backroom cannot tell its disk is unchanged.
+
+Once a state is restored it is spent: the manifest is removed before the guest runs again, so no state ever points at a disk the guest has since written to.
+
+## What the guest sees
+
+- The guest clock continues from the moment it was saved, so it runs behind real time after `resume` until the guest corrects it (NTP, or `chronyc makestep`; [planned](https://github.com/andrew-codes/backroom/issues/112): backroom steps it).
+- Network connections the guest had are gone. On `vz` and `hyperv` the guest keeps its address; if the host's NAT network changed (after a reboot) it needs a new lease.
+- `ports` forwards are bound by the host again at `resume`.
+- `mounts` in copy mode and `provision` steps do not run again; they are in the saved memory.
+
+## Limits
+
+- `qemu`: a host folder (share mode `mounts`) that the guest has mounted blocks the migration. QEMU says so, `pause --save` fails with a hint, and the guest keeps running. Use a copy mode mount, or `pause` without `--save`.
+- `vz`: a virtio-fs share (a Linux guest's share mode `mounts`) that the guest had mounted may show stale directory entries after `resume`, because the host side of the share is made again. Unmount and mount it again in the guest (`umount /mnt/share; mount -t virtiofs backroom /mnt/share`).
+- `hyperv`: a VM with share mode `mounts` cannot be saved (`not_supported`): the guest mounted them with a throwaway password that backroom never keeps, so they would not work after a restore.
+- `vz` and `qemu` on macOS cannot restore a state saved by a different macOS or QEMU version; the state is refused or the framework fails the start, and `up --fresh` boots the disk.
+- A saved VM keeps its memory file on disk until `resume`, `up --fresh` or `down`.
+
+## What was verified
+
+| Host | Guest | Result |
+| --- | --- | --- |
+| macOS 27, Apple silicon | arm64 Linux image on `vz` | Live: marker and a background process survived `pause --save` and `resume`; a touched boot file was refused with `saved_stale` and `up --fresh` booted fresh; `kill -9` of the host process of a running VM lost its memory and `up` booted fresh; a saved VM refused `snapshot`; a virtio-fs share did not prevent a save, and needed a remount in the guest afterwards |
+| macOS 27, Apple silicon, QEMU 11.1.3 with `hvf` | arm64 Linux image on `qemu` | The same, plus a 9p share mounted in the guest made the save fail cleanly while the guest kept running |
+| macOS guest on `vz`, Windows 11 ARM64 on `qemu`, QEMU with KVM on Linux, Hyper-V | | Not run: no such image or host was available ([tracking](https://github.com/andrew-codes/backroom/issues/111)). Unit tests only (fakes for the framework, QMP and Hyper-V control) |
+
+`scripts/verify-save-state.sh -c backroom.yaml` runs the whole round trip against the real binary on the host you run it on and prints PASS or FAIL per check. Run it with a definition for each driver you care about:
+
+```sh
+make build
+export PATH="$PWD/bin:$PATH"
+scripts/verify-save-state.sh -c backroom.yaml
+```
+
+For Hyper-V, in PowerShell with a definition in the current directory:
+
+```powershell
+backroom up
+backroom exec demo -- sh -c 'echo marker > /tmp/m; nohup sleep 100000 >/dev/null 2>&1 &'
+backroom pause --save                 # demo: saved; (Get-VM backroom-demo).State is Saved
+backroom exec demo -- true            # fails with code saved
+backroom resume                       # demo: running
+backroom exec demo -- cat /tmp/m      # marker
+backroom pause --save
+(Get-Item "$env:APPDATA\backroom\vms\demo\disk.vhdx").LastWriteTime = Get-Date   # stands in for any write to the disk
+backroom resume                       # fails with code saved_stale
+backroom up --fresh                   # boots from the disk
+backroom down
+```

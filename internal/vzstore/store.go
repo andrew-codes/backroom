@@ -87,7 +87,16 @@ const (
 	InitrdFile  = "initrd"
 	EFIVarsFile = "efi-vars"
 	ConsoleFile = "console.log"
+
+	// SavedDir holds a VM's saved state (pause to disk): the memory file the
+	// host process wrote and the manifest that says what it depends on.
+	SavedDir = "saved"
+	// SavedStateFile is the memory and device state inside SavedDir.
+	SavedStateFile = "state"
 )
+
+// SavedPath is the saved-state directory of the VM in dir.
+func SavedPath(dir string) string { return filepath.Join(dir, SavedDir) }
 
 // MountTag is the virtio-fs tag every Linux guest shares host directories
 // under: `mount -t virtiofs backroom <dir>` in the guest. Each mount appears

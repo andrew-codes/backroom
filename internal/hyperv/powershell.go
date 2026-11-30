@@ -253,6 +253,26 @@ func (p PowerShell) ResumeVM(ctx context.Context, name string) error {
 	return err
 }
 
+// SaveVM writes the memory and device state of a running or paused VM to disk
+// with Save-VM and leaves it in Hyper-V's Saved state, from which StartVM
+// restores it where it left off.
+func (p PowerShell) SaveVM(ctx context.Context, name string) error {
+	_, err := p.Runner.Run(ctx, fmt.Sprintf("Save-VM -Name %s", quote(HostName(name))))
+	return err
+}
+
+const discardSaved = `$v = Get-VM -Name %s -ErrorAction SilentlyContinue
+if ($v -and $v.State -eq 'Saved') { Remove-VMSavedState -VMName %s }
+`
+
+// DiscardSavedState deletes the saved state of a VM in the Saved state, which
+// leaves it Off. It is not an error if the VM has none or is gone.
+func (p PowerShell) DiscardSavedState(ctx context.Context, name string) error {
+	n := quote(HostName(name))
+	_, err := p.Runner.Run(ctx, fmt.Sprintf(discardSaved, n, n))
+	return err
+}
+
 // ShutdownVM asks the guest OS to shut down through the Hyper-V shutdown
 // integration service and returns once the VM is off. It fails when the guest
 // has no such service; callers bound it with ctx and follow up with StopVM.

@@ -78,14 +78,14 @@ func Run(ctx context.Context, h Host) Report {
 	switch h.OS() {
 	case "linux":
 		r.Backends = []Backend{
-			finish(config.BackendQEMU, true, checkQEMU(h)),
+			finish(config.BackendQEMU, true, checkQEMU(ctx, h)),
 			finish(config.BackendFirecracker, false, checkFirecracker(ctx, h, true)),
 		}
 		r.Backends = append(r.Backends, desktopBackends(ctx, h)...)
 	case "darwin":
 		r.Backends = []Backend{
 			finish(config.BackendVZ, true, checkVZ(ctx, h)),
-			finish(config.BackendQEMU, false, checkQEMU(h)),
+			finish(config.BackendQEMU, false, checkQEMU(ctx, h)),
 			finish(config.BackendContainer, false, checkContainer(ctx, h)),
 			finish(config.BackendUTM, false, checkUTM(ctx, h)),
 		}
@@ -215,7 +215,7 @@ func containerMacOSCheck(ctx context.Context, h Host) Check {
 	return ok("macos-version", "macOS "+ver)
 }
 
-func checkQEMU(h Host) []Check {
+func checkQEMU(ctx context.Context, h Host) []Check {
 	linux := h.OS() == "linux"
 	native, other, otherFor := qemu.Binary, qemu.BinaryARM64, forArm
 	if h.Arch() == "arm64" {
@@ -232,6 +232,9 @@ func checkQEMU(h Host) []Check {
 	checks = append(checks, tool(h, "qemu-img", qemuHint(h, "qemu-img")))
 	if linux {
 		checks = append(checks, kvmCheck(h))
+	}
+	if nat.Status == StatusOK {
+		checks = append(checks, saveStateQEMU(ctx, h, native))
 	}
 	checks = append(checks, optional(tool(h, "swtpm", swtpmHint(h)), forWin))
 	if h.OS() == "darwin" {
@@ -336,6 +339,7 @@ func checkVZ(ctx context.Context, h Host) []Check {
 	if host != "" {
 		checks = append(checks, entitlementCheck(ctx, h, host))
 	}
+	checks = append(checks, saveStateVZ(ctx, h))
 	if h.Arch() == "arm64" {
 		checks = append(checks, rosettaCheck(h))
 	}

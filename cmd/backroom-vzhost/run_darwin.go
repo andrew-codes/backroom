@@ -12,6 +12,7 @@ import "C"
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"reflect"
 	"unsafe"
@@ -26,6 +27,7 @@ import (
 // machine adapts a vz.VirtualMachine to vzhost.Machine.
 type machine struct {
 	vm      *vz.VirtualMachine
+	cfg     *vz.VirtualMachineConfiguration
 	spec    vzstore.Spec
 	stopped chan struct{}
 }
@@ -70,6 +72,19 @@ func (m *machine) Resume() error {
 		return errors.New("the virtualization framework cannot resume this guest")
 	}
 	return m.vm.Resume()
+}
+
+// SaveState writes the paused guest's memory and device state to path. The
+// framework refuses configurations it cannot save; that error is returned.
+func (m *machine) SaveState(path string) error {
+	ok, err := m.cfg.ValidateSaveRestoreSupport()
+	if err != nil {
+		return fmt.Errorf("this guest cannot be saved: %w", err)
+	}
+	if !ok {
+		return errors.New("this guest's configuration cannot be saved by the virtualization framework")
+	}
+	return m.vm.SaveMachineStateToPath(path)
 }
 
 func (m *machine) Stopped() <-chan struct{} { return m.stopped }

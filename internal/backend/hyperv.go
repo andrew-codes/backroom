@@ -17,6 +17,7 @@ import (
 	"github.com/andrew-codes/backroom/internal/hyperv"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/paths"
+	"github.com/andrew-codes/backroom/internal/savedstate"
 )
 
 // EnvHyperVSwitch names the Hyper-V virtual switch guests connect to. Unset,
@@ -36,6 +37,10 @@ type hypervControl interface {
 	StopVM(ctx context.Context, name string) error
 	PauseVM(ctx context.Context, name string) error
 	ResumeVM(ctx context.Context, name string) error
+	// SaveVM writes the VM's memory to disk and leaves it Saved; StartVM
+	// restores it. DiscardSavedState deletes that state, leaving the VM Off.
+	SaveVM(ctx context.Context, name string) error
+	DiscardSavedState(ctx context.Context, name string) error
 	ShutdownVM(ctx context.Context, name string) error
 	RemoveVM(ctx context.Context, name string) error
 	VMStates(ctx context.Context) (map[string]string, error)
@@ -260,8 +265,26 @@ func (b *hypervBackend) Start(ctx context.Context, id string) error {
 	if state == "" {
 		return fmt.Errorf("vm %q is missing from Hyper-V; delete it with `backroom down` and run `backroom up` again", id)
 	}
+	restoring := state == hypervSaved
+	if restoring {
+		if err := b.checkSaved(id, rec, dir); err != nil {
+			return err
+		}
+	} else {
+		// A manifest beside a VM that is not Saved is leftover of a restore
+		// that finished before it could be removed; it must not outlive it.
+		_ = savedstate.Discard(b.savedDir(dir))
+	}
 	if err := b.ctl.StartVM(ctx, id); err != nil {
+		if restoring {
+			return fmt.Errorf("start vm from its saved state: %w%s", err, restoreHint(id))
+		}
 		return fmt.Errorf("start vm: %w", err)
+	}
+	if restoring {
+		// Hyper-V consumed the saved state and the guest runs again, so the
+		// manifest that vouched for it goes.
+		_ = savedstate.Discard(b.savedDir(dir))
 	}
 
 	// Stop waiting early if the VM turns itself off (for example a crash).
@@ -285,7 +308,14 @@ func (b *hypervBackend) Start(ctx context.Context, id string) error {
 		return fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on COM1; see docs/backends", err)
 	}
 
-	if err := b.setup(ctx, rec, dir, id); err != nil {
+	if restoring {
+		// The guest's mounts, copies and provisioning are in its memory; only
+		// the host side of the port forwards, removed at save, is made again.
+		if err := b.restoreForwards(ctx, rec, id); err != nil {
+			_ = b.Stop(context.WithoutCancel(ctx), id)
+			return err
+		}
+	} else if err := b.setup(ctx, rec, dir, id); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
 		return err
 	}
@@ -351,6 +381,13 @@ func (b *hypervBackend) Stop(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if state, err := b.hostState(ctx, id); err == nil && state == hypervSaved {
+		// Stopping a saved VM discards the saved memory, which is what powering it off means.
+		if err := b.ctl.DiscardSavedState(ctx, id); err != nil {
+			return fmt.Errorf("discard the saved state: %w", err)
+		}
+	}
+	_ = savedstate.Discard(b.savedDir(dir))
 	if err := b.ctl.StopVM(ctx, id); err != nil {
 		return fmt.Errorf("stop vm: %w", err)
 	}
@@ -409,6 +446,9 @@ func (b *hypervBackend) requireRunning(ctx context.Context, id string) error {
 	}
 	if state == hypervPaused {
 		return pausedErr(id)
+	}
+	if state == hypervSaved {
+		return savedErr(id)
 	}
 	if state != "Running" {
 		return fmt.Errorf("vm %q is not running", id)
@@ -470,7 +510,9 @@ func (b *hypervBackend) reconcile(rec *hypervRecord, dir, hostState string) (Sta
 		rec.State = StateRunning
 	case hostState == hypervPaused:
 		rec.State = StatePaused
-	case rec.State == StateRunning || rec.State == StatePaused:
+	case hostState == hypervSaved:
+		rec.State = StateSaved
+	case rec.State == StateRunning || rec.State == StatePaused || rec.State == StateSaved:
 		rec.State = StateStopped // the VM went away without a Stop
 		if err := b.save(dir, rec); err != nil {
 			return Status{}, err

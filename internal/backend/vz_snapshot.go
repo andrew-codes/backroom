@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/andrew-codes/backroom/internal/savedstate"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
@@ -43,6 +44,9 @@ func (v *vz) snapshotsDir(id string) string {
 func (v *vz) requireStopped(id string) error {
 	if v.store.PIDAlive(id, v.sys.PIDAlive) {
 		return fmt.Errorf("%w: %q must be stopped first", ErrRunning, id)
+	}
+	if savedstate.Has(vzstore.SavedPath(v.store.VMDir(id))) {
+		return savedErr(id)
 	}
 	return nil
 }

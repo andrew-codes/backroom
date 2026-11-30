@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
@@ -51,12 +52,39 @@ var ErrSnapshotExists = errors.New("snapshot already exists")
 // cp and up, when the VM is paused. Resume it first.
 var ErrPaused = errors.New("vm is paused")
 
+// ErrSaved is returned by operations that need a running guest, and by snapshot,
+// restore and branch, when the VM is saved to disk (see StateSaver). Resume it
+// to continue where it left off, or discard the saved state to boot fresh.
+var ErrSaved = errors.New("vm is saved to disk")
+
+// ErrSavedStale is returned when a VM's saved state no longer matches the VM,
+// because the disk, the firmware variables or the machine settings changed
+// since it was saved. Starting a guest from it would corrupt the guest, so it
+// is refused; discarding the state boots the VM fresh.
+var ErrSavedStale = errors.New("saved state does not match the vm")
+
 // ErrUnsupportedPlatform is returned by Default on a GOOS with no driver.
 var ErrUnsupportedPlatform = errors.New("no backend for this platform")
 
 // pausedErr is the error for an operation that needs a running guest.
 func pausedErr(id string) error {
 	return fmt.Errorf("%w: %q; run `backroom resume %s` first", ErrPaused, id, id)
+}
+
+// savedErr is the error for an operation that needs a running guest when the
+// VM is saved to disk.
+func savedErr(id string) error {
+	return fmt.Errorf("%w: %q; run `backroom resume %s` to continue it, or `backroom up --fresh %s` to discard the saved state", ErrSaved, id, id, id)
+}
+
+// staleErr is the error for a saved state that no longer matches its VM.
+func staleErr(id string, reasons []string) error {
+	return fmt.Errorf("%w: %q: %s; the saved state was kept and not used; run `backroom up --fresh %s` to discard it and boot the VM from its disk", ErrSavedStale, id, strings.Join(reasons, "; "), id)
+}
+
+// restoreHint is appended to a failed start from saved state.
+func restoreHint(id string) string {
+	return fmt.Sprintf("\nThe saved state is kept if it was not used yet. Retry `backroom resume %s`, or discard it and boot from the disk with `backroom up --fresh %s`.", id, id)
 }
 
 // VM identifies a virtual machine known to a backend.
@@ -73,6 +101,9 @@ const (
 	StateCreated State = "created"
 	StateRunning State = "running"
 	StatePaused  State = "paused"
+	// StateSaved is a VM whose memory is saved to disk: nothing is running, and
+	// resume or up starts it again where it left off.
+	StateSaved   State = "saved"
 	StateStopped State = "stopped"
 	StateUnknown State = "unknown"
 )
@@ -200,6 +231,27 @@ type Reconciler interface {
 	// Reconcile restores what the definition needs on this host for a guest
 	// that runs. It does nothing when everything is in place.
 	Reconcile(ctx context.Context, id string) error
+}
+
+// StateSaver is implemented by drivers that can save a running VM's memory and
+// device state to disk, so the VM survives a host
+// reboot, the owning process dying, or backroom being upgraded (not `down`, which
+// deletes the VM, its disk and the saved state). It is optional
+// on purpose: a driver without it makes `pause --save` fail with
+// ErrNotSupported (the docs list which drivers have it).
+//
+// A saved VM has Status.State saved and no running process. Start restores it
+// where it left off, after checking that the saved state still matches the
+// VM; a mismatch is ErrSavedStale and nothing is started. Stop discards the
+// saved state (the guest is powered off, like a stopped one) and Delete removes
+// it with the VM. Snapshot, Restore and Clone refuse a saved VM with ErrSaved,
+// because they change the disk the memory belongs to.
+type StateSaver interface {
+	// SaveState freezes a running VM, writes its memory and device state to
+	// disk and stops the VM. A VM that is already saved is a no-op; a VM that
+	// is neither running nor paused is an error. If saving fails the VM keeps
+	// running.
+	SaveState(ctx context.Context, id string) error
 }
 
 // Backend drives one virtualization platform. Implementations must be safe

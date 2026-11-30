@@ -16,6 +16,7 @@ import (
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/registry"
+	"github.com/andrew-codes/backroom/internal/savedstate"
 	"github.com/andrew-codes/backroom/internal/vzctl"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
@@ -34,9 +35,10 @@ type vzSys interface {
 	PIDAlive(pid int) bool
 	// HostBinary locates backroom-vzhost.
 	HostBinary() (string, error)
-	// Spawn starts the host process detached, with output to log. The channel
-	// receives its exit status.
-	Spawn(host, dir string, log *os.File) (<-chan error, error)
+	// Spawn starts the host process detached, with output to log. A non-empty
+	// restore is a saved state file the guest continues from instead of
+	// booting. The channel receives its exit status.
+	Spawn(host, dir, restore string, log *os.File) (<-chan error, error)
 	// Run runs the host binary to completion, streaming each stderr line to
 	// onLine (may be nil), and returns stdout.
 	Run(ctx context.Context, host string, args []string, onLine func(string)) ([]byte, error)
@@ -71,6 +73,7 @@ type vz struct {
 var (
 	_ Backend     = (*vz)(nil)
 	_ ImagePuller = (*vz)(nil)
+	_ StateSaver  = (*vz)(nil)
 )
 
 func (v *vz) Name() string { return "vz" }
@@ -230,6 +233,10 @@ func (v *vz) Start(ctx context.Context, id string) error {
 		}
 		return nil
 	}
+	restore, err := v.savedToRestore(sp)
+	if err != nil {
+		return err
+	}
 	if !sp.Linux() {
 		if err := v.store.CheckGuestLimit(id, v.sys.PIDAlive); err != nil {
 			return err
@@ -245,12 +252,15 @@ func (v *vz) Start(ctx context.Context, id string) error {
 		return err
 	}
 	defer func() { _ = logf.Close() }()
-	exited, err := v.sys.Spawn(host, dir, logf)
+	exited, err := v.sys.Spawn(host, dir, restore, logf)
 	if err != nil {
 		return err
 	}
 
 	if err := v.waitHost(ctx, id, exited); err != nil {
+		if restore != "" {
+			return fmt.Errorf("start %s from its saved state: %w%s%s", sp.Name, err, v.logTail(id), restoreHint(id))
+		}
 		return fmt.Errorf("start %s: %w%s", sp.Name, err, v.logTail(id))
 	}
 	if !v.agentExpected(sp) {
@@ -371,7 +381,9 @@ func (v *vz) stop(ctx context.Context, id string, grace time.Duration) error {
 		return err
 	}
 	if !v.store.PIDAlive(id, v.sys.PIDAlive) {
-		return nil
+		// A saved VM is not running; stopping it discards the saved memory,
+		// which is what powering it off means.
+		return savedstate.Discard(vzstore.SavedPath(v.store.VMDir(id)))
 	}
 	req := vzctl.Request{Op: vzctl.OpStop}
 	wait := v.timeouts.stop
@@ -414,6 +426,9 @@ func (v *vz) running(id string) error {
 		return err
 	}
 	if !v.store.PIDAlive(id, v.sys.PIDAlive) {
+		if savedstate.Has(vzstore.SavedPath(v.store.VMDir(id))) {
+			return savedErr(id)
+		}
 		return fmt.Errorf("vm %q is not running; start it with `backroom up`", id)
 	}
 	return nil
@@ -501,6 +516,10 @@ func (v *vz) Status(_ context.Context, id string) (Status, error) {
 func (v *vz) status(sp vzstore.Spec) Status {
 	st := Status{VM: VM{ID: sp.ID, Name: sp.Name}, State: StateStopped}
 	if !v.store.PIDAlive(sp.ID, v.sys.PIDAlive) {
+		if savedstate.Has(vzstore.SavedPath(v.store.VMDir(sp.ID))) {
+			st.State = StateSaved
+			return st
+		}
 		if !fileExists(filepath.Join(v.store.VMDir(sp.ID), vzstore.LogFile)) {
 			st.State = StateCreated
 		}

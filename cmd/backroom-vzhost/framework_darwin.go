@@ -92,7 +92,7 @@ func (framework) Install(ipsw, dir string, sp vzstore.Spec, progress func(float6
 	return inst.Install(context.Background())
 }
 
-func (framework) Boot(dir string, sp vzstore.Spec) (vzhost.Machine, error) {
+func (framework) Boot(dir string, sp vzstore.Spec, from string, commit func() error) (vzhost.Machine, error) {
 	cfg, err := buildConfig(dir, sp)
 	if err != nil {
 		return nil, err
@@ -101,10 +101,14 @@ func (framework) Boot(dir string, sp vzstore.Spec) (vzhost.Machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := vm.Start(); err != nil {
+	if from == "" {
+		if err := vm.Start(); err != nil {
+			return nil, err
+		}
+	} else if err := restoreSaved(vm, from, commit); err != nil {
 		return nil, err
 	}
-	m := &machine{vm: vm, spec: sp, stopped: make(chan struct{})}
+	m := &machine{vm: vm, cfg: cfg, spec: sp, stopped: make(chan struct{})}
 	go m.watch()
 	if sp.Linux() {
 		// Show the display in the offscreen view from the start, so the first
@@ -128,4 +132,21 @@ func (framework) Loop(m vzhost.Machine, sp vzstore.Spec, gui bool) error {
 	C.bk_init_app(0)
 	C.bk_run_app()
 	return fmt.Errorf("event loop ended")
+}
+
+// restoreSaved restores the machine state in file into the stopped vm and
+// continues the guest. The framework leaves the guest paused after a restore;
+// commit runs between the two, so the saved state is invalidated before the
+// guest can write to its disk again.
+func restoreSaved(vm *vz.VirtualMachine, file string, commit func() error) error {
+	if err := vm.RestoreMachineStateFromURL(file); err != nil {
+		return fmt.Errorf("restore the saved state (it may come from another macOS version or machine setup): %w", err)
+	}
+	if !vm.CanResume() {
+		return errors.New("the virtualization framework cannot resume the restored guest")
+	}
+	if err := commit(); err != nil {
+		return fmt.Errorf("invalidate the saved state: %w", err)
+	}
+	return vm.Resume()
 }
