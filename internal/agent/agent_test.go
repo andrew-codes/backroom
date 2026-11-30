@@ -195,14 +195,16 @@ func TestWaitReadyPollInterval(t *testing.T) {
 	if got := (Client{Poll: 5 * time.Millisecond}).poll(); got != 5*time.Millisecond {
 		t.Errorf("poll = %s", got)
 	}
-	// A short poll retries many times inside a short timeout.
+	// A short poll retries several times inside a short timeout; the default
+	// 250ms poll would try once. The bound is loose because Windows timers
+	// tick at about 15ms.
 	var tries int
 	c := Client{Poll: 5 * time.Millisecond, Dial: func(context.Context) (io.ReadWriteCloser, error) {
 		tries++
 		return nil, errors.New("not yet")
 	}}
 	_ = c.WaitReady(context.Background(), 200*time.Millisecond)
-	if tries < 10 {
+	if tries < 3 {
 		t.Errorf("only %d tries in 200ms with a 5ms poll", tries)
 	}
 }
