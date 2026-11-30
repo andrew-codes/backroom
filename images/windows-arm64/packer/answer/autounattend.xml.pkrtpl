@@ -112,6 +112,14 @@
           <Order>1</Order>
           <Path>reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f</Path>
         </RunSynchronousCommand>
+        <!-- The earliest point inside the installed Windows: leave the UEFI
+             fallback loader on the ESP so every later restart boots with no boot
+             entry and no BKSTARTUP disk. Failure here is not fatal: startup.nsh
+             and Complete-Image.ps1 make the same copy. -->
+        <RunSynchronousCommand wcm:action="add">
+          <Order>2</Order>
+          <Path>cmd.exe /c "mountvol S: /S &amp;&amp; (if not exist S:\EFI\BOOT mkdir S:\EFI\BOOT) &amp;&amp; copy /Y S:\EFI\Microsoft\Boot\bootmgfw.efi S:\EFI\BOOT\BOOTAA64.EFI &amp; mountvol S: /D"</Path>
+        </RunSynchronousCommand>
       </RunSynchronous>
     </component>
   </settings>

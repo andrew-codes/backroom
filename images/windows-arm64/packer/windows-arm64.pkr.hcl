@@ -79,6 +79,14 @@ source "qemu" "windows_arm64" {
     ["-device", "qemu-xhci,id=xhci"],
     ["-device", "usb-kbd"],
     ["-device", "usb-tablet"],
+    // The startup disk is attached first and explicitly on the xhci controller
+    // above, the one that already carries the Windows ISO. Firmware enumerates
+    // xhci ports in order, so the disk the shell fallback needs is found before
+    // the slow CD-ROMs, and it is the only USB disk so it stays disk 0 in
+    // WinPE (the answer file installs to DiskID 1). Do not move it to virtio:
+    // that changes the WinPE disk order and breaks DiskID 1.
+    ["-blockdev", "driver=vvfat,node-name=bk-startup,dir=${abspath("${path.root}/startup")},fat-type=16,label=BKSTARTUP,read-only=on"],
+    ["-device", "usb-storage,bus=xhci.0,drive=bk-startup"],
     // cdrom0 is the Windows ISO, cdrom1 the answer ISO (Packer's order).
     ["-device", "usb-storage,drive=cdrom0,bootindex=1"],
     ["-device", "usb-storage,drive=cdrom1"],
@@ -86,14 +94,11 @@ source "qemu" "windows_arm64" {
     ["-blockdev", "driver=raw,node-name=virtio-win,file=virtio-win-file,read-only=on"],
     ["-device", "usb-bot,id=virtio-win-bot"],
     ["-device", "scsi-cd,bus=virtio-win-bot.0,drive=virtio-win"],
-    // The UEFI shell fallback. The shell reads FAT but not the ISO9660 answer
-    // ISO, so startup.nsh sits on a tiny read-only FAT disk that QEMU builds on
-    // the fly from the startup directory (vvfat). The script is also copied to
-    // EFI/BOOT/startup.nsh. That the shell runs it from a later mapping (FS1 or
-    // FS2) is seen only in a QEMU lab with the same edk2 firmware, not yet on
-    // a real install. The script scans every mapping and assumes no FS number.
-    ["-blockdev", "driver=vvfat,node-name=bk-startup,dir=${abspath("${path.root}/startup")},fat-type=16,label=BKSTARTUP,read-only=on"],
-    ["-device", "usb-storage,drive=bk-startup"],
+    // The UEFI shell fallback disk is attached above. The shell reads FAT but
+    // not the ISO9660 answer ISO, so startup.nsh sits on a tiny read-only FAT
+    // disk that QEMU builds on the fly from the startup directory (vvfat). The
+    // script is also copied to EFI/BOOT/startup.nsh. The script scans every
+    // mapping and assumes no FS number.
     // Everything firmware and startup.nsh print goes to a log file next to the
     // disk, so a build that ends in the UEFI shell leaves its evidence behind.
     ["-serial", "file:${abspath(var.output_directory)}/uefi-serial.log"],
@@ -117,12 +122,14 @@ source "qemu" "windows_arm64" {
   // quit?" and the next one can answer Yes. Esc is Cancel too. The up arrow only
   // moves focus. The count stays bounded so the presses end long before Setup
   // is installing. startup.nsh on the BKSTARTUP disk covers the shell. Setup
-  // restarts the VM several times and no restart finds a firmware boot entry
-  // (the variable store pflash is writable, yet Setup's entry never shows up in
-  // it), so each one lands in the shell. startup.nsh starts the installed
-  // Windows boot manager every time, leaves a fallback loader and entry behind,
-  // and starts Setup from the ISO only if the prompt was missed before anything
-  // was installed.
+  // restarts the VM and the restart after its file copy finds no firmware boot
+  // entry (the variable store pflash is writable, yet Setup's entry never shows
+  // up in it), so it lands in the shell. startup.nsh starts the installed
+  // Windows boot manager and leaves a fallback loader (\EFI\BOOT\BOOTAA64.EFI)
+  // and an entry behind. The answer file also creates the loader from inside
+  // Windows on its first boot, so every later restart boots Windows directly
+  // with no startup disk and no boot entry. startup.nsh starts Setup from the
+  // ISO only if the prompt was missed before anything was installed.
   boot_wait    = "2s"
   boot_command = [join("", [for i in range(60) : "<up><wait500ms>"])]
 

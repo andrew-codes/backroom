@@ -8,10 +8,17 @@
 # usable boot entry and lands here, so this script must work on every restart.
 #
 # 1. Windows is installed (a file system has \EFI\Microsoft\Boot\bootmgfw.efi
-#    and no \sources directory, which only the Windows ISO has). Leave a
-#    fallback loader \EFI\BOOT\BOOTAA64.EFI and a "Windows Boot Manager" entry
-#    behind once, then start the installed boot manager. It never starts the
-#    installer: the Windows ISO stays attached for the whole build.
+#    and no \sources directory, which only the Windows ISO has). Make sure the
+#    ESP holds the fallback loader \EFI\BOOT\BOOTAA64.EFI (a copy of
+#    bootmgfw.efi, the path firmware tries with no boot entry and no startup
+#    disk) and add a "Windows Boot Manager" boot entry, then start the installed
+#    boot manager. It never starts the installer: the Windows ISO stays attached
+#    for the whole build.
+#    The loader is the primary fix: it needs neither NVRAM nor this disk on later
+#    restarts. The entry is a second chance. The copy is checked and reported
+#    every time, and the entry is added every time the shell is reached: a
+#    working entry or loader would have booted Windows without this script, so
+#    arriving here means neither works.
 # 2. Nothing is installed yet and the "Press any key to boot from CD or DVD"
 #    prompt was missed. Start Windows Setup from the Windows ISO.
 #
@@ -30,12 +37,19 @@ for %n run (0 31)
     if not exist fs%n:\sources then
       echo [backroom] installed Windows found on fs%n:
       if not exist fs%n:\EFI\BOOT\BOOTAA64.EFI then
-        echo [backroom] first restart: creating fs%n:\EFI\BOOT\BOOTAA64.EFI
+        echo [backroom] creating fs%n:\EFI\BOOT\BOOTAA64.EFI
         mkdir fs%n:\EFI\BOOT
         cp fs%n:\EFI\Microsoft\Boot\bootmgfw.efi fs%n:\EFI\BOOT\BOOTAA64.EFI
-        echo [backroom] adding the Windows Boot Manager boot entry
-        bcfg boot add 0 fs%n:\EFI\Microsoft\Boot\bootmgfw.efi "Windows Boot Manager"
       endif
+      if exist fs%n:\EFI\BOOT\BOOTAA64.EFI then
+        echo [backroom] fallback loader fs%n:\EFI\BOOT\BOOTAA64.EFI is present
+      else
+        echo [backroom] WARNING: fs%n:\EFI\BOOT\BOOTAA64.EFI could not be created
+      endif
+      echo [backroom] adding the Windows Boot Manager boot entry as the first one
+      bcfg boot add 0 fs%n:\EFI\Microsoft\Boot\bootmgfw.efi "Windows Boot Manager"
+      echo [backroom] firmware boot entries now:
+      bcfg boot dump
       echo [backroom] starting fs%n:\EFI\Microsoft\Boot\bootmgfw.efi
       stall 2000000
       fs%n:\EFI\Microsoft\Boot\bootmgfw.efi
