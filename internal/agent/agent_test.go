@@ -208,11 +208,16 @@ func TestWaitReadyPollInterval(t *testing.T) {
 		}
 		return nil, errors.New("not yet")
 	}}
+	start := time.Now()
 	err := c.WaitReady(ctx, time.Minute)
+	elapsed := time.Since(start)
 	if err == nil || !strings.Contains(err.Error(), "not ready") {
 		t.Errorf("err = %v", err)
 	}
 	if tries < 3 {
 		t.Errorf("only %d tries, want at least 3", tries)
+	}
+	if elapsed >= 450*time.Millisecond {
+		t.Errorf("3 tries took %s, Client.Poll is not honoured (default poll needs at least 500ms)", elapsed)
 	}
 }
