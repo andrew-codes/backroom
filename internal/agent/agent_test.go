@@ -195,16 +195,29 @@ func TestWaitReadyPollInterval(t *testing.T) {
 	if got := (Client{Poll: 5 * time.Millisecond}).poll(); got != 5*time.Millisecond {
 		t.Errorf("poll = %s", got)
 	}
-	// A short poll retries several times inside a short timeout; the default
-	// 250ms poll would try once. The bound is loose because Windows timers
-	// tick at about 15ms.
+	// WaitReady keeps retrying while the dial fails. The timeout is far above
+	// the poll, so the outcome never depends on timer resolution: the third
+	// failed try cancels the context and ends the wait.
 	var tries int
-	c := Client{Poll: 5 * time.Millisecond, Dial: func(context.Context) (io.ReadWriteCloser, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := Client{Poll: time.Millisecond, Dial: func(context.Context) (io.ReadWriteCloser, error) {
 		tries++
+		if tries == 3 {
+			cancel()
+		}
 		return nil, errors.New("not yet")
 	}}
-	_ = c.WaitReady(context.Background(), 200*time.Millisecond)
+	start := time.Now()
+	err := c.WaitReady(ctx, time.Minute)
+	elapsed := time.Since(start)
+	if err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Errorf("err = %v", err)
+	}
 	if tries < 3 {
-		t.Errorf("only %d tries in 200ms with a 5ms poll", tries)
+		t.Errorf("only %d tries, want at least 3", tries)
+	}
+	if elapsed >= 450*time.Millisecond {
+		t.Errorf("3 tries took %s, Client.Poll is not honoured (default poll needs at least 500ms)", elapsed)
 	}
 }
