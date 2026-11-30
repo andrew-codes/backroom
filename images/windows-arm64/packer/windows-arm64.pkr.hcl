@@ -88,7 +88,19 @@ source "qemu" "windows_arm64" {
     ["-blockdev", "driver=vvfat,node-name=bk-startup,dir=${abspath("${path.root}/startup")},fat-type=16,label=BKSTARTUP,read-only=on"],
     ["-device", "usb-storage,bus=xhci.0,drive=bk-startup"],
     // cdrom0 is the Windows ISO, cdrom1 the answer ISO (Packer's order).
-    ["-device", "usb-storage,drive=cdrom0,bootindex=1"],
+    //
+    // NEVER give a device a bootindex here, and never add a "-boot" option.
+    // QEMU then passes a boot order to the firmware (the fw_cfg file
+    // "bootorder") and edk2 (SetBootOrderFromQemu in QemuBootOrderLib) rewrites
+    // BootOrder from it on EVERY boot: entries QEMU did not list that start
+    // with PciRoot() or HD() are dropped and their Boot#### variables deleted.
+    // That is exactly the "Windows Boot Manager" entry Setup creates on the
+    // system disk, so the restart after Setup's file copy fell into the UEFI
+    // shell. Without a bootindex QEMU sends no boot order, edk2 keeps BootOrder
+    // as it is, and the installer ISO is still tried because firmware has an
+    // entry for every USB disk it finds (the BKSTARTUP disk fails fast with Not
+    // Found, then the ISO shows "Press any key to boot from CD or DVD").
+    ["-device", "usb-storage,drive=cdrom0"],
     ["-device", "usb-storage,drive=cdrom1"],
     ["-blockdev", "driver=file,node-name=virtio-win-file,filename=${var.virtio_iso_path},read-only=on"],
     ["-blockdev", "driver=raw,node-name=virtio-win,file=virtio-win-file,read-only=on"],
@@ -121,15 +133,14 @@ source "qemu" "windows_arm64" {
   // Cancel button is focused, so a stray press opens "Are you sure you want to
   // quit?" and the next one can answer Yes. Esc is Cancel too. The up arrow only
   // moves focus. The count stays bounded so the presses end long before Setup
-  // is installing. startup.nsh on the BKSTARTUP disk covers the shell. Setup
-  // restarts the VM and the restart after its file copy finds no firmware boot
-  // entry (the variable store pflash is writable, yet Setup's entry never shows
-  // up in it), so it lands in the shell. startup.nsh starts the installed
-  // Windows boot manager and leaves a fallback loader (\EFI\BOOT\BOOTAA64.EFI)
-  // and an entry behind. The answer file also creates the loader from inside
-  // Windows on its first boot, so every later restart boots Windows directly
-  // with no startup disk and no boot entry. startup.nsh starts Setup from the
-  // ISO only if the prompt was missed before anything was installed.
+  // is installing. Setup restarts the VM several times. Setup writes a
+  // "Windows Boot Manager" entry to the variable store pflash and puts it first
+  // in BootOrder, and with no bootindex above, firmware keeps it, so every
+  // restart boots the installed Windows with no typing. startup.nsh on the
+  // BKSTARTUP disk and the \EFI\BOOT\BOOTAA64.EFI loader that the answer file
+  // copies are only a safety net for a restart that still lands in the shell.
+  // startup.nsh starts Setup from the ISO only if the prompt was missed before
+  // anything was installed.
   boot_wait    = "2s"
   boot_command = [join("", [for i in range(60) : "<up><wait500ms>"])]
 
