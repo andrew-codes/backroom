@@ -96,7 +96,7 @@ scripts/vz/verify-local.sh          # needs the base image from the steps above
 make test-vz-integration            # the same flow as a Go test
 ```
 
-`verify-local.sh` runs `up`, `status`, `ls`, `exec`, `screenshot`, the two-guest limit and `down`, and prints PASS or FAIL for each.
+`verify-local.sh` runs `up`, `status`, `ls`, `exec`, `screenshot`, the two-guest limit (a refused `up` leaves no VM behind) and `down`, and prints PASS or FAIL for each.
 
 ## Troubleshooting
 

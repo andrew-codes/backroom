@@ -192,6 +192,27 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	return VM{ID: id, Name: c.Name}, nil
 }
 
+// PreflightStart refuses, before Create writes anything, a macOS guest that
+// Start would refuse for Apple's two-guest limit. Anything it cannot decide
+// (an image that does not resolve, a Linux guest) is left to Create and Start.
+func (v *vz) PreflightStart(_ context.Context, spec CreateSpec) error {
+	c := spec.Config
+	id, err := v.id(c.Name)
+	if err != nil {
+		return nil //nolint:nilerr // Create reports the invalid name
+	}
+	imgDir := spec.ImagePath
+	if imgDir == "" {
+		if imgDir, err = v.store.Resolve(c.Image.Name, c.Image.Tag); err != nil {
+			return nil //nolint:nilerr // Create reports the missing image
+		}
+	}
+	if fileExists(filepath.Join(imgDir, image.ManifestFile)) {
+		return nil
+	}
+	return v.store.CheckGuestLimit(id, v.sys.PIDAlive)
+}
+
 // newVMDir creates the directory of VM id after checking that its unix socket
 // paths fit. The returned func finishes the creation: pass false to remove the
 // directory again when Create fails.

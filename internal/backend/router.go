@@ -38,8 +38,10 @@ var (
 
 	_ GracefulStopper = (*Router)(nil)
 	_ Reconciler      = (*Router)(nil)
-	_ StateSaver      = (*Router)(nil)
-	_ Reaper          = (*Router)(nil)
+
+	_ StartPreflighter = (*Router)(nil)
+	_ StateSaver       = (*Router)(nil)
+	_ Reaper           = (*Router)(nil)
 )
 
 // NewRouter returns a Router over the named drivers. def must be a key of
@@ -191,6 +193,23 @@ func (r *Router) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, err
 	}
 	return b.Create(ctx, spec)
+}
+
+// PreflightStart forwards to the driver that Create would pick; a driver
+// without a preflight accepts everything.
+func (r *Router) PreflightStart(ctx context.Context, spec CreateSpec) error {
+	name := spec.Config.Backend
+	if name == "" {
+		name = r.def
+	}
+	b, err := r.get(name)
+	if err != nil {
+		return nil //nolint:nilerr // Create reports an unknown backend
+	}
+	if p, ok := b.(StartPreflighter); ok {
+		return p.PreflightStart(ctx, spec)
+	}
+	return nil
 }
 
 // OwnsImages reports whether the driver that Create would pick for cfg keeps

@@ -18,6 +18,7 @@ import (
 
 	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/vzctl"
 	"github.com/andrew-codes/backroom/internal/vzhost"
 	"github.com/andrew-codes/backroom/internal/vzstore"
@@ -902,5 +903,88 @@ func TestVZCreateRecordsNetworkMode(t *testing.T) {
 		if sp, err := v.store.LoadSpec("n1"); err != nil || sp.Network != want {
 			t.Errorf("mode %q: spec network = %q, %v", mode, sp.Network, err)
 		}
+	}
+}
+
+// A refused third guest must leave nothing behind: no VM in the list and no
+// directory under the store, and a VM that already existed is untouched.
+func TestVZPreflightStartLeavesNothingBehind(t *testing.T) {
+	ctx := context.Background()
+	v, _ := fixture(t, false)
+	for _, n := range []string{"a", "b"} {
+		if _, err := v.Create(ctx, spec(n)); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.Start(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := v.Create(ctx, spec("old")); err != nil {
+		t.Fatal(err)
+	}
+	listBefore, err := v.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirsBefore, err := os.ReadDir(filepath.Dir(v.store.VMDir("c")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = v.PreflightStart(ctx, spec("c"))
+	if !errors.Is(err, vzstore.ErrGuestLimit) || !strings.Contains(err.Error(), "at most 2") {
+		t.Fatalf("preflight of a third guest: %v", err)
+	}
+	listAfter, _ := v.List(ctx)
+	dirsAfter, _ := os.ReadDir(filepath.Dir(v.store.VMDir("c")))
+	if len(listAfter) != len(listBefore) || len(dirsAfter) != len(dirsBefore) {
+		t.Errorf("preflight changed state: list %d -> %d, dirs %d -> %d", len(listBefore), len(listAfter), len(dirsBefore), len(dirsAfter))
+	}
+	if _, err := os.Stat(v.store.VMDir("c")); !os.IsNotExist(err) {
+		t.Errorf("vm dir for refused guest exists: %v", err)
+	}
+	// A VM that exists and is merely created is not affected by the preflight.
+	if st, err := v.Status(ctx, "old"); err != nil || st.State != StateCreated {
+		t.Errorf("existing created vm: %v %v", st.State, err)
+	}
+	// A slot frees up: the same preflight now passes.
+	if err := v.Stop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.PreflightStart(ctx, spec("c")); err != nil {
+		t.Errorf("preflight after a slot freed: %v", err)
+	}
+}
+
+func TestVZPreflightStartDefersWhatItCannotDecide(t *testing.T) {
+	ctx := context.Background()
+	v, _ := fixture(t, false)
+	for _, n := range []string{"a", "b"} {
+		if _, err := v.Create(ctx, spec(n)); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.Start(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bad := spec("c")
+	bad.Config.Name = "bad/name"
+	if err := v.PreflightStart(ctx, bad); err != nil {
+		t.Errorf("invalid name is Create's to report: %v", err)
+	}
+	missing := spec("c")
+	missing.Config.Image.Name = "nope"
+	if err := v.PreflightStart(ctx, missing); err != nil {
+		t.Errorf("missing image is Create's to report: %v", err)
+	}
+	// A Linux guest does not count against the macOS limit.
+	linux := t.TempDir()
+	if err := os.WriteFile(filepath.Join(linux, image.ManifestFile), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ls := spec("c")
+	ls.ImagePath = linux
+	if err := v.PreflightStart(ctx, ls); err != nil {
+		t.Errorf("linux guest: %v", err)
 	}
 }

@@ -294,7 +294,13 @@ func createVM(ctx context.Context, d Deps, b backend.Backend, c config.Config) e
 			return err
 		}
 	}
-	_, err := b.Create(ctx, backend.CreateSpec{Config: c, ImagePath: path})
+	spec := backend.CreateSpec{Config: c, ImagePath: path}
+	if p, ok := b.(backend.StartPreflighter); ok {
+		if err := p.PreflightStart(ctx, spec); err != nil {
+			return err
+		}
+	}
+	_, err := b.Create(ctx, spec)
 	return err
 }
 

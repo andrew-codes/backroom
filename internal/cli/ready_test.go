@@ -283,3 +283,36 @@ func TestUpOnRunningVMReconciles(t *testing.T) {
 		t.Errorf("a failed reconcile must fail up: %d %q", code, errText)
 	}
 }
+
+// preflightBackend refuses every start in PreflightStart, like a full vz host.
+type preflightBackend struct {
+	*probeBackend
+	err error
+}
+
+func (p *preflightBackend) PreflightStart(context.Context, backend.CreateSpec) error { return p.err }
+
+// A start refused by the driver's preflight must not create the VM, and an
+// existing created VM must still be started.
+func TestUpRefusedByPreflightCreatesNothing(t *testing.T) {
+	refused := errors.New("macOS guest limit reached")
+	p := &preflightBackend{probeBackend: &probeBackend{fakeBackend: newFake()}, err: refused}
+	d := upDeps(t, p)
+	cfg := writeConfig(t, validYAML)
+	code, _, errText := execWith(t, d, "--config", cfg, "up")
+	if code != ExitError || !strings.Contains(errText, "guest limit reached") {
+		t.Fatalf("code=%d err=%q", code, errText)
+	}
+	if len(p.created) != 0 || len(p.vms) != 0 {
+		t.Fatalf("refused up left a VM: created=%v vms=%v", p.created, p.vms)
+	}
+
+	// The VM exists already (created earlier): up starts it, preflight is not consulted.
+	p.vms["demo"] = backend.StateCreated
+	if code, out, errText := execWith(t, d, "--config", cfg, "up"); code != ExitOK || !strings.Contains(out, "demo: running") {
+		t.Fatalf("up on existing created vm: %d %q %q", code, out, errText)
+	}
+	if len(p.created) != 0 {
+		t.Errorf("existing vm was recreated: %v", p.created)
+	}
+}
