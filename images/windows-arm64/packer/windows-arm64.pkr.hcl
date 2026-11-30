@@ -18,10 +18,23 @@ packer {
 }
 
 locals {
+  // Generic (KMS client setup) install keys. Windows 11 Setup shows the Product
+  // key page, and so ignores an otherwise complete answer file, when it has no
+  // key. These keys only let Setup proceed: they do not activate Windows.
+  generic_product_keys = {
+    "Windows 11 Home"       = "TX9XD-98N7V-6WMQ6-BX7FG-H8Q99"
+    "Windows 11 Home N"     = "3KHY7-WNT83-DGQKR-F7HPR-844BM"
+    "Windows 11 Pro"        = "W269N-WFGWX-YVC9B-4J6C9-T83GX"
+    "Windows 11 Pro N"      = "MH37W-N47XK-V7XM9-C7227-GCQG9"
+    "Windows 11 Enterprise" = "NPPR9-FWDCX-D2C8J-H872K-2YT43"
+    "Windows 11 Education"  = "NW6C2-QMPVW-D7KKK-3GKT6-VCFB2"
+  }
+  product_key = var.windows_product_key != "" ? var.windows_product_key : local.generic_product_keys[var.windows_image_name]
+
   // Rendered in memory and attached as a throwaway ISO. Never written to the repo.
   autounattend = templatefile(abspath("${path.root}/answer/autounattend.xml.pkrtpl"), {
     image_name     = var.windows_image_name
-    product_key    = var.windows_product_key
+    product_key    = local.product_key
     locale         = var.windows_locale
     timezone       = var.windows_timezone
     admin_password = replace(replace(replace(var.build_password, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
@@ -77,7 +90,7 @@ source "qemu" "windows_arm64" {
 
   cd_label = "BKANSWER"
   cd_content = {
-    "autounattend.xml" = local.autounattend
+    "Autounattend.xml" = local.autounattend
   }
   cd_files = [
     "${path.root}/answer/bootstrap.ps1",

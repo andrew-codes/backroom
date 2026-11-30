@@ -66,6 +66,7 @@
       </DiskConfiguration>
       <ImageInstall>
         <OSImage>
+          <WillShowUI>OnError</WillShowUI>
           <InstallFrom>
             <MetaData wcm:action="add">
               <Key>/IMAGE/NAME</Key>
@@ -80,11 +81,13 @@
       </ImageInstall>
       <UserData>
         <AcceptEula>true</AcceptEula>
-%{ if product_key != "" ~}
+        <!-- Windows 11 Setup shows the Product key page unless it is given a key.
+             product_key is the key you supplied or the generic install key for
+             the edition. The generic keys install but never activate. -->
         <ProductKey>
           <Key>${product_key}</Key>
+          <WillShowUI>OnError</WillShowUI>
         </ProductKey>
-%{ endif ~}
       </UserData>
     </component>
   </settings>
