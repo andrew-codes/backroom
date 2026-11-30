@@ -27,6 +27,10 @@ If you changed Go code, also run `make codeql` to see CodeQL results before CI d
 
 Open pull requests against `main`. CI runs lint, static analysis, tests on Linux, macOS and Windows, the Linux end-to-end VM test, Markdown lint and cross-compilation. CodeQL for Go runs as its own workflow on pull requests, pushes to `main` and weekly. Coverage is reported to Codecov.
 
+## Releases
+
+Every pull request needs a release label, which sets the version bump. See [Releases](releases.md) for the labels, the draft release and how to publish.
+
 ## Docs
 
 Human docs live in this `docs/` tree. See the [docs layout note](../README.md) for the front matter and linking rules.
