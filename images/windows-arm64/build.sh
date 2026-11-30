@@ -35,6 +35,7 @@ if [ "${1:-}" = "--debug" ]; then
   # -force replaces the output directory (and so the UEFI variable store) left by
   # the previous run, which -on-error=abort keeps for inspection.
   echo "debug build: VNC at vnc://127.0.0.1:5999, VM kept if the build fails" >&2
+  echo "after a failure: sh $here/uefi-evidence.sh  (UEFI console log and boot entries)" >&2
   exec packer build -force -on-error=abort -var winrm_timeout=25m -var vnc_port=5999 .
 fi
 exec packer build .
