@@ -74,8 +74,64 @@ What the screen tells you:
 
 - **Blank screen or a UEFI shell**: the VM has no boot media. The QEMU command line must contain the system disk, both CD-ROMs (the Windows ISO and the answer ISO) and two `if=pflash` units. Never add a `-drive` entry to `qemuargs`: Packer replaces all of its own `-drive` arguments with it, which leaves the VM with no disk, no installer and no firmware. Attach extra media with `-blockdev` and `-device` as the template does.
 - **"Press any key to boot from CD or DVD"**: the boot keys missed the prompt. The template presses the up arrow every half second for 30 seconds after a 2 second `boot_wait`; raise `boot_wait` or the `range(60)` count in `boot_command` if your host is slower. Keep the key a non-activating one: the spacebar, Enter and Esc act on Setup's focused Cancel button and open the "Are you sure you want to quit?" dialog.
-- **UEFI Interactive Shell with the Windows ISO listed as a CD-ROM (for example `FS0`) and empty `Shell>` lines**: firmware tried the ISO, the key prompt expired and no boot entry was left. The ISO is `bootindex=1` so firmware tries it first. As a fallback the answer ISO carries `startup.nsh`, which the shell runs on its own: after its short countdown it starts `\efi\boot\bootaa64.efi` from the Windows ISO and Setup follows. To do it by hand, type `fs0:\efi\boot\bootaa64.efi` and press the spacebar at the prompt.
-- **UEFI Interactive Shell after Windows Setup restarted, with the system disk listed as a GPT disk (for example `FS2`, holding an EFI system partition, an MSR and the Windows partition)**: the installed Windows has no usable firmware boot entry and no `\EFI\BOOT\BOOTAA64.EFI` fallback loader. `startup.nsh` handles this first and never starts the installer again, even though the Windows ISO is still attached: it scans every file system mapping for one that has `\EFI\Microsoft\Boot\bootmgfw.efi` and no `\sources` directory (the Windows ISO has `\sources`), copies the boot manager to `\EFI\BOOT\BOOTAA64.EFI`, adds a `Windows Boot Manager` boot entry with `bcfg`, and starts it. After the countdown the screen should show the Windows logo and then "Getting ready" or the first sign-in, instead of `Shell>`. The UEFI variable store is a writable `if=pflash` unit that Packer copies into the output directory, so entries persist across guest restarts within one build; it is not recreated between them. To do it by hand, type `fs2:\EFI\Microsoft\Boot\bootmgfw.efi` (use the mapping that is the system disk).
+- **UEFI Interactive Shell with the Windows ISO listed as a CD-ROM (for example `FS0`) and empty `Shell>` lines**: firmware tried the ISO, the key prompt expired and no boot entry was left. The ISO is `bootindex=1` so firmware tries it first. As a fallback `startup.nsh` (see below) starts `\efi\boot\bootaa64.efi` from the Windows ISO after the shell's short countdown and Setup follows. To do it by hand, type `fs0:\efi\boot\bootaa64.efi` and press the spacebar at the prompt.
+- **UEFI Interactive Shell after Windows Setup restarted, with the system disk listed as a GPT disk (for example `FS2`, holding an EFI system partition, an MSR and the Windows partition)**: this is expected on every restart of the install, not a failure. Setup restarts the VM several times and each time firmware finds no `Windows Boot Manager` entry and no `\EFI\BOOT\BOOTAA64.EFI` loader on the system disk, so it falls through to the shell. `startup.nsh` takes it from there, see "How the shell fallback works". After the countdown the screen shows `[backroom]` lines, then the Windows logo and "Installing" or the first sign-in, instead of a bare `Shell>`. To do it by hand, type `fs2:\EFI\Microsoft\Boot\bootmgfw.efi` (use the mapping that is the system disk).
+
+## How the shell fallback works
+
+The Windows ISO and the answer ISO are read-only ISO9660 and UDF discs. edk2 reads UDF (the Windows ISO, `FS0`) and FAT, but not a plain ISO9660 disc: the answer ISO appears in the shell's `map -r` table only as a `BLK` device with no `FS` mapping, so a `startup.nsh` on it can never run. Windows reads it fine, which is why `Autounattend.xml` and `bootstrap.ps1` stay there.
+
+`startup.nsh` therefore lives on a separate tiny FAT disk. The template attaches `packer/startup/` as a read-only QEMU `vvfat` disk (a FAT16 volume labelled `BKSTARTUP` that QEMU builds from the directory) on a `usb-storage` device. The shell runs `startup.nsh` from any file system it maps, so the disk's position in the mapping table does not matter. The shell still waits five seconds with "Press ESC in 5 seconds to skip startup.nsh" first. That countdown is the shell's default and is not an error, and nothing needs to be pressed.
+
+Each time the shell starts, `startup.nsh`:
+
+1. prints `map -r` and `bcfg boot dump`, so the screen shows the file systems and boot entries it saw,
+2. scans `fs0:` to `fs31:` for `\EFI\Microsoft\Boot\bootmgfw.efi`. A file system that also has `\sources` is the Windows ISO and is skipped, so the installer is never started again,
+3. on the first restart only, copies `bootmgfw.efi` to `\EFI\BOOT\BOOTAA64.EFI` and adds a `Windows Boot Manager` entry with `bcfg boot add 0`. Both survive the next restarts, so later restarts boot Windows without the shell,
+4. starts the installed `bootmgfw.efi`, and
+5. only when no installed Windows exists (the "Press any key" prompt was missed before the install), starts Setup from the ISO.
+
+Every step prints a line that starts with `[backroom]`.
+
+### Why the boot entry is missing
+
+The UEFI variable store is a 64 MiB writable `if=pflash,unit=1` copy of `edk2-arm-vars.fd` that Packer's QEMU plugin makes in the output directory (`efivars.fd`) for every build. It is the right size and format for `edk2-aarch64-code.fd`, firmware writes reach it, and it persists across guest restarts within one build. Setup still leaves no `Windows Boot Manager` entry in it, so the template does not depend on one. The fallback is checked in a lab with the same edk2 firmware: `bcfg boot add` persists in the variable store across a QEMU restart, a missing boot entry makes firmware start the shell and `startup.nsh`, and the `BOOTAA64.EFI` and entry steps work from a FAT disk on `usb-storage`.
+
+## Collect the evidence when a build ends in the shell
+
+Run the debug build, which keeps the VM when it fails:
+
+```sh
+sh images/windows-arm64/build.sh --debug      # packer build -force -on-error=abort -var winrm_timeout=25m -var vnc_port=5999 .
+```
+
+To run the same build without the wrapper, from `images/windows-arm64/packer`:
+
+```sh
+PACKER_LOG=1 packer build -force -on-error=abort -var winrm_timeout=25m -var vnc_port=5999 .
+```
+
+If it ends in "Timeout waiting for WinRM", read what the firmware and `startup.nsh` printed, and which boot entries the variable store holds:
+
+```sh
+sh images/windows-arm64/uefi-evidence.sh      # defaults to packer/output/windows-arm64
+```
+
+It prints the last lines of `uefi-serial.log` (the whole UEFI console, written by QEMU's `-serial file:`) and the boot entries found in `efivars.fd`. Then look at the screen on `vnc://127.0.0.1:5999`. In the shell, these commands show which piece failed:
+
+| Command | Proves |
+| --- | --- |
+| `map -r` | The `BKSTARTUP` disk and the system disk each have an `FS` mapping. The answer ISO and virtio-win ISO show only `BLK` entries, which is expected. |
+| `ls fs0:\` to `ls fs9:\` | Which file system is which. The `BKSTARTUP` disk holds only `startup.nsh`. |
+| `type fsN:\startup.nsh` (N is the `BKSTARTUP` mapping) | The script is readable from the shell. |
+| `ls fsN:\EFI` (N is the system disk) | `Microsoft` is there. `BOOT` appears after the first restart. |
+| `ls fsN:\EFI\BOOT` | `BOOTAA64.EFI` exists, the fallback loader. |
+| `bcfg boot dump` | A `Windows Boot Manager` entry exists, and which entries precede it. |
+| `fsN:\EFI\Microsoft\Boot\bootmgfw.efi` | The installed Windows starts by hand. |
+| `startup.nsh` | Runs the script again with all its `[backroom]` output. |
+
+Stop the VM afterwards with `pkill -f windows-arm64.qcow2`.
+
 - **Windows Setup asks for a disk or a language**: the answer file was not found (the answer ISO label must be `BKANSWER` and the file `Autounattend.xml` at its root) or the `viostor` driver did not load. Check that the virtio-win ISO has `viostor\w11\ARM64`.
 - **Windows Setup stops on the Product key page**: the answer file had no key. The build now always passes one: `PKR_VAR_windows_product_key` if set, otherwise the generic install key for `windows_image_name` (Home, Home N, Pro, Pro N, Enterprise and Education are known). The generic key installs but never activates. For any other edition name, set `windows_product_key`; without it `packer validate` fails on the missing key lookup. A "Support Link: Unable to open link" dialog on top is only Setup's help link failing without a network and can be ignored.
 - **"This PC can't run Windows 11"**: the `LabConfig` bypass keys in `autounattend.xml.pkrtpl` did not run.
@@ -98,7 +154,7 @@ The bundle manifest is:
 { "schema": 1, "arch": "arm64", "os": "windows", "disk": "windows.qcow2", "disk_format": "qcow2" }
 ```
 
-Optionally add `"uefi_vars": "vars.fd"` (a 64 MiB UEFI variable store shipped in the bundle) if your image keeps its boot entry in NVRAM. Without it, each VM starts from QEMU's empty store and Windows boots through the UEFI fallback loader (`\EFI\BOOT\BOOTAA64.EFI`), which the build flow creates.
+Optionally add `"uefi_vars": "vars.fd"` (a 64 MiB UEFI variable store shipped in the bundle) if your image keeps its boot entry in NVRAM. Without it, each VM starts from QEMU's empty store and Windows boots through the UEFI fallback loader (`\EFI\BOOT\BOOTAA64.EFI`), which the build flow creates on the first restart of the install.
 
 ## Run it
 

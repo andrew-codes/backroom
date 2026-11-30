@@ -1,0 +1,64 @@
+@echo -off
+# UEFI shell fallback. It lives on a small FAT disk that QEMU builds from this
+# directory (the "BKSTARTUP" disk, see windows-arm64.pkr.hcl). Firmware runs it
+# on its own whenever it drops to the shell instead of booting something. Plain
+# ISO9660 answer discs are not readable from the shell, a FAT disk is.
+#
+# Windows Setup restarts the VM several times. Each time firmware finds no
+# usable boot entry and lands here, so this script must work on every restart.
+#
+# 1. Windows is installed (a file system has \EFI\Microsoft\Boot\bootmgfw.efi
+#    and no \sources directory, which only the Windows ISO has). Leave a
+#    fallback loader \EFI\BOOT\BOOTAA64.EFI and a "Windows Boot Manager" entry
+#    behind once, then start the installed boot manager. It never starts the
+#    installer: the Windows ISO stays attached for the whole build.
+# 2. Nothing is installed yet and the "Press any key to boot from CD or DVD"
+#    prompt was missed. Start Windows Setup from the Windows ISO.
+#
+# Every step prints a "[backroom]" line. With packer's -on-error=abort the whole
+# console is also in output/windows-arm64/uefi-serial.log.
+
+echo [backroom] startup.nsh started from the BKSTARTUP disk
+echo [backroom] file system mappings:
+map -r
+echo [backroom] firmware boot entries:
+bcfg boot dump
+echo [backroom] looking for an installed Windows on fs0: to fs31:
+
+for %n run (0 31)
+  if exist fs%n:\EFI\Microsoft\Boot\bootmgfw.efi then
+    if not exist fs%n:\sources then
+      echo [backroom] installed Windows found on fs%n:
+      if not exist fs%n:\EFI\BOOT\BOOTAA64.EFI then
+        echo [backroom] first restart: creating fs%n:\EFI\BOOT\BOOTAA64.EFI
+        mkdir fs%n:\EFI\BOOT
+        cp fs%n:\EFI\Microsoft\Boot\bootmgfw.efi fs%n:\EFI\BOOT\BOOTAA64.EFI
+        echo [backroom] adding the Windows Boot Manager boot entry
+        bcfg boot add 0 fs%n:\EFI\Microsoft\Boot\bootmgfw.efi "Windows Boot Manager"
+      endif
+      echo [backroom] starting fs%n:\EFI\Microsoft\Boot\bootmgfw.efi
+      stall 2000000
+      fs%n:\EFI\Microsoft\Boot\bootmgfw.efi
+      echo [backroom] the Windows boot manager returned, not starting Windows Setup again
+      goto done
+    else
+      echo [backroom] fs%n: is the Windows ISO, skipping it
+    endif
+  endif
+endfor
+
+echo [backroom] no installed Windows found, looking for Windows Setup on the ISO
+for %r in 1 2 3 4 5
+  for %n run (0 31)
+    if exist fs%n:\efi\boot\bootaa64.efi then
+      if exist fs%n:\sources then
+        echo [backroom] starting Windows Setup from fs%n:
+        fs%n:\efi\boot\bootaa64.efi
+      endif
+    endif
+  endfor
+endfor
+echo [backroom] nothing to start
+
+:done
+echo [backroom] startup.nsh finished

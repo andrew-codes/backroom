@@ -86,6 +86,15 @@ source "qemu" "windows_arm64" {
     ["-blockdev", "driver=raw,node-name=virtio-win,file=virtio-win-file,read-only=on"],
     ["-device", "usb-bot,id=virtio-win-bot"],
     ["-device", "scsi-cd,bus=virtio-win-bot.0,drive=virtio-win"],
+    // The UEFI shell fallback. The shell reads FAT but not the ISO9660 answer
+    // ISO, so startup.nsh sits on a tiny read-only FAT disk that QEMU builds on
+    // the fly from the startup directory (vvfat). The shell runs startup.nsh
+    // from any file system it maps, so the disk's position does not matter.
+    ["-blockdev", "driver=vvfat,node-name=bk-startup,dir=${abspath("${path.root}/startup")},fat-type=16,label=BKSTARTUP,read-only=on"],
+    ["-device", "usb-storage,drive=bk-startup"],
+    // Everything firmware and startup.nsh print goes to a log file next to the
+    // disk, so a build that ends in the UEFI shell leaves its evidence behind.
+    ["-serial", "file:${abspath(var.output_directory)}/uefi-serial.log"],
   ]
 
   cd_label = "BKANSWER"
@@ -94,7 +103,6 @@ source "qemu" "windows_arm64" {
   }
   cd_files = [
     "${path.root}/answer/bootstrap.ps1",
-    "${path.root}/answer/startup.nsh",
   ]
 
   // UEFI shows "Press any key to boot from CD or DVD" for about five seconds
@@ -106,10 +114,13 @@ source "qemu" "windows_arm64" {
   // Cancel button is focused, so a stray press opens "Are you sure you want to
   // quit?" and the next one can answer Yes. Esc is Cancel too. The up arrow only
   // moves focus. The count stays bounded so the presses end long before Setup
-  // is installing. startup.nsh on the answer ISO covers the shell: it starts the
-  // installed Windows boot manager when Setup's restart finds no boot entry
-  // (and leaves a fallback loader and entry behind), or Setup from the ISO if
-  // the prompt was missed before anything is installed.
+  // is installing. startup.nsh on the BKSTARTUP disk covers the shell. Setup
+  // restarts the VM several times and no restart finds a firmware boot entry
+  // (the variable store pflash is writable, yet Setup's entry never shows up in
+  // it), so each one lands in the shell. startup.nsh starts the installed
+  // Windows boot manager every time, leaves a fallback loader and entry behind,
+  // and starts Setup from the ISO only if the prompt was missed before anything
+  // was installed.
   boot_wait    = "2s"
   boot_command = [join("", [for i in range(60) : "<up><wait500ms>"])]
 
