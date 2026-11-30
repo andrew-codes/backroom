@@ -46,7 +46,7 @@ backroom exec lab1 -- uname -a
 backroom down
 ```
 
-`up` uploads the disk to the hypervisor once, keyed by its digest. On Proxmox it goes through the API into the import storage and each guest is created from it with `import-from`; on libvirt `virsh vol-upload` puts it in the storage pool and each guest gets a copy-on-write volume over it. The first `up` sends 4 GiB (sparse on disk, but the upload sends every byte), so expect minutes on a slow link; the next `up` from the same image sends nothing.
+`up` uploads the disk to the hypervisor once, keyed by its digest. On Proxmox it goes through the API into the import storage and each guest is created from it with `import-from` (the disk travels wrapped in an OVA, see [Proxmox](../backends/proxmox.md#how-the-disk-reaches-proxmox)); on libvirt `virsh vol-upload` puts it in the storage pool and each guest gets a copy-on-write volume over it. The first `up` sends 4 GiB (sparse on disk, but the upload sends every byte), so expect minutes on a slow link; the next `up` from the same image sends nothing.
 
 `images/linux-amd64-disk/verify-remote.sh <proxmox|libvirt> <bundle>` runs the whole path through the real CLI and checks each step; the Proxmox and libvirt pages show how to run it.
 

@@ -61,7 +61,7 @@ backroom image ls
 
 The bundle's disk is uploaded by the backend on the first `up`, once per image:
 
-- Proxmox: through the API into the import storage (`BACKROOM_PROXMOX_IMPORT_STORAGE`, default `local`, which needs the `import` content type). The upload is named `backroom-<first 16 hex of the disk's sha256>.qcow2`. A 30 GiB disk takes as long as 30 GiB takes over your link to the node, and the import storage needs that much free space. To skip the upload, copy the file there yourself: `scp windows.qcow2 root@pve1:/var/lib/vz/import/backroom-$(shasum -a 256 windows.qcow2 | cut -c1-16).qcow2`. Every guest then clones from that file into its own disk on `BACKROOM_PROXMOX_STORAGE`.
+- Proxmox: through the API into the import storage (`BACKROOM_PROXMOX_IMPORT_STORAGE`, default `local`, which needs the `import` content type), wrapped in an OVA named after the disk's digest, because Proxmox accepts no other import file type. A 30 GiB disk takes as long as 30 GiB takes over your link to the node, and the import storage needs that much free space, plus room in the import working storage for one extracted copy while `up` runs. See [how the disk reaches Proxmox](../backends/proxmox.md#how-the-disk-reaches-proxmox). Every guest then clones from that file into its own disk on `BACKROOM_PROXMOX_STORAGE`.
 - libvirt: through `virsh vol-upload` into the pool, as a volume named after the digest. Each guest is a qcow2 volume backed by it.
 
 Both skip the upload when the file is already there, so a second `up` from the same image uploads nothing.
