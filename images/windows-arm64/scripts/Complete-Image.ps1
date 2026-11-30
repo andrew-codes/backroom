@@ -1,22 +1,12 @@
-# Last build step: close the build-only access and leave the image ready to be
-# copied per VM. The image is deliberately not sysprepped: backroom VMs are
+# Last provisioner: remove build leftovers and leave the image ready to be
+# copied per VM. It must NOT close WinRM or disable the build account: Packer
+# still needs both for its shutdown command, which is a WinRM call. That
+# lockdown is Lock-BuildAccess.ps1, started by Shutdown-Image.ps1 after Packer
+# has disconnected. The image is deliberately not sysprepped: backroom VMs are
 # ephemeral copy-on-write copies that are never domain joined, and skipping
 # generalize keeps boot fast and the first boot free of OOBE. Compatible with
 # Windows PowerShell 5.1.
 $ErrorActionPreference = 'Stop'
-
-Remove-NetFirewallRule -DisplayName 'backroom-build-winrm' -ErrorAction SilentlyContinue
-Disable-PSRemoting -Force
-Set-Item WSMan:\localhost\Service\AllowUnencrypted -Value $false
-Set-Item WSMan:\localhost\Service\Auth\Basic -Value $false
-
-# The build password is known to whoever ran the build; randomize it and keep
-# the account disabled. The agent runs as SYSTEM and needs no logon.
-$bytes = New-Object byte[] 24
-[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-$random = ConvertTo-SecureString ([Convert]::ToBase64String($bytes)) -AsPlainText -Force
-Set-LocalUser -Name 'Administrator' -Password $random
-Disable-LocalUser -Name 'Administrator'
 
 Remove-Item -Recurse -Force 'C:\Windows\Temp\backroom', 'C:\Windows\Temp\backroom-agent.exe' -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force 'C:\Windows\Panther\unattend*.xml', 'C:\Windows\Panther\Unattend' -ErrorAction SilentlyContinue

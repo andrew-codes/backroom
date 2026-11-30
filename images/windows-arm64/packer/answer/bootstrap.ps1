@@ -1,6 +1,6 @@
 # First-logon step of the Windows 11 ARM64 build: install the virtio-win drivers
 # and open WinRM so Packer can provision. WinRM is closed again by
-# Complete-Image.ps1. Compatible with Windows PowerShell 5.1.
+# Lock-BuildAccess.ps1 after Packer's shutdown call. Compatible with Windows PowerShell 5.1.
 $ErrorActionPreference = 'Stop'
 # Keep a log inside the guest. If WinRM never comes up, open the VM over VNC
 # (build.sh --debug) and read C:\Windows\Temp\backroom-bootstrap.log.
