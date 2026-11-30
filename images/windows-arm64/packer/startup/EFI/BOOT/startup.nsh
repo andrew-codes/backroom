@@ -4,8 +4,10 @@
 # on its own whenever it drops to the shell instead of booting something. Plain
 # ISO9660 answer discs are not readable from the shell, a FAT disk is.
 #
-# Windows Setup restarts the VM several times. Each time firmware finds no
-# usable boot entry and lands here, so this script must work on every restart.
+# This is a safety net. Windows Setup writes a "Windows Boot Manager" entry
+# and firmware keeps it (the template sets no QEMU bootindex, which would make
+# edk2 delete it), so no restart should reach the shell. If one does, this
+# script gets the VM going again and the console log says why it was needed.
 #
 # 1. Windows is installed (a file system has \EFI\Microsoft\Boot\bootmgfw.efi
 #    and no \sources directory, which only the Windows ISO has). Make sure the
