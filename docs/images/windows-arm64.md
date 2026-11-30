@@ -74,7 +74,8 @@ What the screen tells you:
 
 - **Blank screen or a UEFI shell**: the VM has no boot media. The QEMU command line must contain the system disk, both CD-ROMs (the Windows ISO and the answer ISO) and two `if=pflash` units. Never add a `-drive` entry to `qemuargs`: Packer replaces all of its own `-drive` arguments with it, which leaves the VM with no disk, no installer and no firmware. Attach extra media with `-blockdev` and `-device` as the template does.
 - **"Press any key to boot from CD or DVD"**: the boot keys missed the prompt. Raise `boot_wait` or add more `<spacebar><wait1>` pairs.
-- **Windows Setup asks for a disk, a key or a language**: the answer file was not found (the answer ISO label must be `BKANSWER`) or the `viostor` driver did not load. Check that the virtio-win ISO has `viostor\w11\ARM64`.
+- **Windows Setup asks for a disk or a language**: the answer file was not found (the answer ISO label must be `BKANSWER` and the file `Autounattend.xml` at its root) or the `viostor` driver did not load. Check that the virtio-win ISO has `viostor\w11\ARM64`.
+- **Windows Setup stops on the Product key page**: the answer file had no key. The build now always passes one: `PKR_VAR_windows_product_key` if set, otherwise the generic install key for `windows_image_name` (Home, Home N, Pro, Pro N, Enterprise and Education are known). The generic key installs but never activates. For any other edition name, set `windows_product_key`. A "Support Link: Unable to open link" dialog on top is only Setup's help link failing without a network and can be ignored.
 - **"This PC can't run Windows 11"**: the `LabConfig` bypass keys in `autounattend.xml.pkrtpl` did not run.
 - **Windows is installed and signed in but WinRM never answers**: read `C:\Windows\Temp\backroom-bootstrap.log` in the guest. The usual causes are no network adapter (the `NetKVM` driver did not install, check Device Manager) and a Public network profile that blocks the firewall rule.
 
