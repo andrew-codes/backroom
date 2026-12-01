@@ -35,8 +35,8 @@ func newVersionCmd(d Deps, opts *options) *cobra.Command {
 				"os":      runtime.GOOS,
 				"arch":    runtime.GOARCH,
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, info)
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, info)
 			}
 			_, err := fmt.Fprintf(d.Out, "backroom %s (commit %s, built %s) %s %s/%s\n",
 				info["version"], info["commit"], info["date"], info["go"], info["os"], info["arch"])
@@ -61,8 +61,8 @@ func newConfigCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, map[string]any{"valid": true, "file": path, "config": c})
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, map[string]any{"valid": true, "file": path, "config": c})
 			}
 			_, err = fmt.Fprintf(d.Out, "%s: valid (vm %q, image %s)\n", path, c.Name, c.Image.Name)
 			return err
@@ -94,8 +94,8 @@ func newImageCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, e)
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, e)
 			}
 			_, err = fmt.Fprintf(d.Out, "%s:%s %s\n", e.Name, e.Tag, e.Digest)
 			return err
@@ -116,8 +116,8 @@ func newImageCmd(d Deps, opts *options) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if opts.output == formatJSON {
-					return writeJSON(d.Out, map[string]any{"images": entries})
+				if opts.structured() {
+					return writeOut(d.Out, opts.output, map[string]any{"images": entries})
 				}
 				tw := tabwriter.NewWriter(d.Out, 0, 0, 2, ' ', 0)
 				_, _ = fmt.Fprintln(tw, "NAME\tTAG\tDIGEST\tSIZE")
@@ -200,8 +200,8 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, struct {
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, struct {
 					backend.Status
 					readyResult
 				}{st, res})
@@ -229,8 +229,8 @@ func alreadyNote(already bool) string {
 
 // writeUpStatus prints the VM's status after `up`. JSON stays the plain status.
 func writeUpStatus(d Deps, opts *options, st backend.Status, already bool) error {
-	if opts.output == formatJSON {
-		return writeJSON(d.Out, st)
+	if opts.structured() {
+		return writeOut(d.Out, opts.output, st)
 	}
 	_, err := fmt.Fprintf(d.Out, "%s: %s%s\n", st.VM.Name, st.State, alreadyNote(already))
 	return err
@@ -328,8 +328,8 @@ func newDownCmd(d Deps, opts *options) *cobra.Command {
 			if err := b.Delete(ctx, name); err != nil {
 				return err
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, map[string]any{"name": name, "deleted": true})
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, map[string]any{"name": name, "deleted": true})
 			}
 			_, err = fmt.Fprintf(d.Out, "%s: deleted\n", name)
 			return err
@@ -368,8 +368,8 @@ func newLsCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, map[string]any{"vms": vms})
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, map[string]any{"vms": vms})
 			}
 			tw := tabwriter.NewWriter(d.Out, 0, 0, 2, ' ', 0)
 			_, _ = fmt.Fprintln(tw, "NAME\tSTATE")
@@ -389,9 +389,9 @@ func newExecCmd(d Deps, opts *options) *cobra.Command {
 		Short: "Run a command inside a VM",
 		Long: "Run a command inside a running VM and wait for it. The definition's env, secrets, workdir and user apply as defaults; --env, --dir and --user override them. Secrets are read from the host each time and never stored. " +
 			"The command's stdout and stderr are streamed to backroom's own as the command produces them, kept separate, and backroom exits with the command's exit code. " +
-			"Stdin is forwarded to the command when it is a pipe or a file (backroom exec demo -- cat < notes.txt); the command sees end of file when it ends. A terminal stdin is forwarded only with -i, and with -t the command gets a pseudo-terminal the size of yours, with your keys passed through raw (Ctrl-C included) and window resizes followed, so shells and programs such as top work: backroom exec -t demo -- sh. A terminal merges stderr into stdout and cannot be combined with --output json. " +
+			"Stdin is forwarded to the command when it is a pipe or a file (backroom exec demo -- cat < notes.txt); the command sees end of file when it ends. A terminal stdin is forwarded only with -i, and with -t the command gets a pseudo-terminal the size of yours, with your keys passed through raw (Ctrl-C included) and window resizes followed, so shells and programs such as top work: backroom exec -t demo -- sh. A terminal merges stderr into stdout and cannot be combined with --output toon or json. " +
 			"Ctrl-C (or SIGTERM) stops the command in the guest, keeps the output shown so far and exits 130; a second Ctrl-C quits at once (not with -t: Ctrl-C then goes to the command). " +
-			"With --output json, stdout carries one {exit_code, stdout, stderr} document once the command ends or is interrupted; the exit code is still propagated.",
+			"With --output toon or json, stdout carries one {exit_code, stdout, stderr} document once the command ends or is interrupted; the exit code is still propagated.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
 			if err := checkTTYOutput(opts); err != nil {
@@ -458,8 +458,8 @@ func newCpCmd(d Deps, opts *options) *cobra.Command {
 			if err := b.Copy(ctx, name, req); err != nil {
 				return err
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, map[string]any{"name": name, "src": args[0], "dst": args[1], "copied": true})
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, map[string]any{"name": name, "src": args[0], "dst": args[1], "copied": true})
 			}
 			_, err = fmt.Fprintf(d.Out, "%s -> %s\n", args[0], args[1])
 			return err
@@ -503,11 +503,11 @@ func newScreenshotCmd(d Deps, opts *options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "screenshot <name>",
 		Short: "Capture the VM display as a PNG without touching the host screen",
-		Long:  "Capture the VM display as a PNG. Without --file the PNG bytes go to stdout; --output json requires --file.",
+		Long:  "Capture the VM display as a PNG. Without --file the PNG bytes go to stdout; --output toon or json requires --file.",
 		Args:  cobra.ExactArgs(1),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
-			if file == "" && opts.output == formatJSON {
-				return errors.New("--output json needs --file; PNG bytes cannot go in a JSON document")
+			if file == "" && opts.structured() {
+				return fmt.Errorf("--output %s needs --file; PNG bytes cannot go in a structured document", opts.output)
 			}
 			png, err := b.Screenshot(ctx, args[0])
 			if err != nil {
@@ -520,8 +520,8 @@ func newScreenshotCmd(d Deps, opts *options) *cobra.Command {
 			if err := os.WriteFile(file, png, 0o644); err != nil { //nolint:gosec // a screenshot the user asked for
 				return err
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, map[string]any{"file": file, "bytes": len(png)})
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, map[string]any{"file": file, "bytes": len(png)})
 			}
 			_, err = fmt.Fprintf(d.Out, "wrote %s (%d bytes)\n", file, len(png))
 			return err
@@ -532,8 +532,8 @@ func newScreenshotCmd(d Deps, opts *options) *cobra.Command {
 }
 
 func writeStatus(d Deps, opts *options, st backend.Status) error {
-	if opts.output == formatJSON {
-		return writeJSON(d.Out, st)
+	if opts.structured() {
+		return writeOut(d.Out, opts.output, st)
 	}
 	_, err := fmt.Fprintf(d.Out, "%s: %s\n", st.VM.Name, st.State)
 	return err

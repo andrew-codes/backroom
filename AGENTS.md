@@ -30,7 +30,7 @@ Run `make lint vet test docs-lint tidy-check` before declaring work done, and `m
 
 ## Conventions
 
-- Every command supports `--output json|text`; JSON is the stable interface for agents.
+- Every command supports `--output text|toon|json`; TOON is for agents, JSON is the stable interface for programs.
 - Unimplemented behavior returns an error wrapping `backend.ErrNotImplemented` (exit code 2).
 - Config and image stay separate. Never add image contents or build steps to the config.
 - Plain dash `-` in prose, never the em dash.

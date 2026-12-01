@@ -54,7 +54,7 @@ A pull stores the image under its registry name, so `backroom image ls` lists `h
 
 - Every chunk is checked against its digest as it arrives, and a chunk that does not match is refused. The manifest must match the digest in the reference. A failed pull leaves nothing in the store.
 - A pull by tag costs one request to learn the digest. If the image with that digest is already stored, nothing else is downloaded.
-- With `--output json` the result is `{"image": {...}, "cached": false}`; progress goes to stderr.
+- With `--output toon` or `--output json` the result is `{"image": {...}, "cached": false}` (shown as JSON; TOON carries the same data); progress goes to stderr.
 
 ## Large disks and resuming
 

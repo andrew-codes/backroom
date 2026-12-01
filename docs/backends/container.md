@@ -52,7 +52,7 @@ Snapshots hold the filesystem only, never memory or processes, like every backen
 
 ## What is not supported
 
-These fail with a typed error (`not_supported` in `--output json`, exit code 1), never a silent no-op:
+These fail with a typed error (`not_supported` in `--output toon` or `--output json`, exit code 1), never a silent no-op:
 
 - `screenshot` and `input`. A container has no display, keyboard or pointer, only processes. Use `exec` to inspect the guest. There is nothing that could take host focus, so the no-host-focus check does not apply.
 - `network.mode: none`. The tool always attaches a network; `up` refuses the definition and `doctor --config` reports it. Use `nat`, or the `vz` or `qemu` backend.

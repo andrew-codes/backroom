@@ -46,9 +46,16 @@ func TestLiveQEMUVNC(t *testing.T) {
 	defer cancel()
 
 	// A wrong password is refused by the real server.
-	bad, err := net.Dial("unix", sock)
-	if err != nil {
-		t.Fatal(err)
+	// QEMU can briefly refuse connections while it sets up the first client, so
+	// retry the dial until the same deadline as the first connection.
+	var bad net.Conn
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if bad, err = net.Dial("unix", sock); err == nil {
+			break
+		}
+	}
+	if bad == nil {
+		t.Fatalf("qemu refused the second connection: %v", err)
 	}
 	if _, err := Open(ctx, bad, "wrong"); err == nil {
 		t.Error("the wrong password was accepted")

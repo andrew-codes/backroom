@@ -34,8 +34,8 @@ func newDoctorCmd(d Deps, opts *options) *cobra.Command {
 			} else {
 				rep = doctor.Run(cmd.Context(), h)
 			}
-			if opts.output == formatJSON {
-				if err := writeJSON(d.Out, rep); err != nil {
+			if opts.structured() {
+				if err := writeOut(d.Out, opts.output, rep); err != nil {
 					return err
 				}
 			} else {

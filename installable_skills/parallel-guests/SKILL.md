@@ -34,12 +34,12 @@ The image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZL
 
 ```sh
 for i in 1 2 3; do
-  ( backroom --output json run -- sh -c "make test SHARD=$i" > "out$i.json" ) &
+  ( backroom --output toon run -- sh -c "make test SHARD=$i" > "out$i.toon" ) &
 done
 wait
 ```
 
-Each `out$i.json` is `{"name": "...-run-ab12cd", "exit_code": N, "stdout": ..., "stderr": ...}`. Read `exit_code`; the shell status of the subshell is the same number. Verified: three parallel runs returned exit 1, 2 and 3 with their own output, and `backroom ls` showed no guests afterwards.
+Each `out$i.toon` is a TOON document with the same keys as `{"name": "...-run-ab12cd", "exit_code": N, "stdout": ..., "stderr": ...}`. Read `exit_code`; the shell status of the subshell is the same number. Verified: three parallel runs returned exit 1, 2 and 3 with their own output, and `backroom ls` showed no guests afterwards.
 
 - The VM is deleted whether the command passes, fails or you press Ctrl-C (exit 130).
 - `--keep` skips the delete and prints `kept <vm>; remove it with: backroom down <vm>` on stderr. Only use it to inspect a failure, then `down` it.
@@ -86,7 +86,7 @@ Rules: names are unique across the state directory, host `ports` must not overla
 ## Watch the whole fleet
 
 ```sh
-backroom --output json ls
+backroom --output toon ls
 ```
 
 prints `{"vms": [{"vm": {"id", "name"}, "state": "created|running|stopped"}]}`. `ls` finds the VMs of every backend.

@@ -27,8 +27,8 @@ func newInputCmd(d Deps, opts *options) *cobra.Command {
 			if err := b.Input(ctx, args[0], ev); err != nil {
 				return err
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, map[string]any{"vm": args[0], "kind": ev.Kind, "sent": what})
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, map[string]any{"vm": args[0], "kind": ev.Kind, "sent": what})
 			}
 			_, err := fmt.Fprintf(d.Out, "sent %s to %s\n", what, args[0])
 			return err

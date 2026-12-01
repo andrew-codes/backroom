@@ -18,4 +18,4 @@ VMs run headless against the platform hypervisor. Screenshots and input go to th
 
 ## Machine-readable by default for agents
 
-Every command accepts `--output json`. Errors are JSON on stderr with a stable `code`. See the [CLI reference](../cli/index.md).
+Every command accepts `--output toon` (compact, for agents) and `--output json` (for programs). Errors are structured on stderr in the same format, with a stable `code`. See the [CLI reference](../cli/index.md).

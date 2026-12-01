@@ -43,7 +43,7 @@ Verified live for this guide: the fields below against an arm64 Linux guest on `
 2. Validate the file. It rejects unknown fields, so typos fail loudly:
 
    ```sh
-   backroom --output json config validate backroom.yaml
+   backroom --output toon config validate backroom.yaml
    ```
 
    Valid: exit 0, `{"config": {...}, "file": "backroom.yaml", "valid": true}`. Invalid: exit 1 and `{"error": {"code": "invalid_config", "message": ..., "details": [...]}}` on stderr, for example `field bogus not found in type config.Config`.
@@ -56,7 +56,7 @@ Verified live for this guide: the fields below against an arm64 Linux guest on `
 
    Exit 0: `this definition can run on this host`. Exit 1 lists `FAIL` checks each with a `fix:`; for a missing image the fix is the exact `backroom image import` command.
 
-4. Boot it only after both pass: `backroom --output json up --wait`.
+4. Boot it only after both pass: `backroom --output toon up --wait`.
 
 ## Field reference
 
@@ -155,14 +155,14 @@ ready:
 stop_timeout: 30s
 ```
 
-`up --wait` runs the probe until it exits 0 and prints `ready` and `attempts` in JSON. After `retries` failures it exits 1 and leaves the VM running. `stop_timeout` is used by `down` only for the VM the definition names.
+`up --wait` runs the probe until it exits 0 and prints `ready` and `attempts`. After `retries` failures it exits 1 and leaves the VM running. `stop_timeout` is used by `down` only for the VM the definition names.
 
 ## Rules that save you a round trip
 
 - Keep config and image apart. To use a newer image, change `image.tag` or `digest` and nothing else.
 - Commit `backroom.yaml`. Commit no secret value; commit only the reference.
 - The steps and mounts are stored when the VM is created, so a changed definition applies after `down` and `up`.
-- Use `--output json` for everything you parse.
+- Use `--output toon` for everything you parse.
 
 ## Common failures
 

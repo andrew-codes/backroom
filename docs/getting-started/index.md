@@ -52,7 +52,7 @@ backroom config validate
 For machine-readable output, which is what agents should use:
 
 ```sh
-backroom --output json config validate
+backroom --output toon config validate
 ```
 
 ## Get an image

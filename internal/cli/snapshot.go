@@ -68,8 +68,8 @@ func newSnapshotCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return hintStop(err)
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, map[string]any{"vm": name, "snapshot": snap})
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, map[string]any{"vm": name, "snapshot": snap})
 			}
 			_, err = fmt.Fprintf(d.Out, "%s: snapshot %s created\n", name, snap.Name)
 			return err
@@ -90,8 +90,8 @@ func newSnapshotCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, map[string]any{"vm": name, "snapshots": snaps})
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, map[string]any{"vm": name, "snapshots": snaps})
 			}
 			tw := tabwriter.NewWriter(d.Out, 0, 0, 2, ' ', 0)
 			_, _ = fmt.Fprintln(tw, "NAME\tCREATED")
@@ -115,8 +115,8 @@ func newSnapshotCmd(d Deps, opts *options) *cobra.Command {
 			if err := b.DeleteSnapshot(ctx, name, args[0]); err != nil {
 				return err
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, map[string]any{"vm": name, "snapshot": args[0], "deleted": true})
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, map[string]any{"vm": name, "snapshot": args[0], "deleted": true})
 			}
 			_, err = fmt.Fprintf(d.Out, "%s: snapshot %s deleted\n", name, args[0])
 			return err
@@ -145,8 +145,8 @@ func newRestoreCmd(d Deps, opts *options) *cobra.Command {
 			if err := b.Restore(ctx, name, args[0]); err != nil {
 				return hintStop(err)
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, map[string]any{"vm": name, "snapshot": args[0], "restored": true})
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, map[string]any{"vm": name, "snapshot": args[0], "restored": true})
 			}
 			_, err = fmt.Fprintf(d.Out, "%s: restored to snapshot %s\n", name, args[0])
 			return err
@@ -177,8 +177,8 @@ func newBranchCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return hintStop(err)
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, map[string]any{"vm": vm, "source": src})
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, map[string]any{"vm": vm, "source": src})
 			}
 			_, err = fmt.Fprintf(d.Out, "%s: branched from %s\n", vm.Name, src)
 			return err

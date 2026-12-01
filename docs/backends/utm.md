@@ -46,7 +46,7 @@ The bundles that boot a kernel directly (for example the minimal image from `mak
 
 ## Not supported
 
-Each of these is a typed error (`not_supported` in `--output json`, exit code 1), reported when you run `up` for the first time or when you use the verb, never a silent no-op:
+Each of these is a typed error (`not_supported` in `--output toon` or `--output json`, exit code 1), reported when you run `up` for the first time or when you use the verb, never a silent no-op:
 
 | What | Why |
 | --- | --- |

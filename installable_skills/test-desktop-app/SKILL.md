@@ -46,12 +46,12 @@ Known limits: the image bundle comes from you (backroom ships none; the repo can
 
 ## Steps
 
-Use `--output json` everywhere you parse results. Take the VM name from `name:` in the definition.
+Use `--output toon` everywhere you parse results. Take the VM name from `name:` in the definition.
 
 1. Boot and wait until usable. Add a `ready:` probe to the definition if "agent answered" is too early:
 
    ```sh
-   backroom --output json up --wait
+   backroom --output toon up --wait
    ```
 
    It prints `{"vm": ..., "state": "running", "ready": true, "attempts": 1}`. `up` fails with exit 1 and leaves the VM running if the probe never passes. Running `up` again on a VM that is already running is safe: it exits 0 and starts nothing, so no status check is needed first.
@@ -71,7 +71,7 @@ Use `--output json` everywhere you parse results. Take the VM name from `name:` 
 4. Look at the screen. Wait until the app has drawn, then capture:
 
    ```sh
-   backroom --output json screenshot <name> --file shot.png
+   backroom --output toon screenshot <name> --file shot.png
    ```
 
    Result: `{"file": "shot.png", "bytes": N}`. Look at the PNG with your image reader. A black frame means the guest has not drawn yet (or has no virtio GPU driver); wait and retry.
@@ -85,15 +85,15 @@ Use `--output json` everywhere you parse results. Take the VM name from `name:` 
    backroom input move <name> 100 100
    ```
 
-   On an X11 guest, `input move <name> X Y` first, then `input click <name> X Y`: a click that also has to move the pointer is ignored by some toolkits (xcalc). Each prints what it sent (`--output json`: `{"vm", "kind", "sent"}`). A key or character backroom cannot type, or a point outside the display, is an error and nothing is sent.
+   On an X11 guest, `input move <name> X Y` first, then `input click <name> X Y`: a click that also has to move the pointer is ignored by some toolkits (xcalc). Each prints what it sent (`--output toon`: `{"vm", "kind", "sent"}`). A key or character backroom cannot type, or a point outside the display, is an error and nothing is sent.
 
 6. Check the result with commands, not just pixels:
 
    ```sh
-   backroom --output json exec <name> -- grep -q "ready" /tmp/app.log
+   backroom --output toon exec <name> -- grep -q "ready" /tmp/app.log
    ```
 
-   Read `exit_code` from the JSON. Do not rely on the shell exit code alone: `exec` exits with the guest command's code, so a guest `1` or `2` looks like a backroom error. A real backroom failure prints `{"error": {"code": ...}}` on stderr and has no `exit_code`.
+   Read `exit_code` from the result. Do not rely on the shell exit code alone: `exec` exits with the guest command's code, so a guest `1` or `2` looks like a backroom error. A real backroom failure prints `{"error": {"code": ...}}` on stderr and has no `exit_code`.
 
 7. Repeat 4 to 6 as needed. Save a clean state with `backroom snapshot create ready --stop` (see the `parallel-guests` guide).
 
