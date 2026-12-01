@@ -389,9 +389,9 @@ func newExecCmd(d Deps, opts *options) *cobra.Command {
 		Short: "Run a command inside a VM",
 		Long: "Run a command inside a running VM and wait for it. The definition's env, secrets, workdir and user apply as defaults; --env, --dir and --user override them. Secrets are read from the host each time and never stored. " +
 			"The command's stdout and stderr are streamed to backroom's own as the command produces them, kept separate, and backroom exits with the command's exit code. " +
-			"Stdin is forwarded to the command when it is a pipe or a file (backroom exec demo -- cat < notes.txt); the command sees end of file when it ends. A terminal stdin is forwarded only with -i, and with -t the command gets a pseudo-terminal the size of yours, with your keys passed through raw (Ctrl-C included) and window resizes followed, so shells and programs such as top work: backroom exec -t demo -- sh. A terminal merges stderr into stdout and cannot be combined with --output json. " +
+			"Stdin is forwarded to the command when it is a pipe or a file (backroom exec demo -- cat < notes.txt); the command sees end of file when it ends. A terminal stdin is forwarded only with -i, and with -t the command gets a pseudo-terminal the size of yours, with your keys passed through raw (Ctrl-C included) and window resizes followed, so shells and programs such as top work: backroom exec -t demo -- sh. A terminal merges stderr into stdout and cannot be combined with --output toon or json. " +
 			"Ctrl-C (or SIGTERM) stops the command in the guest, keeps the output shown so far and exits 130; a second Ctrl-C quits at once (not with -t: Ctrl-C then goes to the command). " +
-			"With --output json, stdout carries one {exit_code, stdout, stderr} document once the command ends or is interrupted; the exit code is still propagated.",
+			"With --output toon or json, stdout carries one {exit_code, stdout, stderr} document once the command ends or is interrupted; the exit code is still propagated.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
 			if err := checkTTYOutput(opts); err != nil {
@@ -503,11 +503,11 @@ func newScreenshotCmd(d Deps, opts *options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "screenshot <name>",
 		Short: "Capture the VM display as a PNG without touching the host screen",
-		Long:  "Capture the VM display as a PNG. Without --file the PNG bytes go to stdout; --output json requires --file.",
+		Long:  "Capture the VM display as a PNG. Without --file the PNG bytes go to stdout; --output toon or json requires --file.",
 		Args:  cobra.ExactArgs(1),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
 			if file == "" && opts.structured() {
-				return errors.New("--output json needs --file; PNG bytes cannot go in a JSON document")
+				return fmt.Errorf("--output %s needs --file; PNG bytes cannot go in a structured document", opts.output)
 			}
 			png, err := b.Screenshot(ctx, args[0])
 			if err != nil {
