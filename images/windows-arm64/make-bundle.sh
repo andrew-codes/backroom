@@ -23,7 +23,9 @@ command -v qemu-img >/dev/null || { echo "qemu-img not found (brew install qemu)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-fmt=$(qemu-img info --output=json "$src" | sed -n 's/.*"format": *"\([a-z0-9]*\)".*/\1/p' | head -n 1)
+# Read the top-level "file format:" line. The JSON output also nests child
+# entries (format "file") that a plain sed over it would pick up first.
+fmt=$(qemu-img info "$src" | sed -n 's/^file format: *\([a-z0-9]*\).*/\1/p' | head -n 1)
 case "$fmt" in
 qcow2) cp "$src" "$work/windows.qcow2" ;;
 vhdx | raw | vpc | vmdk) qemu-img convert -p -O qcow2 "$src" "$work/windows.qcow2" ;;
