@@ -11,11 +11,14 @@ tag-template: "v$RESOLVED_VERSION"
 change-template: "- $TITLE @$AUTHOR (#$NUMBER)"
 sort-direction: ascending
 
+# Release notes group merged pull requests by type, in this order. A pull
+# request lands under every heading whose label it carries. The last entry has
+# no labels, so it collects pull requests that match no other heading.
 categories:
   - title: "Breaking changes"
     labels:
       - "breaking-change"
-  - title: "New features"
+  - title: "Features"
     labels:
       - "new-feature"
       - "enhancement"
@@ -23,17 +26,18 @@ categories:
   - title: "Bug fixes"
     labels:
       - "bugfix"
-  - title: "Maintenance"
-    labels:
-      - "refactor"
-      - "maintenance"
-      - "ci"
   - title: "Documentation"
     labels:
       - "documentation"
+  - title: "Maintenance"
+    labels:
+      - "refactor"
+      - "chore"
+      - "ci"
   - title: "Dependency updates"
     labels:
       - "dependencies"
+  - title: "Other"
 
 version-resolver:
   major:
@@ -62,13 +66,34 @@ template: |
 
   $CHANGES
 
+# Each rule gives a pull request its type label from a conventional-commit
+# style title or a branch name. The type labels also resolve the version bump
+# (see version-resolver above), so no separate minor or patch rule is needed.
 autolabeler:
-  - label: "major"
+  - labels: ["major", "breaking-change"]
     title: ["/^break(ing)?[:(]/i"]
     body: ["/BREAKING CHANGE/"]
-  - label: "minor"
+  - labels: ["new-feature"]
     branch: ['/^feat(ure)?\/.+/']
-    title: ["/^feat/i"]
-  - label: "patch"
-    branch: ['/^(fix|chore|docs)\/.+/']
-    title: ["/^(fix|chore|docs)/i"]
+    title: ["/^feat(ure)?\\b/i"]
+  - labels: ["bugfix"]
+    branch: ['/^(fix|bugfix)\/.+/']
+    title: ["/^(fix|bugfix)\\b/i"]
+  - labels: ["documentation"]
+    branch: ['/^docs?\/.+/']
+    title: ["/^docs?\\b/i"]
+  - labels: ["performance"]
+    branch: ['/^perf\/.+/']
+    title: ["/^perf\\b/i"]
+  - labels: ["refactor"]
+    branch: ['/^refactor\/.+/']
+    title: ["/^refactor\\b/i"]
+  - labels: ["ci"]
+    branch: ['/^ci\/.+/']
+    title: ["/^ci\\b/i"]
+  - labels: ["dependencies"]
+    branch: ['/^(deps|dependabot)\/.+/']
+    title: ["/^(deps|bump)\\b/i"]
+  - labels: ["chore"]
+    branch: ['/^(chore|test|build|style)\/.+/']
+    title: ["/^(chore|test|build|style)\\b/i"]
