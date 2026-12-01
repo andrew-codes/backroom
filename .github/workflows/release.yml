@@ -7,6 +7,9 @@ name: Release
 #
 # A manual run (workflow_dispatch) does the same build and packaging but never
 # touches a release; it uploads the archives as a workflow artifact instead.
+#
+# After the assets are uploaded, a published release also updates the Homebrew
+# tap. That job needs the HOMEBREW_TAP_TOKEN secret and is skipped without it.
 on:
   release:
     types: [published]
@@ -90,3 +93,21 @@ jobs:
           name: release-dry-run
           path: dist/*
           retention-days: 7
+
+  # Only a published release updates the tap, never a manual run. The called
+  # workflow skips without failing when HOMEBREW_TAP_TOKEN is not set.
+  homebrew:
+    name: update Homebrew tap
+    needs: build
+    if: github.event_name == 'release'
+    uses: ./.github/workflows/homebrew-tap.yml
+    with:
+      tag: ${{ github.event.release.tag_name }}
+      name: backroom
+      desc: Define and control ephemeral local virtual machines
+      homepage: https://github.com/andrew-codes/backroom
+      license: MIT
+      binaries: backroom backroom-vzhost backroom-agent
+      version-command: version
+    secrets:
+      tap-token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
