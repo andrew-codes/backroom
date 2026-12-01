@@ -161,7 +161,7 @@ func TestOutputFlagAcceptsTOONAndRejectsOthers(t *testing.T) {
 		t.Errorf("toon rejected: %d", code)
 	}
 	code, _, errOut := exec(t, "-o", "yaml", "version")
-	if code != ExitError || !strings.Contains(errOut, "want text, json or toon") {
+	if code != ExitError || errOut != "error: invalid --output \"yaml\": want text, json or toon\n" {
 		t.Errorf("code=%d err=%q", code, errOut)
 	}
 }

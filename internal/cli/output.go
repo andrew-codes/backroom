@@ -77,7 +77,7 @@ func classify(err error) (code string, details []string, exit int) {
 
 func writeError(w io.Writer, format string, err error) int {
 	code, details, exit := classify(err)
-	if format != formatText {
+	if format == formatJSON || format == formatTOON {
 		var b errorBody
 		b.Error.Code = code
 		b.Error.Message = err.Error()
