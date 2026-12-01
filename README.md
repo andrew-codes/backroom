@@ -30,8 +30,11 @@ On macOS and Linux, install from the Homebrew tap. It is updated on every releas
 
 ```sh
 brew tap andrew-codes/tap
+brew trust andrew-codes/tap
 brew install backroom
 ```
+
+Newer Homebrew asks you to trust a third-party tap once before it loads formulas from it. `brew trust andrew-codes/tap` does that for every tool in the tap.
 
 ## Quick start
 
