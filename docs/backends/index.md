@@ -155,9 +155,9 @@ The `container` backend runs Linux guests as containers of Apple's `container` t
 
 ## macOS (QEMU, Windows guests)
 
-The QEMU backend also runs on macOS. It is not the default there: pick it per guest with `backend: qemu`. It exists so a Mac can run a Windows 11 ARM64 guest, which Apple Virtualization cannot. It uses the `hvf` accelerator on Apple silicon, UEFI firmware, a software TPM from `swtpm` and a `ramfb` display. The guest agent talks over a virtio-serial port instead of a UART.
+The QEMU backend also runs on macOS. It is not the default there: pick it per guest with `backend: qemu`. It exists so a Mac can run a Windows 11 ARM64 guest, which Apple Virtualization cannot. It uses the `hvf` accelerator on Apple silicon, UEFI firmware, no TPM (`hvf` cannot attach one; see [Windows 11 ARM64 on a Mac](../images/windows-arm64.md#no-tpm-on-a-mac)) and a `ramfb` display. The guest agent talks over a virtio-serial port instead of a UART.
 
-Requirements: `brew install qemu swtpm` and a Windows 11 ARM64 image you supply. Setup, image build, registration and the commands to run are in [Windows 11 ARM64 on a Mac](../images/windows-arm64.md).
+Requirements: `brew install qemu` and a Windows 11 ARM64 image you supply. Setup, image build, registration and the commands to run are in [Windows 11 ARM64 on a Mac](../images/windows-arm64.md).
 
 The default backend is unchanged: a config without `backend` uses `vz` on macOS, `hyperv` on Windows and `qemu` on Linux. `backroom list`, `status`, `exec` and the rest find the backend that owns a VM by name.
 

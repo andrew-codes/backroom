@@ -35,6 +35,13 @@ type Manifest struct {
 	// seeds each VM, for images whose boot entries live in NVRAM. When empty,
 	// a fresh store from the QEMU installation is used.
 	UEFIVars string `json:"uefi_vars,omitempty"`
+	// TPM says whether the qemu driver gives a Windows arm64 guest a software
+	// TPM 2.0. Unset means "when the accelerator can": every accelerator but
+	// hvf, which cannot map the TPM's MMIO region on Apple silicon (QEMU
+	// fails with HV_BAD_ARGUMENT). False never adds one. True on hvf is an
+	// error. An image installed without a TPM, as the Packer build does, boots
+	// without one; the consequence is that the guest has no TPM.
+	TPM *bool `json:"tpm,omitempty"`
 	// Kernel and Initrd enable direct kernel boot. Kernel is optional when
 	// Disk is bootable on its own.
 	Kernel  string `json:"kernel,omitempty"`
@@ -104,6 +111,9 @@ func (m *Manifest) validate(dir string) error {
 	}
 	if m.UEFIVars != "" && m.Arch != "arm64" {
 		return errors.New("uefi_vars is only supported for arm64 images")
+	}
+	if m.TPM != nil && (m.GuestOS() != OSWindows || m.Arch != "arm64") {
+		return errors.New("tpm is only supported for arm64 Windows images")
 	}
 	if m.Kernel == "" && m.Disk == "" {
 		return errors.New("one of kernel or disk is required")

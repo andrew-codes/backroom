@@ -350,3 +350,11 @@ func TestCommitTagAndHas(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestManifestTPMOnlyForArm64Windows(t *testing.T) {
+	no := false
+	m := &Manifest{Schema: 1, Arch: "amd64", OS: OSWindows, Disk: "d", DiskFormat: "qcow2", TPM: &no}
+	if err := m.validate(t.TempDir()); err == nil || !strings.Contains(err.Error(), "tpm") {
+		t.Errorf("amd64 tpm err = %v", err)
+	}
+}

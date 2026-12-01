@@ -33,12 +33,15 @@ func TestConfigWindowsGuestOnMac(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	b := r.Backends[0]
-	for _, n := range []string{"swtpm", "uefi-firmware", "qemu-system-aarch64", "qemu-img", "image", "image-backend"} {
+	for _, n := range []string{"uefi-firmware", "qemu-system-aarch64", "qemu-img", "image", "image-backend"} {
 		if c := find(t, b, n); c.Status != StatusOK || !c.Required {
 			t.Errorf("%s = %+v", n, c)
 		}
 	}
 	for _, c := range b.Checks {
+		if c.Name == "swtpm" {
+			t.Error("hvf attaches no TPM, so a Mac does not need swtpm")
+		}
 		if c.Name == "packer" || c.Name == "rosetta" {
 			t.Errorf("host-wide extra %s leaked into the config report", c.Name)
 		}
@@ -56,18 +59,16 @@ func TestConfigAMD64WindowsGuestNeedsNoSwtpm(t *testing.T) {
 }
 
 func TestConfigWindowsGuestNeedsSwtpmAndUEFI(t *testing.T) {
-	h := darwinHost()
-	delete(h.tools, "swtpm")
-	h.uefi = false
+	h := &fakeHost{os: "linux", arch: "arm64", tools: tools("qemu-system-aarch64", "qemu-img")}
 	r := RunConfig(context.Background(), h, cfgFor("qemu"), bundle("windows", "arm64", "qcow2", false))
 	b := r.Backends[0]
 	if r.Ready || b.Ready {
 		t.Fatalf("ready: %+v", r)
 	}
-	if c := find(t, b, "swtpm"); c.Status != StatusFail || c.Hint != "brew install swtpm" {
+	if c := find(t, b, "swtpm"); c.Status != StatusFail || !strings.Contains(c.Hint, "install swtpm") {
 		t.Errorf("swtpm = %+v", c)
 	}
-	if c := find(t, b, "uefi-firmware"); c.Status != StatusFail || !strings.Contains(c.Hint, "brew install qemu") {
+	if c := find(t, b, "uefi-firmware"); c.Status != StatusFail {
 		t.Errorf("uefi = %+v", c)
 	}
 }
@@ -408,5 +409,18 @@ func TestConfigUTM(t *testing.T) {
 	r = RunConfig(ctx, &fakeHost{os: "linux", arch: "amd64"}, cfgFor("utm"), bundle("", "amd64", "qcow2", false))
 	if r.Ready || find(t, r.Backends[0], "backend-available").Status != StatusFail {
 		t.Errorf("%+v", r)
+	}
+}
+
+func TestConfigWindowsGuestWithoutTPMNeedsNoSwtpm(t *testing.T) {
+	no := false
+	h := &fakeHost{os: "linux", arch: "arm64", tools: tools("qemu-system-aarch64", "qemu-img"), uefi: true}
+	img := bundle("windows", "arm64", "qcow2", false)
+	img.Manifest.TPM = &no
+	r := RunConfig(context.Background(), h, cfgFor("qemu"), img)
+	for _, c := range r.Backends[0].Checks {
+		if c.Name == "swtpm" {
+			t.Error("tpm: false must not require swtpm")
+		}
 	}
 }

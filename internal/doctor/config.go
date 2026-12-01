@@ -211,7 +211,9 @@ func checkQEMUFor(ctx context.Context, h Host, m *image.Manifest) []Check {
 	if m == nil {
 		return checks
 	}
-	if m.GuestOS() == image.OSWindows && m.Arch == "arm64" {
+	// A Mac runs the guest under hvf, which cannot attach a TPM, so swtpm is
+	// not needed there. Elsewhere it is, unless the image opts out.
+	if m.GuestOS() == image.OSWindows && m.Arch == "arm64" && h.OS() != "darwin" && (m.TPM == nil || *m.TPM) {
 		checks = append(checks, tool(h, "swtpm", swtpmHint(h)))
 	}
 	if m.Arch == "arm64" && (m.GuestOS() == image.OSWindows || m.Kernel == "") {

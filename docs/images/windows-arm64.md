@@ -5,7 +5,7 @@ order: 5
 
 # Windows 11 ARM64 on a Mac
 
-backroom can run a Windows 11 for ARM guest on an Apple silicon Mac. Apple's Virtualization framework cannot run Windows, so these guests use the [QEMU backend](../backends/index.md) with the Hypervisor.framework accelerator (`hvf`). The guest boots UEFI with a software TPM, is headless, and never takes focus or moves the cursor on the Mac.
+backroom can run a Windows 11 for ARM guest on an Apple silicon Mac. Apple's Virtualization framework cannot run Windows, so these guests use the [QEMU backend](../backends/index.md) with the Hypervisor.framework accelerator (`hvf`). The guest boots UEFI without a TPM (see [No TPM on a Mac](#no-tpm-on-a-mac)), is headless, and never takes focus or moves the cursor on the Mac.
 
 backroom does not ship or download Windows. You supply a Windows 11 ARM64 ISO or a ready disk that you are licensed to use. Images stay on your machine.
 
@@ -25,7 +25,7 @@ You can build such a disk from your own ISO with the scripted flow below, or bri
 brew install qemu swtpm
 ```
 
-`qemu` provides `qemu-system-aarch64`, `qemu-img` and the UEFI firmware. `swtpm` is the software TPM that Windows 11 requires. Check them:
+`qemu` provides `qemu-system-aarch64`, `qemu-img` and the UEFI firmware. `swtpm` is only needed by a guest that runs on a host where QEMU can attach a TPM; on a Mac it is not used (see [No TPM on a Mac](#no-tpm-on-a-mac)). Check them:
 
 ```sh
 qemu-system-aarch64 --version && qemu-img --version && swtpm --version
@@ -259,10 +259,18 @@ backroom screenshot win-test --file win.png
 backroom down
 ```
 
-- `up` starts `swtpm` and QEMU and returns when the guest agent answers. Windows boots slowly: the default wait is 10 minutes. Change it with `BACKROOM_BOOT_TIMEOUT=20m`.
+- `up` starts QEMU and returns when the guest agent answers. Windows boots slowly: the default wait is 10 minutes. Change it with `BACKROOM_BOOT_TIMEOUT=20m`.
 - The guest needs at least 2GiB of memory.
 - Screenshots capture the guest's display (a `ramfb` framebuffer) through QEMU, so the Mac's screen is untouched.
 - `down` powers the guest off like pulling the plug and removes the VM.
+
+## No TPM on a Mac
+
+A Windows guest on a Mac runs without a TPM. QEMU cannot attach one under `hvf` on Apple silicon: it fails with `qemu-system-aarch64: -device tpm-tis-device,tpmdev=tpm0: Error: ret = HV_BAD_ARGUMENT (0xfae94003, at ../accel/hvf/hvf-all.c:123)`, because Hypervisor.framework cannot map the device's small MMIO region on 16K-page hosts. The Packer build installs Windows without a TPM (the answer file bypasses the check), so the image does not expect one.
+
+The consequence is that the guest has no TPM: BitLocker device encryption, Windows Hello with TPM-backed keys and anything else that needs one are unavailable. That does not matter for an ephemeral test guest.
+
+The bundle's `manifest.json` can say this explicitly with `"tpm": false`. Without the field, backroom picks no TPM under `hvf` and a swtpm-backed TPM 2.0 elsewhere (`kvm`, `tcg`). `"tpm": true` is refused under `hvf` with a clear error; it is for an image that must have one, run on a host that can.
 
 ## Test it with a real image
 

@@ -60,6 +60,10 @@ func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, manifes
 	if manifest.GuestOS() != image.OSWindows {
 		return nil
 	}
+	useTPM, err := windowsTPM(manifest, m.Accel)
+	if err != nil || !useTPM {
+		return err
+	}
 	if launchTPM {
 		if err := b.startSwtpm(ctx, dir); err != nil {
 			return err
@@ -67,6 +71,20 @@ func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, manifes
 	}
 	m.TPMSocket = filepath.Join(dir, tpmSocket)
 	return nil
+}
+
+// windowsTPM says whether a Windows arm64 guest gets a software TPM. The
+// manifest's tpm field decides; unset means yes unless the accelerator is hvf,
+// where QEMU cannot realize tpm-tis-device on Apple silicon (HV_BAD_ARGUMENT
+// from the 4K MMIO region on 16K host pages).
+func windowsTPM(manifest *image.Manifest, accel string) (bool, error) {
+	if manifest.TPM == nil {
+		return accel != qemu.AccelHVF, nil
+	}
+	if *manifest.TPM && accel == qemu.AccelHVF {
+		return false, errors.New("the image asks for a TPM (tpm: true) but QEMU cannot attach one under hvf on Apple silicon; remove tpm from the image manifest")
+	}
+	return *manifest.TPM, nil
 }
 
 // startSwtpm launches the software TPM 2.0 for the VM. It daemonizes and
