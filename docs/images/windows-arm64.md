@@ -263,6 +263,7 @@ backroom down
 - The guest needs at least 2GiB of memory.
 - Screenshots capture the guest's display (a `ramfb` framebuffer) through QEMU, so the Mac's screen is untouched.
 - `down` powers the guest off like pulling the plug and removes the VM.
+- The agent writes its start, open and error messages to `C:\backroom\agent.log` in the guest. If `exec` misbehaves, read that file (for example from the guest's console) and attach it to the bug report. An image built before the agent opened its port for overlapped I/O (decision 0043) answers `up` but never returns from `exec`; rebuild the image with the current agent.
 
 ## No TPM on a Mac
 

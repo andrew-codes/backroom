@@ -15,15 +15,30 @@ import (
 
 func main() {
 	dev := flag.String("dev", `\\.\COM1`, "serial port connected to the host")
+	logPath := flag.String("log", "", "append the agent's lifecycle messages to this file (the scheduled task has no console)")
 	flag.Parse()
+	logf := func(format string, args ...any) {
+		fmt.Fprintln(os.Stderr, "backroom-agent:", fmt.Sprintf(format, args...))
+	}
+	if *logPath != "" {
+		lf, err := os.OpenFile(*logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // path chosen by the image
+		if err == nil {
+			defer func() { _ = lf.Close() }()
+			logf = func(format string, args ...any) {
+				fmt.Fprintln(lf, time.Now().Format(time.RFC3339), fmt.Sprintf(format, args...))
+			}
+		}
+	}
+	logf("starting, serving %s", *dev)
 	for {
 		f, err := agent.OpenSerial(*dev)
 		if err == nil {
+			logf("opened %s", *dev)
 			err = agent.Serve(context.Background(), f)
 			_ = f.Close()
 		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "backroom-agent:", err)
+			logf("%v", err)
 			time.Sleep(time.Second)
 			continue
 		}

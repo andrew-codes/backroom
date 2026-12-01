@@ -19,7 +19,7 @@ Copy-Item -Path $AgentPath -Destination (Join-Path $dest 'backroom-agent.exe') -
 Copy-Item -Path (Join-Path $PSScriptRoot '*.ps1') -Destination $dest -Force
 
 # The qemu driver's agent channel is a virtio-serial port; the remote drivers use COM1.
-$agentArgs = if ($Channel -eq 'com1') { '-dev \\.\COM1' } else { '-dev \\.\Global\org.backroom.agent.0' }
+$agentArgs = if ($Channel -eq 'com1') { '-dev \\.\COM1 -log C:\backroom\agent.log' } else { '-dev \\.\Global\org.backroom.agent.0 -log C:\backroom\agent.log' }
 $action = New-ScheduledTaskAction -Execute (Join-Path $dest 'backroom-agent.exe') -Argument $agentArgs
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
