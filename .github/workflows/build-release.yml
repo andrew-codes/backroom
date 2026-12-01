@@ -1,0 +1,110 @@
+name: Build release
+
+# Reusable workflow: build the six cross-compile targets plus the ad-hoc signed
+# macOS helpers, package them with a SHA-256 checksums file, and either attach
+# them to a release or keep them as a workflow artifact. Called by release.yml
+# (a published release or a manual run) and by draft-release.yml (every merge
+# to main). See docs/contributing/releases.md.
+#
+# The caller job must grant contents: write, id-token: write and
+# attestations: write.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: >-
+          Tag of the release the archives are for, for example v0.1.0. The
+          archives are named after it. Empty is a dry run: nothing is attached
+          to a release and the archives are kept as a workflow artifact.
+        type: string
+        default: ""
+      draft-release-id:
+        description: >-
+          ID of a draft release. When set, every asset already on the draft is
+          replaced by the new archives, and nothing is touched if the release
+          has been published in the meantime. When empty, the archives are
+          uploaded to the release named by tag, overwriting same-named assets.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build and package
+    # macOS because backroom-vzhost links Apple's Virtualization framework (cgo).
+    # The other five targets are pure Go and cross-compile on any host.
+    runs-on: macos-latest
+    permissions:
+      contents: write # upload assets to the release
+      id-token: write # keyless signing identity for the attestation
+      attestations: write # store the attestation for the archives
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve version
+        id: version
+        env:
+          RELEASE_TAG_NAME: ${{ inputs.tag }}
+        run: sh scripts/release-version.sh
+
+      - name: Cross-compile the six targets
+        run: make build-all VERSION="${{ steps.version.outputs.version }}"
+
+      # Ad-hoc signed with the virtualization entitlement, no secrets needed.
+      # Not notarized: see docs/contributing/releases.md.
+      - name: Build and ad-hoc sign the macOS helpers
+        run: make build-vz VERSION="${{ steps.version.outputs.version }}"
+
+      - name: Package archives and checksums
+        run: sh scripts/package-release.sh "${{ steps.version.outputs.version }}" bin dist
+
+      - name: Smoke-test the macOS archive
+        run: |
+          tar -xzf "dist/backroom_${{ steps.version.outputs.version }}_darwin_arm64.tar.gz" -C "$RUNNER_TEMP"
+          dir="$RUNNER_TEMP/backroom_${{ steps.version.outputs.version }}_darwin_arm64"
+          "$dir/backroom" version | tee "$RUNNER_TEMP/version.txt"
+          grep -q "backroom ${{ steps.version.outputs.version }} " "$RUNNER_TEMP/version.txt"
+          codesign --verify --verbose "$dir/backroom-vzhost" "$dir/backroom-agent"
+          codesign -d --entitlements - "$dir/backroom-vzhost" 2>&1 | grep -q com.apple.security.virtualization
+
+      - name: Verify checksums
+        working-directory: dist
+        run: shasum -a 256 -c checksums.txt
+
+      # Keyless build provenance for each archive, verifiable with
+      # `gh attestation verify <archive> --repo andrew-codes/backroom`. It needs
+      # no secrets, so draft builds are attested too.
+      - name: Attest the archives
+        if: steps.version.outputs.should_publish == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/backroom_*
+
+      - name: Upload assets to the release
+        if: steps.version.outputs.should_publish == 'true' && inputs.draft-release-id == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Replace the assets on the draft release
+        if: steps.version.outputs.should_publish == 'true' && inputs.draft-release-id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_RELEASE_ID: ${{ inputs.draft-release-id }}
+        run: sh scripts/replace-draft-assets.sh "$DRAFT_RELEASE_ID" dist
+
+      - name: Keep the archives from a manual run
+        if: steps.version.outputs.should_publish != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dry-run
+          path: dist/*
+          retention-days: 7

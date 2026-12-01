@@ -5,15 +5,32 @@ order: 2
 
 # Releases
 
-backroom uses semantic versioning and publishes from GitHub releases. The first release is `v0.1.0`. A merged pull request keeps a draft release up to date. A person publishing that draft builds the binaries and uploads them to it.
+backroom uses semantic versioning and publishes from GitHub releases. The first release is `v0.1.0`. A merged pull request keeps a draft release up to date and attaches the latest build to it. A person publishing that draft builds the final binaries and uploads them to the release.
 
 ## How the pieces fit
 
 1. **Label every pull request.** `.github/workflows/ensure-pr-release-label.yml` runs on each pull request, creates any missing release labels, applies a label from the branch name or title where it can, and fails the check `require a version-resolvable label` until the pull request has one. It never checks out or runs the pull request's code, so it is safe on forks.
-2. **Merge to `main`.** `.github/workflows/draft-release.yml` runs release-drafter, which creates or updates one draft release with the next version, the tag and the notes. Nothing is built or published at this point.
+2. **Merge to `main`.** `.github/workflows/draft-release.yml` runs release-drafter, which creates or updates one draft release with the next version, the tag and the notes. It then builds the binaries and replaces the assets on that draft (see [Draft builds](#draft-builds)). Nothing is published at this point.
 3. **Publish the draft.** Edit the draft on the Releases page if you want to, then publish it. `.github/workflows/release.yml` runs on the published release.
-4. **Build and upload.** The workflow takes the version from the release tag, builds the binaries, packages them and uploads the archives and `checksums.txt` to that release.
+4. **Build and upload.** The workflow takes the version from the release tag, builds the binaries, packages them and uploads the archives and `checksums.txt` to that release, overwriting the draft's assets. It never reads them, so publishing does not depend on the draft build.
 5. **Update the Homebrew tap.** After the upload, the `homebrew` job regenerates `Formula/backroom.rb` in `andrew-codes/homebrew-tap` from the release's `checksums.txt` and pushes it to the tap's default branch. It is skipped when the secret below is not set.
+
+## Draft builds
+
+After each merge to `main`, `draft-release.yml` calls the reusable `.github/workflows/build-release.yml` once release-drafter has finished. `release.yml` calls the same workflow, so a draft build and a final build use identical build, packaging, smoke-test and checksum steps. The draft build:
+
+- names the archives after the draft's version, for example `backroom_0.1.1_linux_amd64.tar.gz`, and the binaries report that version. It is an unreleased build of the merged commit, not a release;
+- deletes every asset already on the draft before uploading, so only the latest build remains, even when a merge changes the version and with it every archive name;
+- leaves the release alone if it was published while the build ran, so it can never overwrite final assets (`scripts/replace-draft-assets.sh`);
+- attests the archives like a final release does. That needs no secrets, so it works the same;
+- never updates the Homebrew tap.
+
+Only people with write access to the repository can see or download the assets of a draft release. Anyone else cannot reach them. Ways to share a build more widely, none of which are set up:
+
+- the macOS build job could also upload the archives as a workflow run artifact. Downloading one needs a GitHub login, but not write access, and artifacts expire;
+- a rolling pre-release (for example a `nightly` tag moved on each merge) is public and downloadable without a login, at the cost of a second, public release stream next to the drafts.
+
+A published release is unaffected: `release.yml` rebuilds everything and uploads with `--clobber`, so the final assets replace the draft ones.
 
 ## Labels and version bumps
 
@@ -103,8 +120,9 @@ The workflows cannot run in full before they are merged. After changing them:
 
 1. Open a pull request without a release label. Check that the autolabeler applies one, or that the `require a version-resolvable label` check fails until you add one.
 2. Merge it and check the draft release on the Releases page: version, tag and notes.
-3. Publish the draft.
-4. Check that the `Release` workflow succeeds and the release has the six archives and `checksums.txt`, and that `backroom version` from an archive prints the release version.
-5. Check that the tap has a new commit for the release and that `brew update && brew upgrade backroom` installs it.
+3. Check that the `Draft release` workflow's `build draft assets` job succeeded and that the draft carries exactly the six archives and `checksums.txt` for the draft's version.
+4. Publish the draft.
+5. Check that the `Release` workflow succeeds and the release has the six archives and `checksums.txt`, and that `backroom version` from an archive prints the release version.
+6. Check that the tap has a new commit for the release and that `brew update && brew upgrade backroom` installs it.
 
 You can run the `Release` workflow by hand from the Actions tab. It builds and packages everything and attaches the archives to the run as an artifact, and it never touches a release. Locally, `make test-release-scripts` (also part of `make test` and run in CI) tests the version resolution, and `make build-all build-vz VERSION=0.0.0-test` followed by `sh scripts/package-release.sh 0.0.0-test bin dist` builds the same archives on an Apple silicon Mac.
