@@ -24,6 +24,15 @@ Early. On Linux, backroom runs real VMs: `up`, `status`, `ls`, `exec`, `run`, `s
 - [Config versus image](docs/concepts/config-versus-image.md): why the definition and the image are kept apart.
 - [AGENTS.md](AGENTS.md): instructions for coding agents working on this repo.
 
+## Install
+
+On macOS and Linux, install from the Homebrew tap. It is updated on every release. See [Releases](docs/contributing/releases.md#homebrew) for details.
+
+```sh
+brew tap andrew-codes/tap
+brew install backroom
+```
+
 ## Quick start
 
 ```sh

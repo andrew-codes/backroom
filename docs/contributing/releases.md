@@ -13,6 +13,7 @@ backroom uses semantic versioning and publishes from GitHub releases. The first 
 2. **Merge to `main`.** `.github/workflows/draft-release.yml` runs release-drafter, which creates or updates one draft release with the next version, the tag and the notes. Nothing is built or published at this point.
 3. **Publish the draft.** Edit the draft on the Releases page if you want to, then publish it. `.github/workflows/release.yml` runs on the published release.
 4. **Build and upload.** The workflow takes the version from the release tag, builds the binaries, packages them and uploads the archives and `checksums.txt` to that release.
+5. **Update the Homebrew tap.** After the upload, the `homebrew` job regenerates `Formula/backroom.rb` in `andrew-codes/homebrew-tap` from the release's `checksums.txt` and pushes it to the tap's default branch. It is skipped when the secret below is not set.
 
 ## Labels and version bumps
 
@@ -68,6 +69,34 @@ The Windows binaries are unsigned, so SmartScreen warns on first run. Choose Mor
 
 Apple Developer ID signing with notarization, and Windows Authenticode signing, are not set up. Add them when more people install backroom; both need paid certificates and repository secrets.
 
+## Homebrew
+
+backroom is installed through the shared tap `andrew-codes/homebrew-tap` as the formula `backroom`, on macOS and Linux:
+
+```sh
+brew tap andrew-codes/tap
+brew install backroom
+brew upgrade backroom
+```
+
+`.github/workflows/homebrew-tap.yml` is a reusable workflow (`workflow_call`) that writes the formula. `release.yml` calls it after the build job, only for a published release, never for a manual run. It downloads `checksums.txt` from the release, writes one `url` and `sha256` per darwin and linux archive (amd64 and arm64), clones the tap, commits `Formula/backroom.rb` and pushes. The formula installs `backroom`, plus `backroom-vzhost` and `backroom-agent` where the archive has them, which today is only `darwin_arm64`. Windows archives are not part of the formula.
+
+### The tap token
+
+The push needs a token that can write to the tap, which the default `GITHUB_TOKEN` cannot do for another repository. Create a fine-grained personal access token and store it as the repository secret **`HOMEBREW_TAP_TOKEN`** in `andrew-codes/backroom`:
+
+- Resource owner: `andrew-codes`.
+- Repository access: only `andrew-codes/homebrew-tap`.
+- Repository permission: **Contents: Read and write**. Nothing else is needed.
+
+Without the secret the job logs a notice and succeeds, so releases still ship. Add the secret and re-run the `Release` workflow from the release (or edit `Formula/backroom.rb` by hand in the tap) to catch up.
+
+### Reusing it for another tool
+
+Another repository calls the same workflow with its own name, description, homepage, license and binaries, and passes its own `HOMEBREW_TAP_TOKEN`. The header of `homebrew-tap.yml` has a worked example. The only requirements are release archives named `<name>_<version>_<os>_<arch>.tar.gz` with one top-level folder and a `checksums.txt` next to them.
+
+Before the first release the tap holds a placeholder formula that is disabled. The first published release replaces it with a working one, so no URL or checksum is ever written by hand.
+
 ## Check a pipeline change
 
 The workflows cannot run in full before they are merged. After changing them:
@@ -76,5 +105,6 @@ The workflows cannot run in full before they are merged. After changing them:
 2. Merge it and check the draft release on the Releases page: version, tag and notes.
 3. Publish the draft.
 4. Check that the `Release` workflow succeeds and the release has the six archives and `checksums.txt`, and that `backroom version` from an archive prints the release version.
+5. Check that the tap has a new commit for the release and that `brew update && brew upgrade backroom` installs it.
 
 You can run the `Release` workflow by hand from the Actions tab. It builds and packages everything and attaches the archives to the run as an artifact, and it never touches a release. Locally, `make test-release-scripts` (also part of `make test` and run in CI) tests the version resolution, and `make build-all build-vz VERSION=0.0.0-test` followed by `sh scripts/package-release.sh 0.0.0-test bin dist` builds the same archives on an Apple silicon Mac.

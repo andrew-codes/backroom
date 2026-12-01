@@ -1,0 +1,201 @@
+name: Update Homebrew tap
+
+# Reusable workflow: regenerate a formula in a Homebrew tap from a published
+# release's checksums file and push it to the tap. Nothing here is specific to
+# backroom, so another tool can call it with its own inputs:
+#
+#   jobs:
+#     homebrew:
+#       uses: andrew-codes/backroom/.github/workflows/homebrew-tap.yml@main
+#       with:
+#         tag: ${{ github.event.release.tag_name }}
+#         name: mytool
+#         desc: What mytool does
+#         homepage: https://github.com/andrew-codes/mytool
+#         license: MIT
+#       secrets:
+#         tap-token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+#
+# The release must carry <archive-prefix>_<version>_<os>_<arch>.tar.gz archives
+# (darwin and linux, amd64 and arm64) and a checksums.txt with their SHA-256
+# sums, each archive holding one top-level folder. Targets missing from the
+# checksums are left out of the formula.
+#
+# Skips cleanly, without failing the release, when the tap token secret is not
+# set. The secret is only ever read through the environment of the push step.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag, for example v0.1.0. The formula version is the tag without the leading v.
+        type: string
+        required: true
+      name:
+        description: Formula name, lower case with hyphens. The class name is derived from it.
+        type: string
+        required: true
+      desc:
+        description: One-line formula description.
+        type: string
+        required: true
+      homepage:
+        description: Project homepage.
+        type: string
+        required: true
+      license:
+        description: SPDX license identifier.
+        type: string
+        required: true
+      binaries:
+        description: Space-separated executables to install into bin. The first is required; the others are installed only where the archive carries them.
+        type: string
+        default: ""
+      archive-prefix:
+        description: Archive name prefix. Defaults to the formula name.
+        type: string
+        default: ""
+      version-command:
+        description: Argument that makes the main binary print its version, used by the formula test.
+        type: string
+        default: --version
+      tap-repo:
+        description: Tap repository, owner/name.
+        type: string
+        default: andrew-codes/homebrew-tap
+      source-repo:
+        description: Repository that holds the release. Defaults to the calling repository.
+        type: string
+        default: ""
+    secrets:
+      tap-token:
+        description: Token with write access to the tap repository.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: update ${{ inputs.tap-repo }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate the formula
+        id: generate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          NAME: ${{ inputs.name }}
+          DESC: ${{ inputs.desc }}
+          HOMEPAGE: ${{ inputs.homepage }}
+          LICENSE_ID: ${{ inputs.license }}
+          BINARIES: ${{ inputs.binaries }}
+          ARCHIVE_PREFIX: ${{ inputs.archive-prefix }}
+          VERSION_COMMAND: ${{ inputs.version-command }}
+          SOURCE_REPO: ${{ inputs.source-repo || github.repository }}
+        run: |
+          set -eu
+          : "${BINARIES:=$NAME}"
+          : "${ARCHIVE_PREFIX:=$NAME}"
+          version=${TAG#v}
+          main=${BINARIES%% *}
+          # backroom-vz-host style names become BackroomVzHost.
+          class=$(printf '%s' "$NAME" | awk -F'[-_]' '{ for (i = 1; i <= NF; i++) printf "%s%s", toupper(substr($i, 1, 1)), substr($i, 2) }')
+
+          mkdir -p "$RUNNER_TEMP/formula"
+          gh release download "$TAG" --repo "$SOURCE_REPO" --pattern checksums.txt --dir "$RUNNER_TEMP/formula" --clobber
+          sums="$RUNNER_TEMP/formula/checksums.txt"
+          out="$RUNNER_TEMP/formula/$NAME.rb"
+
+          # Print one `url`/`sha256` pair for a target, or nothing when the
+          # release has no archive for it.
+          target() {
+            archive="${ARCHIVE_PREFIX}_${version}_$1_$2.tar.gz"
+            sha=$(awk -v f="$archive" '$2 == f || $2 == "*" f { print $1 }' "$sums")
+            [ -n "$sha" ] || return 0
+            printf '%s\n' "$sha" | grep -Eq '^[0-9a-f]{64}$' || { echo "bad checksum for $archive" >&2; exit 1; }
+            printf '      url "https://github.com/%s/releases/download/%s/%s"\n' "$SOURCE_REPO" "$TAG" "$archive"
+            printf '      sha256 "%s"\n' "$sha"
+          }
+          # Print a Homebrew on_<os> block holding the per-arch pairs.
+          block() {
+            arm=$(target "$1" arm64)
+            intel=$(target "$1" amd64)
+            [ -n "$arm$intel" ] || return 0
+            hbos=linux
+            [ "$1" = darwin ] && hbos=macos
+            printf '  on_%s do\n' "$hbos"
+            [ -z "$arm" ] || printf '    on_arm do\n%s\n    end\n' "$arm"
+            [ -z "$intel" ] || printf '    on_intel do\n%s\n    end\n' "$intel"
+            printf '  end\n\n'
+          }
+
+          {
+            printf '# Generated by the release workflow of %s. Do not edit by hand.\n' "$SOURCE_REPO"
+            printf 'class %s < Formula\n' "$class"
+            printf '  desc "%s"\n' "$DESC"
+            printf '  homepage "%s"\n' "$HOMEPAGE"
+            printf '  version "%s"\n' "$version"
+            printf '  license "%s"\n\n' "$LICENSE_ID"
+            block darwin
+            block linux
+            printf '  def install\n'
+            printf '    bin.install "%s"\n' "$main"
+            for b in ${BINARIES#"$main"}; do
+              printf '    bin.install "%s" if File.exist?("%s")\n' "$b" "$b"
+            done
+            printf '  end\n\n'
+            printf '  test do\n'
+            printf '    assert_match version.to_s, shell_output("#{bin}/%s %s")\n' "$main" "$VERSION_COMMAND"
+            printf '  end\n'
+            printf 'end\n'
+          } >"$out"
+
+          if ! grep -q 'sha256 "' "$out"; then
+            echo "no darwin or linux archive for $version in $SOURCE_REPO checksums.txt" >&2
+            exit 1
+          fi
+          cat "$out"
+          echo "path=$out" >>"$GITHUB_OUTPUT"
+
+      - name: Push the formula to the tap
+        env:
+          TAP_TOKEN: ${{ secrets.tap-token }}
+          TAP_REPO: ${{ inputs.tap-repo }}
+          NAME: ${{ inputs.name }}
+          TAG: ${{ inputs.tag }}
+          FORMULA: ${{ steps.generate.outputs.path }}
+        run: |
+          set -eu
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::No tap token secret was passed; skipping the Homebrew tap update."
+            exit 0
+          fi
+          echo "::add-mask::$TAP_TOKEN"
+          # The token goes in an http header for this one process tree, never
+          # into the remote URL or the clone's config.
+          auth=$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$auth"
+          git_tap() { git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" "$@"; }
+
+          dir="$RUNNER_TEMP/tap"
+          git_tap clone --depth 1 "https://github.com/$TAP_REPO.git" "$dir"
+          git -C "$dir" config user.name "github-actions[bot]"
+          git -C "$dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p "$dir/Formula"
+          cp "$FORMULA" "$dir/Formula/$NAME.rb"
+          git -C "$dir" add "Formula/$NAME.rb"
+          if git -C "$dir" diff --cached --quiet; then
+            echo "Formula/$NAME.rb already matches $TAG; nothing to push."
+            exit 0
+          fi
+          git -C "$dir" commit -q -m "$NAME $TAG"
+          # Another tool's release may push to the tap at the same moment.
+          branch=$(git -C "$dir" symbolic-ref --short HEAD)
+          for attempt in 1 2 3; do
+            if git_tap -C "$dir" push origin "$branch"; then
+              exit 0
+            fi
+            git_tap -C "$dir" pull -q --rebase origin "$branch"
+          done
+          echo "could not push to $TAP_REPO after 3 attempts" >&2
+          exit 1
