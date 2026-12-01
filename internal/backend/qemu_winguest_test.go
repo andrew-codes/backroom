@@ -130,27 +130,39 @@ func TestWindowsStartRunsSwtpmAndQEMU(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// No swtpm, no TPM, no Windows 11.
-	fakeBin(t, "qemu-system-aarch64", `exit 0`)
-	t.Setenv("PATH", filepath.Dir(mustLook(t, "qemu-system-aarch64"))+string(os.PathListSeparator)+"/usr/bin:/bin")
-	if err := b.Start(ctx, "win"); err == nil || !strings.Contains(err.Error(), "swtpm not found") {
-		t.Fatalf("Start err = %v", err)
-	}
-
-	// swtpm starts, then qemu fails: the TPM must not be left running.
-	argLog := filepath.Join(t.TempDir(), "swtpm.args")
-	fakeSwtpm(t, argLog)
-	fakeBin(t, "qemu-system-aarch64", `echo bad-machine >&2; exit 1`)
-	if err := b.Start(ctx, "win"); err == nil || !strings.Contains(err.Error(), "bad-machine") {
-		t.Fatalf("Start err = %v", err)
-	}
-	args, _ := os.ReadFile(argLog)
-	for _, want := range []string{"socket", "--tpm2", "--terminate", "--tpmstate dir=" + filepath.Join(dir, "tpm"), "--ctrl type=unixio,path=" + filepath.Join(dir, "tpm.sock")} {
-		if !strings.Contains(string(args), want) {
-			t.Errorf("swtpm args missing %q: %s", want, args)
+	if detectAccel(qemu.ArchARM64) == qemu.AccelHVF {
+		// hvf cannot attach a TPM: no swtpm is needed or started.
+		fakeBin(t, "qemu-system-aarch64", `echo bad-machine >&2; exit 1`)
+		t.Setenv("PATH", filepath.Dir(mustLook(t, "qemu-system-aarch64"))+string(os.PathListSeparator)+"/usr/bin:/bin")
+		if err := b.Start(ctx, "win"); err == nil || !strings.Contains(err.Error(), "bad-machine") || strings.Contains(err.Error(), "swtpm") {
+			t.Fatalf("Start err = %v", err)
 		}
+		if _, err := os.Stat(filepath.Join(dir, swtpmPID)); err == nil {
+			t.Error("hvf guest must not start swtpm")
+		}
+	} else {
+		// No swtpm, no TPM, no Windows 11.
+		fakeBin(t, "qemu-system-aarch64", `exit 0`)
+		t.Setenv("PATH", filepath.Dir(mustLook(t, "qemu-system-aarch64"))+string(os.PathListSeparator)+"/usr/bin:/bin")
+		if err := b.Start(ctx, "win"); err == nil || !strings.Contains(err.Error(), "swtpm not found") {
+			t.Fatalf("Start err = %v", err)
+		}
+
+		// swtpm starts, then qemu fails: the TPM must not be left running.
+		argLog := filepath.Join(t.TempDir(), "swtpm.args")
+		fakeSwtpm(t, argLog)
+		fakeBin(t, "qemu-system-aarch64", `echo bad-machine >&2; exit 1`)
+		if err := b.Start(ctx, "win"); err == nil || !strings.Contains(err.Error(), "bad-machine") {
+			t.Fatalf("Start err = %v", err)
+		}
+		args, _ := os.ReadFile(argLog)
+		for _, want := range []string{"socket", "--tpm2", "--terminate", "--tpmstate dir=" + filepath.Join(dir, "tpm"), "--ctrl type=unixio,path=" + filepath.Join(dir, "tpm.sock")} {
+			if !strings.Contains(string(args), want) {
+				t.Errorf("swtpm args missing %q: %s", want, args)
+			}
+		}
+		assertSwtpmGone(t, dir)
 	}
-	assertSwtpmGone(t, dir)
 
 	// qemu that exits at once, without a pidfile.
 	fakeBin(t, "qemu-system-aarch64", `exit 0`)
@@ -268,5 +280,29 @@ func TestQEMURefusesWindowsAMD64(t *testing.T) {
 	_, err := b.Create(context.Background(), CreateSpec{Config: cfg, ImagePath: dir})
 	if !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "proxmox, libvirt and hyperv") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWindowsTPM(t *testing.T) {
+	yes, no := true, false
+	for _, c := range []struct {
+		name    string
+		tpm     *bool
+		accel   string
+		want    bool
+		wantErr bool
+	}{
+		{"default on tcg", nil, qemu.AccelTCG, true, false},
+		{"default on kvm", nil, qemu.AccelKVM, true, false},
+		{"default on hvf has none", nil, qemu.AccelHVF, false, false},
+		{"false on tcg", &no, qemu.AccelTCG, false, false},
+		{"false on hvf", &no, qemu.AccelHVF, false, false},
+		{"true on kvm", &yes, qemu.AccelKVM, true, false},
+		{"true on hvf is refused", &yes, qemu.AccelHVF, false, true},
+	} {
+		got, err := windowsTPM(&image.Manifest{TPM: c.tpm}, c.accel)
+		if got != c.want || (err != nil) != c.wantErr {
+			t.Errorf("%s: got %v, %v", c.name, got, err)
+		}
 	}
 }

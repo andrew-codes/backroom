@@ -40,7 +40,7 @@
 
 ## Run the Windows-on-Mac end-to-end test
 
-1. Needs an Apple silicon Mac, `brew install qemu swtpm`, and a Windows 11 ARM64 bundle you built (`images/windows-arm64/`, `docs/images/windows-arm64.md`). Never commit or download one.
+1. Needs an Apple silicon Mac, `brew install qemu`, and a Windows 11 ARM64 bundle you built (`images/windows-arm64/`, `docs/images/windows-arm64.md`). Never commit or download one.
 2. `BACKROOM_E2E_WINDOWS_IMAGE=/path/bundle.tar.gz go test ./internal/cli -run TestE2EWindowsGuestOnMac -v` (`internal/cli/e2e_windows_darwin_test.go`, `darwin && arm64` only).
 3. Skips without the variable; `BACKROOM_E2E_REQUIRE=1` turns a skip into a failure. There is no hosted CI job for it: hosted runners cannot run it and a self-hosted job must not be reachable from fork PRs (`agent-docs/runners.md`).
 
