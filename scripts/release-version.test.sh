@@ -19,6 +19,8 @@ check() { # name, expected output line, env assignments...
 
 check first-release "version=0.1.0 tag=v0.1.0 should_publish=true" GITHUB_EVENT_NAME=release RELEASE_TAG_NAME=v0.1.0
 check big-version "version=12.30.4 tag=v12.30.4 should_publish=true" GITHUB_EVENT_NAME=release RELEASE_TAG_NAME=v12.30.4
+check draft-on-push "version=0.2.0 tag=v0.2.0 should_publish=true" GITHUB_EVENT_NAME=push RELEASE_TAG_NAME=v0.2.0
+check draft-bad-tag "release-version: release tag 'main' is not vMAJOR.MINOR.PATCH" GITHUB_EVENT_NAME=push RELEASE_TAG_NAME=main
 check dispatch-dry-run "version=0.0.0-dev.abcdef1 tag=v0.0.0-dev.abcdef1 should_publish=false" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_SHA=abcdef1234567890
 check no-v "release-version: release tag '0.1.0' is not vMAJOR.MINOR.PATCH" GITHUB_EVENT_NAME=release RELEASE_TAG_NAME=0.1.0
 check prerelease "release-version: release tag 'v0.1.0-rc.1' is not vMAJOR.MINOR.PATCH" GITHUB_EVENT_NAME=release RELEASE_TAG_NAME=v0.1.0-rc.1

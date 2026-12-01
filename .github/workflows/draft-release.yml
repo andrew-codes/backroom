@@ -1,8 +1,10 @@
 name: Draft release
 
 # Every push to main (a merged pull request) creates or updates the draft
-# release. Nothing is built or published here: a person publishing the draft
-# is what triggers release.yml. See docs/contributing/releases.md.
+# release, then builds the binaries and replaces the assets on that draft so
+# the latest unreleased build can be tried. Nothing is published here: a person
+# publishing the draft is what triggers release.yml, which rebuilds everything
+# and does not depend on the draft assets. See docs/contributing/releases.md.
 on:
   push:
     branches: [main]
@@ -21,6 +23,9 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+      tag: ${{ steps.draft.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +54,7 @@ jobs:
           fi
 
       - name: Draft the first release (v0.1.0)
+        id: first
         if: steps.choose.outputs.first == 'true'
         uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
         with:
@@ -62,9 +68,37 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Draft the next release from merged pull requests
+        id: next
         if: steps.choose.outputs.first != 'true'
         uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
         with:
           config-name: release-drafter.yml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Hand the draft's id and tag to the build job, whichever step drafted it.
+      - name: Expose the draft
+        id: draft
+        env:
+          FIRST_ID: ${{ steps.first.outputs.id }}
+          FIRST_TAG: ${{ steps.first.outputs.tag_name }}
+          NEXT_ID: ${{ steps.next.outputs.id }}
+          NEXT_TAG: ${{ steps.next.outputs.tag_name }}
+        run: |
+          echo "id=${FIRST_ID:-$NEXT_ID}" >>"$GITHUB_OUTPUT"
+          echo "tag=${FIRST_TAG:-$NEXT_TAG}" >>"$GITHUB_OUTPUT"
+
+  # Attach the latest build to the draft. Assets on a draft are visible only to
+  # people with write access. No Homebrew tap update: that is for published
+  # releases only.
+  build-draft-assets:
+    name: build draft assets
+    needs: update-release-draft
+    permissions:
+      contents: write # replace assets on the draft release
+      id-token: write # keyless signing identity for the attestation
+      attestations: write # store the attestation for the archives
+    uses: ./.github/workflows/build-release.yml
+    with:
+      tag: ${{ needs.update-release-draft.outputs.tag }}
+      draft-release-id: ${{ needs.update-release-draft.outputs.id }}
