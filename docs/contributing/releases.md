@@ -97,7 +97,7 @@ brew install backroom
 brew upgrade backroom
 ```
 
-Newer Homebrew asks you to trust a third-party tap once before it loads formulas from it. `brew trust andrew-codes/tap` does that for every tool in the tap.
+The one-time `brew trust` step is explained in the install section of the README.
 
 `.github/workflows/homebrew-tap.yml` is a reusable workflow (`workflow_call`) that writes the formula. `release.yml` calls it after the build job, only for a published release, never for a manual run. It downloads `checksums.txt` from the release, writes one `url` and `sha256` per darwin and linux archive (amd64 and arm64), clones the tap, commits `Formula/backroom.rb` and pushes. The formula installs `backroom`, plus `backroom-vzhost` and `backroom-agent` where the archive has them, which today is only `darwin_arm64`. Windows archives are not part of the formula.
 
