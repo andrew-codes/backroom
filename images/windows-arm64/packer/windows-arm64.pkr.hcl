@@ -97,9 +97,10 @@ source "qemu" "windows_arm64" {
     // That is exactly the "Windows Boot Manager" entry Setup creates on the
     // system disk, so the restart after Setup's file copy fell into the UEFI
     // shell. Without a bootindex QEMU sends no boot order, edk2 keeps BootOrder
-    // as it is, and the installer ISO is still tried because firmware has an
-    // entry for every USB disk it finds (the BKSTARTUP disk fails fast with Not
-    // Found, then the ISO shows "Press any key to boot from CD or DVD").
+    // as it is. Firmware makes no entry for the Windows ISO (only one for the
+    // BKSTARTUP disk, which fails fast with Not Found), so the first boot lands
+    // in the UEFI shell and startup.nsh starts Setup from the ISO's boot image,
+    // where "Press any key to boot from CD or DVD" appears.
     ["-device", "usb-storage,drive=cdrom0"],
     ["-device", "usb-storage,drive=cdrom1"],
     ["-blockdev", "driver=file,node-name=virtio-win-file,filename=${var.virtio_iso_path},read-only=on"],
@@ -136,11 +137,12 @@ source "qemu" "windows_arm64" {
   // is installing. Setup restarts the VM several times. Setup writes a
   // "Windows Boot Manager" entry to the variable store pflash and puts it first
   // in BootOrder, and with no bootindex above, firmware keeps it, so every
-  // restart boots the installed Windows with no typing. startup.nsh on the
-  // BKSTARTUP disk and the \EFI\BOOT\BOOTAA64.EFI loader that the answer file
-  // copies are only a safety net for a restart that still lands in the shell.
-  // startup.nsh starts Setup from the ISO only if the prompt was missed before
-  // anything was installed.
+  // restart boots the installed Windows with no typing. The very first boot
+  // always lands in the UEFI shell, where startup.nsh on the BKSTARTUP disk
+  // starts Setup from the ISO (any of these key presses also ends the shell's
+  // five second countdown). The \EFI\BOOT\BOOTAA64.EFI loader that the answer
+  // file copies and the installed-Windows branch of startup.nsh are a safety
+  // net for a later restart that still lands in the shell.
   boot_wait    = "2s"
   boot_command = [join("", [for i in range(60) : "<up><wait500ms>"])]
 
