@@ -42,11 +42,28 @@ The label on the merged pull requests picks the bump. The highest one wins, and 
 | minor | `minor`, `new-feature`, `enhancement`, `performance` |
 | patch | `patch`, `bugfix`, `chore`, `ci`, `dependencies`, `documentation`, `refactor` |
 
-The autolabeler sets `major` for a title starting with `break` or a body containing `BREAKING CHANGE`, `minor` for a `feat` title or `feature/` branch, and `patch` for a `fix`, `chore` or `docs` title or branch. Change the label by hand when that is wrong.
+The autolabeler gives each pull request a type label from a conventional-commit style title (for example `fix: ...` or `docs(cli): ...`) or a branch name (for example `fix/...`). Titles starting with `break` or a body containing `BREAKING CHANGE` get `major` and `breaking-change`. Other prefixes map like this:
 
-The same lists live in three places that must stay in step: `version-resolver` in `.github/release-drafter.yml`, the label list in the `ensure-labels` job and the `labels:` input of the required-label check, both in `.github/workflows/ensure-pr-release-label.yml`. The mapping is the one the ps5-mqtt project uses.
+| Title or branch prefix | Label |
+| --- | --- |
+| `feat`, `feature` | `new-feature` |
+| `fix`, `bugfix` | `bugfix` |
+| `docs`, `doc` | `documentation` |
+| `perf` | `performance` |
+| `refactor` | `refactor` |
+| `ci` | `ci` |
+| `deps`, `bump`, `dependabot/` branches | `dependencies` |
+| `chore`, `test`, `build`, `style` | `chore` |
+
+The type label also resolves the version bump, so no separate `minor` or `patch` label is needed. Change the label by hand when the autolabeler gets it wrong.
+
+The version lists live in three places that must stay in step: `version-resolver` in `.github/release-drafter.yml`, the label list in the `ensure-labels` job and the `labels:` input of the required-label check, both in `.github/workflows/ensure-pr-release-label.yml`. The mapping is the one the ps5-mqtt project uses.
 
 While the major version is 0, `major` and `breaking-change` still bump the major version, so a pull request with either label takes the next release to `1.0.0`. Use `minor` for a breaking change you want to keep in `0.x`.
+
+## Release notes sections
+
+The draft release lists merged pull requests under a heading for their type, in this order: Breaking changes (`breaking-change`), Features (`new-feature`, `enhancement`, `performance`), Bug fixes (`bugfix`), Documentation (`documentation`), Maintenance (`refactor`, `chore`, `ci`), Dependency updates (`dependencies`) and Other. Other collects pull requests that carry none of those labels, for example one labeled only `minor`, `patch` or `major`. Empty headings are left out. The sections are the `categories` in `.github/release-drafter.yml`. They only change the notes, not the version.
 
 ## The first release, v0.1.0
 
