@@ -41,7 +41,7 @@ Newer Homebrew asks you to trust a third-party tap once before it loads formulas
 ```sh
 make build
 bin/backroom config validate examples/backroom.yaml
-bin/backroom --output json version
+bin/backroom --output toon version
 ```
 
 ## License

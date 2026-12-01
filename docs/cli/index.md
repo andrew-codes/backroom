@@ -6,14 +6,14 @@ order: 3
 # CLI reference
 
 ```text
-backroom [--output text|json] [--config backroom.yaml] <command>
+backroom [--output text|toon|json] [--config backroom.yaml] <command>
 ```
 
 ## Global flags
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `-o`, `--output` | `text` | `text` for people, `json` for agents |
+| `-o`, `--output` | `text` | `text` for people, `toon` for agents, `json` for programs |
 | `-c`, `--config` | `backroom.yaml` | VM definition file |
 
 ## Exit codes
@@ -24,7 +24,34 @@ backroom [--output text|json] [--config backroom.yaml] <command>
 | 1 | Error, including invalid config and bad usage |
 | 2 | Command is planned but not implemented yet |
 
-`exec` and `run` are the exception: they exit with the exit code of the command they ran in the guest, whatever that is (`run` exits 130 when interrupted). A guest command that exits with 1 or 2 is then ambiguous with a backroom error, so agents should use `--output json` and read `exit_code` from the result.
+`exec` and `run` are the exception: they exit with the exit code of the command they ran in the guest, whatever that is (`run` exits 130 when interrupted). A guest command that exits with 1 or 2 is then ambiguous with a backroom error, so agents should use `--output toon` and read `exit_code` from the result.
+
+## Output formats
+
+`--output` picks one of three formats. The default stays `text`.
+
+| Format | For | Notes |
+| --- | --- | --- |
+| `text` | people | Not a stable interface |
+| `toon` | agents | [TOON](https://toonformat.dev/), a compact, indented encoding of the same data as `json`. Lists of flat objects (a port list, `snapshot ls`) print as one header and a row per item, which costs fewer tokens than JSON. Use it when an agent reads the result |
+| `json` | programs | One JSON document, indented. A stable interface for scripts and parsers |
+
+`toon` and `json` carry the same keys and values for every command, the error body included. The JSON examples in this reference show the shape; `toon` prints that same document. For example `backroom -o toon ls` prints:
+
+```text
+vms[2]:
+  - vm:
+      id: web-tests
+      name: web-tests
+    state: running
+    addr: 10.0.2.15
+  - vm:
+      id: api
+      name: api
+    state: stopped
+```
+
+`exec -t` and `run -t` need a terminal, so they cannot be combined with `toon` or `json`.
 
 ## Errors
 
@@ -32,6 +59,15 @@ Errors go to stderr. With `--output json` they look like this:
 
 ```json
 {"error": {"code": "invalid_config", "message": "invalid config: name: ...", "details": ["name: ..."]}}
+```
+
+With `--output toon` the same error is:
+
+```text
+error:
+  code: invalid_config
+  message: "invalid config: name: ..."
+  details[1]: "name: ..."
 ```
 
 `code` is one of `error`, `invalid_config`, `not_implemented` (planned, not built yet), `not_supported` (the backend cannot do it by design or on its platform, for example `screenshot` on `firecracker`, or on a WSL 2 distro; it exits 1), `not_found` (unknown VM or image) or `exists`, `running`, `paused` (the VM is paused and the command needs it running), `saved` (the VM is [saved to disk](../backends/pause-to-disk.md) and the command needs it running or its disk changed) or `saved_stale` (its saved state no longer matches the VM and was not used). See [Pause, resume and display](../backends/pause-display.md) for what `not_supported` covers.
@@ -113,7 +149,7 @@ backroom exec [-t] [-i] [--env KEY=VALUE]... [--dir /path] [--user name] <name> 
 
 Runs the command in the guest and waits. Stdout and stderr are streamed to backroom's own as the command produces them, so a long build or test run shows progress as it goes. The two streams stay separate, and backroom exits with the command's exit code. The definition's `env`, `secrets`, `workdir` and `user` are applied first; `--env`, `--dir` and `--user` override them (see [secrets](../concepts/config-versus-image.md#secrets)). Windows guests run commands as the agent's own account, so `user` is rejected there.
 
-Ctrl-C (or SIGTERM) stops the command in the guest, keeps everything it printed so far and exits 130. A second Ctrl-C quits backroom at once. With `--output json`, stdout is one document, `{"exit_code": 0, "stdout": "...", "stderr": "..."}`, written when the command ends or is interrupted, so nothing streams in that mode.
+Ctrl-C (or SIGTERM) stops the command in the guest, keeps everything it printed so far and exits 130. A second Ctrl-C quits backroom at once. With `--output toon` or `--output json`, stdout is one document, `{"exit_code": 0, "stdout": "...", "stderr": "..."}`, written when the command ends or is interrupted, so nothing streams in that mode.
 
 **Stdin.** When backroom's stdin is a pipe or a file, it is sent to the command, and the command sees end of file when the input ends. `backroom exec demo -- cat < notes.txt` and `cat notes.txt | backroom exec demo -- wc -l` work, and so does feeding a script to a shell. A terminal stdin is not forwarded unless you pass `-i`; `/dev/null` is never forwarded. Input is flow controlled, so a command that does not read its stdin does not make backroom buffer it.
 
@@ -132,7 +168,7 @@ backroom run [-t] [-i] [--env KEY=VALUE]... [--dir /path] [--keep] -- <command> 
 Creates a throwaway VM from the definition file, starts it, runs one command and deletes the VM. Use it for one-off work where `up`, `exec` and `down` would be three steps. The image must already be in the store, as for `up`.
 
 - The VM is named `<name>-run-<6 hex>`, so several runs can go in parallel and none collides with the VM `up` manages. Names longer than 52 characters are shortened to fit.
-- The command's stdout and stderr are streamed as it produces them, as for `exec`, and `backroom` exits with its exit code. With `--output json`, stdout is one `{"name": "...", "exit_code": 0, "stdout": "...", "stderr": "..."}` document written at the end.
+- The command's stdout and stderr are streamed as it produces them, as for `exec`, and `backroom` exits with its exit code. With `--output toon` or `--output json`, stdout is one `{"name": "...", "exit_code": 0, "stdout": "...", "stderr": "..."}` document written at the end.
 - The VM is deleted whether the command succeeds, fails or the run is interrupted with Ctrl-C or SIGTERM. An interrupt stops the command, keeps the output shown so far and exits 130. If the delete itself fails, the error names the VM so you can run `backroom down <name>`.
 - `--keep` skips the delete and prints the VM name on stderr, for inspecting a failure.
 - Like `exec`, `run` forwards stdin and takes `-t` and `-i` (see [exec](#exec)), and flags after `--` belong to the guest command. Your terminal goes into raw mode only while the command runs, not while the VM is created or deleted. It also applies the definition's `env`, `secrets`, `workdir` and `user` the same way; `--env` and `--dir` override them, and there is no `--user`.
@@ -141,6 +177,7 @@ Creates a throwaway VM from the definition file, starts it, runs one command and
 
 ```sh
 backroom doctor
+backroom doctor --output toon
 backroom doctor --output json
 backroom doctor --config backroom.yaml
 ```
@@ -155,7 +192,7 @@ Checks every backend this OS offers and says whether it is ready, with the reaso
 
 Each check is `required` or optional. A missing required check makes its backend `NOT READY`. A missing optional check only warns, and says what it is for: `/dev/kvm` (without it guests run under slow software emulation), `swtpm`, the arm64 UEFI firmware and `packer` (Windows guests and building their images), the other `qemu-system` architecture, Rosetta, and `save-state` (whether this host can [save a VM to disk](../backends/pause-to-disk.md): macOS 14 on Apple silicon for `vz`, and which way the installed QEMU does it).
 
-The exit code is 0 when at least one backend is ready and 1 when none is, so a script can gate on it. With `--output json` the report goes to stdout in both cases:
+The exit code is 0 when at least one backend is ready and 1 when none is, so a script can gate on it. With `--output toon` or `--output json` the report goes to stdout in both cases:
 
 ```json
 {
@@ -184,7 +221,7 @@ The exit code is 0 when at least one backend is ready and 1 when none is, so a s
 
 ```sh
 backroom doctor --config backroom.yaml
-backroom doctor -c backroom.yaml -o json
+backroom doctor -c backroom.yaml -o toon
 ```
 
 Giving `--config` (or `-c`) with a file narrows the report to what that definition needs, so a script can gate `up` on it. The flag takes a path; a bare `--config` is not enough. `doctor` reads the file like `up` does (an invalid file is an `invalid_config` error), then checks:
@@ -197,7 +234,7 @@ Giving `--config` (or `-c`) with a file narrows the report to what that definiti
   - `provision`: a step's `shell` must exist in the guest (`cmd` and `powershell.exe` only on Windows, `sh` and `bash` elsewhere) and `user` is refused on a Windows guest; on the vz backend provision needs the guest agent of a macOS base image.
 - What the guest needs, as required checks: the `qemu-system` binary for the image's architecture and `qemu-img`; `swtpm` for an arm64 Windows guest; the arm64 UEFI firmware for a Windows guest or an arm64 image that boots from its disk. The host-wide extras (`packer`, Rosetta, the other `qemu-system` architecture) are left out; `/dev/kvm` stays a warning.
 
-The exit code is 0 when the definition can run here and 1 when it cannot. The JSON report has the same shape as above with one backend and a `config` object:
+The exit code is 0 when the definition can run here and 1 when it cannot. The report has the same shape as above with one backend and a `config` object:
 
 ```json
 {
@@ -217,7 +254,7 @@ The exit code is 0 when the definition can run here and 1 when it cannot. The JS
 backroom screenshot <name> --file shot.png
 ```
 
-Without `--file`, the PNG bytes go to stdout. With `--output json`, `--file` is required and the result is `{"file": "shot.png", "bytes": 4428}`.
+Without `--file`, the PNG bytes go to stdout. With `--output toon` or `--output json`, `--file` is required and the result is `{"file": "shot.png", "bytes": 4428}`.
 
 ### snapshot, restore and branch
 
@@ -232,7 +269,7 @@ backroom branch <new-vm> [source-vm] [--stop]
 Disk-level, copy-on-write copies; see [Snapshots and branches](../concepts/snapshots-and-branches.md). The VM name defaults to the one in the definition file. The VM must be stopped: without `--stop` a running VM is refused (error code `running`), with it backroom powers the guest off first, like `down` does. A snapshot holds the disk only, never memory.
 
 - `snapshot create` fails with code `exists` if the name is taken. Names are letters, digits, `.`, `_` and `-`, up to 63 characters.
-- `snapshot ls` prints name and creation time; `--output json` prints `{"vm", "snapshots": [{"id", "name", "created"}]}`. `snapshot rm` works on a running VM.
+- `snapshot ls` prints name and creation time; `--output toon` and `--output json` print `{"vm", "snapshots": [{"id", "name", "created"}]}`. `snapshot rm` works on a running VM.
 - `restore` discards every write since the snapshot and keeps the snapshot, so it can be restored again. The VM is left stopped.
 - `branch` creates the new VM stopped, with the source's resources, mounts and exec defaults, and none of its snapshots or host port forwards (a branch must not bind the same host ports as its source). Start it with `backroom up <new-vm>`.
 
@@ -252,7 +289,7 @@ Input goes to the guest's virtual keyboard and pointer only. The host's focus, k
 - `type` assumes a US keyboard layout. A newline presses `enter`. A character that is not on a US keyboard is an error and nothing is sent.
 - `x` and `y` are guest display pixels from the top-left. Take a [screenshot](#screenshot) to see the size. A point outside the display is an error.
 - `--button` is `left` (default), `right` or `middle`. The `vz` backend only supports `left` and says so.
-- With `--output json` the result is `{"vm": "demo", "kind": "key", "sent": "key ctrl+c"}`.
+- With `--output toon` or `--output json` the result is `{"vm": "demo", "kind": "key", "sent": "key ctrl+c"}`.
 
 To check that a backend leaves the host alone, run `scripts/verify-no-host-focus.sh <name>` against a running VM. It compares the host's focused window and mouse position before and after driving the guest. It exits 0 when nothing changed, 1 when something did, and 2 when it could not tell (for example no X11 session or no Automation permission). Exit 2 is never a pass. See [Backends](../backends/index.md#host-focus).
 
@@ -273,7 +310,7 @@ Deletes the guests that the `proxmox` and `libvirt` backends created and left be
 
 Reap deletes each guest by the hypervisor's own id (the Proxmox vmid, shown in the `ID` column), not by name. Proxmox allows two guests with one name, which two simultaneous creates of the same name can produce; every other command refuses that name, but `reap` lists both guests, one row each with its own id, and deletes the ones that are expired. The local record of a name goes only when no guest of that name is left.
 
-A guest that fails to delete is shown with its error, the sweep carries on and the exit code is 1. With `--output json` the result is `{"dry_run": false, "guests": [{"driver", "name", "id", "owner", "created", "expires", "expired", "deleted", "error"}]}`; `id` is empty where the hypervisor has no id beyond the name. Exit code 2 means no remote backend is configured.
+A guest that fails to delete is shown with its error, the sweep carries on and the exit code is 1. With `--output toon` or `--output json` the result is `{"dry_run": false, "guests": [{"driver", "name", "id", "owner", "created", "expires", "expired", "deleted", "error"}]}`; `id` is empty where the hypervisor has no id beyond the name. Exit code 2 means no remote backend is configured.
 
 ### image import
 
@@ -291,20 +328,20 @@ backroom image push minimal:1.0 localhost:5000/team/minimal:1.0 --chunk-size 256
 backroom image pull localhost:5000/team/minimal@sha256:<digest>
 ```
 
-Both print `<reference> <image digest>`; with `--output json` push prints `{"reference", "digest"}` and pull prints `{"image", "cached"}`. A Windows image is never pushed to ghcr.io, docker.io, quay.io and similar registries unless `--allow-public-windows` is given. `--insecure` allows plain HTTP to a registry outside loopback and private networks. Credentials, resuming and the artifact format are in [Registry images](../images/registry.md).
+Both print `<reference> <image digest>`; with `--output toon` or `--output json` push prints `{"reference", "digest"}` and pull prints `{"image", "cached"}`. A Windows image is never pushed to ghcr.io, docker.io, quay.io and similar registries unless `--allow-public-windows` is given. `--insecure` allows plain HTTP to a registry outside loopback and private networks. Credentials, resuming and the artifact format are in [Registry images](../images/registry.md).
 
 ## Examples
 
 ```sh
 backroom version
-backroom --output json config validate examples/backroom.yaml
+backroom --output toon config validate examples/backroom.yaml
 
 backroom image import minimal.tar.gz minimal:1.0
 backroom up
 backroom exec web-tests -- uname -a
 backroom exec web-tests -- sh -c 'cat > /tmp/in' < notes.txt
 backroom exec -t web-tests -- sh
-backroom --output json status
+backroom --output toon status
 backroom screenshot web-tests --file shot.png
 backroom down
 

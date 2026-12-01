@@ -37,8 +37,8 @@ func pullRegistry(ctx context.Context, d Deps, opts *options, ref string, insecu
 	if err != nil {
 		return err
 	}
-	if opts.output == formatJSON {
-		return writeJSON(d.Out, map[string]any{"image": res.Entry, "cached": res.Cached})
+	if opts.structured() {
+		return writeOut(d.Out, opts.output, map[string]any{"image": res.Entry, "cached": res.Cached})
 	}
 	_, err = fmt.Fprintf(d.Out, "%s %s\n", ref, res.Entry.Digest)
 	return err
@@ -82,8 +82,8 @@ func pushCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if opts.output == formatJSON {
-				return writeJSON(d.Out, map[string]string{"reference": args[1], "digest": digest})
+			if opts.structured() {
+				return writeOut(d.Out, opts.output, map[string]string{"reference": args[1], "digest": digest})
 			}
 			_, err = fmt.Fprintf(d.Out, "%s %s\n", args[1], digest)
 			return err

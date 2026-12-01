@@ -39,4 +39,4 @@ Known limits: backroom ships no images (you build or import them); `cp` works on
 
 ## Every guide starts the same way
 
-Run `backroom doctor` first. It changes nothing and exits 0 when at least one backend is ready. Use `--output json` for anything you parse, and read `exit_code` from `exec` and `run` results.
+Run `backroom doctor` first. It changes nothing and exits 0 when at least one backend is ready. Use `--output toon` for anything you parse, and read `exit_code` from `exec` and `run` results.

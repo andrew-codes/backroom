@@ -29,7 +29,7 @@ func execGuest(ctx context.Context, d Deps, opts *options, b backend.Backend, na
 	defer restore()
 	stdout, stderr := d.Out, d.Err
 	var outBuf, errBuf bytes.Buffer
-	if opts.output == formatJSON {
+	if opts.structured() {
 		stdout, stderr = &outBuf, &errBuf
 	}
 
@@ -53,7 +53,7 @@ func execGuest(ctx context.Context, d Deps, opts *options, b backend.Backend, na
 		}
 	}
 
-	if opts.output == formatJSON && (r.err == nil || ctx.Err() != nil) {
+	if opts.structured() && (r.err == nil || ctx.Err() != nil) {
 		doc := map[string]any{
 			"exit_code": r.code,
 			"stdout":    outBuf.String(),
@@ -62,7 +62,7 @@ func execGuest(ctx context.Context, d Deps, opts *options, b backend.Backend, na
 		for k, v := range extra {
 			doc[k] = v
 		}
-		if err := writeJSON(d.Out, doc); err != nil {
+		if err := writeOut(d.Out, opts.output, doc); err != nil {
 			return r.code, err
 		}
 	}

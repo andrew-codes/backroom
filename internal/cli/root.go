@@ -21,6 +21,7 @@ import (
 const (
 	formatText = "text"
 	formatJSON = "json"
+	formatTOON = "toon"
 )
 
 // Deps are the collaborators the commands use; tests substitute them.
@@ -47,6 +48,10 @@ type options struct {
 	// tty and interactive are the -t and -i flags of exec and run.
 	tty, interactive bool
 }
+
+// structured reports whether the output format is a machine-readable one
+// (json or toon) rather than human text.
+func (o *options) structured() bool { return o.output != formatText }
 
 // Execute runs the CLI with args (without the program name) and returns the
 // process exit code. Errors are rendered to stderr in the chosen format.
@@ -85,15 +90,15 @@ func newRoot(d Deps) (*cobra.Command, *options) {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(*cobra.Command, []string) error {
-			if !slices.Contains([]string{formatText, formatJSON}, opts.output) {
-				return fmt.Errorf("invalid --output %q: want text or json", opts.output)
+			if !slices.Contains([]string{formatText, formatJSON, formatTOON}, opts.output) {
+				return fmt.Errorf("invalid --output %q: want text, json or toon", opts.output)
 			}
 			return nil
 		},
 	}
 	root.SetOut(d.Out)
 	root.SetErr(d.Err)
-	root.PersistentFlags().StringVarP(&opts.output, "output", "o", formatText, "output format: text or json")
+	root.PersistentFlags().StringVarP(&opts.output, "output", "o", formatText, "output format: text (human), toon (agents) or json (programs)")
 	root.PersistentFlags().StringVarP(&opts.config, "config", "c", config.DefaultFile, "path to the VM definition file")
 
 	root.AddCommand(

@@ -3,9 +3,9 @@
 ## Add a CLI command
 
 1. Add `newXCmd` in `internal/cli/commands.go`; register it in `newRoot` (`internal/cli/root.go`).
-2. Respect `opts.output`; emit JSON via `writeJSON`.
+2. Respect `opts.output`; emit structured output (toon and json) via `writeOut(d.Out, opts.output, v)` when `opts.structured()`.
 3. Return errors, never print them. `Execute` renders them.
-4. Add a case in `internal/cli/cli_test.go` for text and JSON modes.
+4. Add a case in `internal/cli/cli_test.go` for text, toon and JSON modes.
 5. Update `docs/cli/index.md`.
 
 ## Add a config field

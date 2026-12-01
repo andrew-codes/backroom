@@ -20,7 +20,7 @@ None beyond a working `backroom`. `backroom doctor` is not needed to delete.
 1. See what exists:
 
    ```sh
-   backroom --output json ls
+   backroom --output toon ls
    ```
 
    `{"vms": [{"vm": {"id", "name"}, "state": "created|running|stopped"}]}`. An empty list is `{"vms": []}`.
@@ -28,7 +28,7 @@ None beyond a working `backroom`. `backroom doctor` is not needed to delete.
 2. Delete each guest you own:
 
    ```sh
-   backroom --output json down <name>
+   backroom --output toon down <name>
    ```
 
    Prints `{"deleted": true, "name": "<name>"}`, exit 0. It stops the guest and removes its files. A name that does not exist exits 1 with `{"error": {"code": "not_found"}}`, so treat `not_found` as already cleaned.
@@ -84,7 +84,7 @@ trap cleanup EXIT INT TERM
 
 VMS="lx1"          # register before `up`: it can fail after creating the VM
 backroom up --wait
-backroom --output json exec lx1 -- ./run-tests
+backroom --output toon exec lx1 -- ./run-tests
 ```
 
 The `|| true` in `cleanup` makes a `not_found` (the VM was never created) harmless.

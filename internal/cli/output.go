@@ -39,7 +39,7 @@ type exitError struct{ code int }
 
 func (e *exitError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
 
-// errorBody is the JSON shape written to stderr when --output json is set.
+// errorBody is the shape written to stderr when --output json or toon is set.
 type errorBody struct {
 	Error struct {
 		Code    string   `json:"code"`
@@ -77,16 +77,28 @@ func classify(err error) (code string, details []string, exit int) {
 
 func writeError(w io.Writer, format string, err error) int {
 	code, details, exit := classify(err)
-	if format == formatJSON {
+	if format != formatText {
 		var b errorBody
 		b.Error.Code = code
 		b.Error.Message = err.Error()
 		b.Error.Details = details
-		_ = json.NewEncoder(w).Encode(b)
+		if format == formatTOON {
+			_ = writeOut(w, format, b)
+		} else {
+			_ = json.NewEncoder(w).Encode(b)
+		}
 		return exit
 	}
 	_, _ = fmt.Fprintf(w, "error: %v\n", err)
 	return exit
+}
+
+// writeOut writes v in the structured format: toon or, otherwise, json.
+func writeOut(w io.Writer, format string, v any) error {
+	if format == formatTOON {
+		return writeTOON(w, v)
+	}
+	return writeJSON(w, v)
 }
 
 // writeJSON writes v as one indented JSON document.

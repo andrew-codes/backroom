@@ -62,8 +62,8 @@ func writeReaped(d Deps, opts *options, got []backend.Reaped, dry bool) error {
 	if got == nil {
 		got = []backend.Reaped{}
 	}
-	if opts.output == formatJSON {
-		return writeJSON(d.Out, map[string]any{"dry_run": dry, "guests": got})
+	if opts.structured() {
+		return writeOut(d.Out, opts.output, map[string]any{"dry_run": dry, "guests": got})
 	}
 	if len(got) == 0 {
 		_, err := fmt.Fprintln(d.Out, "no leaked guests")

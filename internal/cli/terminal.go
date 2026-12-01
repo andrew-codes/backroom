@@ -43,11 +43,11 @@ func terminalSize(files ...*os.File) backend.TermSize {
 	return backend.TermSize{}
 }
 
-// checkTTYOutput rejects -t with --output json; it needs only the flags, so
+// checkTTYOutput rejects -t with --output json or toon; it needs only the flags, so
 // callers run it before any backend work.
 func checkTTYOutput(opts *options) error {
-	if opts.tty && opts.output == formatJSON {
-		return errors.New("--tty cannot be combined with --output json")
+	if opts.tty && opts.structured() {
+		return errors.New("--tty cannot be combined with --output " + opts.output)
 	}
 	return nil
 }

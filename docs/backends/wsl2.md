@@ -139,7 +139,7 @@ sh images/wsl2/build.sh wsl2.tar.gz
 .\backroom.exe -c backroom.yaml cp .\README.md dev:/tmp/README.md
 .\backroom.exe -c backroom.yaml snapshot create s1 --stop
 .\backroom.exe -c backroom.yaml branch dev-b --stop
-.\backroom.exe -c backroom.yaml -o json screenshot dev   # must fail with code not_supported
+.\backroom.exe -c backroom.yaml -o toon screenshot dev   # must fail with code not_supported
 .\backroom.exe down dev-b
 .\backroom.exe -c backroom.yaml down
 
