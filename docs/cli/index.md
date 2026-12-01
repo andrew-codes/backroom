@@ -232,7 +232,7 @@ Giving `--config` (or `-c`) with a file narrows the report to what that definiti
   - `mounts`: a Windows guest takes `mode: copy` only (a share needs a Linux guest) and no `owner`; a Linux guest takes no Windows drive path as a target; on the vz backend a copy mount needs the guest agent, which a macOS base image built without it lacks.
   - `ports`: the Hyper-V backend forwards TCP only, so a `udp` port fails there.
   - `provision`: a step's `shell` must exist in the guest (`cmd` and `powershell.exe` only on Windows, `sh` and `bash` elsewhere) and `user` is refused on a Windows guest; on the vz backend provision needs the guest agent of a macOS base image.
-- What the guest needs, as required checks: the `qemu-system` binary for the image's architecture and `qemu-img`; `swtpm` for an arm64 Windows guest; the arm64 UEFI firmware for a Windows guest or an arm64 image that boots from its disk. The host-wide extras (`packer`, Rosetta, the other `qemu-system` architecture) are left out; `/dev/kvm` stays a warning.
+- What the guest needs, as required checks: the `qemu-system` binary for the image's architecture and `qemu-img`; `swtpm` for an arm64 Windows guest, except on a Mac (no TPM under `hvf`) or when the image manifest says `"tpm": false`; the arm64 UEFI firmware for a Windows guest or an arm64 image that boots from its disk. The host-wide extras (`packer`, Rosetta, the other `qemu-system` architecture) are left out; `/dev/kvm` stays a warning.
 
 The exit code is 0 when the definition can run here and 1 when it cannot. The report has the same shape as above with one backend and a `config` object:
 
