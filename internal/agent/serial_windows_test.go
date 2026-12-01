@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"testing"
@@ -105,5 +106,45 @@ func TestSerialServesExecWhileReading(t *testing.T) {
 	resp, err := c.Exec(t.Context(), []string{"cmd", "/c", "echo hello"}, nil, "", "")
 	if err != nil || resp.ExitCode != 0 || len(resp.Stdout) == 0 {
 		t.Fatalf("exec = %+v, %v", resp, err)
+	}
+}
+
+func TestSerialOpenMissingPort(t *testing.T) {
+	_, err := OpenSerial(`\\.\pipe\backroom-agent-test-missing`)
+	var pe *pathError
+	if !errors.As(err, &pe) || !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || pe.Error() == "" {
+		t.Fatalf("OpenSerial = %v, want a pathError wrapping ERROR_FILE_NOT_FOUND", err)
+	}
+	if _, err := OpenSerial("bad\x00path"); err == nil {
+		t.Fatal("OpenSerial accepted a path with a NUL")
+	}
+}
+
+func TestSerialHostCloseIsEOF(t *testing.T) {
+	port, host := pipePair(t)
+	if n, err := port.Read(nil); n != 0 || err != nil {
+		t.Fatalf("empty Read = %d, %v", n, err)
+	}
+	if err := host.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := port.Read(make([]byte, 8)); !errors.Is(err, io.EOF) {
+		t.Fatalf("Read after host close = %v, want io.EOF", err)
+	}
+}
+
+func TestSerialUseAfterClose(t *testing.T) {
+	port, _ := pipePair(t)
+	if err := port.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := port.Close(); err != nil {
+		t.Fatalf("second Close = %v", err)
+	}
+	if _, err := port.Read(make([]byte, 1)); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("Read after Close = %v", err)
+	}
+	if _, err := port.Write([]byte("x")); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("Write after Close = %v", err)
 	}
 }
