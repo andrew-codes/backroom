@@ -111,7 +111,7 @@ resources:
 ```
 
 ```sh
-~/developer/repos/backroom/scripts/verify-save-state.sh -b ~/developer/repos/backroom/bin/backroom -g windows
+/path/to/backroom/scripts/verify-save-state.sh -b /path/to/backroom/bin/backroom -g windows
 ```
 
 The guest takes minutes to boot, and `pause --save` writes about the memory the guest used.

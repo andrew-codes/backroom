@@ -42,7 +42,7 @@ How the other features interact:
 ## Checks
 
 - `backroom doctor` has an optional `save-state` check: vz needs Apple silicon and macOS 14, qemu reports whether the installed version saves straight to a file (8.2 and newer) or through `cat`. Neither makes a backend not ready.
-- `scripts/verify-save-state.sh [-c backroom.yaml] [-b backroom] [-t FILE]` runs the whole round trip on the host it runs on: marker in guest memory and a running process, `pause --save`, `exec` and `snapshot` refused as `saved`, `resume`, checks that both survived, then a stale state (touch of the file named by `-t`) is refused and `up --fresh` discards it.
+- `scripts/verify-save-state.sh [-c backroom.yaml] [-b backroom] [-g linux|windows] [-t FILE]` runs the whole round trip on the host it runs on: marker in guest memory (a Windows guest holds it in a background PowerShell command line) and a running process, `pause --save`, `exec` and `snapshot` refused as `saved`, `resume`, checks that both survived, then a stale state (touch of the file named by `-t`) is refused and `up --fresh` discards it.
 
 ## Live results (this Mac, Apple silicon, macOS 27, arm64 Linux image, QEMU 11.1.3 with hvf)
 
