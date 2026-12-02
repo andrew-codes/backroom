@@ -13,7 +13,7 @@ backroom guests are ephemeral, but they only go away when you delete them. A gue
 
 ## On a Windows guest
 
-Verified live on a Windows guest on 2026-12-01 for these steps (see the Verified on table in `installable_skills/README.md`): `ls`, `snapshot ls` and `down` of a missing VM reporting `not_found`. Not verified: `down <name>`, `snapshot rm` and `reap`, because they delete the guest or its snapshots. Every command here runs on the host and does not care about the guest's OS. Only the `./run-tests` line in the script pattern is Unix: use `cmd /c` or `powershell` for a Windows guest.
+Verified live on a Windows guest on 2026-12-01 for these steps (see Verified on at the end of this guide): `ls`, `snapshot ls` and `down` of a missing VM reporting `not_found`. Not verified: `down <name>`, `snapshot rm` and `reap`, because they delete the guest or its snapshots. Every command here runs on the host and does not care about the guest's OS. Only the `./run-tests` line in the script pattern is Unix: use `cmd /c` or `powershell` for a Windows guest.
 
 ## Prerequisites
 
@@ -113,3 +113,11 @@ A guest on a remote hypervisor (`backend: proxmox` or `libvirt`) outlives your p
 ## State on disk
 
 Guest files live under the state directory: `$BACKROOM_HOME`, else `~/Library/Application Support/backroom` (macOS), `$XDG_DATA_HOME/backroom` or `~/.local/share/backroom` (Linux), `%AppData%\backroom` (Windows). Do not delete files by hand while a guest runs. After `down` the VM directory is gone; the image store stays, so no re-import is needed.
+
+## Verified on
+
+This is the verification status of this guide. Only a pasted run of the check script (or a live run) moves a row off `not yet verified`; a skipped step is not a pass.
+
+| Host | Guest | Backend | Result | Date | backroom version |
+| --- | --- | --- | --- | --- | --- |
+| macOS, Apple silicon | Windows 11 ARM64 (10.0.26300.9457, `images/windows-arm64`) | `qemu` | partial: 3 passed, 0 failed, 1 skipped, not verified (`down <name>`, `snapshot rm`, `reap` delete the guest or its snapshots) | 2026-12-01 | - |

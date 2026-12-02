@@ -4,24 +4,30 @@ These guides teach a coding agent how to use backroom, the CLI that defines and 
 
 ## Start here
 
-| I want to... | Guide | Runnable skill |
+| I want to... | Guide | Skill file |
 | --- | --- | --- |
-| Run and drive a desktop app in a throwaway guest without taking my focus | [test-desktop-app](test-desktop-app/README.md) | [SKILL.md](test-desktop-app/SKILL.md) |
-| Run several guests at once and keep them from colliding | [parallel-guests](parallel-guests/README.md) | [SKILL.md](parallel-guests/SKILL.md) |
-| Delete every guest and snapshot, and stop leaks | [teardown](teardown/README.md) | [SKILL.md](teardown/SKILL.md) |
-| Write or fix a `backroom.yaml` | [author-config](author-config/README.md) | [SKILL.md](author-config/SKILL.md) |
+| Run and drive a desktop app in a throwaway guest without taking my focus | `test-desktop-app` | [SKILL.md](test-desktop-app/SKILL.md) |
+| Run several guests at once and keep them from colliding | `parallel-guests` | [SKILL.md](parallel-guests/SKILL.md) |
+| Delete every guest and snapshot, and stop leaks | `teardown` | [SKILL.md](teardown/SKILL.md) |
+| Write or fix a `backroom.yaml` | `author-config` | [SKILL.md](author-config/SKILL.md) |
 
 An index for language models is in [`llms.txt`](../llms.txt).
 
 ## Install
 
-Each folder is self-contained. Copy the ones you want into your agent's skills directory, for example:
+Each folder is one self-contained skill: only that folder is copied when you install it, so a `SKILL.md` never points at a file outside its own folder. Install them with the [`skills`](https://github.com/vercel-labs/skills) package:
+
+```sh
+npx skills add andrew-codes/backroom --skill backroom-test-desktop-app
+```
+
+Run `npx skills add andrew-codes/backroom --list` to see all four (`backroom-test-desktop-app`, `backroom-parallel-guests`, `backroom-teardown`, `backroom-author-config`). Or copy a folder by hand:
 
 ```sh
 cp -R installable_skills/test-desktop-app ~/.claude/skills/backroom-test-desktop-app
 ```
 
-Each `SKILL.md` has `name` and `description` front matter, so any agent that reads that format can load it.
+Each `SKILL.md` has `name` and `description` front matter, so any agent that reads that format can load it. Each skill carries its own `Verified on` section; the table below is the repo-wide copy and must match them (a Go test checks this).
 
 ## What works today
 

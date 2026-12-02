@@ -9,7 +9,7 @@ description: Use when you must write or fix a backroom.yaml - the VM definition 
 
 ## Which backend and guest
 
-The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` or `libvirt` (`virtualbox` and `vmware` are fallbacks for hosts without a native hypervisor and need a vdi, vmdk or vhd image; see docs/backends). Leave it out for the host default. `proxmox` and `libvirt` run the guest on a remote hypervisor: they need a bootable amd64 Linux image with a qcow2 or raw disk, and where the hypervisor is and how to log in come from `BACKROOM_PROXMOX_*` or `BACKROOM_LIBVIRT_*` environment variables, never from the file (see `docs/backends/proxmox.md` and `docs/backends/libvirt.md`).
+The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` or `libvirt` (`virtualbox` and `vmware` are fallbacks for hosts without a native hypervisor and need a vdi, vmdk or vhd image; see [the backend docs](https://github.com/andrew-codes/backroom/tree/main/docs/backends)). Leave it out for the host default. `proxmox` and `libvirt` run the guest on a remote hypervisor: they need a bootable amd64 Linux image with a qcow2 or raw disk, and where the hypervisor is and how to log in come from `BACKROOM_PROXMOX_*` or `BACKROOM_LIBVIRT_*` environment variables, never from the file (see [the Proxmox](https://github.com/andrew-codes/backroom/blob/main/docs/backends/proxmox.md) and [libvirt](https://github.com/andrew-codes/backroom/blob/main/docs/backends/libvirt.md) backend docs).
 
 | Host | Guest | Backend | Default |
 | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ Verified live for this guide: the fields below against an arm64 Linux guest on `
 
 ## On a Windows guest
 
-Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9457) on 2026-12-02, except the steps listed as not run below: `config validate`, `doctor --config`, the `exec --user` rejection, `exec --env` and `exec --dir` passed. Flags go before the VM name, since after it they belong to the guest command (`backroom exec --env K=V --dir C:\Windows\Temp <name> -- cmd /c ...`). See the Verified on table in `installable_skills/README.md`. Not run, so not verified: `provision` with `shell: cmd` or `powershell`, and the `mode`, `ports`, `display` and `ready` fields, which need a new VM definition. A Windows guest takes `mounts` with `mode: copy` only (no `share`, no `owner`), rejects `user`, and its `provision` and `ready` commands must exist there: use `shell: cmd` or `shell: powershell` (not `sh` or `bash`) and `ready.command: [cmd, /c, ver]`. `workdir` is a Windows path such as `C:\Windows\Temp`.
+Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9457) on 2026-12-02, except the steps listed as not run below: `config validate`, `doctor --config`, the `exec --user` rejection, `exec --env` and `exec --dir` passed. Flags go before the VM name, since after it they belong to the guest command (`backroom exec --env K=V --dir C:\Windows\Temp <name> -- cmd /c ...`). See Verified on at the end of this guide. Not run, so not verified: `provision` with `shell: cmd` or `powershell`, and the `mode`, `ports`, `display` and `ready` fields, which need a new VM definition. A Windows guest takes `mounts` with `mode: copy` only (no `share`, no `owner`), rejects `user`, and its `provision` and `ready` commands must exist there: use `shell: cmd` or `shell: powershell` (not `sh` or `bash`) and `ready.command: [cmd, /c, ver]`. `workdir` is a Windows path such as `C:\Windows\Temp`.
 
 ## Prerequisites
 
@@ -179,3 +179,11 @@ stop_timeout: 30s
 | `not_supported ... display` | the driver cannot apply that `display` field; drop it or pick a driver that can (see `display` above) |
 | `provision` shell not found | the guest lacks it; use `sh` |
 | `up` fails after `provision` error | read the step name and tail in the error, fix the step, `down`, `up` |
+
+## Verified on
+
+This is the verification status of this guide. Only a pasted run of the check script (or a live run) moves a row off `not yet verified`; a skipped step is not a pass.
+
+| Host | Guest | Backend | Result | Date | backroom version |
+| --- | --- | --- | --- | --- | --- |
+| macOS, Apple silicon | Windows 11 ARM64 (10.0.26300.9457, `images/windows-arm64`) | `qemu` | verified except: `provision` with `shell: cmd` or `powershell`, and `mount` mode, `ports`, `display`, `ready` (not verified, they need a new VM definition); every other check passed, including `exec --env` and `exec --dir` | 2026-12-02 | - |
