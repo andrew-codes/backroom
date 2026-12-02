@@ -154,6 +154,12 @@ set o to o & (interface of s as text) & \" \" & (address of s) & \":\" & (port o
 end repeat
 return o" 2>&1 | sed 's/^/serial ports: /'
 		osa "return name of virtual machines" 2>&1 | sed 's/^/vms: /'
+		sd=${BACKROOM_HOME:-$HOME/Library/Application Support/backroom}
+		echo "== backroom state under $sd/utm"
+		ls -la "$sd/utm" 2>&1 | sed 's/^/state: /'
+		ls -la "$sd/utm/$1" 2>&1 | sed 's/^/state of the VM: /'
+		echo "== UTM library"
+		ls -la "$HOME/Library/Containers/com.utmapp.UTM/Data/Documents" 2>&1 | sed 's/^/library: /'
 	} >"$f"
 	echo "---- UTM view of backroom-$1 ($f) ----"
 	sed 's/^/  | /' "$f"
