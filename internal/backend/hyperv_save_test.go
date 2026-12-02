@@ -286,3 +286,42 @@ func TestHyperVLeftoverManifestOfAnOffVMIsSwept(t *testing.T) {
 		t.Error("a manifest beside a VM that is not Saved is stale and must be removed")
 	}
 }
+
+// A restored guest has its clock stepped; a plain boot does not, and a clock
+// that cannot be set warns without failing the start.
+func TestHyperVRestoreStepsTheGuestClock(t *testing.T) {
+	ctx := context.Background()
+	failingClockCommand(t)
+	warns := clockWarnings(t)
+	b, _ := startedHyperV(t, "web")
+	if len(*warns) != 0 {
+		t.Fatalf("a boot must not step the clock: %v", *warns)
+	}
+	if err := b.SaveState(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatalf("a clock that cannot be set must not fail the start: %v", err)
+	}
+	if len(*warns) != 1 || !strings.Contains((*warns)[0], "web") || !strings.Contains((*warns)[0], "no permission") {
+		t.Errorf("warnings = %v", *warns)
+	}
+	if st, _ := b.Status(ctx, "web"); st.State != StateRunning {
+		t.Errorf("state = %v", st.State)
+	}
+}
+
+func TestHyperVRestoreWithAWorkingClockStepDoesNotWarn(t *testing.T) {
+	ctx := context.Background()
+	warns := clockWarnings(t)
+	b, _ := startedHyperV(t, "web")
+	if err := b.SaveState(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*warns) != 0 {
+		t.Errorf("warnings = %v", *warns)
+	}
+}

@@ -317,3 +317,42 @@ func TestVZMachineDigestIgnoresPortsButNotHardware(t *testing.T) {
 		t.Errorf("boot files must be fingerprinted: %v", got)
 	}
 }
+
+// A restored guest has its clock stepped; a plain boot does not, and a clock
+// that cannot be set warns without failing the start.
+func TestVZRestoreStepsTheGuestClock(t *testing.T) {
+	ctx := context.Background()
+	failingClockCommand(t)
+	warns := clockWarnings(t)
+	v, _ := started(t, "c1")
+	if len(*warns) != 0 {
+		t.Fatalf("a boot must not step the clock: %v", *warns)
+	}
+	if err := v.SaveState(ctx, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Start(ctx, "c1"); err != nil {
+		t.Fatalf("a clock that cannot be set must not fail the start: %v", err)
+	}
+	if len(*warns) != 1 || !strings.Contains((*warns)[0], "c1") || !strings.Contains((*warns)[0], "no permission") {
+		t.Errorf("warnings = %v", *warns)
+	}
+	if st, _ := v.Status(ctx, "c1"); st.State != StateRunning {
+		t.Errorf("state = %s", st.State)
+	}
+}
+
+func TestVZRestoreWithAWorkingClockStepDoesNotWarn(t *testing.T) {
+	ctx := context.Background()
+	warns := clockWarnings(t)
+	v, _ := started(t, "c2")
+	if err := v.SaveState(ctx, "c2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Start(ctx, "c2"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*warns) != 0 {
+		t.Errorf("warnings = %v", *warns)
+	}
+}

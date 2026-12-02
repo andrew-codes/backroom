@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/savedstate"
 )
@@ -479,9 +480,10 @@ sleep 0.3
 	if st, _ := b.Status(ctx, "vm1"); st.State != StateRunning {
 		t.Errorf("state = %v", st.State)
 	}
-	// A restored guest has its mounts and provisioning in memory: no setup requests.
-	if n := len(g.requests("mount")) + len(g.requests("exec")); n != 0 {
-		t.Errorf("setup ran after a restore: %d requests", n)
+	// A restored guest has its mounts and provisioning in memory: no setup
+	// requests. The one exec is the clock step (TestQEMURestoreStepsTheGuestClock).
+	if n := len(g.requests("mount")); n != 0 || len(g.requests("exec")) != 1 {
+		t.Errorf("setup ran after a restore: %d mounts, %d execs", n, len(g.requests("exec")))
 	}
 }
 
@@ -695,5 +697,76 @@ func TestQEMUDialAliveGivesUpWhenQEMUDiesOrNeverAnswers(t *testing.T) {
 	cancel()
 	if _, err := b.dialAlive(ctx, dir, proc.Process.Pid, time.Second); err == nil {
 		t.Error("a cancelled context must stop the wait")
+	}
+}
+
+// bootRestoredQEMU restores vm1 against the fake qemu and guest agent g.
+func bootRestoredQEMU(t *testing.T, b *qemuBackend, g *fakeAgentGuest, dir string, f *migQMP) error {
+	t.Helper()
+	serveQMPLate(t, dir, f)
+	fakeBin(t, "qemu-system-x86_64", `
+while [ $# -gt 0 ]; do
+  if [ "$1" = -pidfile ]; then pf=$2; fi
+  shift
+done
+sh -c 'sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
+echo $! > "$pf"
+sleep 0.3
+`)
+	return b.Start(context.Background(), "vm1")
+}
+
+func TestQEMURestoreStepsTheGuestClock(t *testing.T) {
+	t.Setenv(EnvBootTimeout, "10s")
+	realClockCommand(t)
+	fixedHostTime(t, 1700000999)
+	warns := clockWarnings(t)
+	b := newTestBackend(t)
+	dir, g := restorableVM(t, b, &migQMP{})
+	if err := bootRestoredQEMU(t, b, g, dir, &migQMP{status: []string{"inmigrate", "paused"}}); err != nil {
+		t.Fatalf("start from saved state: %v", err)
+	}
+	execs := g.requests("exec")
+	if len(execs) != 1 || strings.Join(execs[0].Command, " ") != "date -s @1700000999" {
+		t.Errorf("exec requests after a restore: %+v", execs)
+	}
+	if len(*warns) != 0 {
+		t.Errorf("warnings = %v", *warns)
+	}
+}
+
+func TestQEMURestoreWarnsWhenTheClockCannotBeSet(t *testing.T) {
+	t.Setenv(EnvBootTimeout, "10s")
+	realClockCommand(t)
+	warns := clockWarnings(t)
+	b := newTestBackend(t)
+	dir, g := restorableVM(t, b, &migQMP{})
+	g.answer = func(agent.Request) agent.Response { return agent.Response{Error: "date: not found"} }
+	if err := bootRestoredQEMU(t, b, g, dir, &migQMP{status: []string{"inmigrate", "paused"}}); err != nil {
+		t.Fatalf("a clock that cannot be set must not fail the start: %v", err)
+	}
+	if len(*warns) != 1 || !strings.Contains((*warns)[0], "date: not found") {
+		t.Errorf("warnings = %v", *warns)
+	}
+	if st, _ := b.Status(context.Background(), "vm1"); st.State != StateRunning {
+		t.Errorf("state = %v", st.State)
+	}
+}
+
+func TestQEMURestoreWarnsWhenTheAgentNeverAnswersTheClockStep(t *testing.T) {
+	t.Setenv(EnvBootTimeout, "10s")
+	realClockCommand(t)
+	old := clockStepTimeout
+	clockStepTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { clockStepTimeout = old })
+	warns := clockWarnings(t)
+	b := newTestBackend(t)
+	dir, g := restorableVM(t, b, &migQMP{})
+	g.answer = func(agent.Request) agent.Response { time.Sleep(2 * time.Second); return agent.Response{} }
+	if err := bootRestoredQEMU(t, b, g, dir, &migQMP{status: []string{"inmigrate", "paused"}}); err != nil {
+		t.Fatalf("an agent that does not answer the clock step must not fail the start: %v", err)
+	}
+	if len(*warns) != 1 {
+		t.Errorf("warnings = %v", *warns)
 	}
 }

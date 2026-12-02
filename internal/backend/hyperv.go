@@ -309,6 +309,9 @@ func (b *hypervBackend) Start(ctx context.Context, id string) error {
 	}
 
 	if restoring {
+		if manifest, err := image.LoadManifest(rec.ImagePath); err == nil {
+			stepGuestClock(ctx, b.agentClient(id), id, manifest.GuestOS())
+		}
 		// The guest's mounts, copies and provisioning are in its memory; only
 		// the host side of the port forwards, removed at save, is made again.
 		if err := b.restoreForwards(ctx, rec, id); err != nil {
