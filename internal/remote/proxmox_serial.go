@@ -100,13 +100,69 @@ func (c *Proxmox) DialAgent(ctx context.Context, name string) (io.ReadWriteClose
 	if err := conn.open(hctx, tp.User, tp.Ticket, c.settle); err != nil {
 		_ = conn.Close()
 		err = fmt.Errorf("open serial console of %q: %w", name, err)
+		c.waitTaskEnd(ctx, tp.UPID, 10*time.Second)
 		if why := c.taskLog(ctx, tp.UPID); why != "" {
 			err = fmt.Errorf("%w (termproxy task log: %s)", err, why)
+			if strings.Contains(why, "authentication request failed") {
+				err = fmt.Errorf("%w\n%s", err, tokenConsoleReason)
+			}
 		}
 		return nil, err
 	}
 	conn.startKeepalive(c.keepalive)
 	return conn, nil
+}
+
+// waitTaskEnd waits up to max for task upid to stop, so its log is complete.
+// It is best effort.
+func (c *Proxmox) waitTaskEnd(ctx context.Context, upid string, max time.Duration) {
+	if !strings.HasPrefix(upid, "UPID:") {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), max)
+	defer cancel()
+	for {
+		var st struct {
+			Status string `json:"status"`
+		}
+		if err := c.get(ctx, c.nodePath("/tasks/"+esc(upid)+"/status"), nil, &st); err != nil || st.Status == "stopped" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(c.poll):
+		}
+	}
+}
+
+// tokenConsoleReason is what to tell a user whose node's termproxy turns the
+// API token away. pve-xtermjs's termproxy checks the login line it is sent
+// with a POST to /access/ticket, whose username must be a user, never a token
+// id ("authentication request failed" in the task log); only a termproxy built
+// with the /access/vncticket endpoint (pve-xtermjs, November 2025) accepts a
+// token. There is no other documented way to reach a guest's serial port
+// through the API, and backroom never takes a password.
+const tokenConsoleReason = "this Proxmox VE node's termproxy rejected the API token: it checks the console login through /access/ticket, which accepts a user but not a token id. " +
+	"Only a node whose pve-xtermjs has the /access/vncticket endpoint (pve-xtermjs of November 2025 or later) lets an API token open a guest's serial console, and the serial console is the only way backroom reaches the guest agent. " +
+	"Update the node's pve-xtermjs and pve-manager packages; there is no setting in backroom that works around it, and backroom never takes a password or ticket login"
+
+// errTokenConsole is returned before a guest is made on a node whose termproxy
+// cannot serve an API token.
+var errTokenConsole = errors.New(tokenConsoleReason)
+
+// checkTokenConsole asks whether the node knows the /access/vncticket endpoint
+// that termproxy needs to accept an API token. It sends an empty form, which a
+// node that has the endpoint refuses with a parameter error and one that lacks
+// it answers "not implemented". Any other outcome (no network, no privilege)
+// proves nothing, so it is not an error.
+func (c *Proxmox) checkTokenConsole(ctx context.Context) error {
+	_, err := c.raw(ctx, http.MethodPost, "/access/vncticket", url.Values{"probe": {"1"}})
+	var ae *apiError
+	if errors.As(err, &ae) && (ae.Status == http.StatusNotImplemented || strings.Contains(ae.Msg, "not implemented")) {
+		return fmt.Errorf("node %q: %w", c.node, errTokenConsole)
+	}
+	return nil
 }
 
 // taskLog is the last lines of the node's log of task upid, which for a

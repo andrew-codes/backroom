@@ -107,6 +107,7 @@ type fakePVE struct {
 	hideNew, unlistNew bool   // new guests are hidden from the resource list, or from every list
 	resizeTask         bool   // resize answers with a task id, as PVE 8 does
 	diskKeyOverride    string // the disk key a new guest gets instead of the one asked for
+	noVncTicket        bool   // an older node: termproxy cannot authenticate an API token
 	cloneUnreadable    bool   // the first config read of a claimed clone fails, once
 }
 
@@ -199,6 +200,12 @@ func (f *fakePVE) serve(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{"uptime": 1})
 	case p == "/api2/json/nodes/pve1/capabilities/qemu/machines":
 		reply(w, f.machines)
+	case p == "/api2/json/access/vncticket":
+		if f.noVncTicket {
+			fail(w, http.StatusNotImplemented, "Method 'POST /access/vncticket' not implemented")
+			return
+		}
+		fail(w, http.StatusBadRequest, "Parameter verification failed.")
 	case p == "/api2/json/cluster/nextid":
 		reply(w, strconv.Itoa(f.nextID))
 	case p == "/api2/json/cluster/resources":
@@ -1890,5 +1897,55 @@ func TestProxmoxDiagnose(t *testing.T) {
 	}
 	if strings.Contains(got, "log line 09") {
 		t.Errorf("more than the last 20 log lines:\n%s", got)
+	}
+}
+
+// A node whose termproxy cannot authenticate an API token (no
+// /access/vncticket endpoint) is refused before the disk is uploaded, by
+// doctor's guest check and by Create, with the reason and what to do.
+func TestProxmoxNodeWithoutTokenConsole(t *testing.T) {
+	f := newFakePVE(t)
+	f.noVncTicket = true
+	c := newTestHost(t, f, nil)
+	ctx := context.Background()
+	err := c.CheckGuest(ctx, "linux", "amd64")
+	if err == nil {
+		t.Fatal("CheckGuest accepted a node that cannot give a token the console")
+	}
+	for _, want := range []string{"termproxy rejected the API token", "/access/vncticket", "never takes a password"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("CheckGuest error lacks %q: %v", want, err)
+		}
+	}
+	uploads := f.uploads
+	if err := c.Create(ctx, testSpec(t, "nope")); err == nil || !strings.Contains(err.Error(), "/access/vncticket") {
+		t.Fatalf("Create = %v", err)
+	}
+	if f.uploads != uploads || len(f.vms) != 0 {
+		t.Errorf("Create went on (uploads %d -> %d, guests %d)", uploads, f.uploads, len(f.vms))
+	}
+	// A node that has the endpoint is fine.
+	f.noVncTicket = false
+	if err := c.CheckGuest(ctx, "linux", "amd64"); err != nil {
+		t.Errorf("CheckGuest on a node with the endpoint: %v", err)
+	}
+}
+
+// When termproxy logs that it rejected the login, the error says why a token
+// cannot open the console, even if the relay only went quiet.
+func TestProxmoxTermproxyRejectsToken(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	mustCreate(t, c, "tok")
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/termproxy") {
+			reply(w, map[string]any{"port": 5900, "ticket": "PVEVNC:ticket+/=", "user": "someone-else", "upid": "UPID:pve1:00000001:00000001:00000001:vncproxy:100:root@pam!bk:"})
+			return
+		}
+		f.serve(w, r)
+	})
+	_, err := c.DialAgent(context.Background(), "tok")
+	if err == nil || !strings.Contains(err.Error(), "authentication request failed") || !strings.Contains(err.Error(), "termproxy rejected the API token") {
+		t.Fatalf("DialAgent = %v", err)
 	}
 }

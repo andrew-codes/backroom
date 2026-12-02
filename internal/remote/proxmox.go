@@ -335,6 +335,9 @@ func (c *Proxmox) CheckGuest(ctx context.Context, guestOS, arch string) error {
 	if arch == ArchARM64 {
 		return fmt.Errorf("%w: Proxmox VE runs amd64 guests; run arm64 guests on a libvirt host", ErrUnsupported)
 	}
+	if err := c.checkTokenConsole(ctx); err != nil {
+		return err
+	}
 	if guestOS != OSWindows {
 		return nil
 	}
@@ -658,6 +661,11 @@ func (c *Proxmox) Create(ctx context.Context, spec CreateSpec) error {
 	}
 	o, err := importOVA(spec)
 	if err != nil {
+		return err
+	}
+	// Fail before the disk is uploaded when the node cannot give the token the
+	// serial console the agent is reached through.
+	if err := c.checkTokenConsole(ctx); err != nil {
 		return err
 	}
 	if err := c.ensureImported(ctx, o); err != nil {
