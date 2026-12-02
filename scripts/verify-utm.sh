@@ -142,7 +142,7 @@ hang_dump() {
 	echo "---- the command hung: state of the VMs ----"
 	ps -ax -o pid,etime,command | grep -i '[q]emu.*backroom-' | cut -c1-400 | sed 's/^/  ps: /'
 	for v in "${ports}b" "$ports" "$branch" "$name"; do
-		if osa 'return name of virtual machines' 2>/dev/null | grep -q "backroom-$v"; then
+		if utm_has "$v"; then
 			dump_utm "$v"
 			png=$work/hang-$v-$n.png
 			if to=30 bk screenshot "$v" --file "$png" >/dev/null 2>&1; then echo "  screenshot of $v: $png (look for a kernel message)"; fi
@@ -185,30 +185,63 @@ return o" 2>&1 | sed 's/^/serial ports: /'
 	echo "----"
 }
 
-# clean_vm NAME: remove what backroom, and UTM, hold for the VM NAME: backroom's record
-# (down), the VM in UTM, and a bundle UTM keeps on disk but no longer lists (left by an
-# interrupted create). The bundle is at
+# utm_names prints the names of UTM's virtual machines, one per line; it fails when UTM
+# does not answer. utm_has NAME tests for exactly that name (backroom-utmbox is not
+# backroom-utmbox2).
+utm_names() { osa 'set o to ""
+repeat with v in virtual machines
+set o to o & (name of v) & linefeed
+end repeat
+return o'; }
+utm_has() { names=$(utm_names 2>/dev/null) && printf '%s\n' "$names" | grep -Fxq "backroom-$1"; }
+
+# clean_vm NAME: remove what backroom and UTM hold for the VM NAME and say what was
+# removed: backroom's record (down), the VM in UTM (stopped, then deleted, and checked
+# to be gone), and a bundle UTM keeps on disk but no longer lists (left by an
+# interrupted create). Only the names this script itself uses are passed to it. The
+# bundle is at
 #   ~/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-NAME.utm
+# Sets clean_failed=1 when a VM could not be removed.
+clean_failed=0
 clean_vm() {
 	if [ -f "$cfg" ]; then "$bin" -c "$cfg" down "$1" >/dev/null 2>&1; else "$bin" down "$1" >/dev/null 2>&1; fi
-	osa "if exists virtual machine named \"backroom-$1\" then delete virtual machine named \"backroom-$1\"" >/dev/null 2>&1
-	# backroom's state directory of the VM, which an interrupted run can leave without a record
-	rm -rf "${BACKROOM_HOME:-$HOME/Library/Application Support/backroom}/utm/$1"
-	# only when UTM answered and does not list the VM: never remove the bundle of a listed one
-	if listed=$(osa 'return name of virtual machines' 2>/dev/null) && ! printf '%s' "$listed" | grep -q "backroom-$1"; then
-		rm -rf "$HOME/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-$1.utm"
+	if utm_has "$1"; then
+		echo "  cleanup: UTM still has backroom-$1 ($(osa "return (status of virtual machine named \"backroom-$1\") as text" 2>&1)): stopping and deleting it"
+		osa "stop virtual machine named \"backroom-$1\" by kill" >/dev/null 2>&1
+		for _ in 1 2 3 4 5 6 7 8 9 10; do
+			osa "if exists virtual machine named \"backroom-$1\" then delete virtual machine named \"backroom-$1\"" >/dev/null 2>&1
+			utm_has "$1" || break
+			sleep 1
+		done
+		if utm_has "$1"; then
+			echo "  cleanup: FAILED to delete backroom-$1 from UTM; delete it by hand (see docs/backends/utm.md)"
+			clean_failed=1
+		else
+			echo "  cleanup: removed backroom-$1 from UTM"
+		fi
 	fi
+	# backroom's state directory of the VM, which an interrupted run can leave without a record
+	sd="${BACKROOM_HOME:-$HOME/Library/Application Support/backroom}/utm/$1"
+	if [ -e "$sd" ]; then rm -rf "$sd"; echo "  cleanup: removed backroom's state $sd"; fi
+	# only when UTM answered and does not list the VM: never remove the bundle of a listed one
+	bd="$HOME/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-$1.utm"
+	if utm_names >/dev/null 2>&1 && ! utm_has "$1" && [ -e "$bd" ]; then rm -rf "$bd"; echo "  cleanup: removed the orphaned bundle $bd"; fi
 }
+# clean_all removes every VM the script can create: the VM, its branch, and the VM of
+# the port forward step with its branch.
+clean_all() { for v in "${ports}b" "$ports" "$branch" "$name"; do clean_vm "$v"; done; }
 
 cleanup() {
 	if [ "$keep" = 1 ]; then
 		echo "kept: VMs $name, $branch, $ports and logs in $work"
 		return
 	fi
-	for v in "${ports}b" "$ports" "$branch" "$name"; do clean_vm "$v"; done
+	clean_all
 	echo "logs: $work"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "== log directory: $work"
 echo "== host"
@@ -265,10 +298,15 @@ ports:
     guest: 80
 YAML
 # Never leave a VM of an earlier run behind (the definitions exist by now, so down finds them).
-for v in "${ports}b" "$ports" "$branch" "$name"; do clean_vm "$v"; done
+clean_all
 n=$((n + 1)); log=$work/leftovers.log
-"$bin" -o json ls >"$log" 2>&1
-if grep -q "\"$name\"\|\"$branch\"\|\"$ports\"" "$log"; then fail "backroom still lists a VM of an earlier run after cleanup" "$log"; else pass "no VM of an earlier run is left"; fi
+{ echo "UTM lists:"; utm_names 2>&1; echo "backroom lists:"; "$bin" -o json ls 2>&1; } >"$log"
+left=0
+for v in "${ports}b" "$ports" "$branch" "$name"; do
+	if utm_has "$v"; then left=1; fi
+	if "$bin" -o json ls 2>/dev/null | grep -q "\"$v\""; then left=1; fi
+done
+if [ "$left" = 0 ] && [ "$clean_failed" = 0 ]; then pass "no VM of an earlier run is left in UTM or in backroom"; else fail "a VM of an earlier run is still there after cleanup" "$log"; echo "stopping: delete it by hand first (docs/backends/utm.md, Clean up by hand)"; exit 1; fi
 step "doctor --config" "$bin" doctor --config "$cfg" || { echo "stopping: the definition is not usable"; exit 1; }
 
 echo "== up $name"
@@ -395,8 +433,8 @@ fi
 echo "== stop"
 step "down $name" bk down "$name"
 n=$((n + 1)); log=$work/gone.log
-osa 'return name of virtual machines' >"$log" 2>&1
-if grep -q "backroom-$name" "$log"; then fail "the VM is deleted from UTM" "$log"; else pass "the VM is deleted from UTM"; fi
+utm_names >"$log" 2>&1
+if utm_has "$name"; then fail "the VM is deleted from UTM" "$log"; else pass "the VM is deleted from UTM"; fi
 
 echo "== port forwards (emulated network) and branch without them"
 cp "$cfg" "$work/main.yaml"

@@ -105,3 +105,18 @@ bin/backroom down utmbox2 && bin/backroom down utmbox
 ```
 
 Report what differs. Things most likely to need a fix: the display hardware name (`virtio-vga` or `virtio-ramfb`), the serial port edit used for branches, drive growth, and the status text UTM prints. `screenshot` first asks UTM to write under `<state dir>/utm/<name>/`; UTM is a sandboxed app, so if that is refused backroom retries inside UTM's container (`~/Library/Containers/com.utmapp.UTM/Data/tmp`). Report which of the two worked.
+
+### Clean up by hand
+
+An interrupted run (a killed script, a hung step) can leave a VM behind. `scripts/verify-utm.sh` removes the ones named after its `-n` name at the start and at the end (the VM, `<name>2`, `<name>p` and `<name>pb`, each as `backroom-<name>` in UTM), and says what it removed. To do it yourself for a VM `utmbox`:
+
+```sh
+bin/backroom down utmbox                  # stops it and removes backroom's record
+osascript -e 'tell application "UTM" to stop virtual machine named "backroom-utmbox" by kill'
+osascript -e 'tell application "UTM" to delete virtual machine named "backroom-utmbox"'
+rm -rf "$HOME/Library/Application Support/backroom/utm/utmbox"
+rm -rf "$HOME/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-utmbox.utm"
+osascript -e 'tell application "UTM" to get name of virtual machines'
+```
+
+The last command lists what UTM still has; no `backroom-utmbox` should be left. Delete only VMs named `backroom-...`: UTM's own guests are not backroom's.
