@@ -42,6 +42,7 @@ The bundles that boot a kernel directly (for example the minimal image from `mak
 - `input key`, `input type` and `input click` go through UTM's scan code and mouse click automation, so the host's focus and pointer are untouched. Typing is limited to the US layout, as on the other backends.
 - `snapshot`, `restore` and `branch` use UTM's snapshots and `duplicate`. The guest must be stopped (pass `--stop` to have backroom power it off first), so a snapshot holds disk state only. A branch gets its own agent port and starts without the source's `ports` forwards.
 - `ports` entries forward from `127.0.0.1` on the host. A guest with forwards uses UTM's emulated network, otherwise its shared (NAT) network.
+- A VM that UTM lost (deleted in its window, or an interrupted `up`) shows as `unknown` in `status` and `ls`; `backroom down <name>` removes backroom's record, and the next `up` creates the VM again, also clearing the leftover state and the orphaned `backroom-<name>.utm` bundle in UTM's library.
 - UTM is a GUI app. backroom never opens a window for a guest, but UTM itself appears in the Dock while it runs.
 
 ## Not supported
@@ -69,7 +70,7 @@ make build
 scripts/verify-utm.sh -b bin/backroom -i <bundle.tar.gz>
 ```
 
-It runs the steps below (plus drive growth, restore and port forwards), prints PASS or FAIL for each, and after a failure prints the step's raw output and what UTM itself reports for the VM. Paste the whole output into issue 103. It deletes the VMs it made; `-k` keeps them. The script reads the image's `disk_format`. For a `raw` disk, such as the image of `make linux-arm64-disk-image`, it asks for no `resources.disk` growth and prints `SKIP` for the drive growth step, because UTM grows qcow2 drives only. To exercise growth, repack the bundle with a qcow2 disk and pass that to `-i` (needs `qemu-img`, from `brew install qemu`):
+It runs the steps below (plus drive growth, restore and port forwards), prints PASS or FAIL for each, and after a failure prints the step's raw output and what UTM itself reports for the VM. Paste the whole output into issue 103. It deletes the VMs it made, and at the start the ones an earlier run left, including a bundle UTM keeps but no longer lists (`~/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-<name>.utm`); `-k` keeps them. The script reads the image's `disk_format`. For a `raw` disk, such as the image of `make linux-arm64-disk-image`, it asks for no `resources.disk` growth and prints `SKIP` for the drive growth step, because UTM grows qcow2 drives only. To exercise growth, repack the bundle with a qcow2 disk and pass that to `-i` (needs `qemu-img`, from `brew install qemu`):
 
 ```sh
 mkdir repack && tar -xzf bin/linux-arm64-disk-image.tar.gz -C repack

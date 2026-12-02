@@ -160,16 +160,25 @@ return o" 2>&1 | sed 's/^/serial ports: /'
 	echo "----"
 }
 
+# clean_vm NAME: remove what backroom, and UTM, hold for the VM NAME: backroom's record
+# (down), the VM in UTM, and a bundle UTM keeps on disk but no longer lists (left by an
+# interrupted create). The bundle is at
+#   ~/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-NAME.utm
+clean_vm() {
+	if [ -f "$cfg" ]; then "$bin" -c "$cfg" down "$1" >/dev/null 2>&1; else "$bin" down "$1" >/dev/null 2>&1; fi
+	osa "if exists virtual machine named \"backroom-$1\" then delete virtual machine named \"backroom-$1\"" >/dev/null 2>&1
+	# only when UTM answered and does not list the VM: never remove the bundle of a listed one
+	if listed=$(osa 'return name of virtual machines' 2>/dev/null) && ! printf '%s' "$listed" | grep -q "backroom-$1"; then
+		rm -rf "$HOME/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-$1.utm"
+	fi
+}
+
 cleanup() {
 	if [ "$keep" = 1 ]; then
 		echo "kept: VMs $name, $branch, $ports and logs in $work"
 		return
 	fi
-	for v in "${ports}b" "$ports" "$branch" "$name"; do
-		"$bin" -c "$cfg" down "$v" >/dev/null 2>&1
-		# a VM backroom lost track of: remove it from UTM directly
-		osa "if exists virtual machine named \"backroom-$v\" then delete virtual machine named \"backroom-$v\"" >/dev/null 2>&1
-	done
+	for v in "${ports}b" "$ports" "$branch" "$name"; do clean_vm "$v"; done
 	echo "logs: $work"
 }
 trap cleanup EXIT INT TERM
@@ -202,11 +211,6 @@ echo "== image"
 if [ -n "$bundle" ]; then
 	step "image import $bundle $ref" "$bin" image import "$bundle" "$ref" || exit 1
 fi
-# Never leave a VM of an earlier run behind.
-for v in "$ports" "$branch" "$name"; do
-	"$bin" -c "$cfg" down "$v" >/dev/null 2>&1
-	osa "if exists virtual machine named \"backroom-$v\" then delete virtual machine named \"backroom-$v\"" >/dev/null 2>&1
-done
 
 # UTM grows qcow2 drives only, and refuses a larger resources.disk for a raw image
 # (the image of `make linux-arm64-disk-image` is raw). Ask for growth only when the
@@ -233,6 +237,11 @@ ports:
   - host: 18080
     guest: 80
 YAML
+# Never leave a VM of an earlier run behind (the definitions exist by now, so down finds them).
+for v in "${ports}b" "$ports" "$branch" "$name"; do clean_vm "$v"; done
+n=$((n + 1)); log=$work/leftovers.log
+"$bin" -o json ls >"$log" 2>&1
+if grep -q "\"$name\"\|\"$branch\"\|\"$ports\"" "$log"; then fail "backroom still lists a VM of an earlier run after cleanup" "$log"; else pass "no VM of an earlier run is left"; fi
 step "doctor --config" "$bin" doctor --config "$cfg" || { echo "stopping: the definition is not usable"; exit 1; }
 
 echo "== up $name"

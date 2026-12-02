@@ -285,17 +285,20 @@ func (b *utmBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 
 	host := utm.HostName(c.Name)
 	if _, err := b.ctl.Get(ctx, host); err == nil {
-		return VM{}, fmt.Errorf("%w: %q", ErrExists, c.Name)
+		return VM{}, fmt.Errorf("%w: %q (UTM lists a virtual machine named %s)", ErrExists, c.Name, host)
 	} else if !errors.Is(err, utm.ErrNotFound) {
 		return VM{}, err
 	}
 	dir := b.vmDir(c.Name)
+	if err := b.clearLeftovers(c.Name); err != nil {
+		return VM{}, err
+	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return VM{}, err
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return VM{}, fmt.Errorf("%w: %q", ErrExists, c.Name)
+			return VM{}, fmt.Errorf("%w: %q (backroom's state directory %s exists)", ErrExists, c.Name, dir)
 		}
 		return VM{}, err
 	}
@@ -363,7 +366,7 @@ func utmForwards(ports []config.Port) []utm.PortForward {
 func (b *utmBackend) utmStatus(ctx context.Context, id string) (utm.Info, error) {
 	info, err := b.ctl.Get(ctx, utm.HostName(id))
 	if errors.Is(err, utm.ErrNotFound) {
-		return utm.Info{}, fmt.Errorf("%w: %q is not in UTM any more", ErrNotFound, id)
+		return utm.Info{}, fmt.Errorf("%w: %q is not in UTM any more (remove backroom's leftover record with: backroom down %s)", ErrNotFound, id, id)
 	}
 	return info, err
 }
@@ -724,17 +727,20 @@ func (b *utmBackend) Clone(ctx context.Context, id, name string) (VM, error) {
 	}
 	dst := utm.HostName(name)
 	if _, err := b.ctl.Get(ctx, dst); err == nil {
-		return VM{}, fmt.Errorf("%w: %q", ErrExists, name)
+		return VM{}, fmt.Errorf("%w: %q (UTM lists a virtual machine named %s)", ErrExists, name, dst)
 	} else if !errors.Is(err, utm.ErrNotFound) {
 		return VM{}, err
 	}
 	dir := b.vmDir(name)
+	if err := b.clearLeftovers(name); err != nil {
+		return VM{}, err
+	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return VM{}, err
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return VM{}, fmt.Errorf("%w: %q", ErrExists, name)
+			return VM{}, fmt.Errorf("%w: %q (backroom's state directory %s exists)", ErrExists, name, dir)
 		}
 		return VM{}, err
 	}
@@ -789,6 +795,12 @@ func (b *utmBackend) Status(ctx context.Context, id string) (Status, error) {
 		return Status{}, err
 	}
 	info, err := b.utmStatus(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		// UTM lost the VM (deleted in its window, or an interrupted run): the
+		// record is still here, so report it, as the router finds a VM by its
+		// status and `down` must be able to reach it to remove the record.
+		return Status{VM: VM{ID: rec.ID, Name: rec.ID}, State: StateUnknown}, nil
+	}
 	if err != nil {
 		return Status{}, err
 	}
@@ -846,6 +858,7 @@ func (b *utmBackend) List(ctx context.Context) ([]Status, error) {
 		}
 		info, ok := byName[utm.HostName(rec.ID)]
 		if !ok {
+			out = append(out, Status{VM: VM{ID: rec.ID, Name: rec.ID}, State: StateUnknown})
 			continue
 		}
 		st, err := b.statusOf(dir, rec, info)
@@ -888,6 +901,35 @@ func (b *utmBackend) Screenshot(ctx context.Context, id string) ([]byte, error) 
 		errs = append(errs, err)
 	}
 	return nil, errors.Join(errs...)
+}
+
+// utmDocumentsDir is UTM's library, where it keeps one backroom-<name>.utm
+// bundle per VM. UTM is sandboxed, so the library is inside its container.
+// Empty when UTM has none. A variable so tests can set it.
+var utmDocumentsDir = func() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, "Library", "Containers", "com.utmapp.UTM", "Data", "Documents")
+}
+
+// clearLeftovers removes what an interrupted create or a VM deleted inside UTM
+// left behind for a name UTM does not list: backroom's own directory for it
+// (an interrupted run can leave it without a record, which no command could
+// remove) and UTM's orphaned bundle backroom-<name>.utm. The caller has
+// checked that UTM has no VM of that name.
+func (b *utmBackend) clearLeftovers(name string) error {
+	if err := os.RemoveAll(b.vmDir(name)); err != nil {
+		return fmt.Errorf("remove the leftover state of %q: %w", name, err)
+	}
+	if d := utmDocumentsDir(); d != "" {
+		bundle := filepath.Join(d, utm.HostName(name)+".utm")
+		if err := os.RemoveAll(bundle); err != nil {
+			return fmt.Errorf("remove UTM's orphaned bundle %s (delete it by hand): %w", bundle, err)
+		}
+	}
+	return nil
 }
 
 // utmCaptureFallbackDir is the directory inside UTM's sandbox container where

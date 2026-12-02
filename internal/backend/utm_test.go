@@ -286,7 +286,14 @@ func newTestUTM(t *testing.T) (*utmBackend, *fakeUTM, *fakeUTMHost) {
 	host := &fakeUTMHost{arch: "arm64", busy: map[int]bool{}}
 	oldPoll, oldStart, oldGrace := utmPoll, utmStartTimeout, utmStopGrace
 	utmPoll, utmStartTimeout, utmStopGrace = 5*time.Millisecond, 2*time.Second, 100*time.Millisecond
-	t.Cleanup(func() { utmPoll, utmStartTimeout, utmStopGrace = oldPoll, oldStart, oldGrace })
+	// Never touch the real UTM library of the machine running the tests.
+	oldDocs := utmDocumentsDir
+	docs := t.TempDir()
+	utmDocumentsDir = func() string { return docs }
+	t.Cleanup(func() {
+		utmPoll, utmStartTimeout, utmStopGrace = oldPoll, oldStart, oldGrace
+		utmDocumentsDir = oldDocs
+	})
 	return newUTM(t.TempDir(), utmFake, host), utmFake, host
 }
 
@@ -447,15 +454,6 @@ func TestUTMCreateFailuresCleanUp(t *testing.T) {
 			}
 		})
 	}
-	t.Run("stale state dir", func(t *testing.T) {
-		b, _, _ := newTestUTM(t)
-		if err := os.MkdirAll(b.vmDir("web"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := b.Create(ctx, utmSpec(t, "web")); !errors.Is(err, ErrExists) {
-			t.Errorf("Create = %v", err)
-		}
-	})
 }
 
 func TestUTMLifecycle(t *testing.T) {
@@ -603,17 +601,25 @@ func TestUTMStartFailures(t *testing.T) {
 		b, f, _ := newTestUTM(t)
 		_, _ = b.Create(ctx, utmSpec(t, "web"))
 		delete(f.vms, "backroom-web")
-		if _, err := b.Status(ctx, "web"); !errors.Is(err, ErrNotFound) {
-			t.Errorf("Status = %v", err)
+		// The record is still here: it is reported, so the router finds the VM
+		// and `down` can remove it.
+		if st, err := b.Status(ctx, "web"); err != nil || st.State != StateUnknown || st.VM.Name != "web" {
+			t.Errorf("Status = %+v, %v", st, err)
 		}
-		if err := b.Start(ctx, "web"); !errors.Is(err, ErrNotFound) {
+		if err := b.Start(ctx, "web"); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "backroom down web") {
 			t.Errorf("Start = %v", err)
 		}
-		if l, err := b.List(ctx); err != nil || len(l) != 0 {
+		if l, err := b.List(ctx); err != nil || len(l) != 1 || l[0].State != StateUnknown {
 			t.Errorf("List = %v, %v", l, err)
 		}
 		if err := b.Delete(ctx, "web"); err != nil {
 			t.Errorf("Delete of a lost vm: %v", err)
+		}
+		if _, err := b.Status(ctx, "web"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Status after Delete = %v", err)
+		}
+		if l, err := b.List(ctx); err != nil || len(l) != 0 {
+			t.Errorf("List after Delete = %v, %v", l, err)
 		}
 	})
 }
@@ -825,8 +831,13 @@ func TestUTMClone(t *testing.T) {
 	if err := os.MkdirAll(b.vmDir("taken"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// A directory with no record, and no VM in UTM, is the leftover of an
+	// interrupted run: it is cleared, not an obstacle.
+	if _, err := b.Clone(ctx, "web", "taken"); err != nil {
+		t.Errorf("Clone onto a leftover directory = %v", err)
+	}
 	if _, err := b.Clone(ctx, "web", "taken"); !errors.Is(err, ErrExists) {
-		t.Errorf("Clone onto stale state = %v", err)
+		t.Errorf("Clone onto a live vm = %v", err)
 	}
 }
 
@@ -1127,5 +1138,49 @@ func TestUTMRawImageDefaultDiskIsNoGrowth(t *testing.T) {
 	}
 	if f.vms["backroom-big"] != nil {
 		t.Error("a vm was created in utm for the refused definition")
+	}
+}
+
+// An interrupted `up` leaves backroom's directory for the VM without a record,
+// and UTM an orphaned backroom-<name>.utm bundle it does not list. Neither may
+// make the next create fail with "already exists".
+func TestUTMCreateClearsLeftovers(t *testing.T) {
+	ctx := context.Background()
+	b, f, _ := newTestUTM(t)
+	if err := os.MkdirAll(b.vmDir("web"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.vmDir("web"), "screen.png"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(utmDocumentsDir(), "backroom-web.utm")
+	if err := os.MkdirAll(filepath.Join(bundle, "Data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(utmDocumentsDir(), "backroom-other.utm")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Create(ctx, utmSpec(t, "web")); err != nil {
+		t.Fatalf("Create over leftovers = %v", err)
+	}
+	if f.vms["backroom-web"] == nil {
+		t.Error("no vm in utm")
+	}
+	if _, err := os.Stat(bundle); err == nil {
+		t.Error("the orphaned UTM bundle was kept")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("another VM's bundle was touched: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(b.vmDir("web"), "screen.png")); err == nil {
+		t.Error("the old state was kept")
+	}
+	// A VM that UTM lists is never replaced.
+	if _, err := b.Create(ctx, utmSpec(t, "web")); !errors.Is(err, ErrExists) {
+		t.Errorf("second Create = %v, want ErrExists", err)
+	}
+	if st, err := b.Status(ctx, "web"); err != nil || st.State != StateCreated {
+		t.Errorf("the live VM was damaged: %+v, %v", st, err)
 	}
 }
