@@ -22,11 +22,11 @@ Do not use it for work a plain process can do. Use the host directly.
 | macOS (Apple silicon) | macOS | `vz` (default) | same as above, at most two guests at once; needs a one-time base image (`backroom image pull`) |
 | macOS (Apple silicon) | arm64 Linux | `qemu` (`backend: qemu`) | up, exec, `cp`, screenshot, input, mounts, provision |
 | macOS 26 (Apple silicon) | Linux from an OCI image | `container` (`backend: container`) | up, exec, `cp`, mounts, provision, ports. No screenshot and no input (no display), so it cannot test a desktop app |
-| macOS (Apple silicon) | Windows 11 ARM64 | `qemu` (`backend: qemu`) | exec, `cp`, screenshot, input, copy mounts. You supply the image, see `docs/images/windows-arm64.md` |
+| macOS (Apple silicon) | Windows 11 ARM64 | `qemu` (`backend: qemu`) | exec, `cp`, screenshot, input, copy mounts. You supply the image, see [the Windows ARM64 image guide](https://github.com/andrew-codes/backroom/blob/main/docs/images/windows-arm64.md) |
 | Linux | amd64 or arm64 Linux | `qemu` | up, exec, `cp`, screenshot, input, mounts, provision, ports |
 | Linux with KVM | Linux of the host's architecture | `firecracker` | up, exec, `cp`, copy mounts, provision, ports. **No screenshot and no input** (`not_supported`), so it cannot run a desktop app: use `qemu` for that. Project docs only, not run live here |
 | Windows | Windows or Linux x86-64 | `hyperv` | up, exec, screenshot, input, mounts, provision, ports. No `cp`. Needs an elevated session |
-| Windows | Linux, host architecture | `wsl2` (`backend: wsl2`) | no display: `screenshot` and `input` fail with `not_supported`, so it cannot test a desktop app. Use it for command-line work, see `docs/backends/wsl2.md` |
+| Windows | Linux, host architecture | `wsl2` (`backend: wsl2`) | no display: `screenshot` and `input` fail with `not_supported`, so it cannot test a desktop app. Use it for command-line work, see [the WSL 2 backend doc](https://github.com/andrew-codes/backroom/blob/main/docs/backends/wsl2.md) |
 
 The image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` (X session drawn, seen in a screenshot) and `TestE2EArm64DiskImageStateOnQEMU`; both skip without their image variable. The `xcalc` and `input` steps in this guide were not run end to end by the guide's author. macOS guests, Windows guests and Hyper-V were not run (they need images or a Windows host); their rows come from the project docs. Hyper-V `input` is unit-tested but has not been run against a real guest.
 
@@ -34,7 +34,7 @@ Known limits: the image bundle comes from you (backroom ships none; the repo can
 
 ## On a Windows guest
 
-Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9457) on 2026-12-02, except: `input type` and `input click` were not run because they change the guest app. `exec`, exit codes, `cp` both ways, a background process, `screenshot`, `input move` and `input key` (`shift+home`; a bare modifier such as `shift` is not a key) passed. See the Verified on table in `installable_skills/README.md`. The Unix steps below (`sh -c`, `nohup ... &`, `runuser`, `grep`, `mount -t virtiofs`, `xcalc`) do not exist there. Use these instead:
+Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9457) on 2026-12-02, except: `input type` and `input click` were not run because they change the guest app. `exec`, exit codes, `cp` both ways, a background process, `screenshot`, `input move` and `input key` (`shift+home`; a bare modifier such as `shift` is not a key) passed. The Unix steps below (`sh -c`, `nohup ... &`, `runuser`, `grep`, `mount -t virtiofs`, `xcalc`) do not exist there. Use these instead:
 
 - Run a command: `backroom exec <name> -- cmd /c ver`, or `-- powershell -NoProfile -Command "..."`. The exit code is still the command's.
 - Launch in the background: `backroom exec <name> -- powershell -NoProfile -Command "Start-Process -WindowStyle Hidden <exe>"`, then read its log with `cmd /c type C:\path\app.log`.
@@ -129,7 +129,7 @@ For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one comma
 
 - Never open a console window or `vmconnect`. backroom guests have none.
 - Use `input` and `screenshot`, not OS automation of the host.
-- To prove a backend leaves the host alone, run `scripts/verify-no-host-focus.sh -b <backroom> -c backroom.yaml <name>` from the backroom repo against a running guest. It exits 0 (unchanged), 1 (changed) or 2 (could not tell, which is not a pass). Leave the mouse and windows alone while it runs. Verified live on a Mac with a Linux guest: `PASS: host focus and pointer unchanged`.
+- To check a backend leaves the host alone, record the host's frontmost window and pointer position, run your `screenshot` and `input` steps against the running guest, then record them again. If either changed, the backend took focus. Leave the mouse and windows alone while you do this. If you cannot read the host state, you could not tell, which is not a pass.
 
 ## Common failures
 

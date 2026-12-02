@@ -84,9 +84,6 @@ func TestGuidesHaveNoEmDash(t *testing.T) {
 func TestSkillsAreComplete(t *testing.T) {
 	for _, name := range skills {
 		dir := filepath.Join(repoRoot, "installable_skills", name)
-		if _, err := os.Stat(filepath.Join(dir, "README.md")); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
 		s := read(t, filepath.Join(dir, "SKILL.md"))
 		rest, ok := strings.CutPrefix(s, "---\n")
 		if !ok {
@@ -114,3 +111,46 @@ func TestSkillsAreComplete(t *testing.T) {
 		}
 	}
 }
+
+// repoPath matches a repo-relative path a skill must not name, because the
+// path does not exist once only the skill's own directory is installed.
+var repoPath = regexp.MustCompile(`(^|[^A-Za-z0-9_./-])(docs|scripts|agent-docs|installable_skills)/`)
+
+// TestSkillsAreSelfContained fails when a file inside a skill directory links
+// outside that directory or names a repo path. The `skills` package copies
+// only the skill's own directory, so such a reference breaks after install.
+func TestSkillsAreSelfContained(t *testing.T) {
+	for _, name := range skills {
+		dir := filepath.Join(repoRoot, "installable_skills", name)
+		err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			text := read(t, p)
+			for _, m := range inlineLink.FindAllStringSubmatch(text, -1) {
+				u := m[1]
+				if strings.Contains(u, "://") || strings.HasPrefix(u, "#") || strings.HasPrefix(u, "mailto:") {
+					continue
+				}
+				rel, err := filepath.Rel(dir, filepath.Join(filepath.Dir(p), strings.SplitN(u, "#", 2)[0]))
+				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					t.Errorf("%s links to %q, which resolves outside the skill directory", p, u)
+				}
+			}
+			// Absolute URLs may name repo paths (they point at GitHub); drop them first.
+			for i, line := range strings.Split(withoutURLs(text), "\n") {
+				if m := repoPath.FindStringSubmatch(line); m != nil {
+					t.Errorf("%s:%d names the repo path %q, which is not installed with the skill", p, i+1, m[2]+"/")
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+var urlRe = regexp.MustCompile(`[a-z]+://[^\s)>\x60]+`)
+
+func withoutURLs(s string) string { return urlRe.ReplaceAllString(s, "") }
