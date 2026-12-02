@@ -19,8 +19,6 @@ categories:
   - title: "New features"
     labels:
       - "new-feature"
-      - "feature"
-      - "feat"
       - "enhancement"
       - "performance"
   - title: "Breaking changes"
@@ -51,8 +49,6 @@ version-resolver:
     labels:
       - "minor"
       - "new-feature"
-      - "feature"
-      - "feat"
       - "enhancement"
       - "performance"
   patch:
@@ -73,14 +69,14 @@ template: |
 
 # Each rule gives a pull request its type label from a conventional-commit
 # style title or a branch name. Title patterns are case-insensitive and match
-# the type with or without a scope and with or without "!" (feat:, feat(cli):,
-# feat!:, feat(cli)!:), because the type is followed by a word boundary. Branch
-# prefixes such as fm/ are not types, so those pull requests are labeled by
-# title. The type labels also resolve the version bump
+# the type with or without a scope (feat:, feat(cli):), because the type is
+# followed by a word boundary. Branch prefixes such as fm/ are not types, so
+# those pull requests are labeled by title. The type labels also resolve the
+# version bump
 # (see version-resolver above), so no separate minor or patch rule is needed.
 autolabeler:
   - labels: ["major", "breaking-change"]
-    title: ["/^break(ing)?[:(]/i", "/^[a-z]+(\\([^)]*\\))?!:/i"]
+    title: ["/^break(ing)?[:(]/i"]
     body: ["/BREAKING CHANGE/"]
   - labels: ["new-feature"]
     branch: ['/^feat(ure)?\/.+/']

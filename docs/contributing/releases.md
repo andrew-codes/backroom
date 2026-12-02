@@ -39,14 +39,14 @@ The label on the merged pull requests picks the bump. The highest one wins, and 
 | Bump | Labels |
 | --- | --- |
 | major | `major`, `breaking-change` |
-| minor | `minor`, `new-feature`, `feature`, `feat`, `enhancement`, `performance` |
+| minor | `minor`, `new-feature`, `enhancement`, `performance` |
 | patch | `patch`, `bugfix`, `chore`, `ci`, `dependencies`, `documentation`, `refactor` |
 
-The autolabeler gives each pull request a type label from a conventional-commit style title (for example `fix: ...` or `docs(cli): ...`) or a branch name (for example `fix/...`). Titles are matched case-insensitively, with or without a scope and with or without `!`, so `feat:`, `feat(cli):`, `feat!:` and `Feat(cli)!:` all count. Titles starting with `break`, titles with `!` before the colon (for example `feat!:`) or a body containing `BREAKING CHANGE` get `major` and `breaking-change`. Branch prefixes only matter when they are a type (`feat/`, `fix/`); worker branches such as `fm/...` are not, so those pull requests are labeled from their title. Other prefixes map like this:
+The autolabeler gives each pull request a type label from a conventional-commit style title (for example `fix: ...` or `docs(cli): ...`) or a branch name (for example `fix/...`). Titles are matched case-insensitively, with or without a scope, so `feat:`, `feat(cli):` and `Feat(cli):` all count. Titles starting with `break` or a body containing `BREAKING CHANGE` get `major` and `breaking-change`. Branch prefixes only matter when they are a type (`feat/`, `fix/`); worker branches such as `fm/...` are not, so those pull requests are labeled from their title. Other prefixes map like this:
 
 | Title or branch prefix | Label |
 | --- | --- |
-| `feat`, `feature` | `new-feature` (`feature` and `feat` labels set by hand count the same) |
+| `feat`, `feature` | `new-feature` |
 | `fix`, `bugfix` | `bugfix` |
 | `docs`, `doc` | `documentation` |
 | `perf` | `performance` |
@@ -63,7 +63,7 @@ While the major version is 0, `major` and `breaking-change` still bump the major
 
 ## Release notes sections
 
-The draft release lists merged pull requests under a heading for their type, in this order: New features (`new-feature`, `feature`, `feat`, `enhancement`, `performance`), Breaking changes (`breaking-change`), Bug fixes (`bugfix`), Documentation (`documentation`), Maintenance (`refactor`, `chore`, `ci`), Dependency updates (`dependencies`) and Other. New features come first. Other collects pull requests that carry none of those labels, for example one labeled only `minor`, `patch` or `major`. Empty headings are left out. The sections are the `categories` in `.github/release-drafter.yml`. They only change the notes, not the version.
+The draft release lists merged pull requests under a heading for their type, in this order: New features (`new-feature`, `enhancement`, `performance`), Breaking changes (`breaking-change`), Bug fixes (`bugfix`), Documentation (`documentation`), Maintenance (`refactor`, `chore`, `ci`), Dependency updates (`dependencies`) and Other. New features come first. Other collects pull requests that carry none of those labels, for example one labeled only `minor`, `patch` or `major`. Empty headings are left out. The sections are the `categories` in `.github/release-drafter.yml`. They only change the notes, not the version.
 
 ### When labels change after a merge
 
