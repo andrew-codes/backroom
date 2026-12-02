@@ -51,4 +51,5 @@ A restored guest's clock continues from the moment it was saved. `stepGuestClock
 ## Live results (this Mac, Apple silicon, macOS 27, arm64 Linux image, QEMU 11.1.3 with hvf)
 
 - vz and qemu: marker file and a background process survived `pause --save` and `resume`; `kill -9` of the host process of a running VM lost its memory and `up` booted fresh; `touch` of a dependent file was refused with `saved_stale`, the state kept, and `up --fresh` booted from the disk; `snapshot` of a saved VM was refused; `pause` then `pause --save` then `resume` worked; `down` of a saved VM removed it; a 9p share mounted in a qemu guest made the save fail with a hint while the guest kept running; a vz virtio-fs share did not prevent a save, but a share the guest had mounted showed stale directory entries after the restore until it was mounted again (documented; `TestVZLinuxIntegration` remounts).
-- Not run: macOS guests on vz (no macOS image here), Windows guests on qemu, Hyper-V, QEMU on Linux with KVM.
+- Windows 11 ARM64 guest on qemu with hvf (no TPM), 2026-12-02: `scripts/verify-save-state.sh -g windows` passed every step.
+- Not run: macOS guests on vz (no macOS image here), Hyper-V, QEMU on Linux with KVM.
