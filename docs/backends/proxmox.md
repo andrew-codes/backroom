@@ -10,7 +10,7 @@ The `proxmox` backend runs guests on a Proxmox VE host or cluster node through i
 ## Requirements
 
 - Proxmox VE 8.3 or newer (it creates disks with `import-from` an OVA, which 8.3 introduced), reachable over https from the machine that runs backroom.
-- An API token with a privilege separation role that covers `VM.Allocate`, `VM.Config.*`, `VM.PowerMgmt`, `VM.Console`, `VM.Snapshot`, `VM.Audit` and `Datastore.AllocateSpace` and `Datastore.AllocateTemplate` on the node and storages. Create one in the web UI under Datacenter, Permissions, API Tokens.
+- An API token whose effective permissions cover what backroom calls. With privilege separation on (the default), a token gets the intersection of its own permissions and its user's, so grant both. On `/` (or on `/nodes/<node>`, `/vms` and each storage) that is `Sys.Audit`, `VM.Audit`, `VM.Allocate`, `VM.Clone`, `VM.Config.Disk`, `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Network`, `VM.Config.Options`, `VM.Config.HWType`, `VM.PowerMgmt`, `VM.Console`, `VM.Snapshot`, `VM.Snapshot.Rollback`, `Datastore.Audit`, `Datastore.AllocateSpace` and `Datastore.AllocateTemplate`. The built-in roles `PVEVMAdmin` and `PVEDatastoreAdmin` together cover all of them. Create the token in the web UI under Datacenter, Permissions, API Tokens, then add the permissions under Permissions for both the user and the token.
 - A file storage with the `import` content type (default `local`: Datacenter, Storage, edit, Content) for the uploaded base disk, and a storage for the guest disks (for example `local-lvm`).
 - The same file storage, or another one named by `BACKROOM_PROXMOX_IMPORT_WORKING_STORAGE`, must also allow the `Disk image` content type: Proxmox unpacks the disk there before it copies it to the guest storage. `local` does not allow it by default; enable it under Datacenter, Storage, edit, Content. See [how the disk reaches Proxmox](#how-the-disk-reaches-proxmox).
 - A bootable amd64 disk image bundle (`disk_format` qcow2 or raw). A Linux guest runs the backroom agent on its first serial port (`ttyS0`) and boots with SeaBIOS, or UEFI when `BACKROOM_PROXMOX_BIOS=ovmf`; `make linux-amd64-disk-image` builds one, see [Bootable amd64 Linux disk image](../images/linux-amd64-disk.md). A Windows 11 guest runs it on COM1, see [Windows guests](#windows-guests). A kernel-only bundle such as `minimal` cannot run here, see [Kernel-only images](#kernel-only-images).
@@ -161,6 +161,19 @@ backroom input type web 'hello'
 backroom input move web 100 100 && backroom input click web 100 100
 scripts/verify-no-host-focus.sh web   # PASS: host focus and pointer unchanged
 ```
+
+### Verify the whole backend with one script
+
+`scripts/verify-proxmox.sh` runs the real CLI against your node and prints PASS or FAIL for each step: `doctor`, `up`, `ls`, `exec` (output, exit code, stdin), `cp` both ways, `snapshot create` and `ls`, `branch` and `up` of the branch, `restore`, `pause`, `pause --save` and `resume`, and `down`. Pause and resume are not supported on a remote host, so those three steps pass when they are refused with `not_supported` and the guest keeps answering. A failed step prints the command's own output, which carries the raw Proxmox error. It uses a throwaway `BACKROOM_HOME` and the owner label `ver-<pid>`, never prints the token, and deletes every guest it made, also on failure or Ctrl-C.
+
+With the settings of [Try it](#try-it) exported, from a checkout of this repository:
+
+```sh
+make build linux-amd64-disk-image
+scripts/verify-proxmox.sh -b bin/backroom -B bin/linux-amd64-disk-image.tar.gz
+```
+
+Pass `-i name:tag` instead of `-B` for an image you already imported, and `-S` to skip snapshot, branch and restore when your storage cannot snapshot. If it is killed, `bin/backroom reap --dry-run --owner ver-<pid> --all` lists what is left, and the same command without `--dry-run` removes it.
 
 ### Verify the amd64 disk image on your cluster
 
