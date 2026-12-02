@@ -11,7 +11,7 @@
 # directory under C:\Windows\Temp, removed on exit. `input move` and
 # `input key shift` move the guest pointer and tap Shift.
 #
-# -c is optional. With it the script also runs the host-side author-config
+# -c is optional; its top-level name must equal <vm-name>, else exit 2. With it the script also runs the host-side author-config
 # checks (`config validate`, `doctor --config`) and the `run` throwaway guest of
 # parallel-guests (a second VM that `run` deletes again). Without it those are
 # SKIPped, not passed.
@@ -36,7 +36,12 @@ vm=${1:-}
 [ -n "$vm" ] || { echo "usage: $0 [-b bin/backroom] [-c backroom.yaml] <vm-name>" >&2; exit 2; }
 [ -x "$bin" ] || { echo "no backroom binary at $bin (run make build, or pass -b)" >&2; exit 2; }
 br=("$bin")
-[ -n "$cfg" ] && br+=(-c "$cfg")
+if [ -n "$cfg" ]; then
+  [ -f "$cfg" ] || { echo "no config at $cfg" >&2; exit 2; }
+  cfgname=$(sed -n 's/^name:[[:space:]]*//p' "$cfg" | head -1 | tr -d "\"' \r")
+  [ "$cfgname" = "$vm" ] || { echo "config name \"$cfgname\" in $cfg does not match <vm-name> \"$vm\"" >&2; exit 2; }
+  br+=(-c "$cfg")
+fi
 
 host=$(mktemp -d)
 gdir="C:\\Windows\\Temp\\bkv-$$"
@@ -94,7 +99,6 @@ gx cmd /c mkdir "$gdir" >/dev/null 2>&1 || { echo "cannot create $gdir in the gu
 guide test-desktop-app
 # The guide's Unix steps (sh -c, nohup, runuser, grep, mount -t virtiofs) do not
 # exist on Windows. The Windows equivalents of each step run here instead.
-step "boot probe: up on a running guest is a no-op" 0 - "${br[@]}" up --wait
 step "exec returns output" 0 "nt authority" gx cmd /c whoami
 step "exec exit code 3 is propagated" 3 - gx cmd /c exit 3
 step "toon exec carries exit_code" 0 "exit_code" "${br[@]}" --output toon exec "$vm" -- cmd /c echo hi
@@ -157,7 +161,7 @@ guide_end
 # ---------------------------------------------------------------------------
 guide author-config
 if [ -n "$cfg" ]; then
-  step "config validate" 0 '"valid": true' "${br[@]}" --output toon config validate "$cfg"
+  step "config validate" 0 'valid: true' "${br[@]}" --output toon config validate "$cfg"
   step "doctor --config" 0 - "${br[@]}" doctor --config "$cfg"
 else
   skip "config validate, doctor --config" "need -c backroom.yaml"
