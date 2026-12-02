@@ -26,7 +26,7 @@ Verified live for this guide: the fields below against an arm64 Linux guest on `
 
 ## On a Windows guest
 
-Not yet verified live on a Windows guest (see the Verified on table in `installable_skills/README.md`). A Windows guest takes `mounts` with `mode: copy` only (no `share`, no `owner`), rejects `user`, and its `provision` and `ready` commands must exist there: use `shell: cmd` or `shell: powershell` (not `sh` or `bash`) and `ready.command: [cmd, /c, ver]`. `workdir` is a Windows path such as `C:\Windows\Temp`.
+Partly verified live on a Windows guest on 2026-12-01 (see the Verified on table in `installable_skills/README.md`): `config validate`, `doctor --config` and the `exec --user` rejection passed. The `exec --env` and `exec --dir` checks failed because the script put the flags after the VM name, where they belong to the guest command; flags go before it (`backroom exec --env K=V --dir C:\Windows\Temp <name> -- cmd /c ...`). That is fixed in the script and not rerun. Not run: `provision` with `shell: cmd` or `powershell`, and the `mode`, `ports`, `display` and `ready` fields, which need a new VM definition. A Windows guest takes `mounts` with `mode: copy` only (no `share`, no `owner`), rejects `user`, and its `provision` and `ready` commands must exist there: use `shell: cmd` or `shell: powershell` (not `sh` or `bash`) and `ready.command: [cmd, /c, ver]`. `workdir` is a Windows path such as `C:\Windows\Temp`.
 
 ## Prerequisites
 
