@@ -1861,3 +1861,34 @@ func TestProxmoxUnreachableHostFailsAtDialTimeout(t *testing.T) {
 		t.Fatalf("unreachable host took %v; want about the 200ms dial timeout, not the 1m request timeout", took)
 	}
 }
+
+// Diagnose prints the VM's config as Proxmox holds it, sorted and without
+// anything that may be a secret, and the tail of the latest termproxy task log.
+func TestProxmoxDiagnose(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	vm := f.add(&fakeVM{name: "diag", tags: "backroom", status: "running"})
+	vm.cfg["serial0"] = "socket"
+	vm.cfg["vga"] = "std"
+	vm.cfg["cipassword"] = "hunter2-do-not-print"
+	for i := range 30 {
+		f.termLog = append(f.termLog, fmt.Sprintf("log line %02d", i))
+	}
+	got := c.Diagnose(context.Background(), "diag")
+	if !strings.Contains(got, "no console relay") {
+		t.Errorf("before any relay: %s", got)
+	}
+	c.lastTerm = "UPID:pve1:00000001:00000001:00000001:vncproxy:100:root@pam!bk:"
+	got = c.Diagnose(context.Background(), "diag")
+	for _, want := range []string{`vmid 100`, "state running", "serial0: socket", "vga: std", "log line 29", "log line 10", c.lastTerm} {
+		if !strings.Contains(got, want) {
+			t.Errorf("diagnosis lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "hunter2") || strings.Contains(got, testSecret) {
+		t.Errorf("the diagnosis leaks a secret:\n%s", got)
+	}
+	if strings.Contains(got, "log line 09") {
+		t.Errorf("more than the last 20 log lines:\n%s", got)
+	}
+}

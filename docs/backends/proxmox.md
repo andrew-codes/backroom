@@ -186,6 +186,8 @@ sh images/linux-amd64-disk/verify-remote.sh proxmox bin/linux-amd64-disk-image.t
 
 The script imports the bundle into a throwaway `BACKROOM_HOME`, runs `doctor`, uploads the disk to the import storage (about 4 GiB the first time), boots a guest, checks `exec`, stdin, `cp`, the root device, that the kernel console is off `ttyS0`, that the root grew to the VM's disk, and snapshot, restore and branch, and deletes everything it made. It prints `PASS` per step and `all checks passed`, or `FAILED` with the owner label to search for leaks: `backroom reap --dry-run --owner <owner>`. A guest that boots but never answers means the agent did not reach `ttyS0`; open the VM's console in the web UI to read what the guest printed.
 
+When `up` waits out the boot timeout without the agent answering, the error carries what Proxmox knows: the VM's config as `qm config` shows it (secret-looking options left out), its state, the last 20 lines of the log of the latest console relay task, and the path of a PNG screenshot of the guest's display, saved in `BACKROOM_DIAG_DIR` (default the guest's record directory). The screenshot shows whether the guest booted at all, stopped in the firmware or the bootloader, or sits at a login prompt. Set `BACKROOM_KEEP_FAILED=1` to leave such a guest running instead of stopping it. `scripts/verify-proxmox.sh -k` does that for you, keeps its logs and screenshots in `-l <dir>`, and prints the guest's name and the command that removes it, `backroom reap --owner <owner> --all`.
+
 To check the API calls, the serial relay and the display without an image, run the live test, which boots a 512-byte boot sector that echoes the serial port and checks a screenshot and input:
 
 ```sh

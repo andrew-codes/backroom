@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -69,6 +70,10 @@ type Proxmox struct {
 	settle      time.Duration
 	consoleWait time.Duration
 	dbg         *debugLog
+	// termMu guards lastTerm, the UPID of the latest termproxy task, which
+	// Diagnose reads the log of.
+	termMu   sync.Mutex
+	lastTerm string
 	// vncHold and vncTypePause override the key hold and typing pace of the
 	// display session when positive; tests shorten them.
 	vncHold, vncTypePause time.Duration
@@ -77,6 +82,7 @@ type Proxmox struct {
 var (
 	_ Host         = (*Proxmox)(nil)
 	_ GuestChecker = (*Proxmox)(nil)
+	_ Diagnoser    = (*Proxmox)(nil)
 )
 
 type proxmoxOption func(*Proxmox)
@@ -1141,4 +1147,52 @@ const ProxmoxKernelBootReason = "Proxmox boots a bare kernel only through the VM
 // KernelBoot implements KernelBooter: it never can.
 func (*Proxmox) KernelBoot() error {
 	return fmt.Errorf("proxmox cannot boot a bare kernel and initramfs: %s: %w", ProxmoxKernelBootReason, ErrUnsupported)
+}
+
+// secretKeys are VM options that can hold a secret; Diagnose leaves them out.
+var secretKeys = regexp.MustCompile(`(?i)pass|secret|key|token|sshkeys`)
+
+// Diagnose implements Diagnoser: the VM's configuration as Proxmox sees it
+// (what `qm config` prints), its state, and the last 20 lines of the log of the
+// latest termproxy task, which says why a console relay did not come up.
+func (c *Proxmox) Diagnose(ctx context.Context, name string) string {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	r, err := c.find(ctx, name)
+	if err != nil {
+		return fmt.Sprintf("proxmox: cannot find %q to describe it: %v", name, err)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "proxmox guest %q, vmid %d on node %q", name, r.VMID, c.node)
+	if st, err := c.state(ctx, r.VMID, name); err == nil {
+		fmt.Fprintf(&b, ", state %s", st)
+	}
+	b.WriteString("\nvm config as Proxmox sees it:\n")
+	var cfg map[string]any
+	if err := c.get(ctx, c.vmPath(r.VMID, "/config"), nil, &cfg); err != nil {
+		fmt.Fprintf(&b, "  (cannot read it: %v)\n", err)
+	} else {
+		keys := make([]string, 0, len(cfg))
+		for k := range cfg {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if secretKeys.MatchString(k) {
+				continue
+			}
+			fmt.Fprintf(&b, "  %s: %v\n", k, cfg[k])
+		}
+	}
+	c.termMu.Lock()
+	upid := c.lastTerm
+	c.termMu.Unlock()
+	if upid == "" {
+		b.WriteString("no console relay (termproxy) was started\n")
+	} else if tail := c.taskLogTail(ctx, upid, 20); tail == "" {
+		fmt.Fprintf(&b, "termproxy task %s: no log lines\n", upid)
+	} else {
+		fmt.Fprintf(&b, "termproxy task %s, last log lines:\n  %s\n", upid, strings.ReplaceAll(tail, "; ", "\n  "))
+	}
+	return strings.TrimRight(b.String(), "\n")
 }

@@ -322,8 +322,13 @@ func (b *remoteBackend) Start(ctx context.Context, id string) error {
 		return fmt.Errorf("start vm: %w", b.mapErr(err, id))
 	}
 	if err := b.agentClient(id).WaitReady(ctx, bootTimeoutFor(rec.GuestOS)); err != nil {
-		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return Booted(fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on the guest's first serial port; see docs/backends/%s.md", err, b.kind))
+		report := b.diagnose(ctx, id)
+		if os.Getenv(EnvKeepFailed) == "" {
+			_ = b.Stop(context.WithoutCancel(ctx), id)
+		} else {
+			report += fmt.Sprintf("\n%s is set: the guest %q is left running on the %s host; remove it with `backroom down %s`", EnvKeepFailed, id, b.kind, id)
+		}
+		return Booted(fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on the guest's first serial port; see docs/backends/%s.md\n%s", err, b.kind, report))
 	}
 	if err := b.setup(ctx, rec); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
@@ -334,6 +339,48 @@ func (b *remoteBackend) Start(ctx context.Context, id string) error {
 		return Booted(err)
 	}
 	return nil
+}
+
+// EnvKeepFailed, when set, leaves a guest that booted but never answered
+// running instead of stopping it, so its console can be read in the
+// hypervisor's UI.
+const EnvKeepFailed = "BACKROOM_KEEP_FAILED"
+
+// EnvDiagDir names the directory a failed boot's console screenshot is saved
+// in; it defaults to the guest's own record directory.
+const EnvDiagDir = "BACKROOM_DIAG_DIR"
+
+// diagnose describes a guest whose agent did not answer: what the hypervisor
+// knows about it, and a screenshot of its console saved to a file. It is best
+// effort and needs no secret.
+func (b *remoteBackend) diagnose(ctx context.Context, id string) string {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	var out []string
+	if d, ok := b.host.(remote.Diagnoser); ok {
+		out = append(out, d.Diagnose(ctx, id))
+	}
+	png, err := b.host.Screenshot(ctx, id)
+	if err != nil {
+		out = append(out, fmt.Sprintf("console screenshot: %v", err))
+		return strings.Join(out, "\n")
+	}
+	dir := os.Getenv(EnvDiagDir)
+	if dir == "" {
+		dir = b.dir(id)
+	}
+	path := filepath.Join(dir, fmt.Sprintf("%s-console-%d.png", id, time.Now().Unix()))
+	// The operator names this directory (BACKROOM_DIAG_DIR) and the file name is ours.
+	werr := os.MkdirAll(dir, 0o700) //nolint:gosec // G703: operator-chosen output directory
+	if werr == nil {
+		werr = os.WriteFile(path, png, 0o600) //nolint:gosec // G703: operator-chosen output directory
+	}
+	if werr != nil {
+		out = append(out, fmt.Sprintf("console screenshot taken (%d bytes) but not saved: %v", len(png), werr))
+	} else {
+		out = append(out, "console screenshot saved to "+path)
+	}
+	return strings.Join(out, "\n")
 }
 
 // forwardPorts starts the helper that binds the guest's ports on 127.0.0.1 and

@@ -78,6 +78,9 @@ func (c *Proxmox) DialAgent(ctx context.Context, name string) (io.ReadWriteClose
 	if err := json.Unmarshal(data, &tp); err != nil || tp.Ticket == "" || tp.Port == "" || tp.User == "" {
 		return nil, fmt.Errorf("termproxy for %q: unexpected answer", name)
 	}
+	c.termMu.Lock()
+	c.lastTerm = tp.UPID
+	c.termMu.Unlock()
 	c.dbg.printf("termproxy of %q (vmid %d): user=%q port=%s ticket=<hidden, %d bytes> upid=%s", name, r.VMID, tp.User, tp.Port, len(tp.Ticket), tp.UPID)
 	wsURL := c.wsBase + c.vmPath(r.VMID, "/vncwebsocket") + "?" + url.Values{"port": {tp.Port.String()}, "vncticket": {tp.Ticket}}.Encode()
 	ws, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
@@ -110,6 +113,11 @@ func (c *Proxmox) DialAgent(ctx context.Context, name string) (io.ReadWriteClose
 // failed termproxy holds the reason ("failed reading ticket", "authentication
 // request failed"). It is best effort and short.
 func (c *Proxmox) taskLog(ctx context.Context, upid string) string {
+	return c.taskLogTail(ctx, upid, 6)
+}
+
+// taskLogTail is the last n non-empty lines of the log of task upid.
+func (c *Proxmox) taskLogTail(ctx context.Context, upid string, n int) string {
 	if !strings.HasPrefix(upid, "UPID:") {
 		return ""
 	}
@@ -127,8 +135,8 @@ func (c *Proxmox) taskLog(ctx context.Context, upid string) string {
 			keep = append(keep, t)
 		}
 	}
-	if len(keep) > 6 {
-		keep = keep[len(keep)-6:]
+	if len(keep) > n {
+		keep = keep[len(keep)-n:]
 	}
 	return strings.Join(keep, "; ")
 }

@@ -2,7 +2,7 @@
 # Check the proxmox backend end to end against a real Proxmox VE host, through
 # the real backroom CLI. Nothing here fakes the hypervisor.
 #
-#   scripts/verify-proxmox.sh [-b backroom] [-B bundle.tar.gz | -i name:tag] [-m 1GiB] [-d 6GiB] [-p cpus] [-t boot-timeout] [-S]
+#   scripts/verify-proxmox.sh [-b backroom] [-B bundle.tar.gz | -i name:tag] [-m 1GiB] [-d 6GiB] [-p cpus] [-t boot-timeout] [-S] [-k] [-l logdir]
 #
 # -b  the backroom binary, default $BACKROOM or bin/backroom
 # -B  a disk image bundle to import first (make linux-amd64-disk-image builds one)
@@ -11,6 +11,12 @@
 # -m, -d, -p  guest memory, disk and CPUs (default 1GiB, 6GiB, 2)
 # -t  how long `up` may wait for the agent, default 10m (BACKROOM_BOOT_TIMEOUT)
 # -S  skip snapshot, branch and restore (a storage that cannot snapshot)
+# -k  keep the guest after a failure, running, so you can open its console in the
+#     Proxmox UI. The exact guest name and a one-line cleanup command are printed.
+#     A guest that booted but whose agent never answers is left running; any other
+#     guest is left as it is when a step fails.
+# -l  directory for the logs and the console screenshot a failed boot saves
+#     (default ./verify-proxmox-logs-<pid>); it is kept, and its path printed
 #
 # The host comes from the same settings the driver always reads: the
 # BACKROOM_PROXMOX_* variables, or BACKROOM_REMOTE_CREDENTIALS (see
@@ -42,8 +48,10 @@ disk=6GiB
 cpus=2
 timeout=10m
 skip_snap=0
-usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
-while getopts "b:B:i:m:d:p:t:Sh" o; do
+keep=0
+logdir=
+usage() { sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+while getopts "b:B:i:m:d:p:t:Skl:h" o; do
 	case $o in
 	b) bk=$OPTARG ;;
 	B) bundle=$OPTARG ;;
@@ -53,6 +61,8 @@ while getopts "b:B:i:m:d:p:t:Sh" o; do
 	p) cpus=$OPTARG ;;
 	t) timeout=$OPTARG ;;
 	S) skip_snap=1 ;;
+	k) keep=1 ;;
+	l) logdir=$OPTARG ;;
 	*) usage ;;
 	esac
 done
@@ -99,9 +109,22 @@ b() { "$bk" -c "$cfg" "$@"; }
 fails=0
 out=
 
+[ -n "$logdir" ] || logdir=./verify-proxmox-logs-$$
+mkdir -p "$logdir" || { echo "cannot create $logdir" >&2; exit 2; }
+export BACKROOM_DIAG_DIR="$logdir"
+[ "$keep" = 0 ] || export BACKROOM_KEEP_FAILED=1
+
 cleanup() {
-	b down "$branch" >/dev/null 2>&1
-	b down "$name" >/dev/null 2>&1
+	if [ "$keep" = 1 ] && [ "$fails" -gt 0 ]; then
+		echo
+		echo "kept for inspection: guest $name (and $branch if it was made) of owner $BACKROOM_REMOTE_OWNER; open its console in the Proxmox UI"
+		echo "logs and console screenshots: $logdir"
+		echo "remove it when done: $bk reap --owner $BACKROOM_REMOTE_OWNER --all"
+	else
+		b down "$branch" >/dev/null 2>&1
+		b down "$name" >/dev/null 2>&1
+		rmdir "$logdir" 2>/dev/null
+	fi
 	rm -rf "$BACKROOM_HOME"
 }
 trap cleanup EXIT
@@ -109,7 +132,8 @@ trap 'exit 130' INT TERM
 
 fail() { # fail TITLE: print the captured output of the failed step
 	printf 'FAIL  %s\n' "$1"
-	printf '%s\n' "$out" | sed 's/^/      /' | tail -n 15
+	printf '%s\n' "$out" | sed 's/^/      /' | tail -n 80
+	printf 'FAIL %s\n%s\n' "$1" "$out" >"$logdir/step-$((fails + 1)).log"
 	fails=$((fails + 1))
 	return 1
 }
@@ -204,5 +228,5 @@ if [ "$fails" -eq 0 ]; then
 	echo "all checks passed"
 	exit 0
 fi
-echo "$fails check(s) failed; anything left: $bk reap --dry-run --owner $BACKROOM_REMOTE_OWNER --all"
+echo "$fails check(s) failed; logs in $logdir; anything left: $bk reap --dry-run --owner $BACKROOM_REMOTE_OWNER --all"
 exit 1
