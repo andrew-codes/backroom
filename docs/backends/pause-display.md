@@ -24,7 +24,7 @@ A VM that is not running fails with `vm "<name>" is not running`.
 
 While a VM is paused, `exec`, `run`, `cp`, `input` and `up` fail at once with the `paused` error (exit code 1) instead of hanging on a guest that cannot answer. `down` works. The `snapshot`, `restore` and `branch` verbs treat a paused VM as running and ask you to stop it first.
 
-To keep a VM across a host reboot or the owning process dying, save it to disk instead (`down` still deletes the VM, its disk and the saved state): [`pause --save`](pause-to-disk.md).
+To keep a VM across a host reboot or the owning process dying, save it to disk instead (a plain `down` still deletes the VM, its disk and the saved state; `down --keep` keeps them): [`pause --save`](pause-to-disk.md).
 
 ## Display
 
