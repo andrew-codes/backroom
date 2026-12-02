@@ -32,6 +32,15 @@ The image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZL
 
 Known limits: the image bundle comes from you (backroom ships none; the repo can build a minimal arm64 Linux console image with `make linux-arm64-image`, which has no desktop and keeps no state, and a disk-backed arm64 Linux image with Xorg, `xterm`, `xcalc` and a `builder` user with `make linux-arm64-disk-image`; otherwise use a guest image that has the display stack your app needs). `input type` assumes a US layout. On `vz` only the left mouse button works. Windows guests take `exec -t` (ConPTY, needs an image with a current agent) and reject `user`. The guest display is fixed at 1280 by 800 on `vz` Linux guests.
 
+## On a Windows guest
+
+Not yet verified live on a Windows guest (see the Verified on table in `installable_skills/README.md`). The Unix steps below (`sh -c`, `nohup ... &`, `runuser`, `grep`, `mount -t virtiofs`, `xcalc`) do not exist there. Use these instead:
+
+- Run a command: `backroom exec <name> -- cmd /c ver`, or `-- powershell -NoProfile -Command "..."`. The exit code is still the command's.
+- Launch in the background: `backroom exec <name> -- powershell -NoProfile -Command "Start-Process -WindowStyle Hidden <exe>"`, then read its log with `cmd /c type C:\path\app.log`.
+- `cp` takes a guest path with a drive letter: `backroom cp ./app.exe <name>:C:\Temp\app.exe`. Mounts must be `mode: copy`.
+- `screenshot` and `input` work as written. The agent runs as SYSTEM, so a GUI app it starts may not appear on the interactive desktop; check with a screenshot.
+
 ## Prerequisites
 
 1. `backroom doctor` exits 0 (at least one backend ready). A missing required check prints the exact fix.

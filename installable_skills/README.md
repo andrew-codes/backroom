@@ -37,6 +37,37 @@ Each `SKILL.md` has `name` and `description` front matter, so any agent that rea
 
 Known limits: backroom ships no images (you build or import them); `cp` works only on the `qemu` backend; at most two macOS guests run at once; Hyper-V input, snapshots and share mounts have not been run against a real Windows host. The disk-backed image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` and `TestE2EArm64DiskImageStateOnQEMU`, which skip without their image variable. The rest comes from `docs/`.
 
+## Verified on
+
+Each row is one guide on one host and guest. Only a pasted run of `scripts/verify-guides-windows.sh` (or a live run) moves a row off `not yet verified`. Nothing here is verified on Windows yet.
+
+| Guide | Host | Guest | Backend | Result | Date | backroom version |
+| --- | --- | --- | --- | --- | --- | --- |
+| test-desktop-app | macOS, Apple silicon | Windows 11 ARM64 | `qemu` | not yet verified | - | - |
+| parallel-guests | macOS, Apple silicon | Windows 11 ARM64 | `qemu` | not yet verified | - | - |
+| teardown | macOS, Apple silicon | Windows 11 ARM64 | `qemu` | not yet verified | - | - |
+| author-config | macOS, Apple silicon | Windows 11 ARM64 | `qemu` | not yet verified | - | - |
+
+To record a run, replace `not yet verified` with `pass`, or `fail: <step>` with the failing step, and fill the date and `backroom version`. Add a row per new host, guest and backend (macOS guests and Hyper-V are still unrun). A `SKIP` in the script output is not a pass: write the skipped steps in the Result cell.
+
+### Check a Windows guest
+
+Run this on the host, after `backroom up` has booted the guest (here `win-test`):
+
+```sh
+scripts/verify-guides-windows.sh -b bin/backroom -c backroom.yaml win-test
+```
+
+It runs the Windows-applicable commands of every guide and prints `PASS`, `FAIL` or `SKIP` per step and per guide. It never stops or deletes the guest, and it removes its scratch directory. Leave `-c` out to skip the host-side `config validate`, `doctor --config` and the `run` check (which boots a second guest).
+
+### Windows guests
+
+Most commands in the guides run in a Linux guest. On a Windows guest:
+
+- Works: `up`, `exec` (with `cmd /c ...` or `powershell -NoProfile -Command ...`), `cp`, `screenshot`, `input`, `ls`, `down`, copy mounts, `snapshot`, `branch`, `run`, `--env`, `--dir`.
+- Unix-only, do not run in a Windows guest: `sh -c`, `nohup ... &`, `runuser`, `grep`, `mount`, `make` and the `xcalc` example. Use `cmd` or PowerShell. There is no `sh`, `git` or `curl` by default (`curl.exe` and `tar.exe` ship with Windows 11).
+- Rejected: `--user` and `user:` (Windows guests run as the agent's own account), `mode: share` mounts and `owner`.
+
 ## Every guide starts the same way
 
 Run `backroom doctor` first. It changes nothing and exits 0 when at least one backend is ready. Use `--output toon` for anything you parse, and read `exit_code` from `exec` and `run` results.

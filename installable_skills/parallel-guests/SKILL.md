@@ -22,6 +22,10 @@ Three patterns, from simplest to most flexible. The repo's disk-backed image (`m
 
 The image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` and `TestE2EArm64DiskImageStateOnQEMU`, which assert that a file written before a snapshot survives restore and branch and that later writes do not. They skip without their image variable. The three patterns themselves were not re-run on that image. Others come from the project docs.
 
+## On a Windows guest
+
+Not yet verified live on a Windows guest (see the Verified on table in `installable_skills/README.md`). Replace the shell in the examples with `cmd /c ...` or `powershell -NoProfile -Command ...` (for example `backroom run -- cmd /c exit 7`). `run`, `snapshot`, `branch` and `restore` are not Unix-specific. `sync`, `make` and `./script` steps are. `branch` on a Windows image shares the machine SID and computer name with its source.
+
 ## Prerequisites
 
 1. `backroom doctor --config backroom.yaml` exits 0.

@@ -11,6 +11,10 @@ backroom guests are ephemeral, but they only go away when you delete them. A gue
 
 `down`, `ls` and `snapshot rm` work on every backend: `vz` (macOS and arm64 Linux guests on a Mac), `qemu` (Linux host, and Windows 11 ARM64 or arm64 Linux on a Mac), `firecracker` (Linux host with KVM), `hyperv` (Windows host) and `wsl2` (Linux guests on a Windows host). Verified live on a Linux guest on `vz`; the others are from the project docs. `ls` finds VMs of every backend. The remote backends `proxmox` and `libvirt` also work with `down`, `ls` and `snapshot rm`; a guest they leaked (a job killed before `down`) is removed by TTL with `backroom reap --dry-run`, then `backroom reap`.
 
+## On a Windows guest
+
+Not yet verified live on a Windows guest (see the Verified on table in `installable_skills/README.md`). Every command here runs on the host and does not care about the guest's OS. Only the `./run-tests` line in the script pattern is Unix: use `cmd /c` or `powershell` for a Windows guest.
+
 ## Prerequisites
 
 None beyond a working `backroom`. `backroom doctor` is not needed to delete.
