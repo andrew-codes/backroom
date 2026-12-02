@@ -340,16 +340,25 @@ func createVM(ctx context.Context, d Deps, b backend.Backend, c config.Config) e
 }
 
 func newDownCmd(d Deps, opts *options) *cobra.Command {
-	return &cobra.Command{
+	var keep bool
+	cmd := &cobra.Command{
 		Use:   "down [name]",
-		Short: "Stop and delete a VM",
+		Short: "Stop and delete a VM, or with --keep stop it and keep it",
 		Long: "Stop and delete a VM. The name defaults to the one in the definition file. " +
-			"When the definition sets stop_timeout and names this VM, the guest gets that long to shut down cleanly before it is forced off; a driver that cannot do this fails instead of ignoring the setting.",
+			"When the definition sets stop_timeout and names this VM, the guest gets that long to shut down cleanly before it is forced off; a driver that cannot do this fails instead of ignoring the setting.\n\n" +
+			"With --keep the VM is not deleted: a running or paused VM is saved to disk, like `pause --save`, and stops. " +
+			"The VM, its name, its disk and its saved state stay in place, `ls` shows it as `saved`, and `resume` or `up` starts it again where it left off. " +
+			"Nothing runs for it while it is kept and its port forwards are released, but its name stays taken: `up` with that name resumes it rather than making a second VM, and `branch` onto that name is refused. " +
+			"A VM that is already saved or stopped is left as it is. A plain `down` on a kept VM deletes it and its saved state. " +
+			"stop_timeout does not apply, since nothing is shut down. A driver that cannot save to disk fails with the not_supported error before anything is touched.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
 			name, err := vmName(opts, args)
 			if err != nil {
 				return err
+			}
+			if keep {
+				return keepVM(ctx, d, opts, b, name)
 			}
 			if grace := stopTimeout(opts, name); grace > 0 {
 				g, ok := b.(backend.GracefulStopper)
@@ -370,6 +379,36 @@ func newDownCmd(d Deps, opts *options) *cobra.Command {
 			return err
 		}),
 	}
+	cmd.Flags().BoolVar(&keep, "keep", false, "stop the VM but keep it and its saved state (pause --save), so `resume` or `up` continues where it left off")
+	return cmd
+}
+
+// keepVM is "down --keep": save the VM to disk and leave it in place. A VM that
+// is already saved or stopped has nothing running to save and is left alone.
+func keepVM(ctx context.Context, d Deps, opts *options, b backend.Backend, name string) error {
+	st, err := b.Status(ctx, name)
+	if err != nil {
+		return err
+	}
+	// A driver without pause to disk refuses even a stopped VM, so the flag
+	// means the same thing everywhere.
+	s, err := requireSaver(ctx, b, name, "down --keep")
+	if err != nil {
+		return err
+	}
+	if st.State == backend.StateRunning || st.State == backend.StatePaused {
+		if err := s.SaveState(ctx, name); err != nil {
+			return err
+		}
+		if st, err = b.Status(ctx, name); err != nil {
+			return err
+		}
+	}
+	if opts.structured() {
+		return writeOut(d.Out, opts.output, map[string]any{"name": name, "deleted": false, "kept": true, "state": st.State})
+	}
+	_, err = fmt.Fprintf(d.Out, "%s: kept, %s\n", name, st.State)
+	return err
 }
 
 func newStatusCmd(d Deps, opts *options) *cobra.Command {

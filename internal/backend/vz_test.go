@@ -495,19 +495,19 @@ func TestVZAgentNotReady(t *testing.T) {
 }
 
 func TestVZStartWithoutAgentImageDoesNotWait(t *testing.T) {
-	ctx := context.Background()
 	v, _ := fixture(t, false)
-	if _, err := v.Create(ctx, spec("p1")); err != nil {
+	v.timeouts.agentReady = time.Hour
+	if _, err := v.Create(context.Background(), spec("p1")); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
+	// If Start waited for an agent the image does not have, it would block
+	// until this deadline and fail; no wall-clock threshold is involved.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	if err := v.Start(ctx, "p1"); err != nil {
-		t.Fatal(err)
+		t.Fatalf("start waited for an agent the image does not have: %v", err)
 	}
-	if time.Since(start) > 200*time.Millisecond {
-		t.Error("start waited for an agent the image does not have")
-	}
-	_ = v.Stop(ctx, "p1")
+	_ = v.Stop(context.Background(), "p1")
 }
 
 func TestVZContextCancelDuringWait(t *testing.T) {

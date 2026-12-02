@@ -21,8 +21,8 @@ func newPauseCmd(d Deps, opts *options) *cobra.Command {
 			"A paused VM refuses exec, cp and up until it is resumed; down still removes it. " +
 			"A driver or guest that cannot pause fails with the not_supported error.\n\n" +
 			"With --save the memory and device state are written to disk and the VM stops running, so the VM survives a host reboot or the process owning the guest dying. " +
-			"Saved state does not survive `down`: down deletes the VM, its disk and everything with it, and a saved state is only valid for that VM's disk. " +
-			"Stopping a VM while keeping its saved state is tracked in #117. Its state is then `saved`; `resume` or `up` starts it again where it left off, " +
+			"Saved state does not survive a plain `down`, which deletes the VM, its disk and everything with it; `down --keep` stops a VM the same way and keeps it. " +
+			"Its state is then `saved`; `resume` or `up` starts it again where it left off, " +
 			"as long as its disk, firmware and machine settings are unchanged (a snapshot, restore or branch of a saved VM is refused, and `up --fresh` discards the saved state). " +
 			"A driver that cannot save fails with the not_supported error.",
 		do: func(b backend.Backend, ctx context.Context, name string) error {
@@ -36,11 +36,26 @@ func newPauseCmd(d Deps, opts *options) *cobra.Command {
 	return cmd
 }
 
-// saveVM saves the VM's memory to disk when the driver can.
-func saveVM(ctx context.Context, b backend.Backend, name string) error {
+// requireSaver fails with not_supported, prefixed with the command, when the
+// driver that owns the VM cannot save it to disk. It touches nothing.
+func requireSaver(ctx context.Context, b backend.Backend, name, cmd string) (backend.StateSaver, error) {
+	if c, ok := b.(backend.StateSaveChecker); ok {
+		if err := c.CanSaveState(ctx, name); err != nil {
+			return nil, fmt.Errorf("%s: %w", cmd, err)
+		}
+	}
 	s, ok := b.(backend.StateSaver)
 	if !ok {
-		return fmt.Errorf("pause --save: the %s driver cannot save a VM to disk: %w", b.Name(), backend.ErrNotSupported)
+		return nil, fmt.Errorf("%s: the %s driver cannot save a VM to disk: %w", cmd, b.Name(), backend.ErrNotSupported)
+	}
+	return s, nil
+}
+
+// saveVM saves the VM's memory to disk when the driver can.
+func saveVM(ctx context.Context, b backend.Backend, name string) error {
+	s, err := requireSaver(ctx, b, name, "pause --save")
+	if err != nil {
+		return err
 	}
 	return s.SaveState(ctx, name)
 }

@@ -690,3 +690,19 @@ func TestRouterReconcileGoesToTheOwningDriver(t *testing.T) {
 		t.Error("an unknown VM must fail")
 	}
 }
+
+func TestRouterCanSaveStateAsksTheOwningDriverWithoutSaving(t *testing.T) {
+	ctx := context.Background()
+	vz := &saveFake{fake: newFake("vz", "mac")}
+	q := newFake("qemu", "win")
+	r := newTestRouter(t, vz, q)
+	if err := r.CanSaveState(ctx, "mac"); err != nil || len(vz.saved) != 0 {
+		t.Fatalf("saving driver: %v saved=%v", err, vz.saved)
+	}
+	if err := r.CanSaveState(ctx, "win"); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("driver without saving: %v", err)
+	}
+	if err := r.CanSaveState(ctx, "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown vm: %v", err)
+	}
+}

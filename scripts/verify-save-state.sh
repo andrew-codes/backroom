@@ -16,7 +16,11 @@
 #   4b. the guest clock after `resume` is within -s seconds (default 5) of the
 #      host's. The VM stays saved for longer than that first, so this only holds
 #      when backroom stepped the clock (a guest that was merely resumed is behind),
-#   5. a state whose disk or boot file changed is refused with `saved_stale`, is
+#   5. `down --keep` stops a running VM the same way and keeps it: the VM stays
+#      in `ls` as `saved`, nothing runs for it, a second `down --keep` changes
+#      nothing, a branch of it is refused with `saved`, and `resume`
+#      brings the same guest memory back,
+#   6. a state whose disk or boot file changed is refused with `saved_stale`, is
 #      kept, and `up --fresh` then boots the VM from its disk without the marker.
 #
 # The VM is deleted at the end (and at the start, if a previous run left one).
@@ -170,6 +174,23 @@ pidline=$(g_alive "$marker")
 [ "$pidline" = alive ] && pass "the background process survived" || fail "the background process survived"
 up2=$(g_uptime)
 [ "${up2:-0}" -ge "${up1:-0}" ] && pass "uptime continued ($up1 -> $up2)" || fail "uptime continued ($up1 -> $up2)"
+
+echo "== down --keep stops the VM and keeps it"
+g_sync
+need "down --keep" bk down --keep "$name"
+[ "$(state)" = saved ] && pass "the kept VM is saved" || fail "the kept VM is saved (got '$(state)')"
+bk -o json ls | grep -q "\"name\": *\"$name\"" && pass "ls still lists the kept VM" || fail "ls still lists the kept VM"
+if pgrep -f "(vms/$name( |\$)|-name $name( |\$))" >/dev/null 2>&1; then fail "a process for the kept $name still runs"; else pass "nothing runs for the kept $name"; fi
+need "down --keep again leaves it alone" bk down --keep "$name"
+[ "$(state)" = saved ] && pass "still saved after the second down --keep" || fail "still saved after the second down --keep (got '$(state)')"
+[ "$(errcode bk -o json exec "$name" -- true)" = saved ] && pass "exec on the kept VM is refused with code saved" || fail "exec on the kept VM is refused with code saved"
+[ "$(errcode bk -o json branch verify-branch "$name")" = saved ] && pass "a branch of the kept VM is refused with code saved" || fail "a branch of the kept VM is refused with code saved"
+need "resume the kept VM" bk resume "$name"
+[ "$(state)" = running ] && pass "the kept VM is running again" || fail "the kept VM is running again (got '$(state)')"
+got=$(g_marker "$marker")
+[ "$got" = "$marker" ] && pass "the marker survived down --keep and resume" || fail "the marker survived down --keep and resume (got '$got', want '$marker')"
+pidline=$(g_alive "$marker")
+[ "$pidline" = alive ] && pass "the background process survived down --keep" || fail "the background process survived down --keep"
 
 echo "== a stale state is refused"
 g_sync

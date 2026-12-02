@@ -85,7 +85,7 @@ error:
 | `image push <name>[:tag] <registry>/<repo>:<tag>` | works | Push a local image to an OCI registry; refuses Windows images for public-looking registries |
 | `image pull <name>[:tag]` | macOS only | A name without a registry host installs macOS from Apple's restore image into a base image (`--source`, `--sha256`). See [macOS guests](../backends/macos.md) |
 | `up [name]` | works on Linux | Create (if needed), start and wait for the VM from the definition |
-| `down [name]` | works on Linux | Stop and delete a VM |
+| `down [name]` | works on Linux | Stop and delete a VM; `down --keep` saves it to disk and keeps it instead |
 | `status [name]` | works on Linux | Show the state of a VM |
 | `pause [name]` | works on `qemu`, `vz`, `firecracker` and `hyperv` | Freeze a running VM, keeping its memory |
 | `pause --save [name]` | works on `qemu`, `vz` and `hyperv` | Save a running VM's memory to disk and stop it, so it survives a restart. See [Pause to disk](../backends/pause-to-disk.md) |
@@ -117,7 +117,9 @@ If `up` created the VM in this call and the start is refused or fails before the
 
 ### down
 
-Stops and deletes the VM. When the definition sets `stop_timeout` and names this VM, `down` first asks the guest OS to shut down and waits up to that long, then forces it off. The setting is read from `--config` only when the VM being removed is the one the definition names; otherwise each driver's own stop behavior applies. A driver that cannot ask a guest to shut down fails with exit code 2 and leaves the VM alone instead of ignoring the setting. The `qemu` driver sends an ACPI power-down, `vz` asks the guest to stop, and `hyperv` uses the shutdown integration service, `utm` asks UTM to request a guest stop; the guest must act on the request (a minimal image without an init that handles ACPI power-down is forced off after the timeout).
+Stops and deletes the VM; with `--keep` it saves the VM to disk and keeps it instead (see [Pause to disk](../backends/pause-to-disk.md#keeping-a-vm-with-down---keep)). When the definition sets `stop_timeout` and names this VM, `down` first asks the guest OS to shut down and waits up to that long, then forces it off. The setting is read from `--config` only when the VM being removed is the one the definition names; otherwise each driver's own stop behavior applies. A driver that cannot ask a guest to shut down fails with exit code 2 and leaves the VM alone instead of ignoring the setting. The `qemu` driver sends an ACPI power-down, `vz` asks the guest to stop, and `hyperv` uses the shutdown integration service, `utm` asks UTM to request a guest stop; the guest must act on the request (a minimal image without an init that handles ACPI power-down is forced off after the timeout).
+
+With `--keep` the VM is not deleted: a running or paused VM is saved to disk like `pause --save` and stops, and `resume` or `up` starts it again where it left off. It prints `demo: kept, saved` (JSON: `{"name", "deleted": false, "kept": true, "state"}`). A VM that is already saved, or stopped, is left as it is. `stop_timeout` does not apply, since nothing is shut down. A driver that cannot save to disk fails with `not_supported` and leaves the VM alone. See [Keeping a VM](../backends/pause-to-disk.md#keeping-a-vm-with-down---keep).
 
 ### pause and resume
 
@@ -132,7 +134,7 @@ A paused VM is still a live VM: it keeps its memory and its name. `exec`, `run`,
 
 A VM that is not running (`created` or `stopped`) cannot be paused. The drivers use QMP `stop` and `cont` (`qemu`), the Virtualization framework's pause and resume (`vz`), the Firecracker API (`firecracker`) and `Suspend-VM` and `Resume-VM` (`hyperv`). The `container` and `utm` backends cannot freeze a guest and return `not_supported`.
 
-`pause --save` is the variant that survives a host reboot or the VM's process dying. It does not survive `down`, which deletes the VM, its disk and its saved state together (a saved state is only valid for that VM's disk); an optional way to stop a VM while keeping its saved state is tracked in #117. It writes the memory to disk and stops the VM, which then shows as `saved`; `resume` or `up` starts it again where it left off, after checking that its disk, firmware and machine settings are unchanged (a mismatch fails with `saved_stale` and starts nothing). `up --fresh` throws the saved memory away and boots from the disk. `exec`, `cp` and the other verbs that need a running guest fail with `saved`, and `snapshot`, `restore` and `branch` refuse a saved VM unless `--stop` discards its memory. It works on `qemu`, `vz` (macOS 14 and newer) and `hyperv`; the other drivers return `not_supported`. See [Pause to disk](../backends/pause-to-disk.md).
+`pause --save` is the variant that survives a host reboot or the VM's process dying. It does not survive a plain `down`, which deletes the VM, its disk and its saved state together (a saved state is only valid for that VM's disk); `down --keep` is the way to stop a VM and keep it. It writes the memory to disk and stops the VM, which then shows as `saved`; `resume` or `up` starts it again where it left off, after checking that its disk, firmware and machine settings are unchanged (a mismatch fails with `saved_stale` and starts nothing). `up --fresh` throws the saved memory away and boots from the disk. `exec`, `cp` and the other verbs that need a running guest fail with `saved`, and `snapshot`, `restore` and `branch` refuse a saved VM unless `--stop` discards its memory. It works on `qemu`, `vz` (macOS 14 and newer) and `hyperv`; the other drivers return `not_supported`. See [Pause to disk](../backends/pause-to-disk.md).
 
 ### cp
 

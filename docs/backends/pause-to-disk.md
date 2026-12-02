@@ -5,7 +5,7 @@ order: 4
 
 # Pause to disk
 
-`backroom pause --save` writes a running VM's memory to disk and stops it. The VM then survives a host reboot, `backroom` being upgraded, or the process that owns the guest dying. It does not survive `down`: `down` deletes the VM, its disk and everything with it, and a saved state is only valid for that VM's disk. An optional way to stop a VM while keeping its saved state is tracked in #117. `resume` (or `up`) starts it again where it left off, with every guest process still running. A plain [`pause`](pause-display.md) keeps the memory in the host process and loses it with the process.
+`backroom pause --save` writes a running VM's memory to disk and stops it. The VM then survives a host reboot, `backroom` being upgraded, or the process that owns the guest dying. It does not survive a plain `down`: `down` deletes the VM, its disk and everything with it, and a saved state is only valid for that VM's disk. [`down --keep`](#keeping-a-vm-with-down---keep) stops a VM and keeps it. `resume` (or `up`) starts it again where it left off, with every guest process still running. A plain [`pause`](pause-display.md) keeps the memory in the host process and loses it with the process.
 
 ```sh
 backroom up                    # boot and prepare the guest
@@ -39,6 +39,31 @@ The VM's state is `saved`. It has no process and holds no host memory, only the 
 | `exec`, `run`, `cp`, `input`, `screenshot`, `pause` | Fail with the `saved` error (exit 1), which names `backroom resume`. |
 | `snapshot`, `restore`, `branch` | Fail with the `saved` error, since they change the disk the memory belongs to. Pass `--stop` to discard the memory first. |
 | `down` | Deletes the VM and its saved state. |
+| `down --keep` | Leaves it as it is (see below). |
+
+## Keeping a VM with `down --keep`
+
+`backroom down --keep [name]` stops a running or paused VM the way `pause --save` does and does not delete it. Use it to free the host process (or to end a session) and come back later. It works wherever `pause --save` does (`vz`, `qemu`, `hyperv`); any other driver fails with `not_supported` and leaves the VM alone.
+
+```sh
+backroom down --keep           # demo: kept, saved
+backroom ls                    # demo   saved
+backroom resume                # demo: running, where it was
+```
+
+| What | While the VM is kept |
+| --- | --- |
+| Name | Stays taken. `up` with that name, `up demo` and `resume` all resume the kept VM and never make a second one. `branch` onto the name fails with `exists`, and the message says it is a kept VM and names `resume` and `down` |
+| Disk and saved memory | Stay next to each other in the VM's directory until `resume`, `up --fresh` or `down` |
+| Ports | Not held: nothing runs for the VM. They are bound again at `resume`, which fails like any start if another process took a port meanwhile |
+| `ls`, `status` | `saved`. A kept VM is a saved VM, there is no separate state |
+| `exec`, `snapshot`, `restore`, `branch` of it | Refused with `saved`, as for any saved VM |
+| `resume`, `up` | Start it from the saved state, after the checks below; a mismatch is `saved_stale` and the VM stays kept |
+| `up --fresh` | Discards the memory and boots the disk; the VM stays |
+| `down` (no `--keep`) | Deletes the VM, its disk and the saved state |
+| `down --keep` again | Does nothing. A stopped VM is left stopped; there is no memory to save |
+
+`stop_timeout` is not used by `--keep`: nothing is shut down, the memory is written. If the save fails (for example a mounted share on `qemu`) the VM keeps running and the error says why, as for `pause --save`.
 
 ## When a saved state is refused
 
@@ -85,9 +110,10 @@ Once a state is restored it is spent: the manifest is removed before the guest r
 | macOS 27, Apple silicon, QEMU 11.1.3 with `hvf` | arm64 Linux image on `qemu` | The same, plus a 9p share mounted in the guest made the save fail cleanly while the guest kept running |
 | macOS 27, Apple silicon, QEMU with `hvf` | Windows 11 ARM64 image on `qemu` (no TPM under `hvf`) | Live, 2026-12-02: `scripts/verify-save-state.sh -g windows` passed every step |
 | macOS guest on `vz`, QEMU with KVM on Linux, Hyper-V | | Not run: no such image or host was available ([tracking](https://github.com/andrew-codes/backroom/issues/111)). Unit tests only (fakes for the framework, QMP and Hyper-V control) |
+| macOS 27, Apple silicon, 2026-12-02 | arm64 Linux disk image on `vz`, and on `qemu` 11.1.3 with `hvf` | `down --keep`: `scripts/verify-save-state.sh` passed every check on both, including the new `down --keep` step (VM `saved` in `ls`, no process, a repeat `down --keep` a no-op, `exec` and `branch` refused with `saved`, `resume` brought back the marker and the background process). The host port forward was bound while running and released after `down --keep` on both |
 | Every driver | | The guest clock step after a restore is covered by unit tests with fake agents (success, an agent that never answers, a failing exec: warns and the start succeeds). `scripts/verify-save-state.sh` checks it live (see below) |
 
-`scripts/verify-save-state.sh -c backroom.yaml` runs the whole round trip against the real binary on the host you run it on and prints PASS or FAIL per check. Among them: the guest clock after `resume` is within a few seconds of the host's (`-s SECONDS` sets the allowed difference, 5 by default), which only holds if the clock was stepped, since the guest was saved for longer than that. Run it with a definition for each driver you care about:
+`scripts/verify-save-state.sh -c backroom.yaml` runs the whole round trip (including `down --keep` and a resume) against the real binary on the host you run it on and prints PASS or FAIL per check. Among them: the guest clock after `resume` is within a few seconds of the host's (`-s SECONDS` sets the allowed difference, 5 by default), which only holds if the clock was stepped, since the guest was saved for longer than that. Run it with a definition for each driver you care about:
 
 ```sh
 make build
