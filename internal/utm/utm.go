@@ -147,6 +147,18 @@ type PortForward struct {
 	Guest    int
 }
 
+// serialPortsKey is the record key of the "serial ports" property of a qemu
+// configuration (code SrPt in UTM.sdef). It is written by code because UTM's
+// dictionary also has a class "serial port" (code SeRi): the plural term
+// compiles to that class, and UTM then rejects the whole configuration with
+// "Can't make ... into type qemu configuration" (error -1700). Every other
+// key is unique in the dictionary; testdata/sdef-terms.txt, taken from
+// Scripting/UTM.sdef of UTM v5.0.9 (qemu configuration, qemu drive
+// configuration, qemu network configuration, qemu port forward, qemu serial
+// configuration, qemu display configuration), is what the tests check them
+// against.
+const serialPortsKey = "«class SrPt»"
+
 // Machine is what Create needs to define a QEMU VM that boots a disk image
 // under UEFI.
 type Machine struct {
@@ -174,7 +186,7 @@ func (c Client) Create(ctx context.Context, m Machine) (string, error) {
 	fmt.Fprintf(&b, "set vm to make new virtual machine with properties {backend:qemu, configuration:{name:%s, architecture:%s, memory:%d, cpu cores:%d, hypervisor:%t, uefi:true, ",
 		quote(m.Name), quote(m.Arch), m.MemoryMiB, m.CPUs, m.Hypervisor)
 	fmt.Fprintf(&b, "drives:{{removable:false, source:(POSIX file %s)}}, ", quote(m.Disk))
-	fmt.Fprintf(&b, "serial ports:{{interface:tcp, port:%d}}, ", m.SerialPort)
+	fmt.Fprintf(&b, "%s:{{interface:tcp, port:%d}}, ", serialPortsKey, m.SerialPort)
 	if m.Display != "" {
 		fmt.Fprintf(&b, "displays:{{hardware:%s}}, ", quote(m.Display))
 	}
@@ -217,7 +229,7 @@ update configuration of vm with {drives:{{id:i, guest size:%d}}}`, vmRef(name), 
 // must be stopped. UTM numbers list elements from 0.
 func (c Client) SetSerialPort(ctx context.Context, name string, port int) error {
 	_, err := c.run(ctx, fmt.Sprintf(`set vm to %s
-update configuration of vm with {serial ports:{{index:0, interface:tcp, port:%d}}}`, vmRef(name), port))
+update configuration of vm with {%s:{{index:0, interface:tcp, port:%d}}}`, vmRef(name), serialPortsKey, port))
 	return err
 }
 

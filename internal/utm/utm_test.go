@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -100,7 +101,7 @@ func TestCreateScript(t *testing.T) {
 		`make new virtual machine with properties {backend:qemu, configuration:{name:"backroom-we\"b"`,
 		`architecture:"aarch64", memory:2048, cpu cores:4, hypervisor:true, uefi:true`,
 		`drives:{{removable:false, source:(POSIX file "/img/disk.qcow2")}}`,
-		`serial ports:{{interface:tcp, port:40123}}`,
+		`«class SrPt»:{{interface:tcp, port:40123}}`,
 		`displays:{{hardware:"virtio-ramfb"}}`,
 		`network interfaces:{{mode:shared}}`,
 		`return id of vm`,
@@ -140,7 +141,7 @@ func TestSimpleScripts(t *testing.T) {
 		{"grow", func(c Client) error { return c.GrowDisk(ctx, "vm", 8192) },
 			[]string{`set vm to virtual machine named "vm"`, `drives:{{id:i, guest size:8192}}`, `update configuration of vm with {drives`}},
 		{"serial", func(c Client) error { return c.SetSerialPort(ctx, "vm", 40001) },
-			[]string{`serial ports:{{index:0, interface:tcp, port:40001}}`, `update configuration of vm with {`}},
+			[]string{`«class SrPt»:{{index:0, interface:tcp, port:40001}}`, `update configuration of vm with {`}},
 		{"clear forwards", func(c Client) error { return c.ClearPortForwards(ctx, "vm") },
 			[]string{`network interfaces:{{index:0, mode:shared, port forwards:{}}}`, `update configuration of vm with {`}},
 		{"start", func(c Client) error { return c.Start(ctx, "vm") }, []string{`start virtual machine named "vm"`}},
@@ -332,4 +333,76 @@ func equalInts(a, b []int) bool {
 		}
 	}
 	return true
+}
+
+// TestRecordKeysMatchDictionary pins every record key the driver writes to
+// the property names of UTM's scripting dictionary (testdata/sdef-terms.txt)
+// and rejects a key that compiles to something else: a plain word equal to
+// the plural of a class (such as "serial ports", the class "serial port")
+// is read as that class, not as the property.
+func TestRecordKeysMatchDictionary(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "sdef-terms.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	props := map[string]string{"backend": "", "configuration": ""} // of make, not of a configuration
+	classPlurals := map[string]bool{}
+	codes := map[string]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
+		kind, rest, ok := strings.Cut(line, " ")
+		if !ok || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Split(rest, "|")
+		switch kind {
+		case "record":
+			props[f[1]] = f[2]
+			codes[f[2]] = true
+		case "class":
+			classPlurals[f[0]+"s"] = true
+		}
+	}
+	if props["drives"] != "DrVs" || !classPlurals["serial ports"] {
+		t.Fatalf("testdata is not the dictionary: %v %v", props["drives"], classPlurals)
+	}
+
+	quoted := regexp.MustCompile(`"(\\.|[^"\\])*"`)
+	label := regexp.MustCompile(`[{,]\s*([a-z][a-z ]*[a-z]|«class [A-Za-z]{4}»)\s*:`)
+	ctx := context.Background()
+	r := &fakeRunner{out: "id\n"}
+	c := Client{R: r}
+	_, _ = c.Create(ctx, Machine{Name: "n", Arch: "aarch64", CPUs: 1, MemoryMiB: 512, Disk: "/d", SerialPort: 1, Display: "virtio-ramfb",
+		Ports: []PortForward{{Protocol: "tcp", Host: 1, Guest: 2}}})
+	_, _ = c.Create(ctx, Machine{Name: "n", Arch: "x86_64", Disk: "/d", SerialPort: 1})
+	_ = c.GrowDisk(ctx, "n", 1)
+	_ = c.SetSerialPort(ctx, "n", 1)
+	_ = c.ClearPortForwards(ctx, "n")
+	_ = c.Duplicate(ctx, "a", "b")
+	if len(r.scripts) != 6 {
+		t.Fatalf("%d scripts", len(r.scripts))
+	}
+	seen := map[string]bool{}
+	for _, s := range r.scripts {
+		for _, m := range label.FindAllStringSubmatch(quoted.ReplaceAllString(s, `""`), -1) {
+			k := m[1]
+			seen[k] = true
+			if code, ok := strings.CutPrefix(k, "«class "); ok {
+				if !codes[strings.TrimSuffix(code, "»")] {
+					t.Errorf("record key %s is not a property code of the dictionary", k)
+				}
+				continue
+			}
+			if _, ok := props[k]; !ok {
+				t.Errorf("record key %q is not a property of the dictionary", k)
+			}
+			if classPlurals[k] {
+				t.Errorf("record key %q is the plural of a class and compiles to the class: write it by code", k)
+			}
+		}
+	}
+	for _, k := range []string{"drives", "«class SrPt»", "displays", "network interfaces", "port forwards", "guest size", "index"} {
+		if !seen[k] {
+			t.Errorf("key %q never checked: the scan missed it (saw %v)", k, seen)
+		}
+	}
 }
