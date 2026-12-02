@@ -1271,3 +1271,83 @@ func TestUTMSilentAgentEndsCommands(t *testing.T) {
 		}
 	}
 }
+
+// capNoFile reports a capture as done without writing the file.
+type capNoFile struct{ *fakeUTM }
+
+func (capNoFile) CaptureScreen(context.Context, string, string) error { return nil }
+
+// A capture UTM says it saved but that cannot be read is an error naming the file.
+func TestUTMScreenshotUnreadableCapture(t *testing.T) {
+	ctx := context.Background()
+	b, f, _ := newTestUTM(t)
+	_, _ = b.Create(ctx, utmSpec(t, "web"))
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	old := utmCaptureFallbackDir
+	t.Cleanup(func() { utmCaptureFallbackDir = old })
+	utmCaptureFallbackDir = func() string { return "" }
+	b.ctl = capNoFile{f}
+	if _, err := b.Screenshot(ctx, "web"); err == nil || !strings.Contains(err.Error(), "unreadable") {
+		t.Errorf("Screenshot = %v, want an unreadable-capture error", err)
+	}
+}
+
+// A leftover that cannot be removed stops Create and Clone before they touch UTM.
+func TestUTMLeftoverThatCannotBeRemoved(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can remove anything")
+	}
+	ctx := context.Background()
+	b, f, _ := newTestUTM(t)
+	if _, err := b.Create(ctx, utmSpec(t, "src")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"web", "copy"} {
+		sub := filepath.Join(b.vmDir(name), "sub")
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sub, "f"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(sub, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(sub, 0o700) })
+	}
+	if _, err := b.Create(ctx, utmSpec(t, "web")); err == nil || !strings.Contains(err.Error(), "leftover state") {
+		t.Errorf("Create = %v", err)
+	}
+	if _, err := b.Clone(ctx, "src", "copy"); err == nil || !strings.Contains(err.Error(), "leftover state") {
+		t.Errorf("Clone = %v", err)
+	}
+	if f.vms["backroom-web"] != nil || f.vms["backroom-copy"] != nil {
+		t.Error("a VM was made in UTM despite the leftover")
+	}
+}
+
+// The default library and capture directories are inside UTM's sandbox container.
+func TestUTMDefaultDirectories(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	container := filepath.Join(home, "Library", "Containers", "com.utmapp.UTM", "Data")
+	if got, want := utmDocumentsDir(), filepath.Join(container, "Documents"); got != want {
+		t.Errorf("utmDocumentsDir = %q, want %q", got, want)
+	}
+	if got := utmCaptureFallbackDir(); got != "" {
+		t.Errorf("without a container utmCaptureFallbackDir = %q, want empty", got)
+	}
+	if err := os.MkdirAll(container, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(container, "tmp")
+	if got := utmCaptureFallbackDir(); got != want {
+		t.Errorf("utmCaptureFallbackDir = %q, want %q", got, want)
+	}
+	if st, err := os.Stat(want); err != nil || !st.IsDir() {
+		t.Errorf("the capture directory was not made: %v", err)
+	}
+}
