@@ -271,9 +271,16 @@ func (b *utmBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, err
 	}
 
-	if want := uint64(c.Resources.Disk); want > virt && manifest.DiskFormat != "qcow2" {
-		return VM{}, fmt.Errorf("%w: UTM grows qcow2 drives only; resources.disk (%d MiB) is larger than this image's raw disk (%d MiB)", ErrNotSupported,
-			want/uint64(config.MiB), virt/uint64(config.MiB))
+	// UTM grows qcow2 drives only. A raw image is refused a larger disk the
+	// user asked for, but the default disk size is no request: it is applied to
+	// every definition that omits resources.disk, so a raw image keeps its size.
+	growDisk := uint64(c.Resources.Disk) > virt
+	if growDisk && manifest.DiskFormat != "qcow2" {
+		if uint64(c.Resources.Disk) != uint64(config.DefaultDisk) {
+			return VM{}, fmt.Errorf("%w: UTM grows qcow2 drives only; resources.disk (%d MiB) is larger than this image's raw disk (%d MiB)", ErrNotSupported,
+				uint64(c.Resources.Disk)/uint64(config.MiB), virt/uint64(config.MiB))
+		}
+		growDisk = false
 	}
 
 	host := utm.HostName(c.Name)
@@ -316,7 +323,7 @@ func (b *utmBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 			_ = b.ctl.Delete(context.WithoutCancel(ctx), host)
 		}
 	}()
-	if want := uint64(c.Resources.Disk); want > virt {
+	if want := uint64(c.Resources.Disk); growDisk {
 		if err := b.ctl.GrowDisk(ctx, host, (want+uint64(config.MiB)-1)/uint64(config.MiB)); err != nil {
 			return VM{}, fmt.Errorf("size the disk: %w", err)
 		}

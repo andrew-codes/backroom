@@ -1103,3 +1103,29 @@ func TestUTMScreenshotFallsBackToUTMContainer(t *testing.T) {
 		t.Errorf("Screenshot = %v", err)
 	}
 }
+
+// The default disk size is applied to every definition that omits
+// resources.disk, so it must not make a raw image unusable; a size the user
+// set is still refused.
+func TestUTMRawImageDefaultDiskIsNoGrowth(t *testing.T) {
+	ctx := context.Background()
+	b, f, _ := newTestUTM(t)
+	spec := utmSpec(t, "web")
+	spec.ImagePath = utmImage(t, `{"schema":1,"arch":"arm64","disk":"disk.qcow2","disk_format":"raw"}`, 1<<30)
+	spec.Config.Resources.Disk = config.DefaultDisk
+	if _, err := b.Create(ctx, spec); err != nil {
+		t.Fatalf("Create with the default disk on a raw image = %v", err)
+	}
+	if got := f.vms["backroom-web"].disk; got != 0 {
+		t.Errorf("raw disk grown to %d MiB, want no growth", got)
+	}
+
+	spec.Config.Name = "big"
+	spec.Config.Resources.Disk = config.DefaultDisk + config.GiB
+	if _, err := b.Create(ctx, spec); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("Create with an explicit larger disk on a raw image = %v, want ErrNotSupported", err)
+	}
+	if f.vms["backroom-big"] != nil {
+		t.Error("a vm was created in utm for the refused definition")
+	}
+}

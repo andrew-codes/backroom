@@ -29,7 +29,7 @@ UTM's scripting interface cannot set a kernel, an initramfs or a kernel command 
 
 - Linux only, `arch` `amd64` or `arm64`, no `kernel` entry, a `qcow2` or `raw` disk.
 - The disk's OS must run `backroom-agent` on its first serial port (`/dev/ttyS0` on amd64, `/dev/ttyAMA0` on arm64), for example from a systemd service: `ExecStart=/usr/local/bin/backroom-agent -dev /dev/ttyS0`.
-- UTM copies the disk into its own library when the guest is created, so each guest has a full copy, not an overlay. `resources.disk` larger than the image's disk grows the drive (qcow2 only: a larger value with a `raw` disk is refused); a smaller value keeps the image's size.
+- UTM copies the disk into its own library when the guest is created, so each guest has a full copy, not an overlay. `resources.disk` larger than the image's disk grows the drive (qcow2 only: a larger value you set with a `raw` disk is refused, while the default size, when `resources.disk` is omitted, leaves a raw disk as it is); a smaller value keeps the image's size.
 
 The bundles that boot a kernel directly (for example the minimal image from `make linux-arm64-image`) do not work here; use `vz` or `qemu` for them.
 
