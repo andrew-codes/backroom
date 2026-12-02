@@ -443,7 +443,7 @@ func (b *firecrackerBackend) Start(ctx context.Context, id string) error {
 		cfg.Net = &firecracker.NetDevice{Tap: n.Tap, MAC: n.MAC}
 	}
 	if err := api.Boot(ctx, cfg); err != nil {
-		return fmt.Errorf("%w\nfirecracker log %s:\n%s", err, logPath, tail(logPath))
+		return Booted(fmt.Errorf("%w\nfirecracker log %s:\n%s", err, logPath, tail(logPath)))
 	}
 
 	// Stop waiting early if the process dies (for example a guest kernel panic).
@@ -458,16 +458,16 @@ func (b *firecrackerBackend) Start(ctx context.Context, id string) error {
 	}()
 	client := b.client(dir)
 	if err := client.WaitReady(waitCtx, bootTimeout()); err != nil {
-		return fmt.Errorf("guest did not become ready: %w\nfirecracker log %s:\n%s", err, logPath, tail(logPath))
+		return Booted(fmt.Errorf("guest did not become ready: %w\nfirecracker log %s:\n%s", err, logPath, tail(logPath)))
 	}
 	rec.BootMillis = time.Since(started).Milliseconds()
 
 	if err := b.setup(ctx, rec, dir, client); err != nil {
-		return err
+		return Booted(err)
 	}
 	rec.State = StateRunning
 	if err := b.save(dir, rec); err != nil {
-		return err
+		return Booted(err)
 	}
 	ok = true
 	return nil

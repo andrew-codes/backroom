@@ -110,7 +110,10 @@ func runOnce(parent context.Context, d Deps, opts *options, b backend.Backend, c
 	code, runErr := runSteps(ctx, d, opts, b, c, req)
 	interrupted := ctx.Err() != nil && parent.Err() == nil
 
-	if keep {
+	var rolledBack *rolledBackError
+	if errors.As(runErr, &rolledBack) {
+		// The VM is gone already; there is nothing to keep or to delete.
+	} else if keep {
 		_, _ = fmt.Fprintf(d.Err, "kept %s; remove it with: backroom down %s\n", c.Name, c.Name)
 	} else {
 		// Detach from the interrupt: cleanup is the whole point of getting here.
@@ -149,7 +152,7 @@ func runSteps(ctx context.Context, d Deps, opts *options, b backend.Backend, c c
 		return 0, err
 	}
 	if err := b.Start(ctx, c.Name); err != nil {
-		return 0, err
+		return 0, rollbackCreated(ctx, d, b, c.Name, err)
 	}
 	code, err := execGuest(ctx, d, opts, b, c.Name, req, map[string]any{"name": c.Name})
 	if err != nil {

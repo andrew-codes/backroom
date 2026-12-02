@@ -278,14 +278,14 @@ func (b *desktopBackend) Start(ctx context.Context, id string) error {
 	client := b.agentClient(id, dir)
 	if err := client.WaitReady(waitCtx, bootTimeout()); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on the first serial port (COM1 or ttyS0); see docs/backends", err)
+		return Booted(fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on the first serial port (COM1 or ttyS0); see docs/backends", err))
 	}
 	if err := b.setup(ctx, rec, dir, client); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return err
+		return Booted(err)
 	}
 	rec.State = StateRunning
-	return b.save(dir, rec)
+	return Booted(b.save(dir, rec))
 }
 
 // setup makes the copy mounts and runs the provision steps, on the first boot

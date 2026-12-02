@@ -662,6 +662,9 @@ func TestFirecrackerStartFailures(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "guest did not become ready") {
 			t.Fatalf("err = %v", err)
 		}
+		if !GuestBooted(err) {
+			t.Errorf("a guest that booted but never answered must be marked booted: %v", err)
+		}
 		if _, running := r.livePID(r.vmDir("box")); running {
 			t.Error("firecracker left running")
 		}

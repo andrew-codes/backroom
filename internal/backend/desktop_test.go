@@ -509,6 +509,9 @@ func TestDesktopStartProblems(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "did not become ready") {
 			t.Fatalf("err = %v", err)
 		}
+		if !GuestBooted(err) {
+			t.Errorf("a guest that booted but never answered must be marked booted: %v", err)
+		}
 		if fake.count("poweroff web") != 1 {
 			t.Errorf("the VM was not turned off: %v", fake.calls)
 		}

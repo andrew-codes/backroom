@@ -551,6 +551,9 @@ func TestHyperVStartFailures(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "did not become ready") {
 			t.Errorf("err = %v", err)
 		}
+		if !GuestBooted(err) {
+			t.Errorf("a guest that booted but never answered must be marked booted: %v", err)
+		}
 		if fake.state("web") != "Off" {
 			t.Errorf("vm left %s", fake.state("web"))
 		}

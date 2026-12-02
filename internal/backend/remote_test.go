@@ -627,14 +627,21 @@ func TestRemoteStartFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.fail["start"] = errors.New("no capacity")
-	if err := b.Start(ctx, "web"); err == nil || !strings.Contains(err.Error(), "no capacity") {
+	err := b.Start(ctx, "web")
+	if err == nil || !strings.Contains(err.Error(), "no capacity") {
 		t.Errorf("start error = %v", err)
+	}
+	if GuestBooted(err) {
+		t.Errorf("a refused start must not be marked booted: %v", err)
 	}
 	delete(fake.fail, "start")
 	fake.agentUp = false
-	err := b.Start(ctx, "web")
+	err = b.Start(ctx, "web")
 	if err == nil || !strings.Contains(err.Error(), "did not become ready") || !strings.Contains(err.Error(), "docs/backends/proxmox.md") {
 		t.Errorf("agent never answers = %v", err)
+	}
+	if !GuestBooted(err) {
+		t.Errorf("a guest that booted but never answered must be marked booted: %v", err)
 	}
 	if st, _ := b.Status(ctx, "web"); st.State != StateStopped {
 		t.Errorf("a guest that never became ready must be stopped, got %s", st.State)

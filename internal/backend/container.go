@@ -217,7 +217,7 @@ func (b *containerBackend) Start(ctx context.Context, id string) error {
 	}
 	if err := b.setup(ctx, &sp); err != nil {
 		_, _ = b.run(context.WithoutCancel(ctx), "stop", "--time", "1", id)
-		return err
+		return Booted(err)
 	}
 	return nil
 }
