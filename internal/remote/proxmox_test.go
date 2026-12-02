@@ -1840,3 +1840,24 @@ func TestProxmoxResizeWrongDiskKey(t *testing.T) {
 		t.Errorf("guest left: %+v", f.vms)
 	}
 }
+
+// An unreachable host fails within the dial timeout, not the much longer
+// per-request limit that a slow but reachable node is allowed.
+func TestProxmoxUnreachableHostFailsAtDialTimeout(t *testing.T) {
+	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+		t.Setenv(k, "")
+	}
+	f := newFakePVE(t)
+	p := pveProfile(f, map[string]string{SetURL: "https://10.255.255.1:8006"})
+	c, err := newProxmox(p, srcFor(f), withDialTimeout(200*time.Millisecond), withRequestTimeout(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := c.Check(context.Background()); err == nil {
+		t.Fatal("Check on an unreachable host succeeded")
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("unreachable host took %v; want about the 200ms dial timeout, not the 1m request timeout", took)
+	}
+}

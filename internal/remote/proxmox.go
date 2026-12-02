@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -53,6 +54,9 @@ type Proxmox struct {
 	// streams for as long as the disk takes, nor to waiting for a task, which
 	// polls with a fresh call each round.
 	reqTimeout time.Duration
+	// dialTimeout bounds connecting to the host, so an unreachable host fails
+	// fast even though a busy one may take reqTimeout to answer.
+	dialTimeout time.Duration
 	// visibleWait is how long Create waits for the new guest to be listed.
 	visibleWait time.Duration
 	// poll is the interval of task and state polling; keepalive the interval
@@ -79,6 +83,7 @@ type proxmoxOption func(*Proxmox)
 
 func withFastPoll() proxmoxOption                      { return func(c *Proxmox) { c.poll = time.Millisecond } }
 func withRequestTimeout(d time.Duration) proxmoxOption { return func(c *Proxmox) { c.reqTimeout = d } }
+func withDialTimeout(d time.Duration) proxmoxOption    { return func(c *Proxmox) { c.dialTimeout = d } }
 func withVisibleWait(d time.Duration) proxmoxOption    { return func(c *Proxmox) { c.visibleWait = d } }
 func withKeepalive(d time.Duration) proxmoxOption      { return func(c *Proxmox) { c.keepalive = d } }
 func withSettle(d time.Duration) proxmoxOption         { return func(c *Proxmox) { c.settle = d } }
@@ -88,6 +93,9 @@ func withDebug(w io.Writer) proxmoxOption {
 
 // DefaultRequestTimeout is how long one Proxmox control-plane call may take.
 const DefaultRequestTimeout = 2 * time.Minute
+
+// DefaultDialTimeout is how long connecting to the Proxmox host may take.
+const DefaultDialTimeout = 10 * time.Second
 
 // NewProxmox builds the host from a resolved profile. TLS is verified as the
 // profile says (system roots, CA_FILE, FINGERPRINT, or the explicit INSECURE).
@@ -122,8 +130,8 @@ func newProxmox(p Profile, src Source, opts ...proxmoxOption) (*Proxmox, error) 
 		bios:          p.Or(SetBIOS, "seabios"),
 		windowsDisk:   p.Or(SetWindowsDisk, DiskSATA),
 		windowsNIC:    p.Or(SetWindowsNIC, NICE1000E),
-		hc:            &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, Proxy: http.ProxyFromEnvironment, ExpectContinueTimeout: 3 * time.Second}},
 		reqTimeout:    DefaultRequestTimeout,
+		dialTimeout:   DefaultDialTimeout,
 		visibleWait:   defaultVisibleWait,
 		poll:          time.Second,
 		keepalive:     30 * time.Second,
@@ -134,6 +142,12 @@ func newProxmox(p Profile, src Source, opts ...proxmoxOption) (*Proxmox, error) 
 	for _, o := range opts {
 		o(c)
 	}
+	c.hc = &http.Client{Transport: &http.Transport{
+		TLSClientConfig:       cfg,
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: c.dialTimeout}).DialContext,
+		ExpectContinueTimeout: 3 * time.Second,
+	}}
 	return c, nil
 }
 
