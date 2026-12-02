@@ -95,7 +95,9 @@ step() {
 	n=$((n + 1))
 	log=$work/$(printf '%02d' "$n").log
 	{ printf '$'; printf ' %s' "$@"; echo; } >"$log"
-	if "$@" >>"$log" 2>&1; then pass "$desc"; else fail "$desc" "$log"; return 1; fi
+	"$@" >>"$log" 2>&1
+	rc=$?
+	if [ "$rc" = 0 ]; then pass "$desc"; else timed_out "$rc" "$log"; fail "$desc" "$log"; return 1; fi
 }
 # capture DESC CMD...: like step, and the output is left in $out.
 capture() {
@@ -103,21 +105,36 @@ capture() {
 	n=$((n + 1))
 	log=$work/$(printf '%02d' "$n").log
 	{ printf '$'; printf ' %s' "$@"; echo; } >"$log"
-	if "$@" >"$work/out" 2>>"$log"; then
+	"$@" >"$work/out" 2>>"$log"
+	rc=$?
+	if [ "$rc" = 0 ]; then
 		out=$(cat "$work/out")
 		cat "$work/out" >>"$log"
 		pass "$desc"
 	else
 		cat "$work/out" >>"$log"
 		out=
+		timed_out "$rc" "$log"
 		fail "$desc" "$log"
 		return 1
 	fi
 }
-bk() { "$bin" -c "$cfg" "$@"; }
+# Nothing may wait forever: every backroom and osascript call runs under an alarm
+# (perl, which macOS ships). A call killed by it exits 142 (SIGALRM). STEP_TIMEOUT
+# seconds is the default, $to overrides it for one call.
+STEP_TIMEOUT=${STEP_TIMEOUT:-120}
+timeout_run() { # timeout_run SECONDS CMD...
+	secs=$1; shift
+	perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$secs" "$@"
+}
+timed_out() { # timed_out RC LOG: note a killed call in the log
+	[ "$1" = 142 ] && echo "TIMED OUT: the command did not finish within ${to:-$STEP_TIMEOUT}s and was killed (STEP_TIMEOUT changes the limit)" >>"$2"
+	return 0
+}
+bk() { timeout_run "${to:-$STEP_TIMEOUT}" "$bin" -c "$cfg" "$@"; }
 
 # osa SCRIPT: one AppleScript against UTM, raw output on stdout, errors on stderr.
-osa() { osascript -e "tell application \"UTM\"
+osa() { timeout_run 60 osascript -e "tell application \"UTM\"
 $1
 end tell"; }
 
@@ -219,11 +236,14 @@ YAML
 step "doctor --config" "$bin" doctor --config "$cfg" || { echo "stopping: the definition is not usable"; exit 1; }
 
 echo "== up $name"
+to=300
 if ! step "up" bk up; then
+	to=
 	dump_utm "$name"
 	echo "stopping: nothing else can run without a started guest"
 	exit 1
 fi
+to=
 step "status is running" sh -c "'$bin' -c '$cfg' -o json status $name | grep -q '\"state\": *\"running\"'"
 capture "exec (uname -a)" bk exec "$name" -- uname -a && info "guest: $out"
 if capture "exec returns a multi-line result" bk exec "$name" -- sh -c 'echo one; echo two'; then
@@ -272,9 +292,10 @@ if bk screenshot "$name" --file "$work/shot2.png" >"$work/shot2.log" 2>&1; then
 fi
 if [ -x "$focus" ] || [ -f "$focus" ]; then
 	n=$((n + 1)); log=$work/focus.log
-	sh -c "bash '$focus' -b '$bin' -c '$cfg' $name" >"$log" 2>&1
+	timeout_run 300 bash "$focus" -b "$bin" -c "$cfg" "$name" >"$log" 2>&1
 	rc=$?
 	case $rc in
+	142) fail "host focus check timed out after 300s" "$log" ;;
 	0) pass "host focus and pointer unchanged (verify-no-host-focus.sh)" ;;
 	2) fail "host focus check gave no verdict (exit 2)" "$log" ;;
 	*) fail "host focus or pointer changed (verify-no-host-focus.sh exit $rc)" "$log" ;;
@@ -285,27 +306,53 @@ fi
 
 echo "== snapshot, branch and restore"
 marker=before-$$
+snap_ok=0
 step "write a marker before the snapshot" bk exec "$name" -- sh -c "echo $marker > /var/tmp/bk-marker && sync"
-step "snapshot create before --stop" bk snapshot create before "$name" --stop || dump_utm "$name"
-capture "snapshot ls shows it" bk snapshot ls "$name" && { printf '%s' "$out" | grep -q before && pass "snapshot 'before' is listed" || fail "snapshot 'before' is listed (got: $out)"; }
-step "branch $branch" bk branch "$branch" "$name" || dump_utm "$branch"
-if step "up $branch (own agent port: the serial port edit)" bk up "$branch"; then
-	capture "exec in the branch" bk exec "$branch" -- uname -a
-	capture "branch has the source's marker" bk exec "$branch" -- cat /var/tmp/bk-marker && { [ "$out" = "$marker" ] && pass "marker is the source's" || fail "marker is the source's (got '$out')"; }
+if step "snapshot create before --stop" bk snapshot create before "$name" --stop; then
+	capture "snapshot ls shows it" bk snapshot ls "$name" && {
+		if printf '%s' "$out" | grep -q before; then pass "snapshot 'before' is listed"; snap_ok=1; else fail "snapshot 'before' is listed (got: $out)"; fi
+	}
 else
+	dump_utm "$name"
+fi
+step "branch $branch" bk branch "$branch" "$name" || dump_utm "$branch"
+to=300
+if step "up $branch (own agent port: the serial port edit)" bk up "$branch"; then
+	to=
+	capture "exec in the branch" bk exec "$branch" -- uname -a
+	if capture "branch has the source's marker" bk exec "$branch" -- cat /var/tmp/bk-marker; then
+		[ "$out" = "$marker" ] && pass "marker is the source's" || fail "marker is the source's (got '$out')"
+	fi
+else
+	to=
 	dump_utm "$branch"
 	dump_utm "$name"
 fi
 step "down $branch" bk down "$branch"
-step "up $name again" bk up "$name" || dump_utm "$name"
-step "write a marker after the snapshot" bk exec "$name" -- sh -c 'echo after > /var/tmp/bk-after && sync'
-step "restore before --stop" bk restore before "$name" --stop || dump_utm "$name"
-if step "up $name after restore" bk up "$name"; then
-	capture "the marker from before is back" bk exec "$name" -- cat /var/tmp/bk-marker && { [ "$out" = "$marker" ] && pass "marker survived the restore" || fail "marker survived the restore (got '$out')"; }
-	n=$((n + 1)); log=$work/after.log
-	if bk exec "$name" -- test -e /var/tmp/bk-after >"$log" 2>&1; then fail "the write after the snapshot is gone"; else pass "the write after the snapshot is gone"; fi
+if [ "$snap_ok" = 1 ]; then
+	to=300
+	if step "up $name again" bk up "$name"; then
+		to=
+		step "write a marker after the snapshot" bk exec "$name" -- sh -c 'echo after > /var/tmp/bk-after && sync'
+	else
+		to=
+		dump_utm "$name"
+	fi
+	step "restore before --stop" bk restore before "$name" --stop || dump_utm "$name"
+	to=300
+	if step "up $name after restore" bk up "$name"; then
+		to=
+		if capture "the marker from before is back" bk exec "$name" -- cat /var/tmp/bk-marker; then
+			[ "$out" = "$marker" ] && pass "marker survived the restore" || fail "marker survived the restore (got '$out')"
+		fi
+		n=$((n + 1)); log=$work/after.log
+		if bk exec "$name" -- test -e /var/tmp/bk-after >"$log" 2>&1; then fail "the write after the snapshot is gone"; else pass "the write after the snapshot is gone"; fi
+	else
+		to=
+		dump_utm "$name"
+	fi
 else
-	dump_utm "$name"
+	skip "restore and the markers around it: the snapshot was not created or not listed"
 fi
 
 echo "== stop"
@@ -317,18 +364,24 @@ if grep -q "backroom-$name" "$log"; then fail "the VM is deleted from UTM" "$log
 echo "== port forwards (emulated network) and branch without them"
 cp "$cfg" "$work/main.yaml"
 cfg=$work/ports.yaml
+to=300
 if step "up with ports" bk up; then
+	to=
 	capture "exec with an emulated NIC" bk exec "$ports" -- uname -a
 	dump_utm "$ports" >/dev/null 2>&1
 	grep -q 18080 "$work/dump-$ports.log" && pass "UTM has the 18080 forward" || fail "UTM has the 18080 forward" "$work/dump-$ports.log"
 	step "branch of a guest with forwards" bk branch "${ports}b" "$ports" --stop
+	to=300
 	if step "up the branch (forwards cleared, serial port moved)" bk up "${ports}b"; then
+		to=
 		capture "exec in the branch" bk exec "${ports}b" -- uname -a
 	else
+		to=
 		dump_utm "${ports}b"
 	fi
 	step "down ${ports}b" bk down "${ports}b"
 else
+	to=
 	dump_utm "$ports"
 fi
 step "down $ports" bk down "$ports"

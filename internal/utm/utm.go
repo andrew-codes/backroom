@@ -324,7 +324,10 @@ func parseSnapshots(out string) ([]Snapshot, error) {
 
 // CreateSnapshot saves the VM's current state under name.
 func (c Client) CreateSnapshot(ctx context.Context, vm, name string) error {
-	_, err := c.run(ctx, fmt.Sprintf("create snapshot %s named %s", vmRef(vm), quote(name)))
+	// The specifier is parenthesised: its own "named" would otherwise be read as
+	// the command's "named" parameter, and osascript refuses a parameter given
+	// twice (error -2750).
+	_, err := c.run(ctx, fmt.Sprintf("create snapshot (%s) named %s", vmRef(vm), quote(name)))
 	return err
 }
 

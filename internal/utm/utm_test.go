@@ -28,6 +28,34 @@ func (f *fakeRunner) Run(_ context.Context, script string) (string, error) {
 
 func (f *fakeRunner) last() string { return f.scripts[len(f.scripts)-1] }
 
+// A command parameter named like the by-name specifier ("named") must not
+// follow an unparenthesised specifier: osascript reads both as the parameter
+// and fails with "specified more than once" (-2750).
+func TestCreateSnapshotNameOnce(t *testing.T) {
+	r := &fakeRunner{}
+	if err := (Client{R: r}).CreateSnapshot(context.Background(), "vm", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(r.last(), " named "); got != 2 {
+		t.Fatalf("%d 'named' words in the script, want the specifier's and the parameter's:\n%s", got, r.last())
+	}
+	if !strings.Contains(r.last(), `create snapshot (virtual machine named "vm") named "s1"`) {
+		t.Errorf("the specifier is not parenthesised:\n%s", r.last())
+	}
+	for name, run := range map[string]func() error{
+		"restore": func() error { return (Client{R: r}).RestoreSnapshot(context.Background(), "vm", "s1") },
+		"delete":  func() error { return (Client{R: r}).DeleteSnapshot(context.Background(), "vm", "s1") },
+	} {
+		if err := run(); err != nil {
+			t.Fatal(err)
+		}
+		// restore and delete name the snapshot with the by-name specifier only.
+		if got := strings.Count(r.last(), " named "); got != 1 {
+			t.Errorf("%s: %d 'named' words, want 1:\n%s", name, got, r.last())
+		}
+	}
+}
+
 func TestNormalizeStatus(t *testing.T) {
 	for in, want := range map[string]string{
 		"started": "started", " stopped\n": "stopped", "\u00abconstant ****StSc\u00bb": "started",
@@ -150,7 +178,7 @@ func TestSimpleScripts(t *testing.T) {
 		{"duplicate", func(c Client) error { return c.Duplicate(ctx, "a", "b") },
 			[]string{`duplicate virtual machine named "a" with properties {configuration:{name:"b"}}`}},
 		{"snapshot", func(c Client) error { return c.CreateSnapshot(ctx, "vm", "s1") },
-			[]string{`create snapshot virtual machine named "vm" named "s1"`}},
+			[]string{`create snapshot (virtual machine named "vm") named "s1"`}},
 		{"restore", func(c Client) error { return c.RestoreSnapshot(ctx, "vm", "s1") },
 			[]string{`restore (snapshot "s1" of virtual machine named "vm")`}},
 		{"delete snapshot", func(c Client) error { return c.DeleteSnapshot(ctx, "vm", "s1") },

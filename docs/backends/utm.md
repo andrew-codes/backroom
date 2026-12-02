@@ -79,7 +79,7 @@ tar -C repack -czf bin/linux-arm64-disk-qcow2.tar.gz manifest.json root.qcow2
 scripts/verify-utm.sh -b bin/backroom -i bin/linux-arm64-disk-qcow2.tar.gz
 ```
 
-Use `-I name:tag` for an image already imported (default `uefi:1`) and `-n` to rename the VM. Do not touch the mouse during the focus step.
+Use `-I name:tag` for an image already imported (default `uefi:1`) and `-n` to rename the VM. Every call runs under a time limit (120 s, 300 s for `up`; `STEP_TIMEOUT` changes the first), so a stuck guest ends as a FAIL with a note instead of hanging the run, and the steps that depend on a snapshot are skipped when it was not created. The focus step cannot move the pointer on UTM (see the table above), so it skips `input move` and still checks `screenshot`, `input key`, `input type` and `input click`. Do not touch the mouse during the focus step.
 
 The same steps by hand:
 
