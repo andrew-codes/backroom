@@ -1,4 +1,4 @@
-# 0044 - down --keep: stop a VM and keep its saved state
+# 0045 - down --keep: stop a VM and keep its saved state
 
 Status: accepted (captain intent for issue 117: the verb is `down --keep`). Builds on 0038, which left "stop but keep the saved state" as a follow-up.
 
