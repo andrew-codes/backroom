@@ -280,6 +280,9 @@ type fakeUTMHost struct {
 	busy     map[int]bool
 	dialErr  error
 	dialedAt []int
+	// answers, when positive, is how many dials reach the guest agent; later ones
+	// connect to a guest that says nothing. Zero means every dial is answered.
+	answers int
 	// silent makes the guest agent never answer: the dial works, the guest says nothing.
 	silent bool
 }
@@ -295,6 +298,13 @@ func (h *fakeUTMHost) DialAgent(ctx context.Context, port int) (io.ReadWriteClos
 	if h.dialErr != nil {
 		return nil, h.dialErr
 	}
+	if h.answers > 0 {
+		h.answers--
+		if h.answers == 0 {
+			h.silent = true
+		}
+		return agentDial(ctx, "")
+	}
 	if h.silent {
 		c, peer := net.Pipe()
 		go func() { _, _ = io.Copy(io.Discard, peer) }()
@@ -309,12 +319,15 @@ func newTestUTM(t *testing.T) (*utmBackend, *fakeUTM, *fakeUTMHost) {
 	host := &fakeUTMHost{arch: "arm64", busy: map[int]bool{}}
 	oldPoll, oldStart, oldGrace := utmPoll, utmStartTimeout, utmStopGrace
 	utmPoll, utmStartTimeout, utmStopGrace = 5*time.Millisecond, 2*time.Second, 100*time.Millisecond
+	oldGap := utmStableGap
+	utmStableGap = time.Millisecond
 	// Never touch the real UTM library of the machine running the tests.
 	oldDocs := utmDocumentsDir
 	docs := t.TempDir()
 	utmDocumentsDir = func() string { return docs }
 	t.Cleanup(func() {
 		utmPoll, utmStartTimeout, utmStopGrace = oldPoll, oldStart, oldGrace
+		utmStableGap = oldGap
 		utmDocumentsDir = oldDocs
 	})
 	return newUTM(t.TempDir(), utmFake, host), utmFake, host
@@ -1422,4 +1435,28 @@ func TestUTMGhostEntry(t *testing.T) {
 			t.Error("a VM with an unknown package was deleted")
 		}
 	})
+}
+
+// An agent that answers once and then goes quiet (a guest that reboots or
+// restarts its agent after boot) must not make `up` report success.
+func TestUTMUpWaitsForAStableAgent(t *testing.T) {
+	ctx := context.Background()
+	b, _, host := newTestUTM(t)
+	if _, err := b.Create(ctx, utmSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvBootTimeout, "300ms")
+	host.answers = 1 // the first ping is answered, every later one is not
+	err := b.Start(ctx, "web")
+	if err == nil || !strings.Contains(err.Error(), "answered, then stopped answering") {
+		t.Fatalf("Start = %v", err)
+	}
+	if st, _ := b.Status(ctx, "web"); st.State == StateRunning {
+		t.Errorf("the VM is reported running: %+v", st)
+	}
+	// An agent that keeps answering passes.
+	host.answers, host.silent = 0, false
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Errorf("Start with a steady agent = %v", err)
+	}
 }

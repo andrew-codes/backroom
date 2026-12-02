@@ -100,7 +100,7 @@ step() {
 	printf '.... %s (limit %ss)\n' "$desc" "${to:-$STEP_TIMEOUT}"
 	"$@" >>"$log" 2>&1
 	rc=$?
-	if [ "$rc" = 0 ]; then pass "$desc"; else timed_out "$rc" "$log"; fail "$desc" "$log"; hang_dump "$rc"; return 1; fi
+	if [ "$rc" = 0 ]; then pass "$desc"; else timed_out "$rc" "$log"; fail "$desc" "$log"; hang_dump "$rc" "$log"; return 1; fi
 }
 # capture DESC CMD...: like step, and the output is left in $out.
 capture() {
@@ -120,7 +120,7 @@ capture() {
 		out=
 		timed_out "$rc" "$log"
 		fail "$desc" "$log"
-		hang_dump "$rc"
+		hang_dump "$rc" "$log"
 		return 1
 	fi
 }
@@ -140,12 +140,15 @@ timed_out() { # timed_out RC LOG: note a killed call in the log
 # view of every backroom VM, the emulator processes, and a screenshot of each running
 # guest (a wedged guest often shows a kernel message on its console).
 hang_dump() {
-	[ "$1" = 142 ] || return 0
-	echo "---- the command hung: state of the VMs ----"
+	# $1 is the exit code, $2 the step's log: a kill by the time limit, or a guest agent
+	# that did not answer, both want the picture of what the guest is doing.
+	[ "$1" = 142 ] || grep -q 'does not answer\|stopped answering' "${2:-/dev/null}" 2>/dev/null || return 0
+	echo "---- the guest does not answer: state of the VMs ----"
 	ps -ax -o pid,etime,command | grep -i '[q]emu.*backroom-' | cut -c1-400 | sed 's/^/  ps: /'
 	for v in "${ports}b" "$ports" "$branch" "$name"; do
 		if utm_has "$v"; then
 			dump_utm "$v"
+			grep -i 'serial_port\|"state"' "${BACKROOM_HOME:-$HOME/Library/Application Support/backroom}/utm/$v/vm.json" 2>/dev/null | sed "s/^/  backroom's record of $v: /"
 			png=$work/hang-$v-$n.png
 			if to=30 bk screenshot "$v" --file "$png" >/dev/null 2>&1; then echo "  screenshot of $v: $png (look for a kernel message)"; fi
 		fi

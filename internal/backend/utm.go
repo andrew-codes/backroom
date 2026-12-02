@@ -94,7 +94,12 @@ var (
 	// utmAgentAnswer is how long a command waits for the guest agent to answer
 	// a ping before it gives up. A started guest answers at once, so a silence
 	// is a guest whose agent is not running or not on the port backroom dials.
-	utmAgentAnswer = 15 * time.Second
+	utmAgentAnswer = 60 * time.Second
+	// utmStablePings answers in a row, utmStableGap apart, are what `up` waits
+	// for after the first one: a guest that answers once and then reboots or
+	// restarts its agent (after a restore, or a power-off) is not up yet.
+	utmStablePings = 3
+	utmStableGap   = time.Second
 )
 
 var utmNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -484,11 +489,46 @@ func (b *utmBackend) Start(ctx context.Context, id string) error {
 	if err := client.WaitReady(ctx, bootTimeout()); err != nil {
 		return fail(fmt.Errorf("guest did not become ready: %w (the image must run backroom-agent on its first serial port)", err))
 	}
+	if err := waitStableAgent(ctx, client, bootTimeout()); err != nil {
+		return fail(fmt.Errorf("guest answered, then stopped answering: %w (a guest that restarts its agent or reboots after boot is not up yet; port 127.0.0.1:%d)", err, rec.SerialPort))
+	}
 	if err := b.setup(ctx, rec, dir, client, manifest); err != nil {
 		return fail(err)
 	}
 	rec.State = StateRunning
 	return Booted(b.save(dir, rec))
+}
+
+// waitStableAgent waits until the agent has answered utmStablePings pings in a
+// row, utmStableGap apart. An answer followed by silence starts the count over,
+// until timeout.
+func waitStableAgent(ctx context.Context, c agent.Client, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ok := 0
+	var last error
+	for ok < utmStablePings {
+		pctx, pcancel := context.WithTimeout(ctx, 5*time.Second)
+		err := c.Ping(pctx)
+		pcancel()
+		if err == nil {
+			ok++
+		} else {
+			ok, last = 0, err
+		}
+		if ok >= utmStablePings {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			if last == nil {
+				last = ctx.Err()
+			}
+			return last
+		case <-time.After(utmStableGap):
+		}
+	}
+	return nil
 }
 
 // setup copies the copy mounts in on the first boot and runs the provision
