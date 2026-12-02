@@ -1296,6 +1296,9 @@ func TestUTMScreenshotUnreadableCapture(t *testing.T) {
 
 // A leftover that cannot be removed stops Create and Clone before they touch UTM.
 func TestUTMLeftoverThatCannotBeRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory mode bits do not block removal on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root can remove anything")
 	}
