@@ -1,7 +1,7 @@
 #!/bin/sh
 # Check pause to disk end to end on this host, against the real backroom binary.
 #
-#   scripts/verify-save-state.sh [-c backroom.yaml] [-b backroom] [-g linux|windows] [-t FILE]
+#   scripts/verify-save-state.sh [-c backroom.yaml] [-b backroom] [-g linux|windows] [-t FILE] [-s SECONDS]
 #
 # It boots the VM the definition names, puts a marker and a running process in
 # the guest's MEMORY (a tmpfs file on Linux, the command line of a background
@@ -13,6 +13,9 @@
 #   3. snapshot is refused with the `saved` error,
 #   4. `resume` brings the guest back with the marker, the process and a
 #      continuing uptime,
+#   4b. the guest clock after `resume` is within -s seconds (default 5) of the
+#      host's. The VM stays saved for longer than that first, so this only holds
+#      when backroom stepped the clock (a guest that was merely resumed is behind),
 #   5. a state whose disk or boot file changed is refused with `saved_stale`, is
 #      kept, and `up --fresh` then boots the VM from its disk without the marker.
 #
@@ -30,13 +33,15 @@ cfg=backroom.yaml
 bin=${BACKROOM:-backroom}
 touchfile=
 guest=
-while getopts c:b:g:t: opt; do
+tol=5
+while getopts c:b:g:t:s: opt; do
 	case $opt in
 	c) cfg=$OPTARG ;;
 	b) bin=$OPTARG ;;
 	g) guest=$OPTARG ;;
 	t) touchfile=$OPTARG ;;
-	*) echo "usage: $0 [-c backroom.yaml] [-b backroom] [-g linux|windows] [-t FILE]" >&2; exit 2 ;;
+	s) tol=$OPTARG ;;
+	*) echo "usage: $0 [-c backroom.yaml] [-b backroom] [-g linux|windows] [-t FILE] [-s SECONDS]" >&2; exit 2 ;;
 	esac
 done
 
@@ -105,6 +110,22 @@ g_sync() { # flush the guest's disk
 	fi
 }
 
+guest_epoch() { # the guest's clock in unix seconds, empty when it cannot be read
+	if [ "$guest" = windows ]; then
+		ps '[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()' | tr -d ' '
+	else
+		bk exec "$name" -- date +%s 2>/dev/null | tr -d '\r\n '
+	fi
+}
+check_clock() { # the guest clock must be within $tol seconds of the host's
+	g=$(guest_epoch); h=$(date +%s)
+	case $g in
+	'' | *[!0-9]*) fail "guest clock is within ${tol}s of the host (could not read it: '$g')"; return ;;
+	esac
+	d=$((h - g)); [ "$d" -lt 0 ] && d=$((-d))
+	if [ "$d" -le "$tol" ]; then pass "guest clock is within ${tol}s of the host (off by ${d}s)"; else fail "guest clock is within ${tol}s of the host (off by ${d}s: it was not stepped after the restore)"; fi
+}
+
 cleanup() { bk down "$name" >/dev/null 2>&1; }
 trap cleanup EXIT INT TERM
 cleanup
@@ -137,8 +158,12 @@ else
 fi
 
 echo "== resume from disk"
+# Stay saved for longer than the clock tolerance, so a guest whose clock was not
+# stepped would be visibly behind.
+sleep $((tol + 3))
 need "resume" bk resume "$name"
 [ "$(state)" = running ] && pass "status is running" || fail "status is running (got '$(state)')"
+check_clock
 got=$(g_marker "$marker")
 [ "$got" = "$marker" ] && pass "the marker in guest memory survived" || fail "the marker survived (got '$got', want '$marker')"
 pidline=$(g_alive "$marker")

@@ -290,6 +290,9 @@ func (v *vz) Start(ctx context.Context, id string) error {
 	if err := v.waitAgent(ctx, sp, exited); err != nil {
 		return Booted(fmt.Errorf("vm %q is running but %w; stop it with `backroom down %s`%s", id, err, id, v.logTail(id)))
 	}
+	if restore != "" {
+		stepGuestClock(ctx, v.agent(id), sp.Name, vzGuestOS(sp))
+	}
 	if err := v.setup(ctx, &sp); err != nil {
 		// Like qemu: a half-set-up VM is stopped, and the next Start repeats it.
 		if stopErr := v.Stop(context.WithoutCancel(ctx), id); stopErr != nil {

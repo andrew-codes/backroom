@@ -64,7 +64,7 @@ Once a state is restored it is spent: the manifest is removed before the guest r
 
 ## What the guest sees
 
-- The guest clock continues from the moment it was saved, so it runs behind real time after `resume` until the guest corrects it (NTP, or `chronyc makestep`; [planned](https://github.com/andrew-codes/backroom/issues/112): backroom steps it).
+- The guest clock continues from the moment it was saved, so left alone it would run behind real time by however long the VM was saved. `resume` and `up` therefore set it to the host's time through the guest agent once the agent answers (`date -s @<seconds>` on a Linux guest, `Set-Date` on a Windows one), on `vz`, `qemu` and `hyperv`. It needs no time service in the image. If the clock cannot be set (no `date` that accepts `-s`, or an agent that does not answer in time) backroom prints a warning and the start still succeeds, with the clock behind. A macOS guest on `vz` is not stepped. A plain boot is not stepped, only a restore.
 - Network connections the guest had are gone. On `vz` and `hyperv` the guest keeps its address; if the host's NAT network changed (after a reboot) it needs a new lease.
 - `ports` forwards are bound by the host again at `resume`.
 - `mounts` in copy mode and `provision` steps do not run again; they are in the saved memory.
@@ -84,8 +84,9 @@ Once a state is restored it is spent: the manifest is removed before the guest r
 | macOS 27, Apple silicon | arm64 Linux image on `vz` | Live: marker and a background process survived `pause --save` and `resume`; a touched boot file was refused with `saved_stale` and `up --fresh` booted fresh; `kill -9` of the host process of a running VM lost its memory and `up` booted fresh; a saved VM refused `snapshot`; a virtio-fs share did not prevent a save, and needed a remount in the guest afterwards |
 | macOS 27, Apple silicon, QEMU 11.1.3 with `hvf` | arm64 Linux image on `qemu` | The same, plus a 9p share mounted in the guest made the save fail cleanly while the guest kept running |
 | macOS guest on `vz`, Windows 11 ARM64 on `qemu`, QEMU with KVM on Linux, Hyper-V | | Not run: no such image or host was available ([tracking](https://github.com/andrew-codes/backroom/issues/111)). Unit tests only (fakes for the framework, QMP and Hyper-V control) |
+| Every driver | | The guest clock step after a restore is covered by unit tests with fake agents (success, an agent that never answers, a failing exec: warns and the start succeeds). `scripts/verify-save-state.sh` checks it live (see below) |
 
-`scripts/verify-save-state.sh -c backroom.yaml` runs the whole round trip against the real binary on the host you run it on and prints PASS or FAIL per check. Run it with a definition for each driver you care about:
+`scripts/verify-save-state.sh -c backroom.yaml` runs the whole round trip against the real binary on the host you run it on and prints PASS or FAIL per check. Among them: the guest clock after `resume` is within a few seconds of the host's (`-s SECONDS` sets the allowed difference, 5 by default), which only holds if the clock was stepped, since the guest was saved for longer than that. Run it with a definition for each driver you care about:
 
 ```sh
 make build

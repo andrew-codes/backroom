@@ -308,7 +308,9 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 		return Booted(fmt.Errorf("guest did not become ready (accel %s): %w\nqemu log %s:\n%s", m.Accel, err, logPath, tail(logPath)))
 	}
 
-	if restore == nil {
+	if restore != nil {
+		stepGuestClock(ctx, client, id, manifest.GuestOS())
+	} else {
 		// A restored guest has its mounts, copies and provisioning in memory already.
 		if err := b.setup(ctx, rec, dir, client); err != nil {
 			_ = b.Stop(context.WithoutCancel(ctx), id)
