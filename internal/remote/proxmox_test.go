@@ -1668,3 +1668,49 @@ func TestProxmoxDeleteGuestByVMID(t *testing.T) {
 		}
 	}
 }
+
+// A busy node answers each control-plane call slowly. The calls of one Check
+// add up to more than the limit of one call, which must not matter: each call
+// has its own limit.
+func TestProxmoxSlowControlPlane(t *testing.T) {
+	const delay = 150 * time.Millisecond
+	var served int
+	var mu sync.Mutex
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(delay)
+		mu.Lock()
+		served++
+		mu.Unlock()
+		switch {
+		case strings.Contains(r.URL.Path, "/storage/"):
+			_, _ = io.WriteString(w, `{"data":{"content":"images,import","type":"dir"}}`)
+		default:
+			_, _ = io.WriteString(w, `{"data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	f := &fakePVE{srv: srv}
+	c, err := newProxmox(pveProfile(f, nil), srcFor(f), withFastPoll(), withRequestTimeout(4*delay))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatalf("Check on a slow node: %v", err)
+	}
+	mu.Lock()
+	n := served
+	mu.Unlock()
+	if took := time.Since(start); took < 4*delay || n < 5 {
+		t.Fatalf("Check took %v over %d calls; the test needs more total time than one call's limit (%v)", took, n, 4*delay)
+	}
+
+	// One call slower than its own limit still fails, with the deadline named.
+	slow, err := newProxmox(pveProfile(f, nil), srcFor(f), withFastPoll(), withRequestTimeout(delay/3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := slow.Check(context.Background()); err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
+		t.Fatalf("a call over its limit: %v", err)
+	}
+}

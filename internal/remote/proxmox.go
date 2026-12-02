@@ -47,6 +47,12 @@ type Proxmox struct {
 	windowsNIC  string
 	hc          *http.Client
 
+	// reqTimeout bounds one control-plane call (a GET, or a POST that returns a
+	// task id). A node under load can take 15s or more to answer a storage
+	// status, so it is generous. It does not apply to the disk upload, which
+	// streams for as long as the disk takes, nor to waiting for a task, which
+	// polls with a fresh call each round.
+	reqTimeout time.Duration
 	// poll is the interval of task and state polling; keepalive the interval
 	// of the termproxy ping.
 	poll      time.Duration
@@ -69,12 +75,16 @@ var (
 
 type proxmoxOption func(*Proxmox)
 
-func withFastPoll() proxmoxOption                 { return func(c *Proxmox) { c.poll = time.Millisecond } }
-func withKeepalive(d time.Duration) proxmoxOption { return func(c *Proxmox) { c.keepalive = d } }
-func withSettle(d time.Duration) proxmoxOption    { return func(c *Proxmox) { c.settle = d } }
+func withFastPoll() proxmoxOption                      { return func(c *Proxmox) { c.poll = time.Millisecond } }
+func withRequestTimeout(d time.Duration) proxmoxOption { return func(c *Proxmox) { c.reqTimeout = d } }
+func withKeepalive(d time.Duration) proxmoxOption      { return func(c *Proxmox) { c.keepalive = d } }
+func withSettle(d time.Duration) proxmoxOption         { return func(c *Proxmox) { c.settle = d } }
 func withDebug(w io.Writer) proxmoxOption {
 	return func(c *Proxmox) { c.dbg = &debugLog{w: w} }
 }
+
+// DefaultRequestTimeout is how long one Proxmox control-plane call may take.
+const DefaultRequestTimeout = 2 * time.Minute
 
 // NewProxmox builds the host from a resolved profile. TLS is verified as the
 // profile says (system roots, CA_FILE, FINGERPRINT, or the explicit INSECURE).
@@ -110,6 +120,7 @@ func newProxmox(p Profile, src Source, opts ...proxmoxOption) (*Proxmox, error) 
 		windowsDisk:   p.Or(SetWindowsDisk, DiskSATA),
 		windowsNIC:    p.Or(SetWindowsNIC, NICE1000E),
 		hc:            &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, Proxy: http.ProxyFromEnvironment, ExpectContinueTimeout: 3 * time.Second}},
+		reqTimeout:    DefaultRequestTimeout,
 		poll:          time.Second,
 		keepalive:     30 * time.Second,
 		settle:        400 * time.Millisecond,
@@ -150,6 +161,8 @@ func (c *Proxmox) raw(ctx context.Context, method, path string, params url.Value
 			body = strings.NewReader(params.Encode())
 		}
 	}
+	ctx, cancel := context.WithTimeout(ctx, c.reqTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return nil, err
