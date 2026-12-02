@@ -434,7 +434,7 @@ func (b *utmBackend) Start(ctx context.Context, id string) error {
 	}
 	fail := func(err error) error {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return err
+		return Booted(err)
 	}
 	if err := b.waitStatus(ctx, id, utm.StatusStarted, utmStartTimeout); err != nil {
 		return fail(err)
@@ -451,7 +451,7 @@ func (b *utmBackend) Start(ctx context.Context, id string) error {
 		return fail(err)
 	}
 	rec.State = StateRunning
-	return b.save(dir, rec)
+	return Booted(b.save(dir, rec))
 }
 
 // setup copies the copy mounts in on the first boot and runs the provision

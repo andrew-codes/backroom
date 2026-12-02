@@ -280,14 +280,14 @@ func (b *wsl2Backend) Start(ctx context.Context, id string) error {
 	}
 	if err := b.waitReady(ctx, id); err != nil {
 		_ = b.ctl.Terminate(context.WithoutCancel(ctx), distro)
-		return fmt.Errorf("guest did not become ready: %w", err)
+		return Booted(fmt.Errorf("guest did not become ready: %w", err))
 	}
 	if err := b.setup(ctx, rec, dir); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return err
+		return Booted(err)
 	}
 	rec.State = StateRunning
-	return b.save(dir, rec)
+	return Booted(b.save(dir, rec))
 }
 
 // waitReady polls until the distro runs a command.

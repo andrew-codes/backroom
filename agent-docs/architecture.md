@@ -54,4 +54,4 @@
 
 ## Backend interface
 
-`internal/backend/backend.go` is the contract: Create, Start, Stop, Delete, Exec, Copy, Snapshot, Snapshots, Restore, DeleteSnapshot, Clone (copy-on-write), Pause, Resume, Status, List, Screenshot, Input. Change it only with a decision record. Optional capabilities (`GracefulStopper`, `StartPreflighter` (`up` calls it so a refused start leaves no VM behind; `vz` uses it for the two-guest limit), `StateSaver`, `ImagePuller`, `Reaper`) are separate interfaces that a driver may implement and `Router` forwards.
+`internal/backend/backend.go` is the contract: Create, Start, Stop, Delete, Exec, Copy, Snapshot, Snapshots, Restore, DeleteSnapshot, Clone (copy-on-write), Pause, Resume, Status, List, Screenshot, Input. Change it only with a decision record. Optional capabilities (`GracefulStopper`, `StartPreflighter` (`up` calls it so a refused start leaves no VM behind; `vz` uses it for the two-guest limit; a start that fails after create is rolled back by the CLI, see decision 0044), `StateSaver`, `ImagePuller`, `Reaper`) are separate interfaces that a driver may implement and `Router` forwards.

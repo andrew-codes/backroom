@@ -111,6 +111,8 @@ Resolves the image named in the definition from the local store (it fails with `
 
 A VM [saved to disk](../backends/pause-to-disk.md) with `pause --save` is started again from its saved state; `up --fresh` discards the saved state and boots the VM from its disk instead. With `--wait`, `up` then runs the definition's [`ready` probe](../concepts/config-versus-image.md#ready-probe) in the guest until it exits 0, so a script can start using the guest as soon as `up` returns. If the probe still fails after its `retries` attempts, `up` exits 1 and the error names the probe and the last failure; the VM is left running so you can look at it. Without a `ready` block it returns at once, since the guest agent already answered. With `--output toon` or `--output json` it prints the status plus `ready` and `attempts`.
 
+If `up` created the VM in this call and the start is refused or fails before the guest ran (a missing hypervisor binary, a port already in use, a host that is down), `up` deletes that VM again, prints `removed <name>` on stderr and exits 1 with the start error, so `ls` shows nothing left over. It never removes a VM that existed before the call, and it never removes a guest that booted: when the guest ran but never became ready, or a `mounts` copy or `provision` step failed, the VM stays so you can look at it, and `backroom down` removes it.
+
 `backroom up <name>` starts the existing VM `<name>` (for example a branch) without reading the definition file. It never creates a VM: an unknown name fails with `not_found`.
 
 ### down
@@ -170,7 +172,7 @@ Creates a throwaway VM from the definition file, starts it, runs one command and
 - The VM is named `<name>-run-<6 hex>`, so several runs can go in parallel and none collides with the VM `up` manages. Names longer than 52 characters are shortened to fit.
 - The command's stdout and stderr are streamed as it produces them, as for `exec`, and `backroom` exits with its exit code. With `--output toon` or `--output json`, stdout is one `{"name": "...", "exit_code": 0, "stdout": "...", "stderr": "..."}` document written at the end.
 - The VM is deleted whether the command succeeds, fails or the run is interrupted with Ctrl-C or SIGTERM. An interrupt stops the command, keeps the output shown so far and exits 130. If the delete itself fails, the error names the VM so you can run `backroom down <name>`.
-- `--keep` skips the delete and prints the VM name on stderr, for inspecting a failure.
+- `--keep` skips the delete and prints the VM name on stderr, for inspecting a failure. It does not keep a VM whose start was refused before the guest ran (nothing to inspect): that one is deleted as for `up`, and the error is printed without a `kept` line.
 - Like `exec`, `run` forwards stdin and takes `-t` and `-i` (see [exec](#exec)), and flags after `--` belong to the guest command. Your terminal goes into raw mode only while the command runs, not while the VM is created or deleted. It also applies the definition's `env`, `secrets`, `workdir` and `user` the same way; `--env` and `--dir` override them, and there is no `--user`.
 
 ### doctor

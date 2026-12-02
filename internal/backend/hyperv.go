@@ -305,7 +305,7 @@ func (b *hypervBackend) Start(ctx context.Context, id string) error {
 	}()
 	if err := b.agentClient(id).WaitReady(waitCtx, bootTimeout()); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on COM1; see docs/backends", err)
+		return Booted(fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on COM1; see docs/backends", err))
 	}
 
 	if restoring {
@@ -313,15 +313,15 @@ func (b *hypervBackend) Start(ctx context.Context, id string) error {
 		// the host side of the port forwards, removed at save, is made again.
 		if err := b.restoreForwards(ctx, rec, id); err != nil {
 			_ = b.Stop(context.WithoutCancel(ctx), id)
-			return err
+			return Booted(err)
 		}
 	} else if err := b.setup(ctx, rec, dir, id); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return err
+		return Booted(err)
 	}
 
 	rec.State = StateRunning
-	return b.save(dir, rec)
+	return Booted(b.save(dir, rec))
 }
 
 // hypervPaused is the state Hyper-V reports after Suspend-VM.

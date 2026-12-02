@@ -323,15 +323,15 @@ func (b *remoteBackend) Start(ctx context.Context, id string) error {
 	}
 	if err := b.agentClient(id).WaitReady(ctx, bootTimeoutFor(rec.GuestOS)); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on the guest's first serial port; see docs/backends/%s.md", err, b.kind)
+		return Booted(fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on the guest's first serial port; see docs/backends/%s.md", err, b.kind))
 	}
 	if err := b.setup(ctx, rec); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return err
+		return Booted(err)
 	}
 	if err := b.forwardPorts(ctx, rec); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return err
+		return Booted(err)
 	}
 	return nil
 }

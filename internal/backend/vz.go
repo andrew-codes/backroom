@@ -280,22 +280,22 @@ func (v *vz) Start(ctx context.Context, id string) error {
 
 	if err := v.waitHost(ctx, id, exited); err != nil {
 		if restore != "" {
-			return fmt.Errorf("start %s from its saved state: %w%s%s", sp.Name, err, v.logTail(id), restoreHint(id))
+			return Booted(fmt.Errorf("start %s from its saved state: %w%s%s", sp.Name, err, v.logTail(id), restoreHint(id)))
 		}
-		return fmt.Errorf("start %s: %w%s", sp.Name, err, v.logTail(id))
+		return Booted(fmt.Errorf("start %s: %w%s", sp.Name, err, v.logTail(id)))
 	}
 	if !v.agentExpected(sp) {
 		return nil
 	}
 	if err := v.waitAgent(ctx, sp, exited); err != nil {
-		return fmt.Errorf("vm %q is running but %w; stop it with `backroom down %s`%s", id, err, id, v.logTail(id))
+		return Booted(fmt.Errorf("vm %q is running but %w; stop it with `backroom down %s`%s", id, err, id, v.logTail(id)))
 	}
 	if err := v.setup(ctx, &sp); err != nil {
 		// Like qemu: a half-set-up VM is stopped, and the next Start repeats it.
 		if stopErr := v.Stop(context.WithoutCancel(ctx), id); stopErr != nil {
 			err = errors.Join(err, fmt.Errorf("stopping the VM failed: %w", stopErr))
 		}
-		return fmt.Errorf("start %s: %w", sp.Name, err)
+		return Booted(fmt.Errorf("start %s: %w", sp.Name, err))
 	}
 	return nil
 }

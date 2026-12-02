@@ -169,10 +169,12 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			created := false
 			if _, err := b.Status(ctx, c.Name); errors.Is(err, backend.ErrNotFound) {
 				if err := createVM(ctx, d, b, *c); err != nil {
 					return err
 				}
+				created = true
 			} else if err != nil {
 				return err
 			}
@@ -187,6 +189,9 @@ func newUpCmd(d Deps, opts *options) *cobra.Command {
 				}
 			}
 			if err := startOrReconcile(ctx, b, c.Name, already); err != nil {
+				if created {
+					return rollbackCreated(ctx, d, b, c.Name, err)
+				}
 				return err
 			}
 			st, err := b.Status(ctx, c.Name)
@@ -246,6 +251,36 @@ func startOrReconcile(ctx context.Context, b backend.Backend, name string, runni
 		return rc.Reconcile(ctx, name)
 	}
 	return nil
+}
+
+// rolledBackError is a Start failure after which the VM this call created was
+// deleted. It reads as the original error.
+type rolledBackError struct{ err error }
+
+func (e *rolledBackError) Error() string { return e.err.Error() }
+func (e *rolledBackError) Unwrap() error { return e.err }
+
+// rollbackCreated handles a failed Start of a VM that this call just created:
+// when the start was refused or failed before the guest ran, the VM is deleted
+// so nothing is left behind, and the original error is returned. A guest that
+// booted (the driver marks it, see backend.Booted) or still runs is kept for
+// debugging. Never call it for a VM that existed before the call.
+func rollbackCreated(ctx context.Context, d Deps, b backend.Backend, name string, startErr error) error {
+	if backend.GuestBooted(startErr) {
+		return startErr
+	}
+	// Detach from an interrupt: cleanup is the point of getting here.
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	if st, err := b.Status(cctx, name); err == nil && (st.State == backend.StateRunning || st.State == backend.StatePaused) {
+		return startErr
+	}
+	if err := b.Delete(cctx, name); err != nil && !errors.Is(err, backend.ErrNotFound) {
+		_, _ = fmt.Fprintf(d.Err, "warning: start failed and the VM it created could not be removed (remove it with: backroom down %s): %v\n", name, err)
+		return startErr
+	}
+	_, _ = fmt.Fprintf(d.Err, "removed %s: it was created by this call and its start failed before the guest ran\n", name)
+	return &rolledBackError{err: startErr}
 }
 
 // startExisting starts the VM called name, which must exist.

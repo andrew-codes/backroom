@@ -271,13 +271,13 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 	cmd.Env = append(os.Environ(), qemuEnv...)
 	if err := cmd.Run(); err != nil {
 		b.stopSwtpm(dir)
-		return fmt.Errorf("start qemu: %w\n%s", err, tail(logPath))
+		return fmt.Errorf("start qemu: %w\n%s", err, tail(logPath)) // refused to launch: the guest never ran
 	}
 
 	pid, ok := b.livePID(dir)
 	if !ok {
 		b.stopSwtpm(dir)
-		return fmt.Errorf("qemu exited right after start\n%s", tail(logPath))
+		return Booted(fmt.Errorf("qemu exited right after start\n%s", tail(logPath)))
 	}
 
 	if restore != nil {
@@ -287,7 +287,7 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 			if _, ok, rerr := savedstate.Read(b.savedDir(dir)); rerr != nil || !ok {
 				hint = fmt.Sprintf("\nThe saved state was already used up. Boot the VM from its disk with `backroom up --fresh %s`.", id)
 			}
-			return fmt.Errorf("start %s from its saved state: %w\n%s%s", id, err, tail(logPath), hint)
+			return Booted(fmt.Errorf("start %s from its saved state: %w\n%s%s", id, err, tail(logPath), hint))
 		}
 	}
 
@@ -305,18 +305,18 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 	client := agent.Client{Socket: filepath.Join(dir, "agent.sock")}
 	if err := client.WaitReady(waitCtx, qemuBootTimeout(manifest)); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
-		return fmt.Errorf("guest did not become ready (accel %s): %w\nqemu log %s:\n%s", m.Accel, err, logPath, tail(logPath))
+		return Booted(fmt.Errorf("guest did not become ready (accel %s): %w\nqemu log %s:\n%s", m.Accel, err, logPath, tail(logPath)))
 	}
 
 	if restore == nil {
 		// A restored guest has its mounts, copies and provisioning in memory already.
 		if err := b.setup(ctx, rec, dir, client); err != nil {
 			_ = b.Stop(context.WithoutCancel(ctx), id)
-			return err
+			return Booted(err)
 		}
 	}
 	rec.State = StateRunning
-	return b.save(dir, rec)
+	return Booted(b.save(dir, rec))
 }
 
 // buildMachine assembles the qemu machine of VM id from its record and image:

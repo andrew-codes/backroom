@@ -308,6 +308,9 @@ sleep 0.3 # let the child exec so its cmdline names the vm dir
 	if err == nil || !strings.Contains(err.Error(), "guest did not become ready") {
 		t.Fatalf("Start err = %v", err)
 	}
+	if !GuestBooted(err) {
+		t.Errorf("a guest that booted but never answered must be marked booted: %v", err)
+	}
 	st, serr := b.Status(ctx, "boot")
 	if serr != nil || st.State != StateStopped {
 		t.Errorf("after failed boot Status = %+v, %v", st, serr)

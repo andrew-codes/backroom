@@ -212,6 +212,31 @@ type ImageOwner interface {
 	OwnsImages(cfg config.Config) bool
 }
 
+// BootedError marks a Start failure that happened after the guest was launched:
+// the guest ran (or may still run), so the VM is worth keeping to debug. A Start
+// error without this mark means the start was refused or failed before the guest
+// ran. `up` and `run` roll back a VM they just created only for the latter.
+type BootedError struct{ Err error }
+
+func (e *BootedError) Error() string { return e.Err.Error() }
+func (e *BootedError) Unwrap() error { return e.Err }
+
+// Booted marks err as a failure after the guest was launched. It returns nil
+// for a nil error and leaves an already marked error alone.
+func Booted(err error) error {
+	if err == nil || GuestBooted(err) {
+		return err
+	}
+	return &BootedError{Err: err}
+}
+
+// GuestBooted reports whether err is a Start failure after the guest was
+// launched, as marked by Booted.
+func GuestBooted(err error) bool {
+	var be *BootedError
+	return errors.As(err, &be)
+}
+
 // StartPreflighter is implemented by drivers that can tell, before creating a
 // VM, that starting it would be refused. `up` and `run` call it first so a
 // refused start leaves no VM behind. The macOS vz driver uses it for Apple's
