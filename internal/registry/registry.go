@@ -28,6 +28,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
 	"github.com/andrew-codes/backroom/internal/image"
@@ -152,7 +153,7 @@ func (c *Client) Push(ctx context.Context, dir, ref string, po PushOptions) (str
 		c.progress("prepared %s (%d chunk(s))", f, len(layers))
 	}
 	if err := remote.Write(r, img, c.remoteOpts(ctx)...); err != nil {
-		return "", fmt.Errorf("push %s: %w", ref, err)
+		return "", fmt.Errorf("push %s: %w", ref, port5000Hint(err, r.Context().RegistryStr()))
 	}
 	d, err := img.Digest()
 	if err != nil {
@@ -160,6 +161,21 @@ func (c *Client) Push(ctx context.Context, dir, ref string, po PushOptions) (str
 	}
 	c.progress("pushed %s", ref)
 	return d.String(), nil
+}
+
+// port5000Hint adds a hint to a 403 from a registry on loopback port 5000.
+// Another service often owns that port (macOS AirPlay Receiver answers there),
+// so the 403 does not come from a registry at all.
+func port5000Hint(err error, host string) error {
+	var te *transport.Error
+	if !errors.As(err, &te) || te.StatusCode != http.StatusForbidden {
+		return err
+	}
+	switch strings.ToLower(host) {
+	case "localhost:5000", "127.0.0.1:5000", "[::1]:5000":
+		return fmt.Errorf("%w (port 5000 may be taken by another service, such as macOS AirPlay Receiver; run the registry on another port, for example 5050)", err)
+	}
+	return err
 }
 
 // Result is a completed pull.
@@ -186,7 +202,7 @@ func (c *Client) Pull(ctx context.Context, store image.Store, ref string) (Resul
 
 	img, err := remote.Image(r, c.remoteOpts(ctx)...)
 	if err != nil {
-		return Result{}, fmt.Errorf("pull %s: %w", ref, err)
+		return Result{}, fmt.Errorf("pull %s: %w", ref, port5000Hint(err, r.Context().RegistryStr()))
 	}
 	dgst, err := img.Digest()
 	if err != nil {

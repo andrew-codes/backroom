@@ -23,6 +23,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
@@ -593,5 +594,26 @@ func TestPullDoesNotTrustUnmarkedBlobDirectory(t *testing.T) {
 	}
 	if res, err := c.Pull(context.Background(), store, ref); err != nil || !res.Cached {
 		t.Fatalf("second pull = %+v, %v; want a cache hit", res, err)
+	}
+}
+
+func TestPort5000HintOnForbidden(t *testing.T) {
+	forbidden := &transport.Error{StatusCode: http.StatusForbidden}
+	for _, host := range []string{"localhost:5000", "127.0.0.1:5000", "[::1]:5000"} {
+		if got := port5000Hint(forbidden, host); !strings.Contains(got.Error(), "port 5000 may be taken") || !errors.Is(got, forbidden) {
+			t.Errorf("%s: hint missing or error not wrapped: %v", host, got)
+		}
+	}
+	for _, host := range []string{"localhost:5050", "ghcr.io", "reg.example.com:5000"} {
+		if got := port5000Hint(forbidden, host); !errors.Is(got, forbidden) || strings.Contains(got.Error(), "5000 may") {
+			t.Errorf("%s: unexpected hint: %v", host, got)
+		}
+	}
+	notFound := &transport.Error{StatusCode: http.StatusNotFound}
+	if got := port5000Hint(notFound, "localhost:5000"); strings.Contains(got.Error(), "5000 may") {
+		t.Errorf("non-403 got a hint: %v", got)
+	}
+	if got := port5000Hint(errors.New("boom"), "localhost:5000"); strings.Contains(got.Error(), "5000") {
+		t.Errorf("non-transport error got a hint: %v", got)
 	}
 }
