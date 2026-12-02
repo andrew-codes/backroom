@@ -309,7 +309,7 @@ func (b *remoteBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 func (b *remoteBackend) Start(ctx context.Context, id string) error {
 	g, err := b.guest(ctx, id)
 	if err != nil {
-		return err
+		return fmt.Errorf("start vm: find the guest on the %s host: %w", b.kind, err)
 	}
 	rec, err := b.load(id)
 	if err != nil {

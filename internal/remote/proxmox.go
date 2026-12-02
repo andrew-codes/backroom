@@ -53,6 +53,8 @@ type Proxmox struct {
 	// streams for as long as the disk takes, nor to waiting for a task, which
 	// polls with a fresh call each round.
 	reqTimeout time.Duration
+	// visibleWait is how long Create waits for the new guest to be listed.
+	visibleWait time.Duration
 	// poll is the interval of task and state polling; keepalive the interval
 	// of the termproxy ping.
 	poll      time.Duration
@@ -77,6 +79,7 @@ type proxmoxOption func(*Proxmox)
 
 func withFastPoll() proxmoxOption                      { return func(c *Proxmox) { c.poll = time.Millisecond } }
 func withRequestTimeout(d time.Duration) proxmoxOption { return func(c *Proxmox) { c.reqTimeout = d } }
+func withVisibleWait(d time.Duration) proxmoxOption    { return func(c *Proxmox) { c.visibleWait = d } }
 func withKeepalive(d time.Duration) proxmoxOption      { return func(c *Proxmox) { c.keepalive = d } }
 func withSettle(d time.Duration) proxmoxOption         { return func(c *Proxmox) { c.settle = d } }
 func withDebug(w io.Writer) proxmoxOption {
@@ -121,6 +124,7 @@ func newProxmox(p Profile, src Source, opts ...proxmoxOption) (*Proxmox, error) 
 		windowsNIC:    p.Or(SetWindowsNIC, NICE1000E),
 		hc:            &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, Proxy: http.ProxyFromEnvironment, ExpectContinueTimeout: 3 * time.Second}},
 		reqTimeout:    DefaultRequestTimeout,
+		visibleWait:   defaultVisibleWait,
 		poll:          time.Second,
 		keepalive:     30 * time.Second,
 		settle:        400 * time.Millisecond,
@@ -444,6 +448,9 @@ func (c *Proxmox) find(ctx context.Context, name string) (resource, error) {
 			found = append(found, r)
 		}
 	}
+	if len(found) == 0 {
+		found = c.findOnNode(ctx, name)
+	}
 	switch len(found) {
 	case 0:
 		return resource{}, fmt.Errorf("%w: %q", ErrNotFound, name)
@@ -451,6 +458,31 @@ func (c *Proxmox) find(ctx context.Context, name string) (resource, error) {
 		return found[0], nil
 	}
 	return resource{}, fmt.Errorf("%d guests are named %q on this host (a concurrent create raced); refusing to pick one, remove the extra by hand", len(found), name)
+}
+
+// findOnNode looks a guest up in the node's own VM list, which is read from the
+// VM configs and live state rather than from the cluster resource list, so it
+// shows a guest the resource list has not caught up with. It is best effort: a
+// failed call finds nothing.
+func (c *Proxmox) findOnNode(ctx context.Context, name string) []resource {
+	var vms []struct {
+		VMID     int    `json:"vmid"`
+		Name     string `json:"name"`
+		Status   string `json:"status"`
+		Tags     string `json:"tags"`
+		Template int    `json:"template"`
+	}
+	if err := c.get(ctx, c.nodePath("/qemu"), nil, &vms); err != nil {
+		return nil
+	}
+	var out []resource
+	for _, v := range vms {
+		r := resource{VMID: v.VMID, Name: v.Name, Node: c.node, Status: v.Status, Tags: v.Tags, Template: v.Template}
+		if _, ok := r.guest(); ok && r.Name == name {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (c *Proxmox) vmPath(vmid int, rest string) string {
@@ -487,7 +519,11 @@ func (c *Proxmox) waitTask(ctx context.Context, upid string) error {
 		if st.Status == "stopped" {
 			// "WARNINGS: n" is a task that did its work and logged n warnings.
 			if st.ExitStatus != "OK" && !strings.HasPrefix(st.ExitStatus, "WARNINGS") {
-				return fmt.Errorf("proxmox task %s failed: %s", upid, st.ExitStatus)
+				err := fmt.Errorf("proxmox task %s failed: %s", upid, st.ExitStatus)
+				if tail := c.taskLog(ctx, upid); tail != "" {
+					err = fmt.Errorf("%w (task log: %s)", err, tail)
+				}
+				return err
 			}
 			return nil
 		}
@@ -616,13 +652,56 @@ func (c *Proxmox) Create(ctx context.Context, spec CreateSpec) error {
 	params.Set("description", claim)
 	if err := c.do(ctx, http.MethodPost, c.nodePath("/qemu"), params); err != nil {
 		c.cleanup(vmid, claim)
-		return fmt.Errorf("create guest %q: %w", spec.Name, err)
+		return fmt.Errorf("create guest %q (vmid %d): %w", spec.Name, vmid, err)
 	}
 	if err := c.growDisk(ctx, vmid, c.diskKey(spec), spec.DiskBytes); err != nil {
 		c.cleanup(vmid, claim)
-		return fmt.Errorf("grow disk of %q: %w", spec.Name, err)
+		return fmt.Errorf("resize disk %s of %q to %d bytes (vmid %d): %w", c.diskKey(spec), spec.Name, spec.DiskBytes, vmid, err)
+	}
+	if err := c.awaitVisible(ctx, spec.Name, vmid); err != nil {
+		c.cleanup(vmid, claim)
+		return err
 	}
 	return nil
+}
+
+// defaultVisibleWait is how long Create waits for a new guest to show up in
+// the listings the other commands find it by.
+const defaultVisibleWait = 30 * time.Second
+
+// awaitVisible waits until the guest vmid is found by name, as every later
+// command finds it. Proxmox publishes a new guest to its listings with a delay,
+// so it retries with a short backoff; when the guest never shows, the error
+// says whether it exists at all.
+func (c *Proxmox) awaitVisible(ctx context.Context, name string, vmid int) error {
+	deadline := time.Now().Add(c.visibleWait)
+	wait := c.poll
+	for {
+		r, err := c.find(ctx, name)
+		if err == nil {
+			if r.VMID != vmid {
+				return fmt.Errorf("created guest %q as vmid %d, but a guest of that name is vmid %d", name, vmid, r.VMID)
+			}
+			return nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("look up the new guest %q (vmid %d): %w", name, vmid, err)
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, 5*time.Second)
+	}
+	var cfg map[string]any
+	if err := c.get(ctx, c.vmPath(vmid, "/config"), nil, &cfg); err != nil {
+		return fmt.Errorf("create guest %q: the create task finished but vmid %d cannot be read (%w); the guest was not created or the token has no VM.Audit on /vms/%d", name, vmid, err, vmid)
+	}
+	return fmt.Errorf("create guest %q: vmid %d exists but is not listed with the backroom tags under node %q within %s: the token needs VM.Audit on /vms/%d, and the guest must keep its %q tag (its tags now: %q)", name, vmid, c.node, c.visibleWait, vmid, ManagedTag, cfg["tags"])
 }
 
 // diskKey is the config key of the guest's boot disk: scsi0 for a Linux guest,
@@ -738,11 +817,36 @@ func (c *Proxmox) diskSize(ctx context.Context, vmid int, key string) (uint64, e
 	return n, nil
 }
 
+// requireDisk fails when the VM config has no disk under key, naming the disks
+// it does have, so a resize never silently skips (or aims at) the wrong one.
+func (c *Proxmox) requireDisk(ctx context.Context, vmid int, key string) error {
+	var cfg map[string]any
+	if err := c.get(ctx, c.vmPath(vmid, "/config"), nil, &cfg); err != nil {
+		return err
+	}
+	if _, ok := cfg[key].(string); ok {
+		return nil
+	}
+	var have []string
+	for k, v := range cfg {
+		if str, ok := v.(string); ok && diskKeyRe.MatchString(k) && !strings.Contains(str, "media=cdrom") {
+			have = append(have, k)
+		}
+	}
+	sort.Strings(have)
+	return fmt.Errorf("vmid %d has no disk %q after the import (its disks: %s)", vmid, key, strings.Join(have, ", "))
+}
+
+var diskKeyRe = regexp.MustCompile(`^(scsi|sata|virtio|ide)\d+$`)
+
 // growDisk resizes the disk key to want bytes when that is larger than it is
 // now. A disk whose size the config does not state is left as imported.
 func (c *Proxmox) growDisk(ctx context.Context, vmid int, key string, want uint64) error {
 	if want == 0 {
 		return nil
+	}
+	if err := c.requireDisk(ctx, vmid, key); err != nil {
+		return err
 	}
 	cur, err := c.diskSize(ctx, vmid, key)
 	if err != nil || cur == 0 || want <= cur {
