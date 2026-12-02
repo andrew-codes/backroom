@@ -970,8 +970,12 @@ func (b *utmBackend) requireFreeName(ctx context.Context, name string) error {
 	if _, gerr := b.ctl.Get(ctx, host); errors.Is(gerr, utm.ErrNotFound) {
 		return nil
 	}
-	return fmt.Errorf("%w: %q: UTM lists %s but its package %s is gone (a ghost entry); deleting it through UTM failed (%v); quit UTM, then reopen it and delete %s in its window, or choose another name (see docs/backends/utm.md, Clean up by hand)",
-		ErrExists, name, host, path, derr, host)
+	reason := "UTM kept it"
+	if derr != nil {
+		reason = derr.Error()
+	}
+	return fmt.Errorf("%w: %q: UTM lists %s but its package %s is gone (a ghost entry); deleting it through UTM failed (%s); quit UTM, then reopen it and delete %s in its window, or choose another name (see docs/backends/utm.md, Clean up by hand)",
+		ErrExists, name, host, path, reason, host)
 }
 
 // leftover reports whether backroom has a state directory for id that has no
