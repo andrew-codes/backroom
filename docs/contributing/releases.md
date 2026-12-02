@@ -42,7 +42,7 @@ The label on the merged pull requests picks the bump. The highest one wins, and 
 | minor | `minor`, `new-feature`, `enhancement`, `performance` |
 | patch | `patch`, `bugfix`, `chore`, `ci`, `dependencies`, `documentation`, `refactor` |
 
-The autolabeler gives each pull request a type label from a conventional-commit style title (for example `fix: ...` or `docs(cli): ...`) or a branch name (for example `fix/...`). Titles are matched case-insensitively, with or without a scope, so `feat:`, `feat(cli):` and `Feat(cli):` all count. Titles starting with `break` or a body containing `BREAKING CHANGE` get `major` and `breaking-change`. Branch prefixes only matter when they are a type (`feat/`, `fix/`); worker branches such as `fm/...` are not, so those pull requests are labeled from their title. Other prefixes map like this:
+The autolabeler gives each pull request a type label from a conventional-commit style title (for example `fix: ...` or `docs(cli): ...`) or a branch name (for example `fix/...`). Titles are matched case-insensitively, with or without a scope, so `feat:`, `feat(cli):`, `feat!:` and `Fix(cli)!:` all count. Titles starting with `break`, titles with `!` before the colon (for example `feat!:` or `fix(cli)!:`) and a body containing `BREAKING CHANGE` get `major` and `breaking-change`. The type label is applied as well, so `feat!:` is both a new feature and a breaking change. Branch prefixes only matter when they are a type (`feat/`, `fix/`); worker branches such as `fm/...` are not, so those pull requests are labeled from their title. Other prefixes map like this:
 
 | Title or branch prefix | Label |
 | --- | --- |
@@ -63,7 +63,7 @@ While the major version is 0, `major` and `breaking-change` still bump the major
 
 ## Release notes sections
 
-The draft release lists merged pull requests under a heading for their type, in this order: New features (`new-feature`, `enhancement`, `performance`), Breaking changes (`breaking-change`), Bug fixes (`bugfix`), Documentation (`documentation`), Maintenance (`refactor`, `chore`, `ci`), Dependency updates (`dependencies`) and Other. New features come first. Other collects pull requests that carry none of those labels, for example one labeled only `minor`, `patch` or `major`. Empty headings are left out. The sections are the `categories` in `.github/release-drafter.yml`. They only change the notes, not the version.
+The draft release lists merged pull requests under a heading for their type, in this order: Breaking changes (`breaking-change`), New features (`new-feature`, `enhancement`, `performance`), Bug fixes (`bugfix`), Documentation (`documentation`), Maintenance (`refactor`, `chore`, `ci`), Dependency updates (`dependencies`) and Other. Breaking changes come first, so a breaking change is the very first thing in the notes, and they also bump the major version. A pull request that is both a breaking change and a new feature is listed under both headings. Other collects pull requests that carry none of those labels, for example one labeled only `minor`, `patch` or `major`. Empty headings are left out. The sections are the `categories` in `.github/release-drafter.yml`. They only change the notes, not the version.
 
 ### When labels change after a merge
 

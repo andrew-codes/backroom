@@ -11,19 +11,19 @@ tag-template: "v$RESOLVED_VERSION"
 change-template: "- $TITLE @$AUTHOR (#$NUMBER)"
 sort-direction: ascending
 
-# Release notes group merged pull requests by type, in this order. New
-# features come first. A pull request lands under every heading whose label it
+# Release notes group merged pull requests by type, in this order. Breaking
+# changes come first, then new features. A pull request lands under every heading whose label it
 # carries. The last entry has no labels, so it collects pull requests that
 # match no other heading.
 categories:
+  - title: "Breaking changes"
+    labels:
+      - "breaking-change"
   - title: "New features"
     labels:
       - "new-feature"
       - "enhancement"
       - "performance"
-  - title: "Breaking changes"
-    labels:
-      - "breaking-change"
   - title: "Bug fixes"
     labels:
       - "bugfix"
@@ -69,14 +69,17 @@ template: |
 
 # Each rule gives a pull request its type label from a conventional-commit
 # style title or a branch name. Title patterns are case-insensitive and match
-# the type with or without a scope (feat:, feat(cli):), because the type is
-# followed by a word boundary. Branch prefixes such as fm/ are not types, so
+# the type with or without a scope and with or without "!" (feat:, feat(cli):,
+# feat!:, fix(cli)!:), because the type is followed by a word boundary. A "!"
+# before the colon or a BREAKING CHANGE marker adds the breaking-change label
+# next to the type label, so feat!: is both a new feature and a breaking
+# change. Branch prefixes such as fm/ are not types, so
 # those pull requests are labeled by title. The type labels also resolve the
 # version bump (see version-resolver above), so no separate minor or patch rule
 # is needed.
 autolabeler:
   - labels: ["major", "breaking-change"]
-    title: ["/^break(ing)?[:(]/i"]
+    title: ["/^break(ing)?[:(]/i", "/^[a-z]+(\\([^)]*\\))?!:/i"]
     body: ["/BREAKING CHANGE/"]
   - labels: ["new-feature"]
     branch: ['/^feat(ure)?\/.+/']
