@@ -34,12 +34,12 @@ Known limits: the image bundle comes from you (backroom ships none; the repo can
 
 ## On a Windows guest
 
-Not yet verified live on a Windows guest (see the Verified on table in `installable_skills/README.md`). The Unix steps below (`sh -c`, `nohup ... &`, `runuser`, `grep`, `mount -t virtiofs`, `xcalc`) do not exist there. Use these instead:
+Partly verified live on a Windows guest on 2026-12-01 (see the Verified on table in `installable_skills/README.md`): `exec`, exit codes, `cp` both ways, a background process, `screenshot` and `input move` passed. The `input key` step failed because the check sent the bare modifier `shift`, which is not a key; it is fixed in the script and not rerun. `input type` and `input click` were not run. The Unix steps below (`sh -c`, `nohup ... &`, `runuser`, `grep`, `mount -t virtiofs`, `xcalc`) do not exist there. Use these instead:
 
 - Run a command: `backroom exec <name> -- cmd /c ver`, or `-- powershell -NoProfile -Command "..."`. The exit code is still the command's.
 - Launch in the background: `backroom exec <name> -- powershell -NoProfile -Command "Start-Process -WindowStyle Hidden <exe>"`, then read its log with `cmd /c type C:\path\app.log`.
 - `cp` takes a guest path with a drive letter: `backroom cp ./app.exe <name>:C:\Temp\app.exe`. Mounts must be `mode: copy`.
-- `screenshot` and `input` work as written. The agent runs as SYSTEM, so a GUI app it starts may not appear on the interactive desktop; check with a screenshot.
+- `screenshot` and `input` work as written. `input key` needs a real key: a modifier alone is an error (`unknown key "shift"`), so send `shift+home` or `ctrl+s`, never `shift`. The agent runs as SYSTEM, so a GUI app it starts may not appear on the interactive desktop; check with a screenshot.
 
 ## Prerequisites
 
@@ -89,7 +89,7 @@ Use `--output toon` everywhere you parse results. Take the VM name from `name:` 
 
    ```sh
    backroom input type <name> "hello"$'\n'      # a newline presses enter
-   backroom input key <name> ctrl+s             # modifiers: shift ctrl alt super
+   backroom input key <name> ctrl+s             # modifiers: shift ctrl alt super, combined with a key
    backroom input click <name> 640 360          # --button right|middle (not on vz)
    backroom input move <name> 100 100
    ```

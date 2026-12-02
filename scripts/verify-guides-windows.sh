@@ -9,7 +9,7 @@
 # `input`, `ls`, `snapshot ls` and `up <name>` on the running guest. It never
 # stops, snapshots, branches or deletes it. The only guest change is a scratch
 # directory under C:\Windows\Temp, removed on exit. `input move` and
-# `input key shift` move the guest pointer and tap Shift.
+# `input key shift+home` move the guest pointer and tap Shift+Home.
 #
 # -c is optional; its top-level name must equal <vm-name>, else exit 2. With it the script also runs the host-side author-config
 # checks (`config validate`, `doctor --config`) and the `run` throwaway guest of
@@ -128,7 +128,7 @@ else
   echo "  FAIL  screenshot is not a PNG"; fail=$((fail + 1))
 fi
 step "input move" 0 - "${br[@]}" input move "$vm" 100 100
-step "input key shift" 0 - "${br[@]}" input key "$vm" shift
+step "input key shift+home" 0 - "${br[@]}" input key "$vm" shift+home
 skip "input type, click" "would change what the guest app shows; the move and key steps cover the input path"
 skip "xcalc, runuser, mount -t virtiofs" "Unix-only commands"
 guide_end
@@ -166,9 +166,10 @@ if [ -n "$cfg" ]; then
 else
   skip "config validate, doctor --config" "need -c backroom.yaml"
 fi
-step "exec --env reaches the guest" 0 "bkv-env" "${br[@]}" exec "$vm" --env BKV=bkv-env -- cmd /c echo %BKV%
-step "exec --dir sets the working directory" 0 "Temp" "${br[@]}" exec "$vm" --dir 'C:\Windows\Temp' -- cmd /c cd
-step "exec --user is rejected on Windows" 1 - "${br[@]}" exec "$vm" --user someone -- cmd /c ver
+# exec flags go before the VM name: after it they belong to the guest command.
+step "exec --env reaches the guest" 0 "bkv-env" "${br[@]}" exec --env BKV=bkv-env "$vm" -- cmd /c echo %BKV%
+step "exec --dir sets the working directory" 0 "Temp" "${br[@]}" exec --dir 'C:\Windows\Temp' "$vm" -- cmd /c cd
+step "exec --user is rejected on Windows" 1 - "${br[@]}" exec --user someone "$vm" -- cmd /c ver
 skip "provision shell: sh or bash" "Unix-only; Windows steps use shell: cmd or powershell, which needs a fresh up and is not run here"
 skip "mount mode: share, ports, display, ready" "need a new VM definition; not run here"
 guide_end

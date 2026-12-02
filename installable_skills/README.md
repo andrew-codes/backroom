@@ -39,14 +39,16 @@ Known limits: backroom ships no images (you build or import them); `cp` works on
 
 ## Verified on
 
-Each row is one guide on one host and guest. Only a pasted run of `scripts/verify-guides-windows.sh` (or a live run) moves a row off `not yet verified`. Nothing here is verified on Windows yet.
+Each row is one guide on one host and guest. Only a pasted run of `scripts/verify-guides-windows.sh` (or a live run) moves a row off `not yet verified`. No Windows row is fully verified: each lists what passed, what failed and what was skipped.
 
 | Guide | Host | Guest | Backend | Result | Date | backroom version |
 | --- | --- | --- | --- | --- | --- | --- |
-| test-desktop-app | macOS, Apple silicon | Windows 11 ARM64 | `qemu` | not yet verified | - | - |
-| parallel-guests | macOS, Apple silicon | Windows 11 ARM64 | `qemu` | not yet verified | - | - |
-| teardown | macOS, Apple silicon | Windows 11 ARM64 | `qemu` | not yet verified | - | - |
-| author-config | macOS, Apple silicon | Windows 11 ARM64 | `qemu` | not yet verified | - | - |
+| test-desktop-app | macOS, Apple silicon | Windows 11 ARM64 (10.0.26300.9457, `images/windows-arm64`) | `qemu` | partial: 12 passed, 1 failed (`input key shift`: the script sent a bare modifier; fixed to `shift+home`, not rerun), 2 skipped (`input type` and `click`, they change the guest app; `xcalc`, `runuser`, `mount -t virtiofs`, Unix-only) | 2026-12-01 | - |
+| parallel-guests | macOS, Apple silicon | Windows 11 ARM64 (10.0.26300.9457, `images/windows-arm64`) | `qemu` | partial: 4 passed, 0 failed, 1 skipped, not verified (`snapshot create`, `branch`, `restore` stop the guest) | 2026-12-01 | - |
+| teardown | macOS, Apple silicon | Windows 11 ARM64 (10.0.26300.9457, `images/windows-arm64`) | `qemu` | partial: 3 passed, 0 failed, 1 skipped, not verified (`down <name>`, `snapshot rm`, `reap` delete the guest or its snapshots) | 2026-12-01 | - |
+| author-config | macOS, Apple silicon | Windows 11 ARM64 (10.0.26300.9457, `images/windows-arm64`) | `qemu` | partial: 3 passed, 2 failed (`exec --env`, `exec --dir`: the script put the flags after the VM name; fixed, not rerun), 2 skipped (`provision` with `shell: cmd` or `powershell`; `mount` mode, `ports`, `display`, `ready` need a new VM definition) | 2026-12-01 | - |
+
+The `backroom version` was not recorded in the pasted output. The failed-then-fixed steps are unrerun: they move to `pass` only after `scripts/verify-guides-windows.sh` is run again and passes them.
 
 To record a run, replace `not yet verified` with `pass`, or `fail: <step>` with the failing step, and fill the date and `backroom version`. Add a row per new host, guest and backend (macOS guests and Hyper-V are still unrun). A `SKIP` in the script output is not a pass: write the skipped steps in the Result cell.
 
@@ -64,7 +66,7 @@ It runs the Windows-applicable commands of every guide and prints `PASS`, `FAIL`
 
 Most commands in the guides run in a Linux guest. On a Windows guest:
 
-- Works: `up`, `exec` (with `cmd /c ...` or `powershell -NoProfile -Command ...`), `cp`, `screenshot`, `input`, `ls`, `down`, copy mounts, `snapshot`, `branch`, `run`, `--env`, `--dir`.
+- Works: `up`, `exec` (flags such as `--env` and `--dir` go before the VM name, with `cmd /c ...` or `powershell -NoProfile -Command ...`), `cp`, `screenshot`, `input`, `ls`, `down`, copy mounts, `snapshot`, `branch`, `run`, `--env`, `--dir`.
 - Unix-only, do not run in a Windows guest: `sh -c`, `nohup ... &`, `runuser`, `grep`, `mount`, `make` and the `xcalc` example. Use `cmd` or PowerShell. There is no `sh`, `git` or `curl` by default (`curl.exe` and `tar.exe` ship with Windows 11).
 - Rejected: `--user` and `user:` (Windows guests run as the agent's own account), `mode: share` mounts and `owner`.
 

@@ -24,7 +24,7 @@ The image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZL
 
 ## On a Windows guest
 
-Not yet verified live on a Windows guest (see the Verified on table in `installable_skills/README.md`). Replace the shell in the examples with `cmd /c ...` or `powershell -NoProfile -Command ...` (for example `backroom run -- cmd /c exit 7`). `run`, `snapshot`, `branch` and `restore` are not Unix-specific. `sync`, `make` and `./script` steps are. `branch` on a Windows image shares the machine SID and computer name with its source.
+Verified live on a Windows guest on 2026-12-01 for these steps (see the Verified on table in `installable_skills/README.md`): `up <name>` on a running guest, `ls`, and `run` with its exit code and its guest deleted afterwards. Not verified: `snapshot create`, `branch` and `restore`, because they stop the guest. Replace the shell in the examples with `cmd /c ...` or `powershell -NoProfile -Command ...` (for example `backroom run -- cmd /c exit 7`). `run`, `snapshot`, `branch` and `restore` are not Unix-specific. `sync`, `make` and `./script` steps are. `branch` on a Windows image shares the machine SID and computer name with its source.
 
 ## Prerequisites
 
