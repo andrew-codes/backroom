@@ -271,6 +271,11 @@ func (b *utmBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, err
 	}
 
+	if want := uint64(c.Resources.Disk); want > virt && manifest.DiskFormat != "qcow2" {
+		return VM{}, fmt.Errorf("%w: UTM grows qcow2 drives only; resources.disk (%d MiB) is larger than this image's raw disk (%d MiB)", ErrNotSupported,
+			want/uint64(config.MiB), virt/uint64(config.MiB))
+	}
+
 	host := utm.HostName(c.Name)
 	if _, err := b.ctl.Get(ctx, host); err == nil {
 		return VM{}, fmt.Errorf("%w: %q", ErrExists, c.Name)
@@ -853,12 +858,45 @@ func (b *utmBackend) Screenshot(ctx context.Context, id string) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	png := filepath.Join(dir, "screen.png")
-	defer func() { _ = os.Remove(png) }()
-	if err := b.ctl.CaptureScreen(ctx, utm.HostName(id), png); err != nil {
-		return nil, err
+	host := utm.HostName(id)
+	// UTM is a sandboxed app: it may be unable to write into the state
+	// directory, in which case the capture goes to a path inside UTM's own
+	// container, which it can always write and the user can read.
+	targets := []string{filepath.Join(dir, "screen.png")}
+	if d := utmCaptureFallbackDir(); d != "" {
+		targets = append(targets, filepath.Join(d, "backroom-"+id+"-screen.png"))
 	}
-	return os.ReadFile(png) //nolint:gosec // inside the vm dir
+	var errs []error
+	for _, png := range targets {
+		_ = os.Remove(png)
+		err := b.ctl.CaptureScreen(ctx, host, png)
+		if err == nil {
+			data, rerr := os.ReadFile(png) //nolint:gosec // a path chosen above
+			_ = os.Remove(png)
+			if rerr == nil {
+				return data, nil
+			}
+			err = fmt.Errorf("UTM reported success but %s is unreadable: %w", png, rerr)
+		}
+		errs = append(errs, err)
+	}
+	return nil, errors.Join(errs...)
+}
+
+// utmCaptureFallbackDir is the directory inside UTM's sandbox container where
+// a capture can be written when the state directory is out of its reach; empty
+// when UTM is not sandboxed (no container). A variable so tests can set it.
+var utmCaptureFallbackDir = func() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	d := filepath.Join(home, "Library", "Containers", "com.utmapp.UTM", "Data", "tmp")
+	if st, err := os.Stat(filepath.Dir(d)); err != nil || !st.IsDir() {
+		return ""
+	}
+	_ = os.MkdirAll(d, 0o700)
+	return d
 }
 
 // utmTypeChunk is how many key presses go to UTM in one script.

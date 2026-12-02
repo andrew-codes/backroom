@@ -72,6 +72,25 @@ const (
 	StatusStopping = "stopping"
 )
 
+// statusCodes maps the four-letter codes of UTM's status enumeration to the
+// names. osascript prints a constant it cannot name as «constant ****StSc».
+var statusCodes = map[string]string{
+	"StSa": StatusStopped, "StSb": StatusStarting, "StSc": StatusStarted, "StSd": StatusPausing,
+	"StSe": StatusPaused, "StSf": StatusResuming, "StSg": StatusStopping,
+}
+
+// normalizeStatus turns whatever osascript printed for a status into one of
+// the Status values: the plain name, or a raw constant by its code.
+func normalizeStatus(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndex(s, "****"); i >= 0 && len(s) >= i+8 {
+		if name, ok := statusCodes[s[i+4:i+8]]; ok {
+			return name
+		}
+	}
+	return s
+}
+
 // Info is one VM as UTM lists it.
 type Info struct {
 	ID     string
@@ -102,7 +121,7 @@ return out`)
 		if len(f) != 3 {
 			continue
 		}
-		infos = append(infos, Info{ID: f[0], Name: f[1], Status: f[2]})
+		infos = append(infos, Info{ID: f[0], Name: f[1], Status: normalizeStatus(f[2])})
 	}
 	return infos, nil
 }
@@ -182,35 +201,32 @@ func networkRecord(ports []PortForward) string {
 	return "{mode:emulated, port forwards:{" + strings.Join(fw, ", ") + "}}"
 }
 
-// GrowDisk makes the first drive mebibytes large; UTM only grows a drive.
+// GrowDisk makes the first drive mebibytes large; UTM only grows a drive, and
+// only a qcow2 image stored in the VM. The update is partial on purpose: UTM
+// leaves out of the update whatever the record does not name, but removes any
+// list element (drive, NIC, serial port) it does not name, so each list below
+// names the one element it changes.
 func (c Client) GrowDisk(ctx context.Context, name string, mib uint64) error {
 	_, err := c.run(ctx, fmt.Sprintf(`set vm to %s
-set config to configuration of vm
-set i to id of item 1 of drives of config
-set item 1 of drives of config to {id:i, guest size:%d}
-update configuration of vm with config`, vmRef(name), mib))
+set i to id of item 1 of drives of (configuration of vm)
+update configuration of vm with {drives:{{id:i, guest size:%d}}}`, vmRef(name), mib))
 	return err
 }
 
 // SetSerialPort moves the first serial port to a TCP listener on port. The VM
-// must be stopped.
+// must be stopped. UTM numbers list elements from 0.
 func (c Client) SetSerialPort(ctx context.Context, name string, port int) error {
 	_, err := c.run(ctx, fmt.Sprintf(`set vm to %s
-set config to configuration of vm
-set sp to item 1 of serial ports of config
-set port of sp to %d
-set item 1 of serial ports of config to sp
-update configuration of vm with config`, vmRef(name), port))
+update configuration of vm with {serial ports:{{index:0, interface:tcp, port:%d}}}`, vmRef(name), port))
 	return err
 }
 
 // ClearPortForwards puts the first network interface back on shared
-// networking, which carries no host forwards. The VM must be stopped.
+// networking, which carries no host forwards. The VM must be stopped. The
+// record names index 0: without an index UTM adds a new NIC and drops the old.
 func (c Client) ClearPortForwards(ctx context.Context, name string) error {
 	_, err := c.run(ctx, fmt.Sprintf(`set vm to %s
-set config to configuration of vm
-set item 1 of network interfaces of config to %s
-update configuration of vm with config`, vmRef(name), networkRecord(nil)))
+update configuration of vm with {network interfaces:{{index:0, mode:shared, port forwards:{}}}}`, vmRef(name)))
 	return err
 }
 

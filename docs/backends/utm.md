@@ -29,7 +29,7 @@ UTM's scripting interface cannot set a kernel, an initramfs or a kernel command 
 
 - Linux only, `arch` `amd64` or `arm64`, no `kernel` entry, a `qcow2` or `raw` disk.
 - The disk's OS must run `backroom-agent` on its first serial port (`/dev/ttyS0` on amd64, `/dev/ttyAMA0` on arm64), for example from a systemd service: `ExecStart=/usr/local/bin/backroom-agent -dev /dev/ttyS0`.
-- UTM copies the disk into its own library when the guest is created, so each guest has a full copy, not an overlay. `resources.disk` larger than the image's disk grows the drive; a smaller value keeps the image's size.
+- UTM copies the disk into its own library when the guest is created, so each guest has a full copy, not an overlay. `resources.disk` larger than the image's disk grows the drive (qcow2 only: a larger value with a `raw` disk is refused); a smaller value keeps the image's size.
 
 The bundles that boot a kernel directly (for example the minimal image from `make linux-arm64-image`) do not work here; use `vz` or `qemu` for them.
 
@@ -60,11 +60,20 @@ Each of these is a typed error (`not_supported` in `--output toon` or `--output 
 
 ## Verify on a Mac
 
-Nothing here has run against a real UTM yet. On a Mac with Apple silicon and a bundle that meets the image requirements above:
+Nothing here has run against a real UTM yet. On a Mac with Apple silicon and a bundle that meets the image requirements above, install UTM, open it once, and run the script from a checkout:
 
 ```sh
 brew install --cask utm
 open -a UTM            # accept the Automation prompt the first time backroom drives it
+make build
+scripts/verify-utm.sh -b bin/backroom -i <bundle.tar.gz>
+```
+
+It runs the steps below (plus drive growth, restore and port forwards), prints PASS or FAIL for each, and after a failure prints the step's raw output and what UTM itself reports for the VM. Paste the whole output into issue 103. It deletes the VMs it made; `-k` keeps them. Use `-I name:tag` for an image already imported (default `uefi:1`) and `-n` to rename the VM. Do not touch the mouse during the focus step.
+
+The same steps by hand:
+
+```sh
 bin/backroom doctor
 bin/backroom image import <bundle.tar.gz> uefi:1
 cat > /tmp/utm.yaml <<'YAML'
@@ -79,9 +88,9 @@ bin/backroom -c /tmp/utm.yaml up
 bin/backroom exec utmbox -- uname -a
 bin/backroom screenshot utmbox --file /tmp/utm.png
 bin/backroom input type utmbox "echo hi" && bin/backroom input key utmbox enter
-scripts/verify-no-host-focus.sh -c /tmp/utm.yaml utmbox
+scripts/verify-no-host-focus.sh -b bin/backroom -c /tmp/utm.yaml utmbox
 bin/backroom snapshot create before utmbox --stop && bin/backroom branch utmbox2 utmbox
 bin/backroom down utmbox2 && bin/backroom down utmbox
 ```
 
-Report what differs. Things most likely to need a fix: the display hardware name (`virtio-vga` or `virtio-ramfb`), whether `capture screen` may write outside UTM's sandbox (`screenshot` writes under `<state dir>/utm/<name>/`), and the serial port edit used for branches.
+Report what differs. Things most likely to need a fix: the display hardware name (`virtio-vga` or `virtio-ramfb`), the serial port edit used for branches, drive growth, and the status text UTM prints. `screenshot` first asks UTM to write under `<state dir>/utm/<name>/`; UTM is a sandboxed app, so if that is refused backroom retries inside UTM's container (`~/Library/Containers/com.utmapp.UTM/Data/tmp`). Report which of the two worked.

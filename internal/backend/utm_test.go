@@ -380,6 +380,9 @@ func TestUTMCreateRejects(t *testing.T) {
 		{"windows", func(s *CreateSpec) {
 			s.ImagePath = utmImage(t, `{"schema":1,"arch":"arm64","os":"windows","disk":"disk.qcow2","disk_format":"qcow2"}`, 1<<30)
 		}},
+		{"grow raw", func(s *CreateSpec) {
+			s.ImagePath = utmImage(t, `{"schema":1,"arch":"arm64","disk":"disk.qcow2","disk_format":"raw"}`, 1<<30)
+		}},
 		{"network none", func(s *CreateSpec) { s.Config.Network.Mode = config.NetworkNone }},
 		{"share mount", func(s *CreateSpec) {
 			s.Config.Mounts = []config.Mount{{Source: t.TempDir(), Target: "/work"}}
@@ -1058,5 +1061,45 @@ func TestSystemUTMHost(t *testing.T) {
 	_ = conn.Close()
 	if h.Arch() != runtime.GOARCH {
 		t.Error("Arch")
+	}
+}
+
+// capFailFirst makes UTM fail a capture into any path under dir, like a
+// sandboxed UTM that cannot write there.
+type capFailFirst struct {
+	*fakeUTM
+	dir string
+}
+
+func (c capFailFirst) CaptureScreen(ctx context.Context, name, path string) error {
+	if strings.HasPrefix(path, c.dir) {
+		return errors.New("operation not permitted")
+	}
+	return c.fakeUTM.CaptureScreen(ctx, name, path)
+}
+
+func TestUTMScreenshotFallsBackToUTMContainer(t *testing.T) {
+	ctx := context.Background()
+	b, f, _ := newTestUTM(t)
+	_, _ = b.Create(ctx, utmSpec(t, "web"))
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	fallback := t.TempDir()
+	old := utmCaptureFallbackDir
+	t.Cleanup(func() { utmCaptureFallbackDir = old })
+	utmCaptureFallbackDir = func() string { return fallback }
+	b.ctl = capFailFirst{f, b.vmDir("web")}
+	png, err := b.Screenshot(ctx, "web")
+	if err != nil || !bytes.HasPrefix(png, []byte("\x89PNG")) {
+		t.Fatalf("Screenshot = %q, %v", png, err)
+	}
+	if left, _ := os.ReadDir(fallback); len(left) != 0 {
+		t.Errorf("capture left behind: %v", left)
+	}
+	// Every target failing reports every error.
+	utmCaptureFallbackDir = func() string { return filepath.Join(b.vmDir("web"), "x") }
+	if _, err := b.Screenshot(ctx, "web"); err == nil || !strings.Contains(err.Error(), "operation not permitted") {
+		t.Errorf("Screenshot = %v", err)
 	}
 }

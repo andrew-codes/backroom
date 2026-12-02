@@ -27,6 +27,17 @@ func (f *fakeRunner) Run(_ context.Context, script string) (string, error) {
 
 func (f *fakeRunner) last() string { return f.scripts[len(f.scripts)-1] }
 
+func TestNormalizeStatus(t *testing.T) {
+	for in, want := range map[string]string{
+		"started": "started", " stopped\n": "stopped", "\u00abconstant ****StSc\u00bb": "started",
+		"\u00abconstant ****StSa\u00bb": "stopped", "\u00abconstant ****XxXx\u00bb": "\u00abconstant ****XxXx\u00bb", "": "",
+	} {
+		if got := normalizeStatus(in); got != want {
+			t.Errorf("normalizeStatus(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestQuote(t *testing.T) {
 	tests := map[string]string{
 		`plain`:                          `"plain"`,
@@ -127,11 +138,11 @@ func TestSimpleScripts(t *testing.T) {
 		want []string
 	}{
 		{"grow", func(c Client) error { return c.GrowDisk(ctx, "vm", 8192) },
-			[]string{`set vm to virtual machine named "vm"`, `guest size:8192`, `update configuration of vm with config`}},
+			[]string{`set vm to virtual machine named "vm"`, `drives:{{id:i, guest size:8192}}`, `update configuration of vm with {drives`}},
 		{"serial", func(c Client) error { return c.SetSerialPort(ctx, "vm", 40001) },
-			[]string{`set port of sp to 40001`, `item 1 of serial ports of config`, `update configuration of vm with config`}},
+			[]string{`serial ports:{{index:0, interface:tcp, port:40001}}`, `update configuration of vm with {`}},
 		{"clear forwards", func(c Client) error { return c.ClearPortForwards(ctx, "vm") },
-			[]string{`set item 1 of network interfaces of config to {mode:shared}`, `update configuration of vm with config`}},
+			[]string{`network interfaces:{{index:0, mode:shared, port forwards:{}}}`, `update configuration of vm with {`}},
 		{"start", func(c Client) error { return c.Start(ctx, "vm") }, []string{`start virtual machine named "vm"`}},
 		{"stop", func(c Client) error { return c.Stop(ctx, "vm", StopForce) }, []string{`stop virtual machine named "vm" by force`}},
 		{"delete", func(c Client) error { return c.Delete(ctx, "vm") }, []string{`delete virtual machine named "vm"`}},
