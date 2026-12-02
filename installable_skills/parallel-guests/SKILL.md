@@ -24,7 +24,7 @@ The image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZL
 
 ## On a Windows guest
 
-Verified live on a Windows guest on 2026-12-01 for these steps (see Verified on at the end of this guide): `up <name>` on a running guest, `ls`, and `run` with its exit code and its guest deleted afterwards. Not verified: `snapshot create`, `branch` and `restore`, because they stop the guest. Replace the shell in the examples with `cmd /c ...` or `powershell -NoProfile -Command ...` (for example `backroom run -- cmd /c exit 7`). `run`, `snapshot`, `branch` and `restore` are not Unix-specific. `sync`, `make` and `./script` steps are. `branch` on a Windows image shares the machine SID and computer name with its source.
+Verified live on a Windows guest on 2026-12-01 for these steps: `up <name>` on a running guest, `ls`, and `run` with its exit code and its guest deleted afterwards. Not verified: `snapshot create`, `branch` and `restore`, because they stop the guest. Replace the shell in the examples with `cmd /c ...` or `powershell -NoProfile -Command ...` (for example `backroom run -- cmd /c exit 7`). `run`, `snapshot`, `branch` and `restore` are not Unix-specific. `sync`, `make` and `./script` steps are. `branch` on a Windows image shares the machine SID and computer name with its source.
 
 ## Prerequisites
 
@@ -112,11 +112,3 @@ trap 'for v in w1 w2; do backroom down "$v" >/dev/null 2>&1; done' EXIT INT TERM
 | host port already in use | change `ports[].host` for one definition (branches drop forwards) |
 | a macOS guest will not start | two macOS guests already run (Apple's limit) |
 | runs fail `host environment variable ... is not set` | export it before launching |
-
-## Verified on
-
-This is the verification status of this guide. Only a pasted run of the check script (or a live run) moves a row off `not yet verified`; a skipped step is not a pass.
-
-| Host | Guest | Backend | Result | Date | backroom version |
-| --- | --- | --- | --- | --- | --- |
-| macOS, Apple silicon | Windows 11 ARM64 (10.0.26300.9457, `images/windows-arm64`) | `qemu` | partial: 4 passed, 0 failed, 1 skipped, not verified (`snapshot create`, `branch`, `restore` stop the guest) | 2026-12-01 | - |

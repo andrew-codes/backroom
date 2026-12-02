@@ -154,30 +154,3 @@ func TestSkillsAreSelfContained(t *testing.T) {
 var urlRe = regexp.MustCompile(`[a-z]+://[^\s)>\x60]+`)
 
 func withoutURLs(s string) string { return urlRe.ReplaceAllString(s, "") }
-
-// TestSkillVerifiedOnMatchesReadme keeps each skill's own Verified on row
-// identical to the repo-level table in installable_skills/README.md.
-func TestSkillVerifiedOnMatchesReadme(t *testing.T) {
-	readme := read(t, filepath.Join(repoRoot, "installable_skills", "README.md"))
-	want := map[string]string{}
-	for _, line := range strings.Split(readme, "\n") {
-		cells := strings.SplitN(line, " | ", 2)
-		if len(cells) == 2 && strings.HasPrefix(cells[0], "| ") {
-			want[strings.TrimPrefix(cells[0], "| ")] = "| " + cells[1]
-		}
-	}
-	for _, name := range skills {
-		row, ok := want[name]
-		if !ok {
-			t.Errorf("README.md has no Verified on row for %s", name)
-			continue
-		}
-		s := read(t, filepath.Join(repoRoot, "installable_skills", name, "SKILL.md"))
-		if !strings.Contains(s, "\n## Verified on\n") {
-			t.Errorf("%s/SKILL.md: missing a Verified on section", name)
-		}
-		if !strings.Contains(s, "\n"+row+"\n") && !strings.HasSuffix(s, "\n"+row) {
-			t.Errorf("%s/SKILL.md: Verified on row differs from README.md\nwant: %s", name, row)
-		}
-	}
-}

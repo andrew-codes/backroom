@@ -27,7 +27,7 @@ Run `npx skills add andrew-codes/backroom --list` to see all four (`backroom-tes
 cp -R installable_skills/test-desktop-app ~/.claude/skills/backroom-test-desktop-app
 ```
 
-Each `SKILL.md` has `name` and `description` front matter, so any agent that reads that format can load it. Each skill carries its own `Verified on` section; the table below is the repo-wide copy and must match them (a Go test checks this).
+Each `SKILL.md` has `name` and `description` front matter, so any agent that reads that format can load it. The table below is the repo-level record of verification.
 
 ## What works today
 

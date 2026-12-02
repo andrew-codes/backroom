@@ -34,7 +34,7 @@ Known limits: the image bundle comes from you (backroom ships none; the repo can
 
 ## On a Windows guest
 
-Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9457) on 2026-12-02, except: `input type` and `input click` were not run because they change the guest app. `exec`, exit codes, `cp` both ways, a background process, `screenshot`, `input move` and `input key` (`shift+home`; a bare modifier such as `shift` is not a key) passed. See Verified on at the end of this guide. The Unix steps below (`sh -c`, `nohup ... &`, `runuser`, `grep`, `mount -t virtiofs`, `xcalc`) do not exist there. Use these instead:
+Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9457) on 2026-12-02, except: `input type` and `input click` were not run because they change the guest app. `exec`, exit codes, `cp` both ways, a background process, `screenshot`, `input move` and `input key` (`shift+home`; a bare modifier such as `shift` is not a key) passed. The Unix steps below (`sh -c`, `nohup ... &`, `runuser`, `grep`, `mount -t virtiofs`, `xcalc`) do not exist there. Use these instead:
 
 - Run a command: `backroom exec <name> -- cmd /c ver`, or `-- powershell -NoProfile -Command "..."`. The exit code is still the command's.
 - Launch in the background: `backroom exec <name> -- powershell -NoProfile -Command "Start-Process -WindowStyle Hidden <exe>"`, then read its log with `cmd /c type C:\path\app.log`.
@@ -143,11 +143,3 @@ For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one comma
 | screenshot is black | guest has not drawn yet, or has no virtio GPU driver; wait and retry |
 | `input` does nothing | guest kernel needs USB HID (`xhci_pci`, `usbhid`). A `qemu` VM created before input existed needs `down` then `up` |
 | `backroom-vzhost not found` on a Mac | run `make build` from the backroom repo and keep `backroom-vzhost` next to `backroom` |
-
-## Verified on
-
-This is the verification status of this guide. Only a pasted run of the check script (or a live run) moves a row off `not yet verified`; a skipped step is not a pass.
-
-| Host | Guest | Backend | Result | Date | backroom version |
-| --- | --- | --- | --- | --- | --- |
-| macOS, Apple silicon | Windows 11 ARM64 (10.0.26300.9457, `images/windows-arm64`) | `qemu` | verified except: `input type` and `click` (not verified, they change the guest app) and `xcalc`, `runuser`, `mount -t virtiofs` (Unix-only); every other check passed, including `input key shift+home` | 2026-12-02 | - |
