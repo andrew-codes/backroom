@@ -176,7 +176,7 @@ up2=$(g_uptime)
 [ "${up2:-0}" -ge "${up1:-0}" ] && pass "uptime continued ($up1 -> $up2)" || fail "uptime continued ($up1 -> $up2)"
 
 echo "== down --keep stops the VM and keeps it"
-bk exec "$name" -- sync >/dev/null 2>&1
+g_sync
 need "down --keep" bk down --keep "$name"
 [ "$(state)" = saved ] && pass "the kept VM is saved" || fail "the kept VM is saved (got '$(state)')"
 bk -o json ls | grep -q "\"name\": *\"$name\"" && pass "ls still lists the kept VM" || fail "ls still lists the kept VM"
@@ -187,9 +187,9 @@ need "down --keep again leaves it alone" bk down --keep "$name"
 [ "$(errcode bk -o json branch verify-branch "$name")" = saved ] && pass "a branch of the kept VM is refused with code saved" || fail "a branch of the kept VM is refused with code saved"
 need "resume the kept VM" bk resume "$name"
 [ "$(state)" = running ] && pass "the kept VM is running again" || fail "the kept VM is running again (got '$(state)')"
-got=$(bk exec "$name" -- cat /tmp/bk-marker 2>/dev/null)
+got=$(g_marker "$marker")
 [ "$got" = "$marker" ] && pass "the marker survived down --keep and resume" || fail "the marker survived down --keep and resume (got '$got', want '$marker')"
-pidline=$(bk exec "$name" -- sh -c 'kill -0 "$(cat /tmp/bk-sleeper)" && echo alive' 2>/dev/null)
+pidline=$(g_alive "$marker")
 [ "$pidline" = alive ] && pass "the background process survived down --keep" || fail "the background process survived down --keep"
 
 echo "== a stale state is refused"
