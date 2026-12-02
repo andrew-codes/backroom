@@ -24,6 +24,10 @@ The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `contain
 
 Verified live for this guide: the fields below against an arm64 Linux guest on `vz` on a Mac (validate, `doctor --config`, `up`, `exec` with env, workdir and secrets, copy mount, provision, `network: none`, ports, ready probe). macOS guests, Windows guests and Hyper-V were not run. Their field limits come from the project docs and are marked.
 
+## On a Windows guest
+
+Not yet verified live on a Windows guest (see the Verified on table in `installable_skills/README.md`). A Windows guest takes `mounts` with `mode: copy` only (no `share`, no `owner`), rejects `user`, and its `provision` and `ready` commands must exist there: use `shell: cmd` or `shell: powershell` (not `sh` or `bash`) and `ready.command: [cmd, /c, ver]`. `workdir` is a Windows path such as `C:\Windows\Temp`.
+
 ## Prerequisites
 
 1. Know the image name and tag: `backroom image ls`. If it is not there, `backroom image import <file|url> <name>:<tag>` (add `--digest sha256:<hex>` to pin it). An image in an OCI registry is referenced by its host: `image: {name: ghcr.io/org/img, digest: sha256:<hex>}`; `up` pulls it when it is missing, or run `backroom image pull ghcr.io/org/img@sha256:<hex>`. Never push a Windows image to a public registry.

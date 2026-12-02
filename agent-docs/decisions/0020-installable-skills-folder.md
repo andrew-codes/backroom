@@ -10,3 +10,4 @@ Status: accepted (captain intent for issue 3).
 - Each `SKILL.md` stands alone: it repeats the backend and guest matrix instead of linking a shared file, because a copied folder must still work. When a command or limit changes, update every `SKILL.md` that states it in the same commit.
 - Accuracy rule: every command in a guide has been run against a real guest. Say in the PR what ran live and what did not (macOS guests, Windows guests and Hyper-V need images or a Windows host).
 - Markdown in the folder is linted by `make docs-lint` (`.markdownlint-cli2.yaml` globs).
+- Windows guests: the guides are Linux-first. Each `SKILL.md` has an "On a Windows guest" section, and `installable_skills/README.md` keeps a "Verified on" table. Rows stay `not yet verified` until a run of `scripts/verify-guides-windows.sh` against a real guest is pasted in.
