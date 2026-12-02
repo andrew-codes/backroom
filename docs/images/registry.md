@@ -26,7 +26,7 @@ image:
   digest: sha256:<digest printed by push>
 ```
 
-A tag works too (`tag: "1.0"`), but a digest is exact and a tag can move. When both are set the digest wins. A registry on a port is written `localhost:5000/team/img`. A name without a host (`minimal`, `org/img`) is a local-store name, as before.
+A tag works too (`tag: "1.0"`), but a digest is exact and a tag can move. When both are set the digest wins. A registry on a port is written `localhost:5050/team/img`. A name without a host (`minimal`, `org/img`) is a local-store name, as before.
 
 `up` looks in the local store first. Only when the image is missing and the name has a registry host does it pull, verifying every chunk and the manifest digest, and then boots from the store. An image already in the store is never downloaded again, and nothing is checked against the registry once it is cached, so a pinned config works offline after the first pull.
 
@@ -81,10 +81,12 @@ A registry on loopback, on a private network address or at a `.local` name is re
 ## Try it against a local registry
 
 ```sh
-docker run -d --name registry -p 127.0.0.1:5000:5000 registry:3
-backroom image push minimal:1.0 localhost:5000/team/minimal:1.0
-backroom image pull localhost:5000/team/minimal:1.0
+docker run -d --name registry -p 127.0.0.1:5050:5000 registry:3
+backroom image push minimal:1.0 localhost:5050/team/minimal:1.0
+backroom image pull localhost:5050/team/minimal:1.0
 ```
+
+The example uses port 5050 on purpose. On macOS the AirPlay Receiver listens on port 5000, so a registry there makes push and pull fail with a TLS handshake timeout or a 403. Pick another port, or turn AirPlay Receiver off in System Settings.
 
 ## The artifact format
 

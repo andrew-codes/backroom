@@ -324,8 +324,8 @@ The tag defaults to `latest`. `--digest` makes the import fail if the archive's 
 ### image push and image pull
 
 ```sh
-backroom image push minimal:1.0 localhost:5000/team/minimal:1.0 --chunk-size 256MiB
-backroom image pull localhost:5000/team/minimal@sha256:<digest>
+backroom image push minimal:1.0 localhost:5050/team/minimal:1.0 --chunk-size 256MiB
+backroom image pull localhost:5050/team/minimal@sha256:<digest>
 ```
 
 Both print `<reference> <image digest>`; with `--output toon` or `--output json` push prints `{"reference", "digest"}` and pull prints `{"image", "cached"}`. A Windows image is never pushed to ghcr.io, docker.io, quay.io and similar registries unless `--allow-public-windows` is given. `--insecure` allows plain HTTP to a registry outside loopback and private networks. Credentials, resuming and the artifact format are in [Registry images](../images/registry.md).
