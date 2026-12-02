@@ -72,8 +72,8 @@ template: |
 # the type with or without a scope (feat:, feat(cli):), because the type is
 # followed by a word boundary. Branch prefixes such as fm/ are not types, so
 # those pull requests are labeled by title. The type labels also resolve the
-# version bump
-# (see version-resolver above), so no separate minor or patch rule is needed.
+# version bump (see version-resolver above), so no separate minor or patch rule
+# is needed.
 autolabeler:
   - labels: ["major", "breaking-change"]
     title: ["/^break(ing)?[:(]/i"]
