@@ -140,6 +140,14 @@ func (c Client) Get(ctx context.Context, name string) (Info, error) {
 	return Info{}, fmt.Errorf("%w: %q", ErrNotFound, name)
 }
 
+// BundlePath is where UTM says the VM's .utm package is, as a POSIX path. UTM
+// can keep a listed VM whose package is gone (a ghost); the path is how that
+// shows.
+func (c Client) BundlePath(ctx context.Context, name string) (string, error) {
+	out, err := c.run(ctx, fmt.Sprintf("return POSIX path of (file of %s)", vmRef(name)))
+	return strings.TrimSpace(out), err
+}
+
 // PortForward is one host-to-guest forward for a VM on emulated networking.
 type PortForward struct {
 	Protocol string // "tcp" or "udp"

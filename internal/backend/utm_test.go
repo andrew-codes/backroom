@@ -38,6 +38,8 @@ type fakeUTMVM struct {
 	serial int
 	m      utm.Machine
 	disk   uint64
+	// bundle is the path UTM reports for the VM's package; empty means it reports none.
+	bundle string
 }
 
 func newFakeUTM() *fakeUTM { return &fakeUTM{vms: map[string]*fakeUTMVM{}, fail: map[string]error{}} }
@@ -80,6 +82,18 @@ func (f *fakeUTM) List(context.Context) ([]utm.Info, error) {
 		out = append(out, utm.Info{ID: "id-" + n, Name: n, Status: v.status})
 	}
 	return out, nil
+}
+
+// BundlePath is where the fake keeps the package of a VM: ghosts name a path
+// that does not exist.
+func (f *fakeUTM) BundlePath(_ context.Context, name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	vm, err := f.do("bundlepath", name)
+	if err != nil {
+		return "", err
+	}
+	return vm.bundle, nil
 }
 
 func (f *fakeUTM) Get(ctx context.Context, name string) (utm.Info, error) {
@@ -1353,4 +1367,59 @@ func TestUTMDefaultDirectories(t *testing.T) {
 	if st, err := os.Stat(want); err != nil || !st.IsDir() {
 		t.Errorf("the capture directory was not made: %v", err)
 	}
+}
+
+// UTM 5 can keep listing a VM whose package was deleted (a ghost). It is not a
+// VM to refuse the name for: it is deleted through UTM when UTM allows, and
+// named in the error when it does not. A listed VM with its package is never
+// touched.
+func TestUTMGhostEntry(t *testing.T) {
+	ctx := context.Background()
+	t.Run("deleted and reused", func(t *testing.T) {
+		b, f, _ := newTestUTM(t)
+		f.vms["backroom-web"] = &fakeUTMVM{status: utm.StatusStopped, bundle: filepath.Join(t.TempDir(), "gone.utm")}
+		if _, err := b.Create(ctx, utmSpec(t, "web")); err != nil {
+			t.Fatalf("Create over a ghost = %v", err)
+		}
+		if f.vms["backroom-web"].bundle != "" || f.vms["backroom-web"].m.Name != "backroom-web" {
+			t.Errorf("the ghost was not replaced: %+v", f.vms["backroom-web"])
+		}
+	})
+	t.Run("utm refuses to delete it", func(t *testing.T) {
+		b, f, _ := newTestUTM(t)
+		gone := filepath.Join(t.TempDir(), "backroom-web.utm")
+		f.vms["backroom-web"] = &fakeUTMVM{status: utm.StatusStopped, bundle: gone}
+		f.fail["delete"] = errors.New("its files are gone")
+		_, err := b.Create(ctx, utmSpec(t, "web"))
+		if !errors.Is(err, ErrExists) || !strings.Contains(err.Error(), "ghost entry") || !strings.Contains(err.Error(), gone) || !strings.Contains(err.Error(), "its files are gone") {
+			t.Errorf("Create = %v", err)
+		}
+		if _, err := os.Stat(b.vmDir("web")); err == nil {
+			t.Error("state left behind")
+		}
+	})
+	t.Run("a listed vm with its package is kept", func(t *testing.T) {
+		b, f, _ := newTestUTM(t)
+		pkg := filepath.Join(t.TempDir(), "backroom-web.utm")
+		if err := os.MkdirAll(pkg, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f.vms["backroom-web"] = &fakeUTMVM{status: utm.StatusStopped, bundle: pkg}
+		if _, err := b.Create(ctx, utmSpec(t, "web")); !errors.Is(err, ErrExists) || strings.Contains(err.Error(), "ghost") {
+			t.Errorf("Create = %v", err)
+		}
+		if f.vms["backroom-web"] == nil {
+			t.Error("a live VM was deleted")
+		}
+	})
+	t.Run("no path reported", func(t *testing.T) {
+		b, f, _ := newTestUTM(t)
+		f.vms["backroom-web"] = &fakeUTMVM{status: utm.StatusStopped}
+		if _, err := b.Create(ctx, utmSpec(t, "web")); !errors.Is(err, ErrExists) {
+			t.Errorf("Create = %v", err)
+		}
+		if f.vms["backroom-web"] == nil {
+			t.Error("a VM with an unknown package was deleted")
+		}
+	})
 }

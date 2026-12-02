@@ -7,7 +7,9 @@
 #   -i  an image bundle to import first, as uefi:1 (skip when `backroom image ls`
 #       already has uefi:1, or use -I to name another image)
 #   -I  image reference to use, default uefi:1
-#   -n  VM name, default utmbox (a second VM, <name>2, is the branch)
+#   -n  VM name, default utmv<pid>: unique per run, so a VM an earlier run left in UTM (even a
+#       ghost entry UTM cannot delete) never collides. <name>2 is the branch, <name>p and
+#       <name>pb the VM of the port forward step and its branch; only these are removed.
 #   -k  keep the VMs and the log directory at the end (default: delete the VMs)
 #   -f  the no-host-focus script, default scripts/verify-no-host-focus.sh next to this one
 #
@@ -28,7 +30,7 @@ set -u
 bin=${BACKROOM:-backroom}
 bundle=
 ref=uefi:1
-name=utmbox
+name=utmv$$
 keep=0
 here=$(cd "$(dirname "$0")" && pwd)
 focus=$here/verify-no-host-focus.sh

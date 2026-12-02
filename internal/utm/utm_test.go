@@ -56,6 +56,21 @@ func TestCreateSnapshotNameOnce(t *testing.T) {
 	}
 }
 
+func TestBundlePath(t *testing.T) {
+	r := &fakeRunner{out: "/Users/x/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-a.utm/\n"}
+	got, err := (Client{R: r}).BundlePath(context.Background(), "backroom-a")
+	if err != nil || got != "/Users/x/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-a.utm/" {
+		t.Errorf("BundlePath = %q, %v", got, err)
+	}
+	if want := `return POSIX path of (file of virtual machine named "backroom-a")`; !strings.Contains(r.last(), want) {
+		t.Errorf("script lacks %q:\n%s", want, r.last())
+	}
+	r.err = errors.New("boom")
+	if _, err := (Client{R: r}).BundlePath(context.Background(), "x"); err == nil {
+		t.Error("error not returned")
+	}
+}
+
 func TestNormalizeStatus(t *testing.T) {
 	for in, want := range map[string]string{
 		"started": "started", " stopped\n": "stopped", "\u00abconstant ****StSc\u00bb": "started",

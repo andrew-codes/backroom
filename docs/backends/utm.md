@@ -80,7 +80,7 @@ tar -C repack -czf bin/linux-arm64-disk-qcow2.tar.gz manifest.json root.qcow2
 scripts/verify-utm.sh -b bin/backroom -i bin/linux-arm64-disk-qcow2.tar.gz
 ```
 
-Use `-I name:tag` for an image already imported (default `uefi:1`) and `-n` to rename the VM. Every call runs under a time limit (120 s, 300 s for `up`; `STEP_TIMEOUT` changes the first), so a stuck guest ends as a FAIL with a note instead of hanging the run, and the steps that depend on a snapshot are skipped when it was not created. The focus step cannot move the pointer on UTM (see the table above), so it skips `input move` and still checks `screenshot`, `input key`, `input type` and `input click`. Do not touch the mouse during the focus step.
+Use `-I name:tag` for an image already imported (default `uefi:1`) and `-n` to choose the VM name (the default, `utmv<pid>`, is new for every run, so a VM an earlier run left behind never collides). Every call runs under a time limit (120 s, 300 s for `up`; `STEP_TIMEOUT` changes the first), so a stuck guest ends as a FAIL with a note instead of hanging the run, and the steps that depend on a snapshot are skipped when it was not created. The focus step cannot move the pointer on UTM (see the table above), so it skips `input move` and still checks `screenshot`, `input key`, `input type` and `input click`. Do not touch the mouse during the focus step.
 
 The same steps by hand:
 
@@ -119,4 +119,8 @@ rm -rf "$HOME/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-utmbox.u
 osascript -e 'tell application "UTM" to get name of virtual machines'
 ```
 
-The last command lists what UTM still has; no `backroom-utmbox` should be left. Delete only VMs named `backroom-...`: UTM's own guests are not backroom's.
+The last command shows what UTM still has; no `backroom-utmbox` should be left. Delete only VMs named `backroom-...`: UTM's own guests are not backroom's.
+
+### Ghost entries
+
+UTM 5 can keep listing a VM after its package (`backroom-<name>.utm` in its Documents folder) was deleted outside UTM, and refuses to delete it ("its files are gone"). `backroom up` recognises such an entry by the package path UTM reports for it: it tries to delete it through UTM's scripting, and if UTM refuses it fails with an error that names the entry and the missing path. Quit and reopen UTM, then delete the entry in its window, or use another name in the definition. Do not delete package folders by hand while UTM lists the VM; use the commands above, which delete the VM first.

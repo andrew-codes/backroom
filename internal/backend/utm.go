@@ -36,6 +36,7 @@ type utmControl interface {
 	Start(ctx context.Context, name string) error
 	Stop(ctx context.Context, name, method string) error
 	Delete(ctx context.Context, name string) error
+	BundlePath(ctx context.Context, name string) (string, error)
 	Duplicate(ctx context.Context, src, dst string) error
 	Snapshots(ctx context.Context, name string) ([]utm.Snapshot, error)
 	CreateSnapshot(ctx context.Context, vm, name string) error
@@ -288,9 +289,7 @@ func (b *utmBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	}
 
 	host := utm.HostName(c.Name)
-	if _, err := b.ctl.Get(ctx, host); err == nil {
-		return VM{}, fmt.Errorf("%w: %q (UTM lists a virtual machine named %s)", ErrExists, c.Name, host)
-	} else if !errors.Is(err, utm.ErrNotFound) {
+	if err := b.requireFreeName(ctx, c.Name); err != nil {
 		return VM{}, err
 	}
 	dir := b.vmDir(c.Name)
@@ -751,9 +750,7 @@ func (b *utmBackend) Clone(ctx context.Context, id, name string) (VM, error) {
 		return VM{}, fmt.Errorf("invalid vm name %q", name)
 	}
 	dst := utm.HostName(name)
-	if _, err := b.ctl.Get(ctx, dst); err == nil {
-		return VM{}, fmt.Errorf("%w: %q (UTM lists a virtual machine named %s)", ErrExists, name, dst)
-	} else if !errors.Is(err, utm.ErrNotFound) {
+	if err := b.requireFreeName(ctx, name); err != nil {
 		return VM{}, err
 	}
 	dir := b.vmDir(name)
@@ -945,6 +942,36 @@ var utmDocumentsDir = func() string {
 		return ""
 	}
 	return filepath.Join(home, "Library", "Containers", "com.utmapp.UTM", "Data", "Documents")
+}
+
+// requireFreeName returns nil when UTM has no VM backroom-<name>. A listed VM
+// is ErrExists, except a ghost: UTM 5 can keep listing a VM whose package was
+// deleted outside UTM, and it cannot be reused. For a ghost (UTM's own path of
+// its package does not exist) a delete through UTM's scripting is tried; if
+// UTM refuses, the error names the ghost and how to clear it.
+func (b *utmBackend) requireFreeName(ctx context.Context, name string) error {
+	host := utm.HostName(name)
+	_, err := b.ctl.Get(ctx, host)
+	if errors.Is(err, utm.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	exists := fmt.Errorf("%w: %q (UTM lists a virtual machine named %s)", ErrExists, name, host)
+	path, perr := b.ctl.BundlePath(ctx, host)
+	if perr != nil || path == "" {
+		return exists
+	}
+	if _, serr := os.Stat(path); serr == nil || !errors.Is(serr, os.ErrNotExist) {
+		return exists
+	}
+	derr := b.ctl.Delete(ctx, host)
+	if _, gerr := b.ctl.Get(ctx, host); errors.Is(gerr, utm.ErrNotFound) {
+		return nil
+	}
+	return fmt.Errorf("%w: %q: UTM lists %s but its package %s is gone (a ghost entry); deleting it through UTM failed (%v); quit UTM, then reopen it and delete %s in its window, or choose another name (see docs/backends/utm.md, Clean up by hand)",
+		ErrExists, name, host, path, derr, host)
 }
 
 // leftover reports whether backroom has a state directory for id that has no
