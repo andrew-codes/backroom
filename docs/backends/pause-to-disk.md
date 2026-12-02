@@ -93,6 +93,29 @@ export PATH="$PWD/bin:$PATH"
 scripts/verify-save-state.sh -c backroom.yaml
 ```
 
+### A Windows guest on a Mac
+
+The script works the same against a Windows guest. It detects one (`cmd /c ver` answers) or takes `-g windows`. Windows has no memory-only file, so it plants its marker as the command line of a background PowerShell; the power cut of `up --fresh` takes that process away, which shows the memory is gone. A Windows guest on a Mac runs [without a TPM](../images/windows-arm64.md#no-tpm-on-a-mac), so its saved-state manifest fingerprints the overlay disk, the image disk and the UEFI variable store, and the TPM state only on a host where the guest has one. It needs the image imported as `win11-arm64` ([build it](../images/windows-arm64.md)) and this `backroom.yaml` in a scratch directory (the script deletes the VM it names at the start and the end):
+
+```yaml
+version: 1
+name: win-save
+backend: qemu
+image:
+  name: win11-arm64
+  tag: "1"
+resources:
+  cpus: 4
+  memory: 8GiB
+  disk: 64GiB
+```
+
+```sh
+~/developer/repos/backroom/scripts/verify-save-state.sh -b ~/developer/repos/backroom/bin/backroom -g windows
+```
+
+The guest takes minutes to boot, and `pause --save` writes about the memory the guest used.
+
 For Hyper-V, in PowerShell with a definition in the current directory:
 
 ```powershell
