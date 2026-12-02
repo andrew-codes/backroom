@@ -384,20 +384,20 @@ func (b *utmBackend) agentClient(rec *utmRecord) agent.Client {
 // requireAgent is requireRunning plus a ping of the guest agent under
 // utmAgentAnswer, so a guest that does not answer ends a command with an error
 // naming the port instead of blocking it on a silent serial connection.
-func (b *utmBackend) requireAgent(ctx context.Context, id string) (*utmRecord, string, error) {
-	rec, dir, err := b.requireRunning(ctx, id)
+func (b *utmBackend) requireAgent(ctx context.Context, id string) (*utmRecord, error) {
+	rec, _, err := b.requireRunning(ctx, id)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	pctx, cancel := context.WithTimeout(ctx, utmAgentAnswer)
 	defer cancel()
 	if err := b.agentClient(rec).Ping(pctx); err != nil {
 		if ctx.Err() != nil {
-			return nil, "", ctx.Err()
+			return nil, ctx.Err()
 		}
-		return nil, "", fmt.Errorf("the guest agent of %q does not answer on 127.0.0.1:%d within %s: %w (UTM reports the VM started; the agent must run on the guest's first serial port, and backroom down %s then up starts it again)", id, rec.SerialPort, utmAgentAnswer, err, id)
+		return nil, fmt.Errorf("the guest agent of %q does not answer on 127.0.0.1:%d within %s: %w (UTM reports the VM started; the agent must run on the guest's first serial port, and backroom down %s then up starts it again)", id, rec.SerialPort, utmAgentAnswer, err, id)
 	}
-	return rec, dir, nil
+	return rec, nil
 }
 
 // requireRunning loads the VM and checks UTM reports it started.
@@ -594,7 +594,7 @@ func (b *utmBackend) Delete(ctx context.Context, id string) error {
 
 // Exec runs a command in the guest through the agent and waits for it.
 func (b *utmBackend) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
-	rec, _, err := b.requireAgent(ctx, id)
+	rec, err := b.requireAgent(ctx, id)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -610,7 +610,7 @@ func (b *utmBackend) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 
 // ExecStream runs a command in the guest through the agent and streams its output.
 func (b *utmBackend) ExecStream(ctx context.Context, id string, req ExecRequest, stdout, stderr io.Writer) (int, error) {
-	rec, _, err := b.requireAgent(ctx, id)
+	rec, err := b.requireAgent(ctx, id)
 	if err != nil {
 		return 0, err
 	}
@@ -622,7 +622,7 @@ func (b *utmBackend) ExecStream(ctx context.Context, id string, req ExecRequest,
 
 // Copy copies a file or directory between host and a running guest through the agent.
 func (b *utmBackend) Copy(ctx context.Context, id string, req CopyRequest) error {
-	rec, _, err := b.requireAgent(ctx, id)
+	rec, err := b.requireAgent(ctx, id)
 	if err != nil {
 		return err
 	}
