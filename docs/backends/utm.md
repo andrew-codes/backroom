@@ -69,7 +69,17 @@ make build
 scripts/verify-utm.sh -b bin/backroom -i <bundle.tar.gz>
 ```
 
-It runs the steps below (plus drive growth, restore and port forwards), prints PASS or FAIL for each, and after a failure prints the step's raw output and what UTM itself reports for the VM. Paste the whole output into issue 103. It deletes the VMs it made; `-k` keeps them. Use `-I name:tag` for an image already imported (default `uefi:1`) and `-n` to rename the VM. Do not touch the mouse during the focus step.
+It runs the steps below (plus drive growth, restore and port forwards), prints PASS or FAIL for each, and after a failure prints the step's raw output and what UTM itself reports for the VM. Paste the whole output into issue 103. It deletes the VMs it made; `-k` keeps them. The script reads the image's `disk_format`. For a `raw` disk, such as the image of `make linux-arm64-disk-image`, it asks for no `resources.disk` growth and prints `SKIP` for the drive growth step, because UTM grows qcow2 drives only. To exercise growth, repack the bundle with a qcow2 disk and pass that to `-i` (needs `qemu-img`, from `brew install qemu`):
+
+```sh
+mkdir repack && tar -xzf bin/linux-arm64-disk-image.tar.gz -C repack
+qemu-img convert -f raw -O qcow2 repack/root.img repack/root.qcow2 && rm repack/root.img
+sed -i '' 's/"root.img"/"root.qcow2"/; s/"raw"/"qcow2"/' repack/manifest.json
+tar -C repack -czf bin/linux-arm64-disk-qcow2.tar.gz manifest.json root.qcow2
+scripts/verify-utm.sh -b bin/backroom -i bin/linux-arm64-disk-qcow2.tar.gz
+```
+
+Use `-I name:tag` for an image already imported (default `uefi:1`) and `-n` to rename the VM. Do not touch the mouse during the focus step.
 
 The same steps by hand:
 

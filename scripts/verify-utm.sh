@@ -57,10 +57,29 @@ img_name=${ref%%:*}
 img_tag=${ref#*:}
 [ "$img_tag" = "$ref" ] && img_tag=latest
 
+# image_disk_format prints the disk_format of the image $ref: from the bundle given
+# with -i, else from the image store. Empty when it cannot be found.
+image_disk_format() {
+	m=
+	if [ -n "$bundle" ]; then
+		m=$(tar -xzOf "$bundle" manifest.json 2>/dev/null || tar -xzOf "$bundle" ./manifest.json 2>/dev/null)
+	fi
+	if [ -z "$m" ]; then
+		hex=$("$bin" -o json image ls 2>/dev/null | awk -v n="$img_name" -v t="$img_tag" '
+			/"name":/ { gsub(/[",]/, "", $2); cn = $2 }
+			/"tag":/ { gsub(/[",]/, "", $2); ct = $2 }
+			/"digest":/ { gsub(/[",]/, "", $2); if (cn == n && ct == t) { sub(/^sha256:/, "", $2); print $2; exit } }')
+		home=${BACKROOM_HOME:-$HOME/Library/Application Support/backroom}
+		[ -n "$hex" ] && m=$(cat "$home/images/blobs/$hex/manifest.json" 2>/dev/null)
+	fi
+	printf '%s' "$m" | sed -n 's/.*"disk_format"[[:space:]]*:[[:space:]]*"\([a-z0-9]*\)".*/\1/p' | head -n 1
+}
+
 fails=0
 n=0
 pass() { printf 'PASS %s\n' "$1"; }
 info() { printf 'INFO %s\n' "$1"; }
+skip() { printf 'SKIP %s\n' "$1"; }
 fail() { # fail DESC [LOGFILE]
 	printf 'FAIL %s\n' "$1"
 	fails=$((fails + 1))
@@ -172,12 +191,20 @@ for v in "$ports" "$branch" "$name"; do
 	osa "if exists virtual machine named \"backroom-$v\" then delete virtual machine named \"backroom-$v\"" >/dev/null 2>&1
 done
 
+# UTM grows qcow2 drives only, and refuses a larger resources.disk for a raw image
+# (the image of `make linux-arm64-disk-image` is raw). Ask for growth only when the
+# image's disk_format is qcow2.
+fmt=$(image_disk_format)
+case $fmt in
+qcow2) disk=", disk: 8GiB"; info "image disk_format is qcow2: the definition asks for resources.disk 8GiB" ;;
+*) disk=""; info "image disk_format is ${fmt:-unknown} (not qcow2): no resources.disk growth; see docs/backends/utm.md to repack it as qcow2" ;;
+esac
 cat >"$cfg" <<YAML
 version: 1
 name: $name
 backend: utm
 image: {name: $img_name, tag: "$img_tag"}
-resources: {cpus: 2, memory: 2GiB, disk: 8GiB}
+resources: {cpus: 2, memory: 2GiB$disk}
 YAML
 cat >"$work/ports.yaml" <<YAML
 version: 1
@@ -204,10 +231,14 @@ if capture "exec returns a multi-line result" bk exec "$name" -- sh -c 'echo one
 fi
 
 echo "== drive growth (resources.disk 8GiB, update configuration)"
-capture "guest sees its disk" bk exec "$name" -- sh -c 'cat /sys/block/*/size' || true
-big=0
-for s in $out; do [ "$s" -ge 15000000 ] 2>/dev/null && big=1; done
-[ "$big" = 1 ] && pass "a block device has 8GiB (or close): sectors $(echo $out | tr '\n' ' ')" || { fail "a block device of about 8GiB (the image disk is smaller: growth through update configuration did not take)"; echo "  | sizes in 512-byte sectors: $out"; dump_utm "$name"; }
+if [ "$fmt" = qcow2 ]; then
+	capture "guest sees its disk" bk exec "$name" -- sh -c 'cat /sys/block/*/size' || true
+	big=0
+	for s in $out; do [ "$s" -ge 15000000 ] 2>/dev/null && big=1; done
+	[ "$big" = 1 ] && pass "a block device has 8GiB (or close): sectors $(echo $out | tr '\n' ' ')" || { fail "a block device of about 8GiB (the image disk is smaller: growth through update configuration did not take)"; echo "  | sizes in 512-byte sectors: $out"; dump_utm "$name"; }
+else
+	skip "drive growth: the image disk is ${fmt:-of unknown format}, UTM grows qcow2 drives only (repack the image as qcow2 to run this step)"
+fi
 
 echo "== serial port as UTM sees it"
 n=$((n + 1)); log=$work/serial.log
