@@ -36,11 +36,26 @@ func newPauseCmd(d Deps, opts *options) *cobra.Command {
 	return cmd
 }
 
-// saveVM saves the VM's memory to disk when the driver can.
-func saveVM(ctx context.Context, b backend.Backend, name string) error {
+// requireSaver fails with not_supported, prefixed with the command, when the
+// driver that owns the VM cannot save it to disk. It touches nothing.
+func requireSaver(ctx context.Context, b backend.Backend, name, cmd string) (backend.StateSaver, error) {
+	if c, ok := b.(backend.StateSaveChecker); ok {
+		if err := c.CanSaveState(ctx, name); err != nil {
+			return nil, fmt.Errorf("%s: %w", cmd, err)
+		}
+	}
 	s, ok := b.(backend.StateSaver)
 	if !ok {
-		return fmt.Errorf("pause --save: the %s driver cannot save a VM to disk: %w", b.Name(), backend.ErrNotSupported)
+		return nil, fmt.Errorf("%s: the %s driver cannot save a VM to disk: %w", cmd, b.Name(), backend.ErrNotSupported)
+	}
+	return s, nil
+}
+
+// saveVM saves the VM's memory to disk when the driver can.
+func saveVM(ctx context.Context, b backend.Backend, name string) error {
+	s, err := requireSaver(ctx, b, name, "pause --save")
+	if err != nil {
+		return err
 	}
 	return s.SaveState(ctx, name)
 }

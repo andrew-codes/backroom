@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/andrew-codes/backroom/internal/backend"
+	"github.com/andrew-codes/backroom/internal/image"
 )
 
 // saveFake saves a running VM to disk and starts it again from there, the way
@@ -296,5 +297,32 @@ func TestKeptVMLifecycle(t *testing.T) {
 	}
 	if _, ok := f.vms["demo"]; ok {
 		t.Error("down must delete a kept VM")
+	}
+}
+
+func TestDownKeepThroughRouterRefusesStoppedVMOnNonSavingDriver(t *testing.T) {
+	plain := newPauseFake()
+	plain.vms["idle"] = backend.StateStopped
+	r, err := backend.NewRouter("qemu", map[string]backend.Factory{
+		"qemu": func() (backend.Backend, error) { return plain, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := plain.deps(t, image.Store{Root: t.TempDir()})
+	d.Backend = func() (backend.Backend, error) { return r, nil }
+	for _, args := range [][]string{{"down", "--keep", "idle"}, {"down", "--keep", "demo"}} {
+		code, _, errText := execWith(t, d, append([]string{"-o", "json"}, args...)...)
+		var body errorBody
+		if code != ExitError || json.Unmarshal([]byte(errText), &body) != nil || body.Error.Code != "not_supported" || !strings.Contains(body.Error.Message, "down --keep") {
+			t.Fatalf("%v: code=%d err=%q", args, code, errText)
+		}
+	}
+	if plain.vms["idle"] != backend.StateStopped || plain.vms["demo"] != backend.StateRunning {
+		t.Error("a refused keep must leave the VMs alone")
+	}
+	code, _, errText := execWith(t, d, "pause", "--save", "demo")
+	if code != ExitError || !strings.Contains(errText, "pause --save") {
+		t.Errorf("pause --save through router: code=%d err=%q", code, errText)
 	}
 }

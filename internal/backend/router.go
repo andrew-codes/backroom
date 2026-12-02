@@ -41,6 +41,7 @@ var (
 
 	_ StartPreflighter = (*Router)(nil)
 	_ StateSaver       = (*Router)(nil)
+	_ StateSaveChecker = (*Router)(nil)
 	_ Reaper           = (*Router)(nil)
 )
 
@@ -377,16 +378,31 @@ func (r *Router) Pause(ctx context.Context, id string) error {
 	return b.Pause(ctx, id)
 }
 
-// SaveState forwards to the owning driver, or fails with ErrNotSupported when
-// that driver cannot save a VM's memory to disk.
-func (r *Router) SaveState(ctx context.Context, id string) error {
+// CanSaveState reports whether the owning driver can save a VM's memory to
+// disk, failing with ErrNotSupported when it cannot.
+func (r *Router) CanSaveState(ctx context.Context, id string) error {
+	_, err := r.saver(ctx, id)
+	return err
+}
+
+func (r *Router) saver(ctx context.Context, id string) (StateSaver, error) {
 	b, err := r.owner(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s, ok := b.(StateSaver)
 	if !ok {
-		return fmt.Errorf("the %s driver cannot save a VM to disk: %w", b.Name(), ErrNotSupported)
+		return nil, fmt.Errorf("the %s driver cannot save a VM to disk: %w", b.Name(), ErrNotSupported)
+	}
+	return s, nil
+}
+
+// SaveState forwards to the owning driver, or fails with ErrNotSupported when
+// that driver cannot save a VM's memory to disk.
+func (r *Router) SaveState(ctx context.Context, id string) error {
+	s, err := r.saver(ctx, id)
+	if err != nil {
+		return err
 	}
 	return s.SaveState(ctx, id)
 }

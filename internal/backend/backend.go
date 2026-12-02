@@ -289,6 +289,14 @@ type StateSaver interface {
 	SaveState(ctx context.Context, id string) error
 }
 
+// StateSaveChecker is implemented by a backend that fronts other drivers (the
+// Router) and so always implements StateSaver. CanSaveState reports whether
+// the driver that owns id can save a VM to disk, without touching the VM: nil
+// when it can, an error wrapping ErrNotSupported when it cannot.
+type StateSaveChecker interface {
+	CanSaveState(ctx context.Context, id string) error
+}
+
 // Backend drives one virtualization platform. Implementations must be safe
 // to use from a single goroutine; callers serialize access per VM.
 type Backend interface {

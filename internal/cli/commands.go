@@ -392,9 +392,9 @@ func keepVM(ctx context.Context, d Deps, opts *options, b backend.Backend, name 
 	}
 	// A driver without pause to disk refuses even a stopped VM, so the flag
 	// means the same thing everywhere.
-	s, ok := b.(backend.StateSaver)
-	if !ok {
-		return fmt.Errorf("down --keep: the %s driver cannot save a VM to disk: %w", b.Name(), backend.ErrNotSupported)
+	s, err := requireSaver(ctx, b, name, "down --keep")
+	if err != nil {
+		return err
 	}
 	if st.State == backend.StateRunning || st.State == backend.StatePaused {
 		if err := s.SaveState(ctx, name); err != nil {
