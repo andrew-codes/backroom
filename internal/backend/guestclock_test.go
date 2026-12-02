@@ -3,6 +3,8 @@ package backend
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -136,5 +138,32 @@ func TestStepGuestClockWarnsWhenExecFails(t *testing.T) {
 	stepGuestClock(context.Background(), f, "vm1", "linux")
 	if len(*warns) != 1 || !strings.Contains((*warns)[0], "exit 1") || !strings.Contains((*warns)[0], "Operation not permitted") {
 		t.Errorf("warnings = %v", *warns)
+	}
+}
+
+func TestStepGuestClockReportsStdoutWhenStderrIsEmpty(t *testing.T) {
+	warns := clockWarnings(t)
+	f := &fakeExecer{run: func(context.Context, []string) (agent.Response, error) {
+		return agent.Response{ExitCode: 2, Stdout: []byte("Set-Date : access denied\n")}, nil
+	}}
+	stepGuestClock(context.Background(), f, "vm1", "windows")
+	if len(*warns) != 1 || !strings.Contains((*warns)[0], "exit 2") || !strings.Contains((*warns)[0], "access denied") {
+		t.Errorf("warnings = %v", *warns)
+	}
+}
+
+func TestDefaultClockWarningGoesToStderr(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldErr := os.Stderr
+	os.Stderr = w
+	guestClockWarn("vm1: clock behind")
+	os.Stderr = oldErr
+	_ = w.Close()
+	out, _ := io.ReadAll(r)
+	if string(out) != "warning: vm1: clock behind\n" {
+		t.Errorf("stderr = %q", out)
 	}
 }
