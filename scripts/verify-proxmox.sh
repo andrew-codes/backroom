@@ -42,7 +42,7 @@ disk=6GiB
 cpus=2
 timeout=10m
 skip_snap=0
-usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while getopts "b:B:i:m:d:p:t:Sh" o; do
 	case $o in
 	b) bk=$OPTARG ;;
