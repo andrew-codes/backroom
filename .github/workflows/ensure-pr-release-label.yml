@@ -32,6 +32,8 @@ jobs:
           create breaking-change "b60205" "Release: breaking change, major version bump"
           create minor "0e8a16" "Release: minor version bump"
           create new-feature "0e8a16" "Release: new feature, minor version bump"
+          create feature "0e8a16" "Release: new feature, minor version bump"
+          create feat "0e8a16" "Release: new feature, minor version bump"
           create enhancement "a2eeef" "Release: improvement, minor version bump"
           create performance "0e8a16" "Release: performance, minor version bump"
           create patch "fbca04" "Release: patch version bump"
@@ -72,5 +74,5 @@ jobs:
           # and the label list in the ensure-labels job above.
           labels: >-
             major, breaking-change,
-            minor, new-feature, enhancement, performance,
+            minor, new-feature, feature, feat, enhancement, performance,
             patch, bugfix, chore, ci, dependencies, documentation, refactor
