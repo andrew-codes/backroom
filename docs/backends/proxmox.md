@@ -99,7 +99,7 @@ A bundle with `"os": "windows"` and `"arch": "amd64"` boots as a Windows 11 gues
 
 - `exec`, `cp`, `copy` mounts and `provision` (`powershell`, the default, or `cmd`) work as on a Linux guest. `up` waits 10 minutes by default for a Windows guest to boot and start the agent; change it with `BACKROOM_BOOT_TIMEOUT`.
 - `snapshot`, `restore` and `branch` carry the EFI and TPM disks with the VM. A snapshot of a VM with a TPM needs a storage that can snapshot it (LVM-thin, ZFS, Ceph, or a directory storage with qcow2); if Proxmox refuses, the error says which storage.
-- `screenshot` and `input` are not supported, as for Linux guests.
+- `screenshot` and `input` work as for Linux guests.
 - `backroom doctor --config backroom.yaml` asks the node whether it offers the `q35` machine type and tells you if the image or the settings cannot work.
 
 ## Forwarding ports
