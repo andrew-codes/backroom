@@ -173,6 +173,8 @@ return o" 2>&1 | sed 's/^/serial ports: /'
 clean_vm() {
 	if [ -f "$cfg" ]; then "$bin" -c "$cfg" down "$1" >/dev/null 2>&1; else "$bin" down "$1" >/dev/null 2>&1; fi
 	osa "if exists virtual machine named \"backroom-$1\" then delete virtual machine named \"backroom-$1\"" >/dev/null 2>&1
+	# backroom's state directory of the VM, which an interrupted run can leave without a record
+	rm -rf "${BACKROOM_HOME:-$HOME/Library/Application Support/backroom}/utm/$1"
 	# only when UTM answered and does not list the VM: never remove the bundle of a listed one
 	if listed=$(osa 'return name of virtual machines' 2>/dev/null) && ! printf '%s' "$listed" | grep -q "backroom-$1"; then
 		rm -rf "$HOME/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-$1.utm"

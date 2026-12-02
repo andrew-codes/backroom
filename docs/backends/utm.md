@@ -42,7 +42,7 @@ The bundles that boot a kernel directly (for example the minimal image from `mak
 - `input key`, `input type` and `input click` go through UTM's scan code and mouse click automation, so the host's focus and pointer are untouched. Typing is limited to the US layout, as on the other backends.
 - `snapshot`, `restore` and `branch` use UTM's snapshots and `duplicate`. The guest must be stopped (pass `--stop` to have backroom power it off first), so a snapshot holds disk state only. A branch gets its own agent port and starts without the source's `ports` forwards.
 - `ports` entries forward from `127.0.0.1` on the host. A guest with forwards uses UTM's emulated network, otherwise its shared (NAT) network.
-- A VM that UTM lost (deleted in its window, or an interrupted `up`) shows as `unknown` in `status` and `ls`; `backroom down <name>` removes backroom's record, and the next `up` creates the VM again, also clearing the leftover state and the orphaned `backroom-<name>.utm` bundle in UTM's library.
+- A VM that UTM lost (deleted in its window, or an interrupted `up`, which leaves `<state dir>/utm/<name>` behind) shows as `unknown` in `status` and `ls`; `backroom down <name>` removes backroom's record, and the next `up` creates the VM again, also clearing the leftover state and the orphaned `backroom-<name>.utm` bundle in UTM's library.
 - UTM is a GUI app. backroom never opens a window for a guest, but UTM itself appears in the Dock while it runs.
 
 ## Not supported

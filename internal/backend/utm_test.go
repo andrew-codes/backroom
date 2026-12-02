@@ -968,11 +968,11 @@ func TestUTMListSorted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A stray file and a foreign directory are ignored.
+	// A stray file is ignored; a directory without a record is listed as unknown.
 	_ = os.WriteFile(filepath.Join(paths.UTM(b.home), "note"), nil, 0o600)
 	_ = os.MkdirAll(filepath.Join(paths.UTM(b.home), "junk"), 0o700)
 	l, err := b.List(ctx)
-	if err != nil || len(l) != 2 || l[0].VM.Name != "alpha" || l[1].VM.Name != "zed" {
+	if err != nil || len(l) != 3 || l[0].VM.Name != "alpha" || l[1].VM.Name != "junk" || l[1].State != StateUnknown || l[2].VM.Name != "zed" {
 		t.Errorf("List = %+v, %v", l, err)
 	}
 }
@@ -1182,5 +1182,46 @@ func TestUTMCreateClearsLeftovers(t *testing.T) {
 	}
 	if st, err := b.Status(ctx, "web"); err != nil || st.State != StateCreated {
 		t.Errorf("the live VM was damaged: %+v, %v", st, err)
+	}
+}
+
+// The leftover of an interrupted create (a state directory with no record, no VM
+// in UTM) can be seen with status and ls and removed with down.
+func TestUTMLeftoverDirectoryCanBeRemoved(t *testing.T) {
+	ctx := context.Background()
+	b, f, _ := newTestUTM(t)
+	if err := os.MkdirAll(b.vmDir("web"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := b.Status(ctx, "web"); err != nil || st.State != StateUnknown || st.VM.Name != "web" {
+		t.Errorf("Status = %+v, %v", st, err)
+	}
+	if l, err := b.List(ctx); err != nil || len(l) != 1 || l[0].State != StateUnknown || l[0].VM.Name != "web" {
+		t.Errorf("List = %+v, %v", l, err)
+	}
+	if err := b.Delete(ctx, "web"); err != nil {
+		t.Fatalf("Delete = %v", err)
+	}
+	if _, err := os.Stat(b.vmDir("web")); err == nil {
+		t.Error("the leftover directory is still there")
+	}
+	if _, err := b.Status(ctx, "web"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Status after Delete = %v", err)
+	}
+	// A directory of a VM UTM does list is not a leftover: no record means no VM here.
+	if _, err := b.Create(ctx, utmSpec(t, "live")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(b.vmDir("live"), "vm.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Status(ctx, "live"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Status of a listed vm without a record = %v, want ErrNotFound", err)
+	}
+	if err := b.Delete(ctx, "live"); !errors.Is(err, ErrNotFound) || f.vms["backroom-live"] == nil {
+		t.Errorf("Delete removed or touched a listed vm: %v", err)
+	}
+	if _, err := os.Stat(b.vmDir("live")); err != nil {
+		t.Errorf("the directory of a listed vm was removed: %v", err)
 	}
 }

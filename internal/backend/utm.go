@@ -550,7 +550,9 @@ func (b *utmBackend) StopGraceful(ctx context.Context, id string, grace time.Dur
 
 // Delete stops the VM if needed and removes it from UTM and from backroom.
 func (b *utmBackend) Delete(ctx context.Context, id string) error {
-	if _, _, err := b.load(id); err != nil {
+	if _, _, err := b.load(id); errors.Is(err, ErrNotFound) && b.leftover(ctx, id) {
+		return b.clearLeftovers(id)
+	} else if err != nil {
 		return err
 	}
 	host := utm.HostName(id)
@@ -791,6 +793,9 @@ func (b *utmBackend) Resume(context.Context, string) error {
 // Status reports the VM's state as UTM sees it.
 func (b *utmBackend) Status(ctx context.Context, id string) (Status, error) {
 	rec, dir, err := b.load(id)
+	if errors.Is(err, ErrNotFound) && b.leftover(ctx, id) {
+		return Status{VM: VM{ID: id, Name: id}, State: StateUnknown}, nil
+	}
 	if err != nil {
 		return Status{}, err
 	}
@@ -851,6 +856,11 @@ func (b *utmBackend) List(ctx context.Context) ([]Status, error) {
 		}
 		rec, dir, err := b.load(e.Name())
 		if errors.Is(err, ErrNotFound) {
+			// A directory without a record and without a VM in UTM is what an
+			// interrupted create leaves: list it so it can be removed.
+			if _, ok := byName[utm.HostName(e.Name())]; !ok && utmNamePattern.MatchString(e.Name()) {
+				out = append(out, Status{VM: VM{ID: e.Name(), Name: e.Name()}, State: StateUnknown})
+			}
 			continue
 		}
 		if err != nil {
@@ -912,6 +922,19 @@ var utmDocumentsDir = func() string {
 		return ""
 	}
 	return filepath.Join(home, "Library", "Containers", "com.utmapp.UTM", "Data", "Documents")
+}
+
+// leftover reports whether backroom has a state directory for id that has no
+// record while UTM has no VM of that name: what an interrupted create leaves.
+func (b *utmBackend) leftover(ctx context.Context, id string) bool {
+	if !utmNamePattern.MatchString(id) {
+		return false
+	}
+	if st, err := os.Stat(b.vmDir(id)); err != nil || !st.IsDir() {
+		return false
+	}
+	_, err := b.ctl.Get(ctx, utm.HostName(id))
+	return errors.Is(err, utm.ErrNotFound)
 }
 
 // clearLeftovers removes what an interrupted create or a VM deleted inside UTM
