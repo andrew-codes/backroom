@@ -348,7 +348,9 @@ func TestRecordKeysMatchDictionary(t *testing.T) {
 	props := map[string]string{"backend": "", "configuration": ""} // of make, not of a configuration
 	classPlurals := map[string]bool{}
 	codes := map[string]bool{}
+	// A Windows checkout may have CRLF line ends.
 	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimRight(line, "\r")
 		kind, rest, ok := strings.Cut(line, " ")
 		if !ok || strings.HasPrefix(line, "#") {
 			continue
