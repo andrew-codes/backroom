@@ -1460,3 +1460,16 @@ func TestUTMUpWaitsForAStableAgent(t *testing.T) {
 		t.Errorf("Start with a steady agent = %v", err)
 	}
 }
+
+// Pause and Resume are not supported by the utm driver: a caller must get
+// ErrNotSupported, not a silent no-op.
+func TestUTMPauseResumeNotSupported(t *testing.T) {
+	b, _, _ := newTestUTM(t)
+	ctx := context.Background()
+	if err := b.Pause(ctx, "web"); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("Pause = %v, want ErrNotSupported", err)
+	}
+	if err := b.Resume(ctx, "web"); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("Resume = %v, want ErrNotSupported", err)
+	}
+}
