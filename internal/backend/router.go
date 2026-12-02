@@ -386,7 +386,7 @@ func (r *Router) SaveState(ctx context.Context, id string) error {
 	}
 	s, ok := b.(StateSaver)
 	if !ok {
-		return fmt.Errorf("pause --save: the %s driver cannot save a VM to disk: %w", b.Name(), ErrNotSupported)
+		return fmt.Errorf("the %s driver cannot save a VM to disk: %w", b.Name(), ErrNotSupported)
 	}
 	return s.SaveState(ctx, id)
 }

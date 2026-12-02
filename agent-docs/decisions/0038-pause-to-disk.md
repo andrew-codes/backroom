@@ -28,7 +28,7 @@ A guest's memory only fits the exact disk, firmware and machine it came from. `i
 How the other features interact:
 
 - Snapshot, restore and branch change the disk the memory belongs to, so they refuse a saved VM (`ErrSaved`); a branch would also be a second VM claiming one memory image. A VM is restored from a snapshot only after `--stop` discards the memory.
-- A changed definition never reaches an existing VM (0025: `up` starts it as it was created), so editing `backroom.yaml` does not invalidate a saved state. Remake the VM with `down` and `up`. Saved state does not survive `down`: `down` deletes the VM, its disk and everything with it, and a saved state is only valid for that VM's disk. An optional stop that keeps the saved state is tracked in #117.
+- A changed definition never reaches an existing VM (0025: `up` starts it as it was created), so editing `backroom.yaml` does not invalidate a saved state. Remake the VM with `down` and `up`. Saved state does not survive `down`: `down` deletes the VM, its disk and everything with it, and a saved state is only valid for that VM's disk. `down --keep` stops a VM and keeps it and its saved state (0044).
 - A changed image does not either on vz (the disk is a clone) and is caught elsewhere: qemu and hyperv overlay the image's disk, so replacing it changes the fingerprint and the state is refused.
 - Mounts: vz saves with a virtio-fs share attached (the guest remounts it after a restore), and the qemu copy mode keeps working. A qemu share mounted in the guest (9p) blocks migration; QEMU's own refusal is shown with a hint and the guest keeps running. A hyperv share cannot be saved (its throwaway SMB password is never kept), so `SaveState` returns `ErrNotSupported` before touching the VM.
 

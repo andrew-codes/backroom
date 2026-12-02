@@ -175,7 +175,7 @@ func newBranchCmd(d Deps, opts *options) *cobra.Command {
 			}
 			vm, err := b.Clone(ctx, src, args[0])
 			if err != nil {
-				return hintStop(err)
+				return keptNameHint(ctx, b, args[0], hintStop(err))
 			}
 			if opts.structured() {
 				return writeOut(d.Out, opts.output, map[string]any{"vm": vm, "source": src})
@@ -186,4 +186,17 @@ func newBranchCmd(d Deps, opts *options) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&stop, "stop", false, stopFlagHelp)
 	return cmd
+}
+
+// keptNameHint explains a name collision with a VM that `down --keep` (or
+// `pause --save`) left saved: the name is taken until that VM is resumed or
+// deleted, and a new VM never replaces it.
+func keptNameHint(ctx context.Context, b backend.Backend, name string, err error) error {
+	if !errors.Is(err, backend.ErrExists) {
+		return err
+	}
+	if st, serr := b.Status(ctx, name); serr == nil && st.State == backend.StateSaved {
+		return fmt.Errorf("%w; %q is a kept VM with saved state, `backroom resume %s` continues it and `backroom down %s` deletes it and its saved state", err, name, name, name)
+	}
+	return err
 }
