@@ -39,7 +39,7 @@ Known limits: backroom ships no images (you build or import them); `cp` works on
 
 ## Verified on
 
-Each row is one guide on one host and guest. Only a pasted run of `scripts/verify-guides-windows.sh` (or a live run) moves a row off `not yet verified`. No Windows row is fully verified: each is `verified except:` the steps the script skips, with the reason.
+Each row is one guide on one host and guest. Only a pasted run of `scripts/verify-guides-windows.sh` (or a live run) moves a row off `not yet verified`. No Windows row is fully verified: each lists the steps the script skips, with the reason (`verified except:` when every other check passed, `partial:` with counts otherwise).
 
 | Guide | Host | Guest | Backend | Result | Date | backroom version |
 | --- | --- | --- | --- | --- | --- | --- |
