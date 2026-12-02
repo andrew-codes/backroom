@@ -34,7 +34,7 @@ Known limits: the image bundle comes from you (backroom ships none; the repo can
 
 ## On a Windows guest
 
-Partly verified live on a Windows guest on 2026-12-01 (see the Verified on table in `installable_skills/README.md`): `exec`, exit codes, `cp` both ways, a background process, `screenshot` and `input move` passed. The `input key` step failed because the check sent the bare modifier `shift`, which is not a key; it is fixed in the script and not rerun. `input type` and `input click` were not run. The Unix steps below (`sh -c`, `nohup ... &`, `runuser`, `grep`, `mount -t virtiofs`, `xcalc`) do not exist there. Use these instead:
+Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9457) on 2026-12-02, except: `input type` and `input click` were not run because they change the guest app. `exec`, exit codes, `cp` both ways, a background process, `screenshot`, `input move` and `input key` (`shift+home`; a bare modifier such as `shift` is not a key) passed. See the Verified on table in `installable_skills/README.md`. The Unix steps below (`sh -c`, `nohup ... &`, `runuser`, `grep`, `mount -t virtiofs`, `xcalc`) do not exist there. Use these instead:
 
 - Run a command: `backroom exec <name> -- cmd /c ver`, or `-- powershell -NoProfile -Command "..."`. The exit code is still the command's.
 - Launch in the background: `backroom exec <name> -- powershell -NoProfile -Command "Start-Process -WindowStyle Hidden <exe>"`, then read its log with `cmd /c type C:\path\app.log`.
