@@ -95,9 +95,10 @@ step() {
 	n=$((n + 1))
 	log=$work/$(printf '%02d' "$n").log
 	{ printf '$'; printf ' %s' "$@"; echo; } >"$log"
+	printf '.... %s (limit %ss)\n' "$desc" "${to:-$STEP_TIMEOUT}"
 	"$@" >>"$log" 2>&1
 	rc=$?
-	if [ "$rc" = 0 ]; then pass "$desc"; else timed_out "$rc" "$log"; fail "$desc" "$log"; return 1; fi
+	if [ "$rc" = 0 ]; then pass "$desc"; else timed_out "$rc" "$log"; fail "$desc" "$log"; hang_dump "$rc"; return 1; fi
 }
 # capture DESC CMD...: like step, and the output is left in $out.
 capture() {
@@ -105,6 +106,7 @@ capture() {
 	n=$((n + 1))
 	log=$work/$(printf '%02d' "$n").log
 	{ printf '$'; printf ' %s' "$@"; echo; } >"$log"
+	printf '.... %s (limit %ss)\n' "$desc" "${to:-$STEP_TIMEOUT}"
 	"$@" >"$work/out" 2>>"$log"
 	rc=$?
 	if [ "$rc" = 0 ]; then
@@ -116,6 +118,7 @@ capture() {
 		out=
 		timed_out "$rc" "$log"
 		fail "$desc" "$log"
+		hang_dump "$rc"
 		return 1
 	fi
 }
@@ -130,6 +133,22 @@ timeout_run() { # timeout_run SECONDS CMD...
 timed_out() { # timed_out RC LOG: note a killed call in the log
 	[ "$1" = 142 ] && echo "TIMED OUT: the command did not finish within ${to:-$STEP_TIMEOUT}s and was killed (STEP_TIMEOUT changes the limit)" >>"$2"
 	return 0
+}
+# hang_dump RC: after a call killed by its time limit, show what could tell why: UTM's
+# view of every backroom VM, the emulator processes, and a screenshot of each running
+# guest (a wedged guest often shows a kernel message on its console).
+hang_dump() {
+	[ "$1" = 142 ] || return 0
+	echo "---- the command hung: state of the VMs ----"
+	ps -ax -o pid,etime,command | grep -i '[q]emu.*backroom-' | cut -c1-400 | sed 's/^/  ps: /'
+	for v in "${ports}b" "$ports" "$branch" "$name"; do
+		if osa 'return name of virtual machines' 2>/dev/null | grep -q "backroom-$v"; then
+			dump_utm "$v"
+			png=$work/hang-$v-$n.png
+			if to=30 bk screenshot "$v" --file "$png" >/dev/null 2>&1; then echo "  screenshot of $v: $png (look for a kernel message)"; fi
+		fi
+	done
+	echo "----"
 }
 bk() { timeout_run "${to:-$STEP_TIMEOUT}" "$bin" -c "$cfg" "$@"; }
 
@@ -350,7 +369,8 @@ if [ "$snap_ok" = 1 ]; then
 	to=300
 	if step "up $name again" bk up "$name"; then
 		to=
-		step "write a marker after the snapshot" bk exec "$name" -- sh -c 'echo after > /var/tmp/bk-after && sync'
+		step "write a marker after the snapshot" bk exec "$name" -- sh -c 'echo after > /var/tmp/bk-after'
+		step "sync the guest disk" bk exec "$name" -- sync
 	else
 		to=
 		dump_utm "$name"

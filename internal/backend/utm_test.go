@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -264,6 +266,8 @@ type fakeUTMHost struct {
 	busy     map[int]bool
 	dialErr  error
 	dialedAt []int
+	// silent makes the guest agent never answer: the dial works, the guest says nothing.
+	silent bool
 }
 
 func (h *fakeUTMHost) FreePort() (int, error) {
@@ -276,6 +280,11 @@ func (h *fakeUTMHost) DialAgent(ctx context.Context, port int) (io.ReadWriteClos
 	h.dialedAt = append(h.dialedAt, port)
 	if h.dialErr != nil {
 		return nil, h.dialErr
+	}
+	if h.silent {
+		c, peer := net.Pipe()
+		go func() { _, _ = io.Copy(io.Discard, peer) }()
+		return c, nil
 	}
 	return agentDial(ctx, "")
 }
@@ -1223,5 +1232,42 @@ func TestUTMLeftoverDirectoryCanBeRemoved(t *testing.T) {
 	}
 	if _, err := os.Stat(b.vmDir("live")); err != nil {
 		t.Errorf("the directory of a listed vm was removed: %v", err)
+	}
+}
+
+// A guest whose agent does not answer must end a command with an error that
+// names the port, in utmAgentAnswer, not block it.
+func TestUTMSilentAgentEndsCommands(t *testing.T) {
+	ctx := context.Background()
+	b, _, host := newTestUTM(t)
+	if _, err := b.Create(ctx, utmSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	old := utmAgentAnswer
+	t.Cleanup(func() { utmAgentAnswer = old })
+	utmAgentAnswer = 50 * time.Millisecond
+	host.silent = true
+	rec, _, _ := b.load("web")
+	for name, run := range map[string]func() error{
+		"Exec": func() error { _, err := b.Exec(ctx, "web", ExecRequest{Command: []string{"true"}}); return err },
+		"ExecStream": func() error {
+			_, err := b.ExecStream(ctx, "web", ExecRequest{Command: []string{"true"}}, io.Discard, io.Discard)
+			return err
+		},
+		"Copy": func() error {
+			return b.Copy(ctx, "web", CopyRequest{HostPath: filepath.Join(t.TempDir(), "x"), GuestPath: "/x"})
+		},
+	} {
+		start := time.Now()
+		err := run()
+		if err == nil || !strings.Contains(err.Error(), "does not answer on 127.0.0.1:"+strconv.Itoa(rec.SerialPort)) {
+			t.Errorf("%s = %v", name, err)
+		}
+		if time.Since(start) > 2*time.Second {
+			t.Errorf("%s took %v", name, time.Since(start))
+		}
 	}
 }
