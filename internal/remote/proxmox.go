@@ -10,12 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -47,6 +49,17 @@ type Proxmox struct {
 	windowsNIC  string
 	hc          *http.Client
 
+	// reqTimeout bounds one control-plane call (a GET, or a POST that returns a
+	// task id). A node under load can take 15s or more to answer a storage
+	// status, so it is generous. It does not apply to the disk upload, which
+	// streams for as long as the disk takes, nor to waiting for a task, which
+	// polls with a fresh call each round.
+	reqTimeout time.Duration
+	// dialTimeout bounds connecting to the host, so an unreachable host fails
+	// fast even though a busy one may take reqTimeout to answer.
+	dialTimeout time.Duration
+	// visibleWait is how long Create waits for the new guest to be listed.
+	visibleWait time.Duration
 	// poll is the interval of task and state polling; keepalive the interval
 	// of the termproxy ping.
 	poll      time.Duration
@@ -57,6 +70,10 @@ type Proxmox struct {
 	settle      time.Duration
 	consoleWait time.Duration
 	dbg         *debugLog
+	// termMu guards lastTerm, the UPID of the latest termproxy task, which
+	// Diagnose reads the log of.
+	termMu   sync.Mutex
+	lastTerm string
 	// vncHold and vncTypePause override the key hold and typing pace of the
 	// display session when positive; tests shorten them.
 	vncHold, vncTypePause time.Duration
@@ -65,16 +82,26 @@ type Proxmox struct {
 var (
 	_ Host         = (*Proxmox)(nil)
 	_ GuestChecker = (*Proxmox)(nil)
+	_ Diagnoser    = (*Proxmox)(nil)
 )
 
 type proxmoxOption func(*Proxmox)
 
-func withFastPoll() proxmoxOption                 { return func(c *Proxmox) { c.poll = time.Millisecond } }
-func withKeepalive(d time.Duration) proxmoxOption { return func(c *Proxmox) { c.keepalive = d } }
-func withSettle(d time.Duration) proxmoxOption    { return func(c *Proxmox) { c.settle = d } }
+func withFastPoll() proxmoxOption                      { return func(c *Proxmox) { c.poll = time.Millisecond } }
+func withRequestTimeout(d time.Duration) proxmoxOption { return func(c *Proxmox) { c.reqTimeout = d } }
+func withDialTimeout(d time.Duration) proxmoxOption    { return func(c *Proxmox) { c.dialTimeout = d } }
+func withVisibleWait(d time.Duration) proxmoxOption    { return func(c *Proxmox) { c.visibleWait = d } }
+func withKeepalive(d time.Duration) proxmoxOption      { return func(c *Proxmox) { c.keepalive = d } }
+func withSettle(d time.Duration) proxmoxOption         { return func(c *Proxmox) { c.settle = d } }
 func withDebug(w io.Writer) proxmoxOption {
 	return func(c *Proxmox) { c.dbg = &debugLog{w: w} }
 }
+
+// DefaultRequestTimeout is how long one Proxmox control-plane call may take.
+const DefaultRequestTimeout = 2 * time.Minute
+
+// DefaultDialTimeout is how long connecting to the Proxmox host may take.
+const DefaultDialTimeout = 10 * time.Second
 
 // NewProxmox builds the host from a resolved profile. TLS is verified as the
 // profile says (system roots, CA_FILE, FINGERPRINT, or the explicit INSECURE).
@@ -109,7 +136,9 @@ func newProxmox(p Profile, src Source, opts ...proxmoxOption) (*Proxmox, error) 
 		bios:          p.Or(SetBIOS, "seabios"),
 		windowsDisk:   p.Or(SetWindowsDisk, DiskSATA),
 		windowsNIC:    p.Or(SetWindowsNIC, NICE1000E),
-		hc:            &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, Proxy: http.ProxyFromEnvironment, ExpectContinueTimeout: 3 * time.Second}},
+		reqTimeout:    DefaultRequestTimeout,
+		dialTimeout:   DefaultDialTimeout,
+		visibleWait:   defaultVisibleWait,
 		poll:          time.Second,
 		keepalive:     30 * time.Second,
 		settle:        400 * time.Millisecond,
@@ -119,6 +148,12 @@ func newProxmox(p Profile, src Source, opts ...proxmoxOption) (*Proxmox, error) 
 	for _, o := range opts {
 		o(c)
 	}
+	c.hc = &http.Client{Transport: &http.Transport{
+		TLSClientConfig:       cfg,
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: c.dialTimeout}).DialContext,
+		ExpectContinueTimeout: 3 * time.Second,
+	}}
 	return c, nil
 }
 
@@ -150,6 +185,8 @@ func (c *Proxmox) raw(ctx context.Context, method, path string, params url.Value
 			body = strings.NewReader(params.Encode())
 		}
 	}
+	ctx, cancel := context.WithTimeout(ctx, c.reqTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return nil, err
@@ -298,6 +335,9 @@ func (c *Proxmox) CheckGuest(ctx context.Context, guestOS, arch string) error {
 	if arch == ArchARM64 {
 		return fmt.Errorf("%w: Proxmox VE runs amd64 guests; run arm64 guests on a libvirt host", ErrUnsupported)
 	}
+	if err := c.checkTokenConsole(ctx); err != nil {
+		return err
+	}
 	if guestOS != OSWindows {
 		return nil
 	}
@@ -431,6 +471,9 @@ func (c *Proxmox) find(ctx context.Context, name string) (resource, error) {
 			found = append(found, r)
 		}
 	}
+	if len(found) == 0 {
+		found = c.findOnNode(ctx, name)
+	}
 	switch len(found) {
 	case 0:
 		return resource{}, fmt.Errorf("%w: %q", ErrNotFound, name)
@@ -438,6 +481,31 @@ func (c *Proxmox) find(ctx context.Context, name string) (resource, error) {
 		return found[0], nil
 	}
 	return resource{}, fmt.Errorf("%d guests are named %q on this host (a concurrent create raced); refusing to pick one, remove the extra by hand", len(found), name)
+}
+
+// findOnNode looks a guest up in the node's own VM list, which is read from the
+// VM configs and live state rather than from the cluster resource list, so it
+// shows a guest the resource list has not caught up with. It is best effort: a
+// failed call finds nothing.
+func (c *Proxmox) findOnNode(ctx context.Context, name string) []resource {
+	var vms []struct {
+		VMID     int    `json:"vmid"`
+		Name     string `json:"name"`
+		Status   string `json:"status"`
+		Tags     string `json:"tags"`
+		Template int    `json:"template"`
+	}
+	if err := c.get(ctx, c.nodePath("/qemu"), nil, &vms); err != nil {
+		return nil
+	}
+	var out []resource
+	for _, v := range vms {
+		r := resource{VMID: v.VMID, Name: v.Name, Node: c.node, Status: v.Status, Tags: v.Tags, Template: v.Template}
+		if _, ok := r.guest(); ok && r.Name == name {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (c *Proxmox) vmPath(vmid int, rest string) string {
@@ -474,7 +542,11 @@ func (c *Proxmox) waitTask(ctx context.Context, upid string) error {
 		if st.Status == "stopped" {
 			// "WARNINGS: n" is a task that did its work and logged n warnings.
 			if st.ExitStatus != "OK" && !strings.HasPrefix(st.ExitStatus, "WARNINGS") {
-				return fmt.Errorf("proxmox task %s failed: %s", upid, st.ExitStatus)
+				err := fmt.Errorf("proxmox task %s failed: %s", upid, st.ExitStatus)
+				if tail := c.taskLog(ctx, upid); tail != "" {
+					err = fmt.Errorf("%w (task log: %s)", err, tail)
+				}
+				return err
 			}
 			return nil
 		}
@@ -591,6 +663,11 @@ func (c *Proxmox) Create(ctx context.Context, spec CreateSpec) error {
 	if err != nil {
 		return err
 	}
+	// Fail before the disk is uploaded when the node cannot give the token the
+	// serial console the agent is reached through.
+	if err := c.checkTokenConsole(ctx); err != nil {
+		return err
+	}
 	if err := c.ensureImported(ctx, o); err != nil {
 		return err
 	}
@@ -603,13 +680,56 @@ func (c *Proxmox) Create(ctx context.Context, spec CreateSpec) error {
 	params.Set("description", claim)
 	if err := c.do(ctx, http.MethodPost, c.nodePath("/qemu"), params); err != nil {
 		c.cleanup(vmid, claim)
-		return fmt.Errorf("create guest %q: %w", spec.Name, err)
+		return fmt.Errorf("create guest %q (vmid %d): %w", spec.Name, vmid, err)
 	}
 	if err := c.growDisk(ctx, vmid, c.diskKey(spec), spec.DiskBytes); err != nil {
 		c.cleanup(vmid, claim)
-		return fmt.Errorf("grow disk of %q: %w", spec.Name, err)
+		return fmt.Errorf("resize disk %s of %q to %d bytes (vmid %d): %w", c.diskKey(spec), spec.Name, spec.DiskBytes, vmid, err)
+	}
+	if err := c.awaitVisible(ctx, spec.Name, vmid); err != nil {
+		c.cleanup(vmid, claim)
+		return err
 	}
 	return nil
+}
+
+// defaultVisibleWait is how long Create waits for a new guest to show up in
+// the listings the other commands find it by.
+const defaultVisibleWait = 30 * time.Second
+
+// awaitVisible waits until the guest vmid is found by name, as every later
+// command finds it. Proxmox publishes a new guest to its listings with a delay,
+// so it retries with a short backoff; when the guest never shows, the error
+// says whether it exists at all.
+func (c *Proxmox) awaitVisible(ctx context.Context, name string, vmid int) error {
+	deadline := time.Now().Add(c.visibleWait)
+	wait := c.poll
+	for {
+		r, err := c.find(ctx, name)
+		if err == nil {
+			if r.VMID != vmid {
+				return fmt.Errorf("created guest %q as vmid %d, but a guest of that name is vmid %d", name, vmid, r.VMID)
+			}
+			return nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("look up the new guest %q (vmid %d): %w", name, vmid, err)
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, 5*time.Second)
+	}
+	var cfg map[string]any
+	if err := c.get(ctx, c.vmPath(vmid, "/config"), nil, &cfg); err != nil {
+		return fmt.Errorf("create guest %q: the create task finished but vmid %d cannot be read (%w); the guest was not created or the token has no VM.Audit on /vms/%d", name, vmid, err, vmid)
+	}
+	return fmt.Errorf("create guest %q: vmid %d exists but is not listed with the backroom tags under node %q within %s: the token needs VM.Audit on /vms/%d, and the guest must keep its %q tag (its tags now: %q)", name, vmid, c.node, c.visibleWait, vmid, ManagedTag, cfg["tags"])
 }
 
 // diskKey is the config key of the guest's boot disk: scsi0 for a Linux guest,
@@ -725,11 +845,36 @@ func (c *Proxmox) diskSize(ctx context.Context, vmid int, key string) (uint64, e
 	return n, nil
 }
 
+// requireDisk fails when the VM config has no disk under key, naming the disks
+// it does have, so a resize never silently skips (or aims at) the wrong one.
+func (c *Proxmox) requireDisk(ctx context.Context, vmid int, key string) error {
+	var cfg map[string]any
+	if err := c.get(ctx, c.vmPath(vmid, "/config"), nil, &cfg); err != nil {
+		return err
+	}
+	if _, ok := cfg[key].(string); ok {
+		return nil
+	}
+	var have []string
+	for k, v := range cfg {
+		if str, ok := v.(string); ok && diskKeyRe.MatchString(k) && !strings.Contains(str, "media=cdrom") {
+			have = append(have, k)
+		}
+	}
+	sort.Strings(have)
+	return fmt.Errorf("vmid %d has no disk %q after the import (its disks: %s)", vmid, key, strings.Join(have, ", "))
+}
+
+var diskKeyRe = regexp.MustCompile(`^(scsi|sata|virtio|ide)\d+$`)
+
 // growDisk resizes the disk key to want bytes when that is larger than it is
 // now. A disk whose size the config does not state is left as imported.
 func (c *Proxmox) growDisk(ctx context.Context, vmid int, key string, want uint64) error {
 	if want == 0 {
 		return nil
+	}
+	if err := c.requireDisk(ctx, vmid, key); err != nil {
+		return err
 	}
 	cur, err := c.diskSize(ctx, vmid, key)
 	if err != nil || cur == 0 || want <= cur {
@@ -1010,4 +1155,52 @@ const ProxmoxKernelBootReason = "Proxmox boots a bare kernel only through the VM
 // KernelBoot implements KernelBooter: it never can.
 func (*Proxmox) KernelBoot() error {
 	return fmt.Errorf("proxmox cannot boot a bare kernel and initramfs: %s: %w", ProxmoxKernelBootReason, ErrUnsupported)
+}
+
+// secretKeys are VM options that can hold a secret; Diagnose leaves them out.
+var secretKeys = regexp.MustCompile(`(?i)pass|secret|key|token|sshkeys`)
+
+// Diagnose implements Diagnoser: the VM's configuration as Proxmox sees it
+// (what `qm config` prints), its state, and the last 20 lines of the log of the
+// latest termproxy task, which says why a console relay did not come up.
+func (c *Proxmox) Diagnose(ctx context.Context, name string) string {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	r, err := c.find(ctx, name)
+	if err != nil {
+		return fmt.Sprintf("proxmox: cannot find %q to describe it: %v", name, err)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "proxmox guest %q, vmid %d on node %q", name, r.VMID, c.node)
+	if st, err := c.state(ctx, r.VMID, name); err == nil {
+		fmt.Fprintf(&b, ", state %s", st)
+	}
+	b.WriteString("\nvm config as Proxmox sees it:\n")
+	var cfg map[string]any
+	if err := c.get(ctx, c.vmPath(r.VMID, "/config"), nil, &cfg); err != nil {
+		fmt.Fprintf(&b, "  (cannot read it: %v)\n", err)
+	} else {
+		keys := make([]string, 0, len(cfg))
+		for k := range cfg {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if secretKeys.MatchString(k) {
+				continue
+			}
+			fmt.Fprintf(&b, "  %s: %v\n", k, cfg[k])
+		}
+	}
+	c.termMu.Lock()
+	upid := c.lastTerm
+	c.termMu.Unlock()
+	if upid == "" {
+		b.WriteString("no console relay (termproxy) was started\n")
+	} else if tail := c.taskLogTail(ctx, upid, 20); tail == "" {
+		fmt.Fprintf(&b, "termproxy task %s: no log lines\n", upid)
+	} else {
+		fmt.Fprintf(&b, "termproxy task %s, last log lines:\n  %s\n", upid, strings.ReplaceAll(tail, "; ", "\n  "))
+	}
+	return strings.TrimRight(b.String(), "\n")
 }

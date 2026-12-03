@@ -11,9 +11,12 @@ import (
 	"github.com/andrew-codes/backroom/internal/remote"
 )
 
-// remoteTimeout bounds the one round trip to a hypervisor; a lab host that does
-// not answer must not hang `doctor`.
-const remoteTimeout = 20 * time.Second
+// remoteTimeout bounds the whole look at a hypervisor, which is several calls
+// (version, node, three storages, the guest list); a lab host that does not
+// answer must not hang `doctor`. A busy Proxmox node can take 15s for one
+// storage status, so each call has its own limit in the driver and this is
+// only the backstop over all of them.
+const remoteTimeout = 3 * time.Minute
 
 // RemoteProbe is what the host found when it looked at one remote kind: the
 // settings, then the control plane they point at. It never holds a secret.

@@ -51,9 +51,14 @@ type fakeVM struct {
 	// lag is a VM the node's statistics daemon has not published yet: the
 	// resource list shows it with a status of unknown and no name, as PVE does
 	// for about ten seconds after a VM appears. fakePVE.statd ends it.
-	lag   bool
-	snaps []fakeSnap
-	cfg   map[string]string
+	lag bool
+	// hidden is a guest the cluster resource list does not show at all (it
+	// lags more than a round); the node's own VM list does.
+	hidden bool
+	// unlisted is a guest no listing shows, as for a token without VM.Audit.
+	unlisted bool
+	snaps    []fakeSnap
+	cfg      map[string]string
 }
 
 // fakePVE is a stateful in-memory stand-in for the parts of the PVE API the
@@ -99,7 +104,11 @@ type fakePVE struct {
 	garbageLogin       bool     // answer the login with something other than OK
 	termLog            []string
 	cloneKeepsName     bool
-	cloneUnreadable    bool // the first config read of a claimed clone fails, once
+	hideNew, unlistNew bool   // new guests are hidden from the resource list, or from every list
+	resizeTask         bool   // resize answers with a task id, as PVE 8 does
+	diskKeyOverride    string // the disk key a new guest gets instead of the one asked for
+	noVncTicket        bool   // an older node: termproxy cannot authenticate an API token
+	cloneUnreadable    bool   // the first config read of a claimed clone fails, once
 }
 
 func newFakePVE(t *testing.T) *fakePVE {
@@ -191,12 +200,26 @@ func (f *fakePVE) serve(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{"uptime": 1})
 	case p == "/api2/json/nodes/pve1/capabilities/qemu/machines":
 		reply(w, f.machines)
+	case p == "/api2/json/access/vncticket":
+		if f.noVncTicket {
+			fail(w, http.StatusNotImplemented, "Method 'POST /access/vncticket' not implemented")
+			return
+		}
+		fail(w, http.StatusBadRequest, "Parameter verification failed.")
 	case p == "/api2/json/cluster/nextid":
 		reply(w, strconv.Itoa(f.nextID))
 	case p == "/api2/json/cluster/resources":
 		f.resources(w)
 	case p == "/api2/json/nodes/pve1/qemu" && r.Method == http.MethodPost:
 		f.createVM(w, r)
+	case p == "/api2/json/nodes/pve1/qemu":
+		var out []map[string]any
+		for _, v := range f.vms {
+			if !v.unlisted {
+				out = append(out, map[string]any{"vmid": v.id, "name": v.name, "status": v.status, "tags": v.tags, "template": b2i(v.template)})
+			}
+		}
+		reply(w, out)
 	case storRe.MatchString(p):
 		f.storage(w, r, storRe.FindStringSubmatch(p))
 	case taskRe.MatchString(p):
@@ -219,6 +242,9 @@ func (f *fakePVE) serve(w http.ResponseWriter, r *http.Request) {
 func (f *fakePVE) resources(w http.ResponseWriter) {
 	out := []map[string]any{{"id": "node/pve1", "type": "node", "node": "pve1"}}
 	for _, v := range f.vms {
+		if v.hidden || v.unlisted {
+			continue
+		}
 		e := map[string]any{
 			"id": fmt.Sprintf("qemu/%d", v.id), "type": "qemu", "vmid": v.id, "name": v.name,
 			"node": v.node, "status": v.status, "tags": v.tags, "template": b2i(v.template),
@@ -436,13 +462,16 @@ func (f *fakePVE) createVM(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	id, _ := strconv.Atoi(r.PostForm.Get("vmid"))
-	vm := f.add(&fakeVM{id: id, name: r.PostForm.Get("name"), tags: r.PostForm.Get("tags"), lag: true})
+	vm := f.add(&fakeVM{id: id, name: r.PostForm.Get("name"), tags: r.PostForm.Get("tags"), lag: true, hidden: f.hideNew, unlisted: f.unlistNew})
 	vm.cfg["description"] = r.PostForm.Get("description")
 	key := "scsi0"
 	for _, k := range []string{"sata0", "virtio0"} {
 		if r.PostForm.Get(k) != "" {
 			key = k
 		}
+	}
+	if f.diskKeyOverride != "" {
+		key = f.diskKeyOverride
 	}
 	vm.cfg[key] = "local-lvm:vm-" + strconv.Itoa(id) + "-disk-0,size=" + f.diskSize
 	f.nextID = id + 1
@@ -486,6 +515,10 @@ func (f *fakePVE) vmCall(w http.ResponseWriter, r *http.Request, id int, rest st
 	case rest == "/resize":
 		k := r.PostForm.Get("disk")
 		vm.cfg[k] = strings.Split(vm.cfg[k], ",")[0] + ",size=" + r.PostForm.Get("size")
+		if f.resizeTask {
+			reply(w, f.upid("qmresize", id))
+			return
+		}
 		reply(w, nil)
 	case rest == "/status/current":
 		reply(w, map[string]string{"status": vm.status})
@@ -1666,5 +1699,253 @@ func TestProxmoxDeleteGuestByVMID(t *testing.T) {
 		if err := c.DeleteGuest(ctx, Guest{Name: "twin", ID: id}); err == nil || errors.Is(err, ErrNotFound) {
 			t.Errorf("id %q = %v, want a plain error", id, err)
 		}
+	}
+}
+
+// A busy node answers each control-plane call slowly. The calls of one Check
+// add up to more than the limit of one call, which must not matter: each call
+// has its own limit.
+func TestProxmoxSlowControlPlane(t *testing.T) {
+	const delay = 150 * time.Millisecond
+	var served int
+	var mu sync.Mutex
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(delay)
+		mu.Lock()
+		served++
+		mu.Unlock()
+		switch {
+		case strings.Contains(r.URL.Path, "/storage/"):
+			_, _ = io.WriteString(w, `{"data":{"content":"images,import","type":"dir"}}`)
+		default:
+			_, _ = io.WriteString(w, `{"data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	f := &fakePVE{srv: srv}
+	c, err := newProxmox(pveProfile(f, nil), srcFor(f), withFastPoll(), withRequestTimeout(4*delay))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatalf("Check on a slow node: %v", err)
+	}
+	mu.Lock()
+	n := served
+	mu.Unlock()
+	if took := time.Since(start); took < 4*delay || n < 5 {
+		t.Fatalf("Check took %v over %d calls; the test needs more total time than one call's limit (%v)", took, n, 4*delay)
+	}
+
+	// One call slower than its own limit still fails, with the deadline named.
+	slow, err := newProxmox(pveProfile(f, nil), srcFor(f), withFastPoll(), withRequestTimeout(delay/3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := slow.Check(context.Background()); err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
+		t.Fatalf("a call over its limit: %v", err)
+	}
+}
+
+// A create task that fails on the node says which step failed, carries the
+// task's UPID and the tail of its log, and leaves no half-made guest.
+func TestProxmoxCreateTaskFailureNamesStepUPIDAndLog(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	f.failOps["qmcreate"] = "ERROR: import failed: qemu-img: error while writing"
+	f.termLog = []string{"importing disk 'scsi0'", "qemu-img: error while writing at byte 1048576: No space left on device", "TASK ERROR: import failed"}
+	err := c.Create(context.Background(), testSpec(t, "failing"))
+	if err == nil {
+		t.Fatal("a failed create task was accepted")
+	}
+	for _, want := range []string{`create guest "failing"`, "vmid 100", "UPID:pve1:", ":qmcreate:", "import failed", "No space left on device"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	if len(f.vms) != 0 {
+		t.Errorf("a failed create left %d guest(s): %+v", len(f.vms), f.vms)
+	}
+}
+
+// The cluster resource list may not show a new guest for a while; the guest is
+// still found, through the node's own list, and Create succeeds.
+func TestProxmoxCreateSurvivesLaggingResourceList(t *testing.T) {
+	f := newFakePVE(t)
+	f.hideNew = true
+	c := newTestHost(t, f, nil)
+	mustCreate(t, c, "lagging")
+	g, err := c.Get(context.Background(), "lagging")
+	if err != nil || g.Labels.Owner != "ci" {
+		t.Fatalf("Get after create = %+v, %v", g, err)
+	}
+}
+
+// A guest that no listing ever shows is not left behind: Create removes it by
+// the vmid it allocated and says why.
+func TestProxmoxCreateGuestNeverListed(t *testing.T) {
+	f := newFakePVE(t)
+	f.unlistNew = true
+	c, err := newProxmox(pveProfile(f, nil), srcFor(f), withFastPoll(), withVisibleWait(30*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.Create(context.Background(), testSpec(t, "ghost"))
+	if err == nil {
+		t.Fatal("an unlisted guest was accepted")
+	}
+	for _, want := range []string{`"ghost"`, "vmid 100", "VM.Audit", "/vms/100"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	if len(f.vms) != 0 {
+		t.Errorf("the unlisted guest was not removed by vmid: %+v", f.vms)
+	}
+}
+
+// A resize that Proxmox accepts and then fails as a task reports the step, the
+// UPID and the task log, and the half-made guest is removed by its vmid.
+func TestProxmoxResizeTaskFailure(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	f.diskSize = "1G"
+	f.failOps["qmresize"] = "ERROR: resize failed"
+	f.termLog = []string{"TASK ERROR: lvresize: thin pool is full"}
+	f.resizeTask = true
+	err := c.Create(context.Background(), testSpec(t, "growfail"))
+	if err == nil {
+		t.Fatal("a failed resize task was accepted")
+	}
+	for _, want := range []string{"resize disk scsi0", `"growfail"`, "vmid 100", "UPID:pve1:", ":qmresize:", "thin pool is full"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	if len(f.vms) != 0 {
+		t.Errorf("guest left after a failed resize task: %+v", f.vms)
+	}
+}
+
+// A VM whose imported disk is not under the key the driver resizes is an
+// error naming the disks it has, not a silent skip, and nothing is left behind.
+func TestProxmoxResizeWrongDiskKey(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	f.diskKeyOverride = "virtio0"
+	err := c.Create(context.Background(), testSpec(t, "wrongkey"))
+	if err == nil {
+		t.Fatal("a missing disk key was accepted")
+	}
+	for _, want := range []string{`no disk "scsi0"`, "virtio0", "vmid 100"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	if len(f.vms) != 0 {
+		t.Errorf("guest left: %+v", f.vms)
+	}
+}
+
+// An unreachable host fails within the dial timeout, not the much longer
+// per-request limit that a slow but reachable node is allowed.
+func TestProxmoxUnreachableHostFailsAtDialTimeout(t *testing.T) {
+	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+		t.Setenv(k, "")
+	}
+	f := newFakePVE(t)
+	p := pveProfile(f, map[string]string{SetURL: "https://10.255.255.1:8006"})
+	c, err := newProxmox(p, srcFor(f), withDialTimeout(200*time.Millisecond), withRequestTimeout(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := c.Check(context.Background()); err == nil {
+		t.Fatal("Check on an unreachable host succeeded")
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("unreachable host took %v; want about the 200ms dial timeout, not the 1m request timeout", took)
+	}
+}
+
+// Diagnose prints the VM's config as Proxmox holds it, sorted and without
+// anything that may be a secret, and the tail of the latest termproxy task log.
+func TestProxmoxDiagnose(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	vm := f.add(&fakeVM{name: "diag", tags: "backroom", status: "running"})
+	vm.cfg["serial0"] = "socket"
+	vm.cfg["vga"] = "std"
+	vm.cfg["cipassword"] = "hunter2-do-not-print"
+	for i := range 30 {
+		f.termLog = append(f.termLog, fmt.Sprintf("log line %02d", i))
+	}
+	got := c.Diagnose(context.Background(), "diag")
+	if !strings.Contains(got, "no console relay") {
+		t.Errorf("before any relay: %s", got)
+	}
+	c.lastTerm = "UPID:pve1:00000001:00000001:00000001:vncproxy:100:root@pam!bk:"
+	got = c.Diagnose(context.Background(), "diag")
+	for _, want := range []string{`vmid 100`, "state running", "serial0: socket", "vga: std", "log line 29", "log line 10", c.lastTerm} {
+		if !strings.Contains(got, want) {
+			t.Errorf("diagnosis lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "hunter2") || strings.Contains(got, testSecret) {
+		t.Errorf("the diagnosis leaks a secret:\n%s", got)
+	}
+	if strings.Contains(got, "log line 09") {
+		t.Errorf("more than the last 20 log lines:\n%s", got)
+	}
+}
+
+// A node whose termproxy cannot authenticate an API token (no
+// /access/vncticket endpoint) is refused before the disk is uploaded, by
+// doctor's guest check and by Create, with the reason and what to do.
+func TestProxmoxNodeWithoutTokenConsole(t *testing.T) {
+	f := newFakePVE(t)
+	f.noVncTicket = true
+	c := newTestHost(t, f, nil)
+	ctx := context.Background()
+	err := c.CheckGuest(ctx, "linux", "amd64")
+	if err == nil {
+		t.Fatal("CheckGuest accepted a node that cannot give a token the console")
+	}
+	for _, want := range []string{"termproxy rejected the API token", "/access/vncticket", "never takes a password"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("CheckGuest error lacks %q: %v", want, err)
+		}
+	}
+	uploads := f.uploads
+	if err := c.Create(ctx, testSpec(t, "nope")); err == nil || !strings.Contains(err.Error(), "/access/vncticket") {
+		t.Fatalf("Create = %v", err)
+	}
+	if f.uploads != uploads || len(f.vms) != 0 {
+		t.Errorf("Create went on (uploads %d -> %d, guests %d)", uploads, f.uploads, len(f.vms))
+	}
+	// A node that has the endpoint is fine.
+	f.noVncTicket = false
+	if err := c.CheckGuest(ctx, "linux", "amd64"); err != nil {
+		t.Errorf("CheckGuest on a node with the endpoint: %v", err)
+	}
+}
+
+// When termproxy logs that it rejected the login, the error says why a token
+// cannot open the console, even if the relay only went quiet.
+func TestProxmoxTermproxyRejectsToken(t *testing.T) {
+	f := newFakePVE(t)
+	c := newTestHost(t, f, nil)
+	mustCreate(t, c, "tok")
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/termproxy") {
+			reply(w, map[string]any{"port": 5900, "ticket": "PVEVNC:ticket+/=", "user": "someone-else", "upid": "UPID:pve1:00000001:00000001:00000001:vncproxy:100:root@pam!bk:"})
+			return
+		}
+		f.serve(w, r)
+	})
+	_, err := c.DialAgent(context.Background(), "tok")
+	if err == nil || !strings.Contains(err.Error(), "authentication request failed") || !strings.Contains(err.Error(), "termproxy rejected the API token") {
+		t.Fatalf("DialAgent = %v", err)
 	}
 }
