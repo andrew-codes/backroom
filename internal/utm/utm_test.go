@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -26,6 +27,60 @@ func (f *fakeRunner) Run(_ context.Context, script string) (string, error) {
 }
 
 func (f *fakeRunner) last() string { return f.scripts[len(f.scripts)-1] }
+
+// A command parameter named like the by-name specifier ("named") must not
+// follow an unparenthesised specifier: osascript reads both as the parameter
+// and fails with "specified more than once" (-2750).
+func TestCreateSnapshotNameOnce(t *testing.T) {
+	r := &fakeRunner{}
+	if err := (Client{R: r}).CreateSnapshot(context.Background(), "vm", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(r.last(), " named "); got != 2 {
+		t.Fatalf("%d 'named' words in the script, want the specifier's and the parameter's:\n%s", got, r.last())
+	}
+	if !strings.Contains(r.last(), `create snapshot (virtual machine named "vm") named "s1"`) {
+		t.Errorf("the specifier is not parenthesised:\n%s", r.last())
+	}
+	for name, run := range map[string]func() error{
+		"restore": func() error { return (Client{R: r}).RestoreSnapshot(context.Background(), "vm", "s1") },
+		"delete":  func() error { return (Client{R: r}).DeleteSnapshot(context.Background(), "vm", "s1") },
+	} {
+		if err := run(); err != nil {
+			t.Fatal(err)
+		}
+		// restore and delete name the snapshot with the by-name specifier only.
+		if got := strings.Count(r.last(), " named "); got != 1 {
+			t.Errorf("%s: %d 'named' words, want 1:\n%s", name, got, r.last())
+		}
+	}
+}
+
+func TestBundlePath(t *testing.T) {
+	r := &fakeRunner{out: "/Users/x/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-a.utm/\n"}
+	got, err := (Client{R: r}).BundlePath(context.Background(), "backroom-a")
+	if err != nil || got != "/Users/x/Library/Containers/com.utmapp.UTM/Data/Documents/backroom-a.utm/" {
+		t.Errorf("BundlePath = %q, %v", got, err)
+	}
+	if want := `return POSIX path of (file of virtual machine named "backroom-a")`; !strings.Contains(r.last(), want) {
+		t.Errorf("script lacks %q:\n%s", want, r.last())
+	}
+	r.err = errors.New("boom")
+	if _, err := (Client{R: r}).BundlePath(context.Background(), "x"); err == nil {
+		t.Error("error not returned")
+	}
+}
+
+func TestNormalizeStatus(t *testing.T) {
+	for in, want := range map[string]string{
+		"started": "started", " stopped\n": "stopped", "\u00abconstant ****StSc\u00bb": "started",
+		"\u00abconstant ****StSa\u00bb": "stopped", "\u00abconstant ****XxXx\u00bb": "\u00abconstant ****XxXx\u00bb", "": "",
+	} {
+		if got := normalizeStatus(in); got != want {
+			t.Errorf("normalizeStatus(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
 
 func TestQuote(t *testing.T) {
 	tests := map[string]string{
@@ -89,7 +144,7 @@ func TestCreateScript(t *testing.T) {
 		`make new virtual machine with properties {backend:qemu, configuration:{name:"backroom-we\"b"`,
 		`architecture:"aarch64", memory:2048, cpu cores:4, hypervisor:true, uefi:true`,
 		`drives:{{removable:false, source:(POSIX file "/img/disk.qcow2")}}`,
-		`serial ports:{{interface:tcp, port:40123}}`,
+		`«class SrPt»:{{interface:tcp, port:40123}}`,
 		`displays:{{hardware:"virtio-ramfb"}}`,
 		`network interfaces:{{mode:shared}}`,
 		`return id of vm`,
@@ -127,18 +182,18 @@ func TestSimpleScripts(t *testing.T) {
 		want []string
 	}{
 		{"grow", func(c Client) error { return c.GrowDisk(ctx, "vm", 8192) },
-			[]string{`set vm to virtual machine named "vm"`, `guest size:8192`, `update configuration of vm with config`}},
+			[]string{`set vm to virtual machine named "vm"`, `drives:{{id:i, guest size:8192}}`, `update configuration of vm with {drives`}},
 		{"serial", func(c Client) error { return c.SetSerialPort(ctx, "vm", 40001) },
-			[]string{`set port of sp to 40001`, `item 1 of serial ports of config`, `update configuration of vm with config`}},
+			[]string{`«class SrPt»:{{index:0, interface:tcp, port:40001}}`, `update configuration of vm with {`}},
 		{"clear forwards", func(c Client) error { return c.ClearPortForwards(ctx, "vm") },
-			[]string{`set item 1 of network interfaces of config to {mode:shared}`, `update configuration of vm with config`}},
+			[]string{`network interfaces:{{index:0, mode:shared, port forwards:{}}}`, `update configuration of vm with {`}},
 		{"start", func(c Client) error { return c.Start(ctx, "vm") }, []string{`start virtual machine named "vm"`}},
 		{"stop", func(c Client) error { return c.Stop(ctx, "vm", StopForce) }, []string{`stop virtual machine named "vm" by force`}},
 		{"delete", func(c Client) error { return c.Delete(ctx, "vm") }, []string{`delete virtual machine named "vm"`}},
 		{"duplicate", func(c Client) error { return c.Duplicate(ctx, "a", "b") },
 			[]string{`duplicate virtual machine named "a" with properties {configuration:{name:"b"}}`}},
 		{"snapshot", func(c Client) error { return c.CreateSnapshot(ctx, "vm", "s1") },
-			[]string{`create snapshot virtual machine named "vm" named "s1"`}},
+			[]string{`create snapshot (virtual machine named "vm") named "s1"`}},
 		{"restore", func(c Client) error { return c.RestoreSnapshot(ctx, "vm", "s1") },
 			[]string{`restore (snapshot "s1" of virtual machine named "vm")`}},
 		{"delete snapshot", func(c Client) error { return c.DeleteSnapshot(ctx, "vm", "s1") },
@@ -321,4 +376,78 @@ func equalInts(a, b []int) bool {
 		}
 	}
 	return true
+}
+
+// TestRecordKeysMatchDictionary pins every record key the driver writes to
+// the property names of UTM's scripting dictionary (testdata/sdef-terms.txt)
+// and rejects a key that compiles to something else: a plain word equal to
+// the plural of a class (such as "serial ports", the class "serial port")
+// is read as that class, not as the property.
+func TestRecordKeysMatchDictionary(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "sdef-terms.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	props := map[string]string{"backend": "", "configuration": ""} // of make, not of a configuration
+	classPlurals := map[string]bool{}
+	codes := map[string]bool{}
+	// A Windows checkout may have CRLF line ends.
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimRight(line, "\r")
+		kind, rest, ok := strings.Cut(line, " ")
+		if !ok || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Split(rest, "|")
+		switch kind {
+		case "record":
+			props[f[1]] = f[2]
+			codes[f[2]] = true
+		case "class":
+			classPlurals[f[0]+"s"] = true
+		}
+	}
+	if props["drives"] != "DrVs" || !classPlurals["serial ports"] {
+		t.Fatalf("testdata is not the dictionary: %v %v", props["drives"], classPlurals)
+	}
+
+	quoted := regexp.MustCompile(`"(\\.|[^"\\])*"`)
+	label := regexp.MustCompile(`[{,]\s*([a-z][a-z ]*[a-z]|«class [A-Za-z]{4}»)\s*:`)
+	ctx := context.Background()
+	r := &fakeRunner{out: "id\n"}
+	c := Client{R: r}
+	_, _ = c.Create(ctx, Machine{Name: "n", Arch: "aarch64", CPUs: 1, MemoryMiB: 512, Disk: "/d", SerialPort: 1, Display: "virtio-ramfb",
+		Ports: []PortForward{{Protocol: "tcp", Host: 1, Guest: 2}}})
+	_, _ = c.Create(ctx, Machine{Name: "n", Arch: "x86_64", Disk: "/d", SerialPort: 1})
+	_ = c.GrowDisk(ctx, "n", 1)
+	_ = c.SetSerialPort(ctx, "n", 1)
+	_ = c.ClearPortForwards(ctx, "n")
+	_ = c.Duplicate(ctx, "a", "b")
+	if len(r.scripts) != 6 {
+		t.Fatalf("%d scripts", len(r.scripts))
+	}
+	seen := map[string]bool{}
+	for _, s := range r.scripts {
+		for _, m := range label.FindAllStringSubmatch(quoted.ReplaceAllString(s, `""`), -1) {
+			k := m[1]
+			seen[k] = true
+			if code, ok := strings.CutPrefix(k, "«class "); ok {
+				if !codes[strings.TrimSuffix(code, "»")] {
+					t.Errorf("record key %s is not a property code of the dictionary", k)
+				}
+				continue
+			}
+			if _, ok := props[k]; !ok {
+				t.Errorf("record key %q is not a property of the dictionary", k)
+			}
+			if classPlurals[k] {
+				t.Errorf("record key %q is the plural of a class and compiles to the class: write it by code", k)
+			}
+		}
+	}
+	for _, k := range []string{"drives", "«class SrPt»", "displays", "network interfaces", "port forwards", "guest size", "index"} {
+		if !seen[k] {
+			t.Errorf("key %q never checked: the scan missed it (saw %v)", k, seen)
+		}
+	}
 }

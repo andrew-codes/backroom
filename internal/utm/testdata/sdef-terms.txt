@@ -1,0 +1,70 @@
+# Generated from UTM's scripting dictionary (Scripting/UTM.sdef, UTM v5.0.9).
+# record <record-type>|<property>|<code>: a property of a configuration record.
+# class <class>|<code>: a class; its plural is also a term, so a record label equal
+# to the plural of a class compiles to the class code instead of the property.
+record qemu configuration|name|pnam
+record qemu configuration|icon|IcOn
+record qemu configuration|notes|NoTe
+record qemu configuration|architecture|ArCh
+record qemu configuration|machine|MaCh
+record qemu configuration|memory|MeMy
+record qemu configuration|cpu cores|CpUc
+record qemu configuration|hypervisor|HyPr
+record qemu configuration|uefi|UeFi
+record qemu configuration|debug log|DbLg
+record qemu configuration|rng device|RnGd
+record qemu configuration|balloon device|BlNd
+record qemu configuration|tpm|TpMd
+record qemu configuration|tso|TsOr
+record qemu configuration|rtc local time|RtLt
+record qemu configuration|ps2 controller|Ps2C
+record qemu configuration|directory share mode|DrSm
+record qemu configuration|drives|DrVs
+record qemu configuration|network interfaces|NtIf
+record qemu configuration|serial ports|SrPt
+record qemu configuration|displays|DiPs
+record qemu configuration|sound devices|SnDs
+record qemu configuration|qemu additional arguments|QeAd
+record qemu drive configuration|id|ID  
+record qemu drive configuration|removable|ReMv
+record qemu drive configuration|interface|InTf
+record qemu drive configuration|host size|HoSz
+record qemu drive configuration|guest size|GuSz
+record qemu drive configuration|raw|RaAw
+record qemu drive configuration|source|SrCe
+record qemu network configuration|index|pidx
+record qemu network configuration|hardware|HaWe
+record qemu network configuration|mode|MoDe
+record qemu network configuration|address|AdDr
+record qemu network configuration|host interface|HoIf
+record qemu network configuration|port forwards|PtFw
+record qemu network configuration|vlan guest address|VgAd
+record qemu network configuration|vlan guest address ipv6|Vga6
+record qemu network configuration|vlan dhcp start address|VdSt
+record qemu network configuration|vlan dhcp end address|VdEn
+record qemu network configuration|isolate from host|IsFh
+record qemu port forward|protocol|PrTl
+record qemu port forward|host address|HoAd
+record qemu port forward|host port|HoPo
+record qemu port forward|guest address|GuAd
+record qemu port forward|guest port|GuPo
+record qemu serial configuration|index|pidx
+record qemu serial configuration|hardware|HaWe
+record qemu serial configuration|interface|InTf
+record qemu serial configuration|port|PoRt
+record qemu display configuration|index|pidx
+record qemu display configuration|hardware|HaWe
+record qemu display configuration|dynamic resolution|DyRe
+record qemu display configuration|native resolution|NaRe
+record qemu display configuration|upscaling filter|UpFi
+record qemu display configuration|downscaling filter|DoFi
+record qemu sound configuration|index|pidx
+record qemu sound configuration|hardware|HaWe
+record qemu argument|argument string|ArSt
+record qemu argument|file urls|FlUr
+class virtual machine|UTMv
+class snapshot|SnAp
+class serial port|SeRi
+class guest file|GuFi
+class guest process|GuPr
+class usb device|UsBd

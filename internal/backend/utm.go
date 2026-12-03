@@ -36,6 +36,7 @@ type utmControl interface {
 	Start(ctx context.Context, name string) error
 	Stop(ctx context.Context, name, method string) error
 	Delete(ctx context.Context, name string) error
+	BundlePath(ctx context.Context, name string) (string, error)
 	Duplicate(ctx context.Context, src, dst string) error
 	Snapshots(ctx context.Context, name string) ([]utm.Snapshot, error)
 	CreateSnapshot(ctx context.Context, vm, name string) error
@@ -90,6 +91,15 @@ var (
 	utmStartTimeout = 90 * time.Second
 	utmStopGrace    = 20 * time.Second
 	utmPoll         = 500 * time.Millisecond
+	// utmAgentAnswer is how long a command waits for the guest agent to answer
+	// a ping before it gives up. A started guest answers at once, so a silence
+	// is a guest whose agent is not running or not on the port backroom dials.
+	utmAgentAnswer = 60 * time.Second
+	// utmStablePings answers in a row, utmStableGap apart, are what `up` waits
+	// for after the first one: a guest that answers once and then reboots or
+	// restarts its agent (after a restore, or a power-off) is not up yet.
+	utmStablePings = 3
+	utmStableGap   = time.Second
 )
 
 var utmNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -271,19 +281,32 @@ func (b *utmBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, err
 	}
 
+	// UTM grows qcow2 drives only. A raw image is refused a larger disk the
+	// user asked for, but the default disk size is no request: it is applied to
+	// every definition that omits resources.disk, so a raw image keeps its size.
+	growDisk := uint64(c.Resources.Disk) > virt
+	if growDisk && manifest.DiskFormat != "qcow2" {
+		if uint64(c.Resources.Disk) != uint64(config.DefaultDisk) {
+			return VM{}, fmt.Errorf("%w: UTM grows qcow2 drives only; resources.disk (%d MiB) is larger than this image's raw disk (%d MiB)", ErrNotSupported,
+				uint64(c.Resources.Disk)/uint64(config.MiB), virt/uint64(config.MiB))
+		}
+		growDisk = false
+	}
+
 	host := utm.HostName(c.Name)
-	if _, err := b.ctl.Get(ctx, host); err == nil {
-		return VM{}, fmt.Errorf("%w: %q", ErrExists, c.Name)
-	} else if !errors.Is(err, utm.ErrNotFound) {
+	if err := b.requireFreeName(ctx, c.Name); err != nil {
 		return VM{}, err
 	}
 	dir := b.vmDir(c.Name)
+	if err := b.clearLeftovers(c.Name); err != nil {
+		return VM{}, err
+	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return VM{}, err
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return VM{}, fmt.Errorf("%w: %q", ErrExists, c.Name)
+			return VM{}, fmt.Errorf("%w: %q (backroom's state directory %s exists)", ErrExists, c.Name, dir)
 		}
 		return VM{}, err
 	}
@@ -311,7 +334,7 @@ func (b *utmBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 			_ = b.ctl.Delete(context.WithoutCancel(ctx), host)
 		}
 	}()
-	if want := uint64(c.Resources.Disk); want > virt {
+	if want := uint64(c.Resources.Disk); growDisk {
 		if err := b.ctl.GrowDisk(ctx, host, (want+uint64(config.MiB)-1)/uint64(config.MiB)); err != nil {
 			return VM{}, fmt.Errorf("size the disk: %w", err)
 		}
@@ -351,7 +374,7 @@ func utmForwards(ports []config.Port) []utm.PortForward {
 func (b *utmBackend) utmStatus(ctx context.Context, id string) (utm.Info, error) {
 	info, err := b.ctl.Get(ctx, utm.HostName(id))
 	if errors.Is(err, utm.ErrNotFound) {
-		return utm.Info{}, fmt.Errorf("%w: %q is not in UTM any more", ErrNotFound, id)
+		return utm.Info{}, fmt.Errorf("%w: %q is not in UTM any more (remove backroom's leftover record with: backroom down %s)", ErrNotFound, id, id)
 	}
 	return info, err
 }
@@ -360,6 +383,25 @@ func (b *utmBackend) agentClient(rec *utmRecord) agent.Client {
 	return agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
 		return b.host.DialAgent(ctx, rec.SerialPort)
 	}}
+}
+
+// requireAgent is requireRunning plus a ping of the guest agent under
+// utmAgentAnswer, so a guest that does not answer ends a command with an error
+// naming the port instead of blocking it on a silent serial connection.
+func (b *utmBackend) requireAgent(ctx context.Context, id string) (*utmRecord, error) {
+	rec, _, err := b.requireRunning(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	pctx, cancel := context.WithTimeout(ctx, utmAgentAnswer)
+	defer cancel()
+	if err := b.agentClient(rec).Ping(pctx); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("the guest agent of %q does not answer on 127.0.0.1:%d within %s: %w (UTM reports the VM started; the agent must run on the guest's first serial port, and backroom down %s then up starts it again)", id, rec.SerialPort, utmAgentAnswer, err, id)
+	}
+	return rec, nil
 }
 
 // requireRunning loads the VM and checks UTM reports it started.
@@ -447,11 +489,46 @@ func (b *utmBackend) Start(ctx context.Context, id string) error {
 	if err := client.WaitReady(ctx, bootTimeout()); err != nil {
 		return fail(fmt.Errorf("guest did not become ready: %w (the image must run backroom-agent on its first serial port)", err))
 	}
+	if err := waitStableAgent(ctx, client, bootTimeout()); err != nil {
+		return fail(fmt.Errorf("guest answered, then stopped answering: %w (a guest that restarts its agent or reboots after boot is not up yet; port 127.0.0.1:%d)", err, rec.SerialPort))
+	}
 	if err := b.setup(ctx, rec, dir, client, manifest); err != nil {
 		return fail(err)
 	}
 	rec.State = StateRunning
 	return Booted(b.save(dir, rec))
+}
+
+// waitStableAgent waits until the agent has answered utmStablePings pings in a
+// row, utmStableGap apart. An answer followed by silence starts the count over,
+// until timeout.
+func waitStableAgent(ctx context.Context, c agent.Client, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ok := 0
+	var last error
+	for ok < utmStablePings {
+		pctx, pcancel := context.WithTimeout(ctx, 5*time.Second)
+		err := c.Ping(pctx)
+		pcancel()
+		if err == nil {
+			ok++
+		} else {
+			ok, last = 0, err
+		}
+		if ok >= utmStablePings {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			if last == nil {
+				last = ctx.Err()
+			}
+			return last
+		case <-time.After(utmStableGap):
+		}
+	}
+	return nil
 }
 
 // setup copies the copy mounts in on the first boot and runs the provision
@@ -535,7 +612,9 @@ func (b *utmBackend) StopGraceful(ctx context.Context, id string, grace time.Dur
 
 // Delete stops the VM if needed and removes it from UTM and from backroom.
 func (b *utmBackend) Delete(ctx context.Context, id string) error {
-	if _, _, err := b.load(id); err != nil {
+	if _, _, err := b.load(id); errors.Is(err, ErrNotFound) && b.leftover(ctx, id) {
+		return b.clearLeftovers(id)
+	} else if err != nil {
 		return err
 	}
 	host := utm.HostName(id)
@@ -554,7 +633,7 @@ func (b *utmBackend) Delete(ctx context.Context, id string) error {
 
 // Exec runs a command in the guest through the agent and waits for it.
 func (b *utmBackend) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
-	rec, _, err := b.requireRunning(ctx, id)
+	rec, err := b.requireAgent(ctx, id)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -570,7 +649,7 @@ func (b *utmBackend) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 
 // ExecStream runs a command in the guest through the agent and streams its output.
 func (b *utmBackend) ExecStream(ctx context.Context, id string, req ExecRequest, stdout, stderr io.Writer) (int, error) {
-	rec, _, err := b.requireRunning(ctx, id)
+	rec, err := b.requireAgent(ctx, id)
 	if err != nil {
 		return 0, err
 	}
@@ -582,7 +661,7 @@ func (b *utmBackend) ExecStream(ctx context.Context, id string, req ExecRequest,
 
 // Copy copies a file or directory between host and a running guest through the agent.
 func (b *utmBackend) Copy(ctx context.Context, id string, req CopyRequest) error {
-	rec, _, err := b.requireRunning(ctx, id)
+	rec, err := b.requireAgent(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -711,18 +790,19 @@ func (b *utmBackend) Clone(ctx context.Context, id, name string) (VM, error) {
 		return VM{}, fmt.Errorf("invalid vm name %q", name)
 	}
 	dst := utm.HostName(name)
-	if _, err := b.ctl.Get(ctx, dst); err == nil {
-		return VM{}, fmt.Errorf("%w: %q", ErrExists, name)
-	} else if !errors.Is(err, utm.ErrNotFound) {
+	if err := b.requireFreeName(ctx, name); err != nil {
 		return VM{}, err
 	}
 	dir := b.vmDir(name)
+	if err := b.clearLeftovers(name); err != nil {
+		return VM{}, err
+	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return VM{}, err
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return VM{}, fmt.Errorf("%w: %q", ErrExists, name)
+			return VM{}, fmt.Errorf("%w: %q (backroom's state directory %s exists)", ErrExists, name, dir)
 		}
 		return VM{}, err
 	}
@@ -773,10 +853,19 @@ func (b *utmBackend) Resume(context.Context, string) error {
 // Status reports the VM's state as UTM sees it.
 func (b *utmBackend) Status(ctx context.Context, id string) (Status, error) {
 	rec, dir, err := b.load(id)
+	if errors.Is(err, ErrNotFound) && b.leftover(ctx, id) {
+		return Status{VM: VM{ID: id, Name: id}, State: StateUnknown}, nil
+	}
 	if err != nil {
 		return Status{}, err
 	}
 	info, err := b.utmStatus(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		// UTM lost the VM (deleted in its window, or an interrupted run): the
+		// record is still here, so report it, as the router finds a VM by its
+		// status and `down` must be able to reach it to remove the record.
+		return Status{VM: VM{ID: rec.ID, Name: rec.ID}, State: StateUnknown}, nil
+	}
 	if err != nil {
 		return Status{}, err
 	}
@@ -827,6 +916,11 @@ func (b *utmBackend) List(ctx context.Context) ([]Status, error) {
 		}
 		rec, dir, err := b.load(e.Name())
 		if errors.Is(err, ErrNotFound) {
+			// A directory without a record and without a VM in UTM is what an
+			// interrupted create leaves: list it so it can be removed.
+			if _, ok := byName[utm.HostName(e.Name())]; !ok && utmNamePattern.MatchString(e.Name()) {
+				out = append(out, Status{VM: VM{ID: e.Name(), Name: e.Name()}, State: StateUnknown})
+			}
 			continue
 		}
 		if err != nil {
@@ -834,6 +928,7 @@ func (b *utmBackend) List(ctx context.Context) ([]Status, error) {
 		}
 		info, ok := byName[utm.HostName(rec.ID)]
 		if !ok {
+			out = append(out, Status{VM: VM{ID: rec.ID, Name: rec.ID}, State: StateUnknown})
 			continue
 		}
 		st, err := b.statusOf(dir, rec, info)
@@ -853,12 +948,121 @@ func (b *utmBackend) Screenshot(ctx context.Context, id string) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	png := filepath.Join(dir, "screen.png")
-	defer func() { _ = os.Remove(png) }()
-	if err := b.ctl.CaptureScreen(ctx, utm.HostName(id), png); err != nil {
-		return nil, err
+	host := utm.HostName(id)
+	// UTM is a sandboxed app: it may be unable to write into the state
+	// directory, in which case the capture goes to a path inside UTM's own
+	// container, which it can always write and the user can read.
+	targets := []string{filepath.Join(dir, "screen.png")}
+	if d := utmCaptureFallbackDir(); d != "" {
+		targets = append(targets, filepath.Join(d, "backroom-"+id+"-screen.png"))
 	}
-	return os.ReadFile(png) //nolint:gosec // inside the vm dir
+	var errs []error
+	for _, png := range targets {
+		_ = os.Remove(png)
+		err := b.ctl.CaptureScreen(ctx, host, png)
+		if err == nil {
+			data, rerr := os.ReadFile(png) //nolint:gosec // a path chosen above
+			_ = os.Remove(png)
+			if rerr == nil {
+				return data, nil
+			}
+			err = fmt.Errorf("UTM reported success but %s is unreadable: %w", png, rerr)
+		}
+		errs = append(errs, err)
+	}
+	return nil, errors.Join(errs...)
+}
+
+// utmDocumentsDir is UTM's library, where it keeps one backroom-<name>.utm
+// bundle per VM. UTM is sandboxed, so the library is inside its container.
+// Empty when UTM has none. A variable so tests can set it.
+var utmDocumentsDir = func() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, "Library", "Containers", "com.utmapp.UTM", "Data", "Documents")
+}
+
+// requireFreeName returns nil when UTM has no VM backroom-<name>. A listed VM
+// is ErrExists, except a ghost: UTM 5 can keep listing a VM whose package was
+// deleted outside UTM, and it cannot be reused. For a ghost (UTM's own path of
+// its package does not exist) a delete through UTM's scripting is tried; if
+// UTM refuses, the error names the ghost and how to clear it.
+func (b *utmBackend) requireFreeName(ctx context.Context, name string) error {
+	host := utm.HostName(name)
+	_, err := b.ctl.Get(ctx, host)
+	if errors.Is(err, utm.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	exists := fmt.Errorf("%w: %q (UTM lists a virtual machine named %s)", ErrExists, name, host)
+	path, perr := b.ctl.BundlePath(ctx, host)
+	if perr != nil || path == "" {
+		return exists
+	}
+	if _, serr := os.Stat(path); serr == nil || !errors.Is(serr, os.ErrNotExist) {
+		return exists
+	}
+	derr := b.ctl.Delete(ctx, host)
+	if _, gerr := b.ctl.Get(ctx, host); errors.Is(gerr, utm.ErrNotFound) {
+		return nil
+	}
+	reason := "UTM kept it"
+	if derr != nil {
+		reason = derr.Error()
+	}
+	return fmt.Errorf("%w: %q: UTM lists %s but its package %s is gone (a ghost entry); deleting it through UTM failed (%s); quit UTM, then reopen it and delete %s in its window, or choose another name (see docs/backends/utm.md, Clean up by hand)",
+		ErrExists, name, host, path, reason, host)
+}
+
+// leftover reports whether backroom has a state directory for id that has no
+// record while UTM has no VM of that name: what an interrupted create leaves.
+func (b *utmBackend) leftover(ctx context.Context, id string) bool {
+	if !utmNamePattern.MatchString(id) {
+		return false
+	}
+	if st, err := os.Stat(b.vmDir(id)); err != nil || !st.IsDir() {
+		return false
+	}
+	_, err := b.ctl.Get(ctx, utm.HostName(id))
+	return errors.Is(err, utm.ErrNotFound)
+}
+
+// clearLeftovers removes what an interrupted create or a VM deleted inside UTM
+// left behind for a name UTM does not list: backroom's own directory for it
+// (an interrupted run can leave it without a record, which no command could
+// remove) and UTM's orphaned bundle backroom-<name>.utm. The caller has
+// checked that UTM has no VM of that name.
+func (b *utmBackend) clearLeftovers(name string) error {
+	if err := os.RemoveAll(b.vmDir(name)); err != nil {
+		return fmt.Errorf("remove the leftover state of %q: %w", name, err)
+	}
+	if d := utmDocumentsDir(); d != "" {
+		bundle := filepath.Join(d, utm.HostName(name)+".utm")
+		if err := os.RemoveAll(bundle); err != nil {
+			return fmt.Errorf("remove UTM's orphaned bundle %s (delete it by hand): %w", bundle, err)
+		}
+	}
+	return nil
+}
+
+// utmCaptureFallbackDir is the directory inside UTM's sandbox container where
+// a capture can be written when the state directory is out of its reach; empty
+// when UTM is not sandboxed (no container). A variable so tests can set it.
+var utmCaptureFallbackDir = func() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	d := filepath.Join(home, "Library", "Containers", "com.utmapp.UTM", "Data", "tmp")
+	if st, err := os.Stat(filepath.Dir(d)); err != nil || !st.IsDir() {
+		return ""
+	}
+	_ = os.MkdirAll(d, 0o700)
+	return d
 }
 
 // utmTypeChunk is how many key presses go to UTM in one script.

@@ -35,4 +35,4 @@ Versus the native `vz` driver (decision 0009, 0010): `vz` owns the Virtualizatio
 
 ## Open until verified on a real UTM
 
-AppleScript details taken from the dictionary and cheat sheet but never executed: the display hardware names (`virtio-vga`, `virtio-ramfb`), the serial port edit used by `SetSerialPort`, drive growth through `update configuration`, whether `capture screen` can write into the state directory under UTM's sandbox, and the status text of `status of v as text`. The verification steps are in `docs/backends/utm.md`.
+Still never executed against a real UTM: the display hardware names (`virtio-vga`, `virtio-ramfb`), the serial port, NIC and drive edits in `internal/utm` (written as partial `update configuration` records that name one list element by index, since UTM drops list elements the record does not name), status normalisation (`normalizeStatus` maps raw `StSa`-style constants), and where `capture screen` can write under UTM's sandbox (`Screenshot` tries the state directory, then UTM's container). The captain runs `scripts/verify-utm.sh` on a Mac with UTM 5+ and reports on issue 103; the steps are in `docs/backends/utm.md`.

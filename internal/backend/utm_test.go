@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +38,8 @@ type fakeUTMVM struct {
 	serial int
 	m      utm.Machine
 	disk   uint64
+	// bundle is the path UTM reports for the VM's package; empty means it reports none.
+	bundle string
 }
 
 func newFakeUTM() *fakeUTM { return &fakeUTM{vms: map[string]*fakeUTMVM{}, fail: map[string]error{}} }
@@ -78,6 +82,18 @@ func (f *fakeUTM) List(context.Context) ([]utm.Info, error) {
 		out = append(out, utm.Info{ID: "id-" + n, Name: n, Status: v.status})
 	}
 	return out, nil
+}
+
+// BundlePath is where the fake keeps the package of a VM: ghosts name a path
+// that does not exist.
+func (f *fakeUTM) BundlePath(_ context.Context, name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	vm, err := f.do("bundlepath", name)
+	if err != nil {
+		return "", err
+	}
+	return vm.bundle, nil
 }
 
 func (f *fakeUTM) Get(ctx context.Context, name string) (utm.Info, error) {
@@ -264,6 +280,11 @@ type fakeUTMHost struct {
 	busy     map[int]bool
 	dialErr  error
 	dialedAt []int
+	// answers, when positive, is how many dials reach the guest agent; later ones
+	// connect to a guest that says nothing. Zero means every dial is answered.
+	answers int
+	// silent makes the guest agent never answer: the dial works, the guest says nothing.
+	silent bool
 }
 
 func (h *fakeUTMHost) FreePort() (int, error) {
@@ -277,6 +298,18 @@ func (h *fakeUTMHost) DialAgent(ctx context.Context, port int) (io.ReadWriteClos
 	if h.dialErr != nil {
 		return nil, h.dialErr
 	}
+	if h.answers > 0 {
+		h.answers--
+		if h.answers == 0 {
+			h.silent = true
+		}
+		return agentDial(ctx, "")
+	}
+	if h.silent {
+		c, peer := net.Pipe()
+		go func() { _, _ = io.Copy(io.Discard, peer) }()
+		return c, nil
+	}
 	return agentDial(ctx, "")
 }
 
@@ -286,7 +319,17 @@ func newTestUTM(t *testing.T) (*utmBackend, *fakeUTM, *fakeUTMHost) {
 	host := &fakeUTMHost{arch: "arm64", busy: map[int]bool{}}
 	oldPoll, oldStart, oldGrace := utmPoll, utmStartTimeout, utmStopGrace
 	utmPoll, utmStartTimeout, utmStopGrace = 5*time.Millisecond, 2*time.Second, 100*time.Millisecond
-	t.Cleanup(func() { utmPoll, utmStartTimeout, utmStopGrace = oldPoll, oldStart, oldGrace })
+	oldGap := utmStableGap
+	utmStableGap = time.Millisecond
+	// Never touch the real UTM library of the machine running the tests.
+	oldDocs := utmDocumentsDir
+	docs := t.TempDir()
+	utmDocumentsDir = func() string { return docs }
+	t.Cleanup(func() {
+		utmPoll, utmStartTimeout, utmStopGrace = oldPoll, oldStart, oldGrace
+		utmStableGap = oldGap
+		utmDocumentsDir = oldDocs
+	})
 	return newUTM(t.TempDir(), utmFake, host), utmFake, host
 }
 
@@ -380,6 +423,9 @@ func TestUTMCreateRejects(t *testing.T) {
 		{"windows", func(s *CreateSpec) {
 			s.ImagePath = utmImage(t, `{"schema":1,"arch":"arm64","os":"windows","disk":"disk.qcow2","disk_format":"qcow2"}`, 1<<30)
 		}},
+		{"grow raw", func(s *CreateSpec) {
+			s.ImagePath = utmImage(t, `{"schema":1,"arch":"arm64","disk":"disk.qcow2","disk_format":"raw"}`, 1<<30)
+		}},
 		{"network none", func(s *CreateSpec) { s.Config.Network.Mode = config.NetworkNone }},
 		{"share mount", func(s *CreateSpec) {
 			s.Config.Mounts = []config.Mount{{Source: t.TempDir(), Target: "/work"}}
@@ -444,15 +490,6 @@ func TestUTMCreateFailuresCleanUp(t *testing.T) {
 			}
 		})
 	}
-	t.Run("stale state dir", func(t *testing.T) {
-		b, _, _ := newTestUTM(t)
-		if err := os.MkdirAll(b.vmDir("web"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := b.Create(ctx, utmSpec(t, "web")); !errors.Is(err, ErrExists) {
-			t.Errorf("Create = %v", err)
-		}
-	})
 }
 
 func TestUTMLifecycle(t *testing.T) {
@@ -600,17 +637,25 @@ func TestUTMStartFailures(t *testing.T) {
 		b, f, _ := newTestUTM(t)
 		_, _ = b.Create(ctx, utmSpec(t, "web"))
 		delete(f.vms, "backroom-web")
-		if _, err := b.Status(ctx, "web"); !errors.Is(err, ErrNotFound) {
-			t.Errorf("Status = %v", err)
+		// The record is still here: it is reported, so the router finds the VM
+		// and `down` can remove it.
+		if st, err := b.Status(ctx, "web"); err != nil || st.State != StateUnknown || st.VM.Name != "web" {
+			t.Errorf("Status = %+v, %v", st, err)
 		}
-		if err := b.Start(ctx, "web"); !errors.Is(err, ErrNotFound) {
+		if err := b.Start(ctx, "web"); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "backroom down web") {
 			t.Errorf("Start = %v", err)
 		}
-		if l, err := b.List(ctx); err != nil || len(l) != 0 {
+		if l, err := b.List(ctx); err != nil || len(l) != 1 || l[0].State != StateUnknown {
 			t.Errorf("List = %v, %v", l, err)
 		}
 		if err := b.Delete(ctx, "web"); err != nil {
 			t.Errorf("Delete of a lost vm: %v", err)
+		}
+		if _, err := b.Status(ctx, "web"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Status after Delete = %v", err)
+		}
+		if l, err := b.List(ctx); err != nil || len(l) != 0 {
+			t.Errorf("List after Delete = %v, %v", l, err)
 		}
 	})
 }
@@ -822,8 +867,13 @@ func TestUTMClone(t *testing.T) {
 	if err := os.MkdirAll(b.vmDir("taken"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// A directory with no record, and no VM in UTM, is the leftover of an
+	// interrupted run: it is cleared, not an obstacle.
+	if _, err := b.Clone(ctx, "web", "taken"); err != nil {
+		t.Errorf("Clone onto a leftover directory = %v", err)
+	}
 	if _, err := b.Clone(ctx, "web", "taken"); !errors.Is(err, ErrExists) {
-		t.Errorf("Clone onto stale state = %v", err)
+		t.Errorf("Clone onto a live vm = %v", err)
 	}
 }
 
@@ -954,11 +1004,11 @@ func TestUTMListSorted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A stray file and a foreign directory are ignored.
+	// A stray file is ignored; a directory without a record is listed as unknown.
 	_ = os.WriteFile(filepath.Join(paths.UTM(b.home), "note"), nil, 0o600)
 	_ = os.MkdirAll(filepath.Join(paths.UTM(b.home), "junk"), 0o700)
 	l, err := b.List(ctx)
-	if err != nil || len(l) != 2 || l[0].VM.Name != "alpha" || l[1].VM.Name != "zed" {
+	if err != nil || len(l) != 3 || l[0].VM.Name != "alpha" || l[1].VM.Name != "junk" || l[1].State != StateUnknown || l[2].VM.Name != "zed" {
 		t.Errorf("List = %+v, %v", l, err)
 	}
 }
@@ -1058,5 +1108,368 @@ func TestSystemUTMHost(t *testing.T) {
 	_ = conn.Close()
 	if h.Arch() != runtime.GOARCH {
 		t.Error("Arch")
+	}
+}
+
+// capFailFirst makes UTM fail a capture into any path under dir, like a
+// sandboxed UTM that cannot write there.
+type capFailFirst struct {
+	*fakeUTM
+	dir string
+}
+
+func (c capFailFirst) CaptureScreen(ctx context.Context, name, path string) error {
+	if strings.HasPrefix(path, c.dir) {
+		return errors.New("operation not permitted")
+	}
+	return c.fakeUTM.CaptureScreen(ctx, name, path)
+}
+
+func TestUTMScreenshotFallsBackToUTMContainer(t *testing.T) {
+	ctx := context.Background()
+	b, f, _ := newTestUTM(t)
+	_, _ = b.Create(ctx, utmSpec(t, "web"))
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	fallback := t.TempDir()
+	old := utmCaptureFallbackDir
+	t.Cleanup(func() { utmCaptureFallbackDir = old })
+	utmCaptureFallbackDir = func() string { return fallback }
+	b.ctl = capFailFirst{f, b.vmDir("web")}
+	png, err := b.Screenshot(ctx, "web")
+	if err != nil || !bytes.HasPrefix(png, []byte("\x89PNG")) {
+		t.Fatalf("Screenshot = %q, %v", png, err)
+	}
+	if left, _ := os.ReadDir(fallback); len(left) != 0 {
+		t.Errorf("capture left behind: %v", left)
+	}
+	// Every target failing reports every error.
+	utmCaptureFallbackDir = func() string { return filepath.Join(b.vmDir("web"), "x") }
+	if _, err := b.Screenshot(ctx, "web"); err == nil || !strings.Contains(err.Error(), "operation not permitted") {
+		t.Errorf("Screenshot = %v", err)
+	}
+}
+
+// The default disk size is applied to every definition that omits
+// resources.disk, so it must not make a raw image unusable; a size the user
+// set is still refused.
+func TestUTMRawImageDefaultDiskIsNoGrowth(t *testing.T) {
+	ctx := context.Background()
+	b, f, _ := newTestUTM(t)
+	spec := utmSpec(t, "web")
+	spec.ImagePath = utmImage(t, `{"schema":1,"arch":"arm64","disk":"disk.qcow2","disk_format":"raw"}`, 1<<30)
+	spec.Config.Resources.Disk = config.DefaultDisk
+	if _, err := b.Create(ctx, spec); err != nil {
+		t.Fatalf("Create with the default disk on a raw image = %v", err)
+	}
+	if got := f.vms["backroom-web"].disk; got != 0 {
+		t.Errorf("raw disk grown to %d MiB, want no growth", got)
+	}
+
+	spec.Config.Name = "big"
+	spec.Config.Resources.Disk = config.DefaultDisk + config.GiB
+	if _, err := b.Create(ctx, spec); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("Create with an explicit larger disk on a raw image = %v, want ErrNotSupported", err)
+	}
+	if f.vms["backroom-big"] != nil {
+		t.Error("a vm was created in utm for the refused definition")
+	}
+}
+
+// An interrupted `up` leaves backroom's directory for the VM without a record,
+// and UTM an orphaned backroom-<name>.utm bundle it does not list. Neither may
+// make the next create fail with "already exists".
+func TestUTMCreateClearsLeftovers(t *testing.T) {
+	ctx := context.Background()
+	b, f, _ := newTestUTM(t)
+	if err := os.MkdirAll(b.vmDir("web"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.vmDir("web"), "screen.png"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(utmDocumentsDir(), "backroom-web.utm")
+	if err := os.MkdirAll(filepath.Join(bundle, "Data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(utmDocumentsDir(), "backroom-other.utm")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Create(ctx, utmSpec(t, "web")); err != nil {
+		t.Fatalf("Create over leftovers = %v", err)
+	}
+	if f.vms["backroom-web"] == nil {
+		t.Error("no vm in utm")
+	}
+	if _, err := os.Stat(bundle); err == nil {
+		t.Error("the orphaned UTM bundle was kept")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("another VM's bundle was touched: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(b.vmDir("web"), "screen.png")); err == nil {
+		t.Error("the old state was kept")
+	}
+	// A VM that UTM lists is never replaced.
+	if _, err := b.Create(ctx, utmSpec(t, "web")); !errors.Is(err, ErrExists) {
+		t.Errorf("second Create = %v, want ErrExists", err)
+	}
+	if st, err := b.Status(ctx, "web"); err != nil || st.State != StateCreated {
+		t.Errorf("the live VM was damaged: %+v, %v", st, err)
+	}
+}
+
+// The leftover of an interrupted create (a state directory with no record, no VM
+// in UTM) can be seen with status and ls and removed with down.
+func TestUTMLeftoverDirectoryCanBeRemoved(t *testing.T) {
+	ctx := context.Background()
+	b, f, _ := newTestUTM(t)
+	if err := os.MkdirAll(b.vmDir("web"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := b.Status(ctx, "web"); err != nil || st.State != StateUnknown || st.VM.Name != "web" {
+		t.Errorf("Status = %+v, %v", st, err)
+	}
+	if l, err := b.List(ctx); err != nil || len(l) != 1 || l[0].State != StateUnknown || l[0].VM.Name != "web" {
+		t.Errorf("List = %+v, %v", l, err)
+	}
+	if err := b.Delete(ctx, "web"); err != nil {
+		t.Fatalf("Delete = %v", err)
+	}
+	if _, err := os.Stat(b.vmDir("web")); err == nil {
+		t.Error("the leftover directory is still there")
+	}
+	if _, err := b.Status(ctx, "web"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Status after Delete = %v", err)
+	}
+	// A directory of a VM UTM does list is not a leftover: no record means no VM here.
+	if _, err := b.Create(ctx, utmSpec(t, "live")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(b.vmDir("live"), "vm.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Status(ctx, "live"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Status of a listed vm without a record = %v, want ErrNotFound", err)
+	}
+	if err := b.Delete(ctx, "live"); !errors.Is(err, ErrNotFound) || f.vms["backroom-live"] == nil {
+		t.Errorf("Delete removed or touched a listed vm: %v", err)
+	}
+	if _, err := os.Stat(b.vmDir("live")); err != nil {
+		t.Errorf("the directory of a listed vm was removed: %v", err)
+	}
+}
+
+// A guest whose agent does not answer must end a command with an error that
+// names the port, in utmAgentAnswer, not block it.
+func TestUTMSilentAgentEndsCommands(t *testing.T) {
+	ctx := context.Background()
+	b, _, host := newTestUTM(t)
+	if _, err := b.Create(ctx, utmSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	old := utmAgentAnswer
+	t.Cleanup(func() { utmAgentAnswer = old })
+	utmAgentAnswer = 50 * time.Millisecond
+	host.silent = true
+	rec, _, _ := b.load("web")
+	for name, run := range map[string]func() error{
+		"Exec": func() error { _, err := b.Exec(ctx, "web", ExecRequest{Command: []string{"true"}}); return err },
+		"ExecStream": func() error {
+			_, err := b.ExecStream(ctx, "web", ExecRequest{Command: []string{"true"}}, io.Discard, io.Discard)
+			return err
+		},
+		"Copy": func() error {
+			return b.Copy(ctx, "web", CopyRequest{HostPath: filepath.Join(t.TempDir(), "x"), GuestPath: "/x"})
+		},
+	} {
+		start := time.Now()
+		err := run()
+		if err == nil || !strings.Contains(err.Error(), "does not answer on 127.0.0.1:"+strconv.Itoa(rec.SerialPort)) {
+			t.Errorf("%s = %v", name, err)
+		}
+		if time.Since(start) > 2*time.Second {
+			t.Errorf("%s took %v", name, time.Since(start))
+		}
+	}
+}
+
+// capNoFile reports a capture as done without writing the file.
+type capNoFile struct{ *fakeUTM }
+
+func (capNoFile) CaptureScreen(context.Context, string, string) error { return nil }
+
+// A capture UTM says it saved but that cannot be read is an error naming the file.
+func TestUTMScreenshotUnreadableCapture(t *testing.T) {
+	ctx := context.Background()
+	b, f, _ := newTestUTM(t)
+	_, _ = b.Create(ctx, utmSpec(t, "web"))
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	old := utmCaptureFallbackDir
+	t.Cleanup(func() { utmCaptureFallbackDir = old })
+	utmCaptureFallbackDir = func() string { return "" }
+	b.ctl = capNoFile{f}
+	if _, err := b.Screenshot(ctx, "web"); err == nil || !strings.Contains(err.Error(), "unreadable") {
+		t.Errorf("Screenshot = %v, want an unreadable-capture error", err)
+	}
+}
+
+// A leftover that cannot be removed stops Create and Clone before they touch UTM.
+func TestUTMLeftoverThatCannotBeRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory mode bits do not block removal on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root can remove anything")
+	}
+	ctx := context.Background()
+	b, f, _ := newTestUTM(t)
+	if _, err := b.Create(ctx, utmSpec(t, "src")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"web", "copy"} {
+		sub := filepath.Join(b.vmDir(name), "sub")
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sub, "f"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(sub, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(sub, 0o700) })
+	}
+	if _, err := b.Create(ctx, utmSpec(t, "web")); err == nil || !strings.Contains(err.Error(), "leftover state") {
+		t.Errorf("Create = %v", err)
+	}
+	if _, err := b.Clone(ctx, "src", "copy"); err == nil || !strings.Contains(err.Error(), "leftover state") {
+		t.Errorf("Clone = %v", err)
+	}
+	if f.vms["backroom-web"] != nil || f.vms["backroom-copy"] != nil {
+		t.Error("a VM was made in UTM despite the leftover")
+	}
+}
+
+// The default library and capture directories are inside UTM's sandbox container.
+func TestUTMDefaultDirectories(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	container := filepath.Join(home, "Library", "Containers", "com.utmapp.UTM", "Data")
+	if got, want := utmDocumentsDir(), filepath.Join(container, "Documents"); got != want {
+		t.Errorf("utmDocumentsDir = %q, want %q", got, want)
+	}
+	if got := utmCaptureFallbackDir(); got != "" {
+		t.Errorf("without a container utmCaptureFallbackDir = %q, want empty", got)
+	}
+	if err := os.MkdirAll(container, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(container, "tmp")
+	if got := utmCaptureFallbackDir(); got != want {
+		t.Errorf("utmCaptureFallbackDir = %q, want %q", got, want)
+	}
+	if st, err := os.Stat(want); err != nil || !st.IsDir() {
+		t.Errorf("the capture directory was not made: %v", err)
+	}
+}
+
+// UTM 5 can keep listing a VM whose package was deleted (a ghost). It is not a
+// VM to refuse the name for: it is deleted through UTM when UTM allows, and
+// named in the error when it does not. A listed VM with its package is never
+// touched.
+func TestUTMGhostEntry(t *testing.T) {
+	ctx := context.Background()
+	t.Run("deleted and reused", func(t *testing.T) {
+		b, f, _ := newTestUTM(t)
+		f.vms["backroom-web"] = &fakeUTMVM{status: utm.StatusStopped, bundle: filepath.Join(t.TempDir(), "gone.utm")}
+		if _, err := b.Create(ctx, utmSpec(t, "web")); err != nil {
+			t.Fatalf("Create over a ghost = %v", err)
+		}
+		if f.vms["backroom-web"].bundle != "" || f.vms["backroom-web"].m.Name != "backroom-web" {
+			t.Errorf("the ghost was not replaced: %+v", f.vms["backroom-web"])
+		}
+	})
+	t.Run("utm refuses to delete it", func(t *testing.T) {
+		b, f, _ := newTestUTM(t)
+		gone := filepath.Join(t.TempDir(), "backroom-web.utm")
+		f.vms["backroom-web"] = &fakeUTMVM{status: utm.StatusStopped, bundle: gone}
+		f.fail["delete"] = errors.New("its files are gone")
+		_, err := b.Create(ctx, utmSpec(t, "web"))
+		if !errors.Is(err, ErrExists) || !strings.Contains(err.Error(), "ghost entry") || !strings.Contains(err.Error(), gone) || !strings.Contains(err.Error(), "its files are gone") {
+			t.Errorf("Create = %v", err)
+		}
+		if _, err := os.Stat(b.vmDir("web")); err == nil {
+			t.Error("state left behind")
+		}
+	})
+	t.Run("a listed vm with its package is kept", func(t *testing.T) {
+		b, f, _ := newTestUTM(t)
+		pkg := filepath.Join(t.TempDir(), "backroom-web.utm")
+		if err := os.MkdirAll(pkg, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f.vms["backroom-web"] = &fakeUTMVM{status: utm.StatusStopped, bundle: pkg}
+		if _, err := b.Create(ctx, utmSpec(t, "web")); !errors.Is(err, ErrExists) || strings.Contains(err.Error(), "ghost") {
+			t.Errorf("Create = %v", err)
+		}
+		if f.vms["backroom-web"] == nil {
+			t.Error("a live VM was deleted")
+		}
+	})
+	t.Run("no path reported", func(t *testing.T) {
+		b, f, _ := newTestUTM(t)
+		f.vms["backroom-web"] = &fakeUTMVM{status: utm.StatusStopped}
+		if _, err := b.Create(ctx, utmSpec(t, "web")); !errors.Is(err, ErrExists) {
+			t.Errorf("Create = %v", err)
+		}
+		if f.vms["backroom-web"] == nil {
+			t.Error("a VM with an unknown package was deleted")
+		}
+	})
+}
+
+// An agent that answers once and then goes quiet (a guest that reboots or
+// restarts its agent after boot) must not make `up` report success.
+func TestUTMUpWaitsForAStableAgent(t *testing.T) {
+	ctx := context.Background()
+	b, _, host := newTestUTM(t)
+	if _, err := b.Create(ctx, utmSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvBootTimeout, "300ms")
+	host.answers = 1 // the first ping is answered, every later one is not
+	err := b.Start(ctx, "web")
+	if err == nil || !strings.Contains(err.Error(), "answered, then stopped answering") {
+		t.Fatalf("Start = %v", err)
+	}
+	if st, _ := b.Status(ctx, "web"); st.State == StateRunning {
+		t.Errorf("the VM is reported running: %+v", st)
+	}
+	// An agent that keeps answering passes.
+	host.answers, host.silent = 0, false
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Errorf("Start with a steady agent = %v", err)
+	}
+}
+
+// Pause and Resume are not supported by the utm driver: a caller must get
+// ErrNotSupported, not a silent no-op.
+func TestUTMPauseResumeNotSupported(t *testing.T) {
+	b, _, _ := newTestUTM(t)
+	ctx := context.Background()
+	if err := b.Pause(ctx, "web"); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("Pause = %v, want ErrNotSupported", err)
+	}
+	if err := b.Resume(ctx, "web"); !errors.Is(err, ErrNotSupported) {
+		t.Errorf("Resume = %v, want ErrNotSupported", err)
 	}
 }

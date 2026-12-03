@@ -89,6 +89,11 @@ status=0
 for s in "${steps[@]}"; do
   # shellcheck disable=SC2086
   if ! out=$("${br[@]}" $s 2>&1); then
+    # A backend with no pointer move (UTM can only click at a point) says so; the
+    # other steps still drive the guest, so the verdict stands.
+    case "$s" in
+      "input move "*) if printf '%s' "$out" | grep -qi 'not.supported'; then echo "skip: backroom $s (this backend cannot move the pointer without clicking)"; continue; fi ;;
+    esac
     # A driver that cannot do this says so; that is not a focus failure, but it is no verdict either.
     echo "FAILED: backroom $s: $out" >&2
     status=2
