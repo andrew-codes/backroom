@@ -12,16 +12,30 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // chunkSize caps the output carried by one frame, which also bounds the
 // agent's memory per stream: a frame is sent before the next read.
 const chunkSize = 32 * 1024
 
+// serveSeq numbers the Serve calls of this process, so a trace tells a request
+// loop that ended from the one that replaced it.
+var serveSeq atomic.Uint64
+
 // Serve answers requests read from rw until it fails or reaches EOF. It runs
 // inside the guest. Each request is handled concurrently; writes are
 // serialized so responses never interleave.
-func Serve(ctx context.Context, rw io.ReadWriter) error {
+//
+// While a trace is installed (SetTrace) it logs its entry and exit with the
+// error that ended it, each request by op and id, and each frame it writes.
+func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
+	sid := serveSeq.Add(1)
+	tracef("serve#%d: enter", sid)
+	// Registered first, so it runs after wg.Wait and reports the real end.
+	defer func() { tracef("serve#%d: exit err=%v", sid, serveErr) }()
+
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -33,24 +47,38 @@ func Serve(ctx context.Context, rw io.ReadWriter) error {
 	defer cancelAll()
 	var streams sync.Map // request ID to *execStream
 
+	frames := newFrameTrace(sid)
 	write := func(resp Response) error {
 		data, err := json.Marshal(resp)
 		if err != nil {
+			tracef("serve#%d: resp id=%d is not encodable: %v", sid, resp.ID, err)
 			return err
 		}
+		line := append(data, '\n')
 		mu.Lock()
 		defer mu.Unlock()
-		_, err = rw.Write(append(data, '\n'))
+		start := time.Now()
+		n, err := rw.Write(line)
+		failure := err
+		if err == nil && n < len(line) {
+			failure = io.ErrShortWrite // only reported: what Serve returns is unchanged
+		}
+		frames.note(resp, len(line), n, failure, time.Since(start))
 		return err
 	}
 
 	br := bufio.NewReader(rw)
+	dropped := 0
+	reqs := newRequestTrace()
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
 			var req Request
 			// Garbage lines (a half-written request, line noise) are dropped.
 			if json.Unmarshal(line, &req) == nil && req.Op != "" {
+				if reqs.traced(req) {
+					tracef("serve#%d: req id=%d op=%s line=%dB", sid, req.ID, req.Op, len(line))
+				}
 				switch req.Op {
 				case OpCancel:
 					if st, ok := streams.Load(req.ID); ok {
@@ -99,12 +127,22 @@ func Serve(ctx context.Context, rw io.ReadWriter) error {
 					wg.Add(1)
 					go func() {
 						defer wg.Done()
-						_ = write(handle(ctx, req))
+						start := time.Now()
+						resp := handle(ctx, req)
+						tracef("serve#%d: handled id=%d op=%s in %s", sid, req.ID, req.Op, time.Since(start).Round(time.Millisecond))
+						_ = write(resp)
 					}()
 				}
+			} else if dropped++; dropped <= droppedTraceLimit {
+				// Only the size: a dropped line may be half a request.
+				tracef("serve#%d: dropped a line of %dB that is not a request", sid, len(line))
 			}
 		}
 		if err != nil {
+			if dropped > droppedTraceLimit {
+				tracef("serve#%d: dropped %d lines in all", sid, dropped)
+			}
+			tracef("serve#%d: request loop ends: %v", sid, err)
 			if errors.Is(err, io.EOF) {
 				return nil
 			}

@@ -31,7 +31,12 @@ func OpenSerial(path string) (io.ReadWriteCloser, error) {
 	if err != nil {
 		return nil, &pathError{op: "open", path: path, err: err}
 	}
-	return &port{h: h}, nil
+	p := &port{h: h, name: path, done: make(chan struct{})}
+	if tracing() {
+		tracef("serial %s: opened, %s", path, describeComm(h))
+		go p.probe(probeEvery)
+	}
+	return p, nil
 }
 
 type pathError struct {
@@ -45,11 +50,16 @@ func (e *pathError) Unwrap() error { return e.err }
 // port is a handle opened for overlapped I/O. Reads and writes may be in
 // flight at the same time, which is the point.
 type port struct {
-	h windows.Handle
+	h    windows.Handle
+	name string
+	done chan struct{} // closed by Close; ends the probe
 
 	mu       sync.Mutex
 	closed   bool
 	inflight sync.WaitGroup
+
+	// What the trace reports (see serial_trace_windows.go); guarded by mu.
+	stats portStats
 }
 
 // begin registers one operation; it fails once the port is closed.
@@ -70,6 +80,24 @@ func (p *port) transfer(b []byte, write bool) (int, error) {
 	}
 	defer p.inflight.Done()
 
+	start := time.Now()
+	p.began(write, len(b), start)
+	n, err := p.overlapped(b, write)
+	p.finished(write, len(b), int(n), err, time.Since(start))
+	if err != nil {
+		if p.isClosed() || errors.Is(err, windows.ERROR_OPERATION_ABORTED) {
+			return int(n), io.ErrClosedPipe
+		}
+		if !write && (errors.Is(err, windows.ERROR_HANDLE_EOF) || errors.Is(err, windows.ERROR_BROKEN_PIPE)) {
+			return int(n), io.EOF
+		}
+		return int(n), err
+	}
+	return int(n), nil
+}
+
+// overlapped is the raw ReadFile or WriteFile and the wait for its completion.
+func (p *port) overlapped(b []byte, write bool) (uint32, error) {
 	ev, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
 		return 0, err
@@ -85,16 +113,7 @@ func (p *port) transfer(b []byte, write bool) (int, error) {
 	if errors.Is(err, windows.ERROR_IO_PENDING) {
 		err = windows.GetOverlappedResult(p.h, &ov, &n, true)
 	}
-	if err != nil {
-		if p.isClosed() || errors.Is(err, windows.ERROR_OPERATION_ABORTED) {
-			return int(n), io.ErrClosedPipe
-		}
-		if !write && (errors.Is(err, windows.ERROR_HANDLE_EOF) || errors.Is(err, windows.ERROR_BROKEN_PIPE)) {
-			return int(n), io.EOF
-		}
-		return int(n), err
-	}
-	return int(n), nil
+	return n, err
 }
 
 func (p *port) isClosed() bool {
@@ -142,7 +161,10 @@ func (p *port) Close() error {
 		return nil
 	}
 	p.closed = true
+	close(p.done)
+	st := p.stats
 	p.mu.Unlock()
+	tracef("serial %s: closing, reads=%d/%dB writes=%d/%dB", p.name, st.reads, st.readBytes, st.writes, st.wroteBytes)
 	// An operation that registered before closed was set may not have issued
 	// its I/O yet, so one cancel can miss it; repeat until all have returned.
 	drained := make(chan struct{})

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,4 +148,87 @@ func TestSerialUseAfterClose(t *testing.T) {
 	if _, err := port.Write([]byte("x")); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("Write after Close = %v", err)
 	}
+}
+
+// TestSerialTraceReportsIO checks what the trace tells about a port: that the
+// handle is no comm port (a pipe here), each read and write with the bytes it
+// moved, and the totals when it closes.
+func TestSerialTraceReportsIO(t *testing.T) {
+	trace := captureTrace(t)
+	port, host := pipePair(t)
+	if _, err := port.Write([]byte("hello\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(host, make([]byte, 6)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := port.Read(make([]byte, 8)); err != nil || n != 1 {
+		t.Fatalf("Read = %d, %v", n, err)
+	}
+	if err := port.Close(); err != nil {
+		t.Fatal(err)
+	}
+	text := trace.text()
+	for _, want := range []string{
+		"opened, not a comm port",
+		"write want=6B got=6B",
+		"read want=8B got=1B",
+		"closing, reads=1/1B writes=1/6B",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("trace lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+// TestSerialTraceShowsRawErrors checks that an operation cancelled by Close is
+// traced with what Windows reported, although the caller sees io.ErrClosedPipe.
+func TestSerialTraceShowsRawErrors(t *testing.T) {
+	trace := captureTrace(t)
+	port, _ := pipePair(t)
+	readErr := make(chan error, 1)
+	go func() {
+		_, err := port.Read(make([]byte, 8))
+		readErr <- err
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if err := port.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-readErr; !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("Read = %v, want io.ErrClosedPipe", err)
+	}
+	if text := trace.text(); !strings.Contains(text, "read want=8B got=0B") || !strings.Contains(text, "closing=true") {
+		t.Errorf("the cancelled read is not traced:\n%s", text)
+	}
+}
+
+func TestCommDescriptions(t *testing.T) {
+	if got := commErrors(0x8 | 0x1); got != "0x9 (RXOVER|FRAME)" {
+		t.Errorf("commErrors = %q", got)
+	}
+	if got := commErrors(0x4000); got != "0x4000" {
+		t.Errorf("commErrors of an unknown bit = %q", got)
+	}
+	if got := commHolds(statCtsHold | statXoffHold); got != "cts,xoff" {
+		t.Errorf("commHolds = %q", got)
+	}
+	if got := commHolds(0); got != "none" {
+		t.Errorf("commHolds(0) = %q", got)
+	}
+}
+
+// TestSerialProbeEndsOnANonCommHandle checks that the probe looks at a pending
+// read, finds the handle is no comm port, says so once and stops.
+func TestSerialProbeEndsOnANonCommHandle(t *testing.T) {
+	old := probeEvery
+	probeEvery = 50 * time.Millisecond
+	t.Cleanup(func() { probeEvery = old })
+	trace := captureTrace(t)
+	port, _ := pipePair(t)
+	go func() { _, _ = port.Read(make([]byte, 8)) }()
+	waitFor(t, func() bool { return trace.count("probe stops, ClearCommError") > 0 }, "the probe to look at the pending read")
 }

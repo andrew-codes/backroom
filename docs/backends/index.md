@@ -61,7 +61,7 @@ How it works:
 - `input` goes through QMP (`send-key` and `input-send-event`) to a USB keyboard and a USB tablet that every guest has (arm64 guests need the USB keyboard; amd64 guests also have PS/2). The tablet is an absolute pointer, so `click 640 360` lands on that pixel. The guest kernel needs USB HID (`xhci_pci`, `usbhid`) for the keyboard and tablet to do anything. A VM created before this feature has no tablet; run `down` and `up` again.
 - `down` powers the guest off immediately, like pulling the plug. VMs are ephemeral, so the guest does not get to flush.
 - `snapshot`, `restore` and `branch` freeze the qcow2 overlay into a read-only layer under `<state dir>/layers/` and put a new empty overlay on top. They need `qemu-img`.
-- Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 2 minutes.
+- Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 2 minutes, which a Windows guest can overrun on a host with little CPU and memory, such as Hyper-V nested inside another VM. Set it to `10m` there.
 
 ## Linux (Firecracker)
 
@@ -136,6 +136,24 @@ go test -count=1 -tags hyperv_integration -run E2EHyperV -v ./internal/cli
 ```
 
 While a guest runs, `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-VM backroom-*"` shows it. No `vmconnect.exe` window may appear at any point.
+
+### Trace a hung `exec`
+
+When `up` finishes but `exec` never returns, trace the request on both ends. The guest agent writes a log and the host prints a trace; neither holds environment variables, stdin, file data, command lines or command output, only each request's `op` and `id`, sizes, timings and the errors of the port and the pipe.
+
+1. Build the agent for an amd64 guest and `backroom.exe` from the same checkout. `make agent-windows-amd64` writes `bin/backroom-agent-amd64.exe`; on Windows without `make`, run `$env:CGO_ENABLED=0; $env:GOOS="windows"; $env:GOARCH="amd64"; $commit = git rev-parse --short HEAD; go build -trimpath -ldflags "-s -w -X github.com/andrew-codes/backroom/internal/version.Commit=$commit" -o bin\backroom-agent-amd64.exe .\cmd\backroom-agent` and `go build -o backroom.exe .\cmd\backroom`. The agent logs its version and commit on its `starting` line, so check that it is the one you built (`commit unknown` means a plain `go build` without the flag).
+2. Put the new agent in the guest as `C:\backroom\backroom-agent.exe`, then restart it with `schtasks /end /tn BackroomAgent` and `schtasks /run /tn BackroomAgent`. Use the VM console, or PowerShell Direct from the host (`Invoke-Command -VMName backroom-<name> -Credential ...`), which does not need the agent. Or rebuild the image with the new agent.
+3. On the host, set `BACKROOM_DEBUG_AGENT=1` for one `up` and one `exec`. Every connection to the agent prints timestamped lines to stderr: the dial, each request (`op` and `id`), each read and write with its byte count and error, and the close.
+
+   ```powershell
+   $env:BACKROOM_DEBUG_AGENT = "1"
+   .\backroom.exe -c backroom.yaml up 2> up-debug.txt
+   .\backroom.exe -c backroom.yaml exec <name> -- cmd /c echo hello 2> exec-debug.txt
+   ```
+
+4. Read the agent's log at `C:\backroom\agent.log` in the guest. The image's `BackroomAgent` task starts the agent with `-log C:\backroom\agent.log`; without `-log` the agent traces nothing. The log has the serial port's line settings and timeouts when it opens, each request line it receives, each reply frame it writes (id, bytes written, how long the write took and its error), each read and write the port completes (the first 40, then only failures, empty and slow ones), and the entry and exit of each request loop with the error that ended it. If a read stays pending while bytes wait in the serial driver's queue, it adds a `STUCK` line saying so (again at most once a minute while nothing changes).
+
+Match the two by `id`. A request that appears in the host trace but not in the guest log never reached the agent's request loop; one that has a `req` line but no `resp` line was received and not answered; one that has a `resp` line with `err=<nil>` and no matching host `read` was written by the agent and lost on the way back.
 
 ## Windows (WSL 2)
 
