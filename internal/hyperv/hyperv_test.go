@@ -284,6 +284,52 @@ func TestScreenshot(t *testing.T) {
 	}
 }
 
+func TestScreenshotHeader(t *testing.T) {
+	ctx := context.Background()
+	white, red := []byte{0xff, 0xff}, []byte{0x00, 0xf8}
+	pixels := append(append([]byte{}, white...), red...) // 2x1
+	header := []byte{0x00, 0x18, 0x00, 0x04}
+	for _, tc := range []struct {
+		name    string
+		data    []byte
+		wantErr bool
+	}{
+		{"exact size", pixels, false},
+		{"size plus header", append(append([]byte{}, header...), pixels...), false},
+		{"one byte short", pixels[:3], true},
+		{"size plus 2", append([]byte{1, 2}, pixels...), true},
+		{"size plus 8", append(append(append([]byte{}, header...), header...), pixels...), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := `{"Width":2,"Height":1,"Data":"` + base64.StdEncoding.EncodeToString(tc.data) + `"}`
+			th, err := PowerShell{&recorder{out: out}}.Screenshot(ctx, "web")
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("want error, got %+v", th)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := ThumbnailToPNG(th)
+			if err != nil {
+				t.Fatal(err)
+			}
+			img, err := png.Decode(bytes.NewReader(b))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, g, bl, _ := img.At(0, 0).RGBA(); r != 0xffff || g != 0xffff || bl != 0xffff {
+				t.Errorf("pixel 0 = %x %x %x, want white", r, g, bl)
+			}
+			if r, g, bl, _ := img.At(1, 0).RGBA(); r != 0xffff || g != 0 || bl != 0 {
+				t.Errorf("pixel 1 = %x %x %x, want red", r, g, bl)
+			}
+		})
+	}
+}
+
 func TestThumbnailToPNG(t *testing.T) {
 	// White (0xffff) then pure red (0xf800), little endian.
 	data, err := ThumbnailToPNG(Thumbnail{Width: 2, Height: 1, Data: []byte{0xff, 0xff, 0x00, 0xf8}})
