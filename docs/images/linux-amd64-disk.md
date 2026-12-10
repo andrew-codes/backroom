@@ -20,12 +20,12 @@ The build prints the archive's `sha256:` digest. Packages come from a pinned `sn
 
 ## What is in it
 
-- A GPT disk with a 1 MiB BIOS boot partition, a 64 MiB EFI system partition and an ext4 root labelled `root`. GRUB is installed for both firmware paths, so the same disk boots under SeaBIOS (the Proxmox and libvirt default) and under UEFI (`BACKROOM_PROXMOX_BIOS=ovmf`).
+- A GPT disk with a 1 MiB BIOS boot partition, a 64 MiB EFI system partition and an ext4 root labelled `root`. GRUB is installed for both firmware paths, so the same disk boots under SeaBIOS (the Proxmox and libvirt default) and under UEFI (`BACKROOM_PROXMOX_BIOS=ovmf`). It needs neither setting and no particular machine type: leave `BACKROOM_PROXMOX_BIOS` unset and the default `i440fx` machine works.
 - Debian with the current amd64 kernel, systemd, DHCP through `systemd-networkd`, `curl`, `sudo` and an unprivileged `builder` account (uid 1000, passwordless `sudo`). `root` has no password and nothing logs in on the console.
 - The guest agent as `backroom-agent.service`, serving on `/dev/ttyS0`. The kernel command line is `console=tty0`, and the serial login prompt is masked, so nothing else writes to the agent's port. A command line with `console=ttyS0` would corrupt the agent protocol; `doctor --config` and the remote drivers refuse a kernel-only bundle that sets one.
 - On first boot the guest grows its root partition and filesystem to the VM's disk, so `resources.disk` larger than 4 GiB gives you the space. The root is the last partition: keep that when changing the layout.
 - The ACPI power button is honoured, so `stop_timeout` shuts the guest down cleanly through Proxmox or libvirt.
-- No display stack. The kernel console is on the virtual display (`tty0`); libvirt can screenshot it, Proxmox cannot.
+- No display stack. The kernel console is on the virtual display (`tty0`); both libvirt and Proxmox can screenshot it.
 
 ## Run it
 

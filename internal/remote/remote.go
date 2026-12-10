@@ -146,6 +146,13 @@ type KernelBooter interface {
 	KernelBoot() error
 }
 
+// Diagnoser is a Host that can describe a guest that booted but whose agent
+// never answered: its configuration as the hypervisor sees it and the log of
+// the last console relay. The text holds no secret.
+type Diagnoser interface {
+	Diagnose(ctx context.Context, name string) string
+}
+
 // Host is one hypervisor reached over the network. Every method is safe to
 // call from one goroutine. Guests are found by Name among the guests that
 // carry backroom's label; a guest without it is never touched.

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -260,6 +261,10 @@ func (f *fakeRemoteHost) DialAgent(ctx context.Context, name string) (io.ReadWri
 		return nil, errors.New("serial console not reachable")
 	}
 	return agentDial(ctx, name)
+}
+
+func (f *fakeRemoteHost) Diagnose(_ context.Context, name string) string {
+	return "fake hypervisor says: " + name + " has serial0: socket"
 }
 
 func (f *fakeRemoteHost) Screenshot(context.Context, string) ([]byte, error) {
@@ -1309,5 +1314,53 @@ func TestRemoteReconcileRestartsTheHelperOfARunningGuest(t *testing.T) {
 	}
 	if err := b.Reconcile(ctx, "ghost"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("missing guest = %v", err)
+	}
+}
+
+// A guest whose agent never answers is described, with a console screenshot
+// saved to a file, before it is stopped.
+func TestRemoteStartDiagnosesAnUnreadyGuest(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	t.Setenv(EnvDiagDir, dir)
+	t.Setenv(EnvKeepFailed, "")
+	b, fake := newTestRemote(t)
+	if _, err := b.Create(ctx, rSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	fake.agentUp = false
+	err := b.Start(ctx, "web")
+	if err == nil {
+		t.Fatal("an unready guest started")
+	}
+	m := regexp.MustCompile(`console screenshot saved to (\S+\.png)`).FindStringSubmatch(err.Error())
+	if m == nil || !strings.Contains(err.Error(), "fake hypervisor says: web has serial0: socket") {
+		t.Fatalf("error lacks the diagnosis: %v", err)
+	}
+	if png, rerr := os.ReadFile(m[1]); rerr != nil || !bytes.HasPrefix(png, []byte("\x89PNG")) || filepath.Dir(m[1]) != dir {
+		t.Errorf("screenshot file %s = %q, %v", m[1], png, rerr)
+	}
+	if st, _ := b.Status(ctx, "web"); st.State != StateStopped {
+		t.Errorf("without %s the guest must be stopped, got %s", EnvKeepFailed, st.State)
+	}
+}
+
+// With BACKROOM_KEEP_FAILED the unready guest stays running for its console to
+// be read, and the error says how to remove it.
+func TestRemoteStartKeepsAnUnreadyGuestWhenAsked(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv(EnvDiagDir, t.TempDir())
+	t.Setenv(EnvKeepFailed, "1")
+	b, fake := newTestRemote(t)
+	if _, err := b.Create(ctx, rSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	fake.agentUp = false
+	err := b.Start(ctx, "web")
+	if err == nil || !strings.Contains(err.Error(), "backroom down web") {
+		t.Fatalf("error = %v", err)
+	}
+	if st, _ := b.Status(ctx, "web"); st.State != StateRunning {
+		t.Errorf("the guest must be left running, got %s", st.State)
 	}
 }
