@@ -331,6 +331,10 @@ type Thumbnail struct {
 	Data []byte
 }
 
+// thumbnailHeaderLen is the length of the header some hosts put before the
+// pixels of a thumbnail frame.
+const thumbnailHeaderLen = 4
+
 // Screenshot reads the guest display through the virtual system management
 // service. It talks to the hypervisor, not to a console window, so nothing
 // opens on the host and no focus moves. The size is the guest's current
@@ -347,7 +351,16 @@ func (p PowerShell) Screenshot(ctx context.Context, name string) (Thumbnail, err
 	if err := json.Unmarshal(bytes.TrimSpace(out), &r); err != nil {
 		return Thumbnail{}, fmt.Errorf("hyper-v: parse screenshot: %w", err)
 	}
-	if r.Width <= 0 || r.Height <= 0 || len(r.Data) != r.Width*r.Height*2 {
+	if r.Width <= 0 || r.Height <= 0 {
+		return Thumbnail{}, fmt.Errorf("hyper-v: screenshot is %d bytes for %dx%d pixels", len(r.Data), r.Width, r.Height)
+	}
+	// A real host returns the pixels behind a 4-byte header. Skip it without
+	// interpreting it; an exact-size frame has none.
+	switch pixels := r.Width * r.Height * 2; len(r.Data) {
+	case pixels:
+	case pixels + thumbnailHeaderLen:
+		r.Data = r.Data[thumbnailHeaderLen:]
+	default:
 		return Thumbnail{}, fmt.Errorf("hyper-v: screenshot is %d bytes for %dx%d pixels", len(r.Data), r.Width, r.Height)
 	}
 	return Thumbnail{Width: r.Width, Height: r.Height, Data: r.Data}, nil
