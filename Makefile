@@ -13,6 +13,8 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 PKG     := github.com/andrew-codes/backroom/internal/version
 LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PKG).Date=$(DATE)
+# The guest agent logs its version and commit when it starts. No date, so the same source builds the same agent.
+AGENT_LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT)
 
 # Cross-compile matrix: GOOS/GOARCH pairs.
 TARGETS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
@@ -62,10 +64,10 @@ build-all: ## Cross-compile all six targets into bin/
 	done
 
 agent-windows-arm64: ## Build the guest agent for Windows 11 ARM64 images into bin/
-	CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o $(BIN_DIR)/backroom-agent.exe ./cmd/backroom-agent
+	CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "$(AGENT_LDFLAGS)" -o $(BIN_DIR)/backroom-agent.exe ./cmd/backroom-agent
 
 agent-windows-amd64: ## Build the guest agent for Windows 11 amd64 images (proxmox, libvirt, hyperv) into bin/
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o $(BIN_DIR)/backroom-agent-amd64.exe ./cmd/backroom-agent
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$(AGENT_LDFLAGS)" -o $(BIN_DIR)/backroom-agent-amd64.exe ./cmd/backroom-agent
 
 docs-lint: ## Lint Markdown (README, docs, agent docs)
 	npx --yes markdownlint-cli2@0.24.2

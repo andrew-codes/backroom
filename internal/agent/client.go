@@ -60,13 +60,15 @@ func (c Client) WaitReady(ctx context.Context, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var last error
-	for {
+	for attempt := 1; ; attempt++ {
 		pctx, pcancel := context.WithTimeout(ctx, 2*time.Second)
 		last = c.Ping(pctx)
 		pcancel()
 		if last == nil {
+			Debugf("wait-ready: attempt %d answered", attempt)
 			return nil
 		}
+		Debugf("wait-ready: attempt %d failed: %v", attempt, last)
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("guest agent not ready after %s: %w", timeout, last)
@@ -245,6 +247,7 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 		return 0, err
 	}
 	// The leading newline ends any partial line left in the guest's buffer.
+	connDebugf(conn, "request id=%d op=%s bytes=%d", req.ID, req.Op, len(data)+2)
 	if _, err := conn.Write(append(append([]byte{'\n'}, data...), '\n')); err != nil {
 		return 0, ctxOr(ctx, err)
 	}
@@ -258,6 +261,9 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 		}
 		wmu.Lock()
 		defer wmu.Unlock()
+		if r.Op != OpStdin { // a line per stdin chunk would drown the rest
+			connDebugf(conn, "request id=%d op=%s bytes=%d", r.ID, r.Op, len(b)+2)
+		}
 		_, _ = conn.Write(append(append([]byte{'\n'}, b...), '\n'))
 	}
 	cancelGuest := func() { send(Request{Op: OpCancel}) }
@@ -306,7 +312,11 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 		}
 		var resp Response
 		if json.Unmarshal(line, &resp) != nil || resp.ID != req.ID {
+			connDebugf(conn, "ignored a line of %dB (noise or another request's answer)", len(line))
 			continue // noise or the answer to an abandoned request
+		}
+		if resp.Done {
+			connDebugf(conn, "response id=%d done exit=%d error=%t", resp.ID, resp.ExitCode, resp.Error != "")
 		}
 		switch {
 		case resp.Done:
@@ -365,6 +375,7 @@ func (c Client) do(ctx context.Context, req Request) (Response, error) {
 	go func() {
 		select {
 		case <-ctx.Done():
+			connDebugf(conn, "context ended (%v): closing the connection", ctx.Err())
 			_ = conn.Close()
 		case <-done:
 		}
@@ -380,6 +391,7 @@ func (c Client) do(ctx context.Context, req Request) (Response, error) {
 		return Response{}, err
 	}
 	// The leading newline ends any partial line left in the guest's buffer.
+	connDebugf(conn, "request id=%d op=%s bytes=%d", req.ID, req.Op, len(data)+2)
 	if _, err := conn.Write(append(append([]byte{'\n'}, data...), '\n')); err != nil {
 		return Response{}, ctxOr(ctx, err)
 	}
@@ -392,18 +404,30 @@ func (c Client) do(ctx context.Context, req Request) (Response, error) {
 		}
 		var resp Response
 		if json.Unmarshal(line, &resp) == nil && resp.ID == req.ID {
+			connDebugf(conn, "response id=%d exit=%d error=%t", resp.ID, resp.ExitCode, resp.Error != "")
 			return resp, nil
 		}
 		// Anything else is noise or the answer to an abandoned request.
+		connDebugf(conn, "ignored a line of %dB (noise or another request's answer)", len(line))
 	}
 }
 
+// dial connects to the agent. With BACKROOM_DEBUG_AGENT set the connection
+// traces its traffic to stderr (see DebugEnv).
 func (c Client) dial(ctx context.Context) (io.ReadWriteCloser, error) {
+	var conn io.ReadWriteCloser
+	var err error
 	if c.Dial != nil {
-		return c.Dial(ctx)
+		conn, err = c.Dial(ctx)
+	} else {
+		var d net.Dialer
+		conn, err = d.DialContext(ctx, "unix", c.Socket)
 	}
-	var d net.Dialer
-	return d.DialContext(ctx, "unix", c.Socket)
+	if err != nil {
+		Debugf("dial failed: %v", err)
+		return nil, err
+	}
+	return wrapDebug(conn), nil
 }
 
 func ctxOr(ctx context.Context, err error) error {
