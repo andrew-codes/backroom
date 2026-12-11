@@ -13,13 +13,13 @@ import (
 // changes how bytes move; it only reports, through the trace Serve shares (see
 // SetTrace), what the port is configured as and how its reads and writes end.
 //
-// The agent opens the port with CreateFile and never calls SetCommState or
-// SetCommTimeouts, so it runs with whatever the serial driver defaults to. If
-// those timeouts are all zero, a ReadFile on a real COM port does not complete
-// until its whole buffer (4096 bytes for Serve's reader) is full, which would
-// leave a short request unread in the driver's queue. describeComm records the
-// configuration and probe records that symptom, so one run on a Hyper-V host
-// confirms or rules it out.
+// OpenSerial sets the line and the read timeouts of a real COM port itself
+// (configureComm). Before it did, the agent ran with whatever the serial driver
+// defaults to: 1200 baud, 7 data bits and read timeouts all zero, and a
+// ReadFile on a real COM port with those does not complete until its whole
+// buffer (4096 bytes for Serve's reader) is full, which left a short request
+// unread in the driver's queue. describeComm records the configuration and
+// probe records that symptom, so a log shows whether it is back.
 
 const (
 	// portTraceFirst is how many completed reads and writes of a port are traced
@@ -160,14 +160,20 @@ func (p *port) probe(every time.Duration) {
 
 // DCB and COMSTAT bit fields (winbase.h), and the modem status lines.
 const (
+	dcbBinary       = 1 << 0
 	dcbOutxCtsFlow  = 1 << 2
 	dcbOutxDsrFlow  = 1 << 3
 	dcbDsrSensitive = 1 << 6
 	dcbOutX         = 1 << 8
 	dcbInX          = 1 << 9
+	dcbErrorChar    = 1 << 10
 	dcbAbortOnError = 1 << 14
 	dcbDtrShift     = 4  // two bits: 0 disable, 1 enable, 2 handshake
 	dcbRtsShift     = 12 // two bits: 0 disable, 1 enable, 2 handshake, 3 toggle
+	dcbDtrMask      = 3 << dcbDtrShift
+	dcbRtsMask      = 3 << dcbRtsShift
+	dcbDtrEnable    = 1 << dcbDtrShift
+	dcbRtsEnable    = 1 << dcbRtsShift
 	statCtsHold     = 1 << 0
 	statDsrHold     = 1 << 1
 	statRlsdHold    = 1 << 2
