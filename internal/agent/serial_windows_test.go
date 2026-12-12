@@ -278,3 +278,82 @@ func TestConfigureCommLeavesPipesAlone(t *testing.T) {
 		t.Fatal("a named pipe was treated as a COM port")
 	}
 }
+
+// fakeComm records what setupComm asks of the comm driver.
+type fakeComm struct {
+	getErr, stateErr, timeoutsErr error
+	in                            windows.DCB
+	state                         *windows.DCB
+	timeouts                      *windows.CommTimeouts
+}
+
+func (f *fakeComm) calls() commCalls {
+	return commCalls{
+		getState: func(d *windows.DCB) error {
+			if f.getErr != nil {
+				return f.getErr
+			}
+			*d = f.in
+			return nil
+		},
+		setState: func(d *windows.DCB) error {
+			c := *d
+			f.state = &c
+			return f.stateErr
+		},
+		setTimeouts: func(to *windows.CommTimeouts) error {
+			c := *to
+			f.timeouts = &c
+			return f.timeoutsErr
+		},
+	}
+}
+
+func TestSetupCommNotACommDevice(t *testing.T) {
+	f := &fakeComm{getErr: errors.New("not a comm device")}
+	comm, err := setupComm(f.calls())
+	if comm || err != nil {
+		t.Fatalf("setupComm = %v, %v, want false, nil", comm, err)
+	}
+	if f.state != nil || f.timeouts != nil {
+		t.Fatal("a non-comm handle was configured")
+	}
+}
+
+func TestSetupCommAppliesLineAndTimeouts(t *testing.T) {
+	f := &fakeComm{in: windows.DCB{BaudRate: 1200, ByteSize: 7, Parity: 2, StopBits: 2,
+		Flags: dcbOutxCtsFlow | dcbOutX | dcbInX | dcbAbortOnError}}
+	comm, err := setupComm(f.calls())
+	if !comm || err != nil {
+		t.Fatalf("setupComm = %v, %v, want true, nil", comm, err)
+	}
+	if f.state == nil || f.state.BaudRate != 115200 || f.state.ByteSize != 8 ||
+		f.state.Parity != windows.NOPARITY || f.state.StopBits != windows.ONESTOPBIT {
+		t.Fatalf("line = %+v", f.state)
+	}
+	if f.state.Flags&commLineFlags != 0 {
+		t.Fatalf("flow control bits left set: %#x", f.state.Flags)
+	}
+	if f.timeouts == nil || *f.timeouts != commReadTimeouts() {
+		t.Fatalf("timeouts = %+v, want %+v", f.timeouts, commReadTimeouts())
+	}
+}
+
+func TestSetupCommSetStateFails(t *testing.T) {
+	f := &fakeComm{stateErr: errors.New("boom")}
+	comm, err := setupComm(f.calls())
+	if !comm || err == nil || !strings.Contains(err.Error(), "SetCommState") {
+		t.Fatalf("setupComm = %v, %v", comm, err)
+	}
+	if f.timeouts != nil {
+		t.Fatal("timeouts set after SetCommState failed")
+	}
+}
+
+func TestSetupCommSetTimeoutsFails(t *testing.T) {
+	f := &fakeComm{timeoutsErr: errors.New("boom")}
+	comm, err := setupComm(f.calls())
+	if !comm || err == nil || !strings.Contains(err.Error(), "SetCommTimeouts") {
+		t.Fatalf("setupComm = %v, %v", comm, err)
+	}
+}

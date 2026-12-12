@@ -96,20 +96,37 @@ func commLine(dcb windows.DCB) windows.DCB {
 	return dcb
 }
 
-// configureComm sets the line and the read timeouts of h when it is a COM
-// port, and reports whether it is one. A handle that is not a comm device
-// (GetCommState fails) is not touched.
+// commCalls are the three comm calls setupComm makes, so the logic can run
+// without a COM device.
+type commCalls struct {
+	getState    func(*windows.DCB) error
+	setState    func(*windows.DCB) error
+	setTimeouts func(*windows.CommTimeouts) error
+}
+
+// configureComm binds the real comm calls for h and runs setupComm.
 func configureComm(h windows.Handle) (bool, error) {
+	return setupComm(commCalls{
+		getState:    func(d *windows.DCB) error { return windows.GetCommState(h, d) },
+		setState:    func(d *windows.DCB) error { return windows.SetCommState(h, d) },
+		setTimeouts: func(t *windows.CommTimeouts) error { return windows.SetCommTimeouts(h, t) },
+	})
+}
+
+// setupComm sets the line and the read timeouts when the handle is a COM
+// port, and reports whether it is one. A handle that is not a comm device
+// (getState fails) is not touched.
+func setupComm(c commCalls) (bool, error) {
 	dcb := windows.DCB{DCBlength: uint32(unsafe.Sizeof(windows.DCB{}))}
-	if err := windows.GetCommState(h, &dcb); err != nil {
+	if err := c.getState(&dcb); err != nil {
 		return false, nil //nolint:nilerr // not a comm device: a pipe or a virtio-serial port
 	}
 	dcb = commLine(dcb)
-	if err := windows.SetCommState(h, &dcb); err != nil {
+	if err := c.setState(&dcb); err != nil {
 		return true, fmt.Errorf("SetCommState: %w", err)
 	}
 	to := commReadTimeouts()
-	if err := windows.SetCommTimeouts(h, &to); err != nil {
+	if err := c.setTimeouts(&to); err != nil {
 		return true, fmt.Errorf("SetCommTimeouts: %w", err)
 	}
 	return true, nil
