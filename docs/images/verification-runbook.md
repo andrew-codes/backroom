@@ -64,9 +64,9 @@ cp images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2 bin/wind
 shasum -a 256 "$CACHE"/*/*.tar.gz             # record these next to the verification result
 ```
 
-## Known blocker for the Windows guests: the agent's COM1 reads
+## The agent and COM1 on Windows guests
 
-A Windows 11 guest from `images/windows-amd64/` boots to the lock screen from an empty UEFI variable store, which is how Proxmox and Hyper-V start it, and the `BackroomAgent` task starts the agent. In a boot test under QEMU with COM1 wired to a unix socket (the same shape as Proxmox's `serial0: socket`), a `ping` sent to COM1 never got an answer. The agent's own log (`C:\backroom\agent.log`) shows why it is a likely cause: it opens `\\.\COM1` with all read timeouts at zero and never sets any (`readInterval=0 readMultiplier=0 readConstant=0`), and Windows then holds a `ReadFile` on a serial port until its whole buffer fills, so a short request line is never delivered. This is the same symptom as the open Hyper-V `exec` hang, and it applies to every Windows guest that reaches the agent over COM1, so expect checks 1b and 2b to fail at `up` until the agent sets serial timeouts. The Linux guests (checks 1a and 2a) use `ttyS0` through the Linux serial driver and are not affected. Re-run the Windows build with the fixed agent (`make agent-windows-amd64`, then `make windows-amd64-disk`) once it lands.
+A Windows guest reaches the agent over COM1, which is a real serial port to Windows on QEMU, Proxmox and Hyper-V alike. serial.sys starts with all read timeouts at zero, and a `ReadFile` with those does not complete until its whole buffer is full, so a short request line was never delivered and the agent never answered (an `up` that timed out, or an `exec` that hung). The agent now sets 115200 8N1 and a read that returns as soon as a byte is available when it opens a COM port (`internal/agent/serial_windows.go`). The image from `images/windows-amd64/` must be built with an agent that has this change: an image built before it boots but never answers on COM1. A boot test under QEMU with COM1 on a unix socket (the shape of Proxmox's `serial0: socket`) answers `ping`, `exec` and an exit code of 7 with the fixed agent.
 
 ## Check 1: macOS host, Proxmox guests
 
