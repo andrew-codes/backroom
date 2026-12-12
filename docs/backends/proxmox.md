@@ -132,7 +132,7 @@ export BACKROOM_PROXMOX_FINGERPRINT=AA:BB:CC:...
 # add these two when the image has the virtio-win drivers:
 # export BACKROOM_PROXMOX_WINDOWS_DISK=scsi BACKROOM_PROXMOX_WINDOWS_NIC=virtio
 
-# windows.qcow2 is your prepared disk, see docs/images/windows-amd64.md
+# windows.qcow2 is the disk from `make windows-amd64-disk`, or one you prepared, see docs/images/windows-amd64.md
 make agent-windows-amd64 build
 sh images/windows-amd64/make-bundle.sh windows.qcow2 win11-amd64.tar.gz       # prints sha256:<digest>
 bin/backroom image import win11-amd64.tar.gz win11-amd64:1 --digest sha256:<digest>

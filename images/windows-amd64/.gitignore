@@ -1,0 +1,8 @@
+# Windows images are licensed software. Never commit ISOs, disks, bundles or credentials.
+*.iso
+*.qcow2
+*.vhdx
+*.tar
+*.tar.gz
+*.auto.pkrvars.hcl
+output/

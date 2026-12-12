@@ -27,6 +27,16 @@ The build prints the archive's `sha256:` digest. Packages come from a pinned `sn
 - The ACPI power button is honoured, so `stop_timeout` shuts the guest down cleanly through Proxmox or libvirt.
 - No display stack. The kernel console is on the virtual display (`tty0`); both libvirt and Proxmox can screenshot it.
 
+## Use it on Hyper-V
+
+The `hyperv` backend boots a VHDX. `make linux-amd64-hyperv-image` converts this image's disk and writes `bin/linux-amd64-hyperv-image.tar.gz`, a bundle whose manifest says `disk_format: vhdx` (it needs `qemu-img`):
+
+```sh
+make linux-amd64-hyperv-image                                       # prints sha256:<digest>
+```
+
+Copy the archive to the Windows host and import it there. The disk boots on a generation 2 VM, with Secure Boot off, through the standalone loader at `\EFI\BOOT\BOOTX64.EFI`, and the agent serves on `ttyS0`, which Hyper-V exposes as the named pipe backroom reads. The VHDX is 4 GiB, and Hyper-V cannot grow a differencing disk, so use `resources.disk: 4GiB` or less (build a bigger base with `DISK_SIZE`). The image has no Hyper-V integration daemons, so `mode: share` mounts and `ports`, which need the guest's address from `hv_kvp_daemon`, do not work on it; `exec`, `screenshot`, `snapshot`, `restore` and `branch` do not need it. See the [verification runbook](verification-runbook.md).
+
 ## Run it
 
 On a remote hypervisor, set the host's connection settings as described on its page, then:

@@ -232,3 +232,128 @@ func TestSerialProbeEndsOnANonCommHandle(t *testing.T) {
 	go func() { _, _ = port.Read(make([]byte, 8)) }()
 	waitFor(t, func() bool { return trace.count("probe stops, ClearCommError") > 0 }, "the probe to look at the pending read")
 }
+
+// TestCommLine pins the line settings of a real COM port. The serial driver's
+// own defaults are 1200 baud and 7 data bits, and the agent's JSON lines must
+// not depend on them.
+func TestCommLine(t *testing.T) {
+	// What the trace of a freshly opened COM1 showed: flags=0x1011 with the
+	// defaults of 1200 baud, 7 bits, and a few flags set that a bare byte
+	// stream must not have.
+	in := windows.DCB{BaudRate: 1200, ByteSize: 7, Parity: 2, StopBits: 2,
+		Flags: 0x1011 | dcbOutxCtsFlow | dcbOutX | dcbInX | dcbAbortOnError | dcbDsrSensitive | (3 << dcbRtsShift)}
+	got := commLine(in)
+	if got.BaudRate != commBaud || got.ByteSize != 8 || got.Parity != windows.NOPARITY || got.StopBits != windows.ONESTOPBIT {
+		t.Fatalf("line = %d baud, %d bits, parity %d, stop %d", got.BaudRate, got.ByteSize, got.Parity, got.StopBits)
+	}
+	if got.Flags&commLineFlags != 0 {
+		t.Fatalf("flow control or error flags left set: %#x", got.Flags)
+	}
+	if got.Flags&dcbBinary == 0 || (got.Flags>>dcbDtrShift)&3 != 1 || (got.Flags>>dcbRtsShift)&3 != 1 {
+		t.Fatalf("flags = %#x, want binary mode with DTR and RTS enabled", got.Flags)
+	}
+}
+
+// TestCommReadTimeouts pins the combination that makes ReadFile return once a
+// byte is available. All zeros, which the driver starts with, makes it wait
+// for the whole buffer, so a short request never reached the agent.
+func TestCommReadTimeouts(t *testing.T) {
+	to := commReadTimeouts()
+	if to.ReadIntervalTimeout != 0xFFFFFFFF || to.ReadTotalTimeoutMultiplier != 0xFFFFFFFF {
+		t.Fatalf("interval/multiplier = %#x/%#x, want MAXDWORD for both", to.ReadIntervalTimeout, to.ReadTotalTimeoutMultiplier)
+	}
+	if to.ReadTotalTimeoutConstant == 0 || to.ReadTotalTimeoutConstant == 0xFFFFFFFF {
+		t.Fatalf("constant = %d, want a finite wait above 0", to.ReadTotalTimeoutConstant)
+	}
+	if to.WriteTotalTimeoutMultiplier != 0 || to.WriteTotalTimeoutConstant != 0 {
+		t.Fatalf("writes must not time out: %+v", to)
+	}
+}
+
+// A handle that is not a comm device (here a pipe) is left alone and keeps the
+// end-of-file semantics of an empty read.
+func TestConfigureCommLeavesPipesAlone(t *testing.T) {
+	rw, _ := pipePair(t)
+	if rw.(*port).comm {
+		t.Fatal("a named pipe was treated as a COM port")
+	}
+}
+
+// fakeComm records what setupComm asks of the comm driver.
+type fakeComm struct {
+	getErr, stateErr, timeoutsErr error
+	in                            windows.DCB
+	state                         *windows.DCB
+	timeouts                      *windows.CommTimeouts
+}
+
+func (f *fakeComm) calls() commCalls {
+	return commCalls{
+		getState: func(d *windows.DCB) error {
+			if f.getErr != nil {
+				return f.getErr
+			}
+			*d = f.in
+			return nil
+		},
+		setState: func(d *windows.DCB) error {
+			c := *d
+			f.state = &c
+			return f.stateErr
+		},
+		setTimeouts: func(to *windows.CommTimeouts) error {
+			c := *to
+			f.timeouts = &c
+			return f.timeoutsErr
+		},
+	}
+}
+
+func TestSetupCommNotACommDevice(t *testing.T) {
+	f := &fakeComm{getErr: errors.New("not a comm device")}
+	comm, err := setupComm(f.calls())
+	if comm || err != nil {
+		t.Fatalf("setupComm = %v, %v, want false, nil", comm, err)
+	}
+	if f.state != nil || f.timeouts != nil {
+		t.Fatal("a non-comm handle was configured")
+	}
+}
+
+func TestSetupCommAppliesLineAndTimeouts(t *testing.T) {
+	f := &fakeComm{in: windows.DCB{BaudRate: 1200, ByteSize: 7, Parity: 2, StopBits: 2,
+		Flags: dcbOutxCtsFlow | dcbOutX | dcbInX | dcbAbortOnError}}
+	comm, err := setupComm(f.calls())
+	if !comm || err != nil {
+		t.Fatalf("setupComm = %v, %v, want true, nil", comm, err)
+	}
+	if f.state == nil || f.state.BaudRate != 115200 || f.state.ByteSize != 8 ||
+		f.state.Parity != windows.NOPARITY || f.state.StopBits != windows.ONESTOPBIT {
+		t.Fatalf("line = %+v", f.state)
+	}
+	if f.state.Flags&commLineFlags != 0 {
+		t.Fatalf("flow control bits left set: %#x", f.state.Flags)
+	}
+	if f.timeouts == nil || *f.timeouts != commReadTimeouts() {
+		t.Fatalf("timeouts = %+v, want %+v", f.timeouts, commReadTimeouts())
+	}
+}
+
+func TestSetupCommSetStateFails(t *testing.T) {
+	f := &fakeComm{stateErr: errors.New("boom")}
+	comm, err := setupComm(f.calls())
+	if !comm || err == nil || !strings.Contains(err.Error(), "SetCommState") {
+		t.Fatalf("setupComm = %v, %v", comm, err)
+	}
+	if f.timeouts != nil {
+		t.Fatal("timeouts set after SetCommState failed")
+	}
+}
+
+func TestSetupCommSetTimeoutsFails(t *testing.T) {
+	f := &fakeComm{timeoutsErr: errors.New("boom")}
+	comm, err := setupComm(f.calls())
+	if !comm || err == nil || !strings.Contains(err.Error(), "SetCommTimeouts") {
+		t.Fatalf("setupComm = %v, %v", comm, err)
+	}
+}

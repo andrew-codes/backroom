@@ -1,11 +1,11 @@
 ---
-title: Windows 11 amd64 for Proxmox and libvirt
+title: Windows 11 amd64 for Proxmox, libvirt and Hyper-V
 order: 6
 ---
 
-# Windows 11 amd64 for Proxmox and libvirt
+# Windows 11 amd64 for Proxmox, libvirt and Hyper-V
 
-The [`proxmox`](../backends/proxmox.md) and [`libvirt`](../backends/libvirt.md) backends run Windows 11 guests on a hypervisor in your lab. The guest boots UEFI with a virtual TPM 2.0, has no display you need, and answers `exec`, `cp`, `snapshot`, `restore` and `branch` through the backroom agent on its first serial port (COM1).
+The [`proxmox`](../backends/proxmox.md) and [`libvirt`](../backends/libvirt.md) backends run Windows 11 guests on a hypervisor in your lab, and the [`hyperv`](../backends/index.md#windows-hyper-v) backend runs them on a Windows host. The guest boots UEFI with a virtual TPM 2.0, has no display you need, and answers `exec`, `cp`, `snapshot`, `restore` and `branch` through the backroom agent on its first serial port (COM1).
 
 backroom does not ship or download Windows. You supply a Windows 11 disk that you are licensed to use. The image stays in the local image store of the machine that runs backroom and on your hypervisor. `backroom image push` refuses to send a Windows image to a public-looking registry, see [registries](registry.md#windows-images-must-stay-private). Nothing publishes one by default.
 
@@ -19,9 +19,45 @@ backroom boots a ready-to-boot disk, in `qcow2` or `raw`. It does not boot an in
 
 The agent serves its protocol on COM1 by default, so no extra drivers are needed for the agent channel. The qemu driver on a Mac uses a virtio-serial port instead, which is why the installer takes a `-Channel` argument.
 
+## Build the disk from your ISO
+
+`images/windows-amd64/` is a scripted build, the amd64 counterpart of [Windows 11 ARM64 on a Mac](windows-arm64.md#build-the-image-from-your-iso). [Packer](https://developer.hashicorp.com/packer) boots your Windows 11 x64 ISO under QEMU with OVMF (UEFI), installs it unattended, adds the agent with `Install-Agent.ps1 -Channel com1`, closes the build-only WinRM access and shuts down. The result is the `windows-amd64.qcow2` that the next section wraps.
+
+The build disk is SATA with an e1000e network card, both of which Windows has drivers for, so the build needs no virtio driver. The [virtio-win](https://fedoraproject.org/wiki/Windows_Virtual_drivers) ISO is optional: when you pass it, its `viostor`, `vioscsi`, `NetKVM`, `vioserial`, `Balloon` and `vioinput` drivers go into the driver store, so the finished image can also boot from virtio-scsi and virtio-net.
+
+You need `qemu` (`qemu-system-x86_64` and `qemu-img`), Packer, and two files on a local disk:
+
+```sh
+brew install qemu
+brew tap hashicorp/tap && brew install hashicorp/tap/packer
+```
+
+- The Windows 11 x64 ISO you are licensed to use. QEMU locks the ISO while it runs, which a network share refuses (`Failed to lock byte 100`), so copy it to a local disk first. The build only reads it.
+- Optionally the virtio-win ISO.
+
+```sh
+make agent-windows-amd64                         # bin/backroom-agent-amd64.exe
+export PKR_VAR_windows_iso_path=$HOME/.cache/backroom/images/isos/Win11_x64.iso
+export PKR_VAR_windows_iso_checksum=sha256:$(shasum -a 256 "$PKR_VAR_windows_iso_path" | cut -d' ' -f1)
+export PKR_VAR_agent_binary=$PWD/bin/backroom-agent-amd64.exe
+export PKR_VAR_windows_image_name="Windows 11 Pro"
+export PKR_VAR_build_password="$(openssl rand -base64 24)"
+export PKR_VAR_virtio_iso_path=$HOME/.cache/backroom/images/isos/virtio-win.iso   # optional
+sh images/windows-amd64/build.sh --check         # tools, firmware and inputs, nothing is built
+sh images/windows-amd64/build.sh                 # packer init and build
+```
+
+`windows_image_name` is an image name inside the ISO's `install.wim` (`Windows 11 Pro`, `Home`, `Enterprise`, `Education` and their `N` editions have a generic install key built in; any other name needs `PKR_VAR_windows_product_key`). The generic keys install but never activate Windows. The result is `images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2`, a sparse 64 GiB disk (`PKR_VAR_vm_disk_size`).
+
+`build.sh` picks the accelerator: `kvm` on a Linux host with `/dev/kvm`, `hvf` on an Intel Mac, otherwise `tcg`, software emulation. **On an Apple silicon Mac there is no x86 acceleration, so the install runs under emulation and takes hours.** `PKR_VAR_winrm_timeout` (default `8h`) is how long Packer waits for the finished install. On a machine with KVM the same build takes well under an hour.
+
+`build.sh --debug` keeps the VM when the build fails and serves its screen on `vnc://127.0.0.1:5999` (macOS: Finder, Go, Connect to Server); it waits 25 minutes for WinRM unless `PKR_VAR_winrm_timeout` is set. Stop a kept VM with `pkill -f windows-amd64.qcow2`. Set `PACKER_LOG=1` to print the exact QEMU command line.
+
+Like the arm64 image, this one is not sysprepped, and the build account is randomized and disabled before the VM powers off, with WinRM closed again. The build fails if the image lacks the agent or its scheduled task.
+
 ## Prepare the disk from a Windows 11 guest you already have
 
-You need a Windows 11 amd64 VM that boots on Proxmox, libvirt, Hyper-V or QEMU. Install Windows into it the way you normally do. Then:
+If you cannot run the scripted build, you need a Windows 11 amd64 VM that boots on Proxmox, libvirt, Hyper-V or QEMU. Install Windows into it the way you normally do. Then:
 
 1. Build the agent on your machine and copy `backroom-agent-amd64.exe` and `images/windows-arm64/scripts/Install-Agent.ps1` into the guest (a shared folder, `scp` or a USB disk):
 
@@ -56,6 +92,17 @@ backroom image ls
 ```json
 { "schema": 1, "arch": "amd64", "os": "windows", "disk": "windows.qcow2", "disk_format": "qcow2" }
 ```
+
+## Wrap it for Hyper-V
+
+The `hyperv` backend boots a VHDX, not a qcow2. `make-hyperv-bundle.sh` takes the same disk and writes a dynamic VHDX with `disk_format: vhdx`:
+
+```sh
+sh images/windows-amd64/make-hyperv-bundle.sh images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2 win11-amd64-hyperv.tar.gz
+# prints sha256:<digest>
+```
+
+Copy the archive to the Windows host and import it there (`backroom.exe image import win11-amd64-hyperv.tar.gz win11-amd64:1 --digest sha256:<digest>`). Hyper-V's differencing disks cannot grow, so a guest's `resources.disk` must not exceed the image's disk (64 GiB by default). The agent serves on COM1, which Hyper-V exposes to the host as a named pipe; see [Windows (Hyper-V)](../backends/index.md#windows-hyper-v) and the [verification runbook](verification-runbook.md).
 
 ## How the image reaches Proxmox or libvirt
 

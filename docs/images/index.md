@@ -31,7 +31,7 @@ An image is a bundle, distributed as a tar or tar.gz archive with flat files:
 }
 ```
 
-- `arch` is `amd64` or `arm64`. `os` is `linux` (the default) or `windows`; a `windows` image is `arm64` for the `qemu` backend on a Mac, see [Windows 11 ARM64 on a Mac](windows-arm64.md), or `amd64` for the `proxmox`, `libvirt` and `hyperv` backends, see [Windows 11 amd64](windows-amd64.md). An `arm64` Linux image runs on a Mac with the `vz` backend, see [Linux guests on a Mac](../backends/linux-on-macos.md), and on `libvirt`, natively on an arm64 host and emulated elsewhere.
+- `arch` is `amd64` or `arm64`. `os` is `linux` (the default) or `windows`; a `windows` image is `arm64` for the `qemu` backend on a Mac, see [Windows 11 ARM64 on a Mac](windows-arm64.md), or `amd64` for the `proxmox`, `libvirt` and `hyperv` backends, see [Windows 11 amd64](windows-amd64.md), which has a scripted build. An `arm64` Linux image runs on a Mac with the `vz` backend, see [Linux guests on a Mac](../backends/linux-on-macos.md), and on `libvirt`, natively on an arm64 host and emulated elsewhere.
 - At least one of `kernel` or `disk` is required. With a kernel, QEMU boots it directly. A disk is attached as a copy-on-write overlay, so the base is never modified and each VM gets its own writable copy.
 - File names must not contain path separators.
 - The Hyper-V backend needs `"disk_format": "vhdx"` and ignores the kernel. See [Backends](../backends/index.md#build-a-hyper-v-image).
@@ -61,6 +61,8 @@ KERNEL=/path/to/vmlinuz BUSYBOX=/path/to/static/busybox sh images/minimal/build.
 For an arm64 Linux guest on a Mac, `make linux-arm64-image` builds the equivalent image from Debian's arm64 kernel. See [Linux guests on a Mac](../backends/linux-on-macos.md). That image has no persistent disk. `make linux-arm64-disk-image` builds a disk-backed one with a desktop that keeps state across snapshot, restore and branch: see [Disk-backed arm64 Linux with a desktop](linux-arm64-disk.md).
 
 For an amd64 Linux guest with a bootable disk, which the [Proxmox](../backends/proxmox.md) and [libvirt](../backends/libvirt.md) backends need, `make linux-amd64-disk-image` builds a Debian disk image that runs the agent on `ttyS0`: see [Bootable amd64 Linux disk image](linux-amd64-disk.md). The `minimal` image above is kernel-only, so it runs on libvirt (the kernel and initramfs are uploaded as pool volumes) but not on Proxmox.
+
+For a Mac that builds the amd64 Linux and Windows images for the Proxmox and Hyper-V verifications, and the commands that hand them over, see [Images for the Proxmox and Hyper-V verifications](verification-runbook.md).
 
 ## Import and use it
 
