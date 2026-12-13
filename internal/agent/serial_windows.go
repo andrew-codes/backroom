@@ -49,7 +49,7 @@ func OpenSerial(path string) (io.ReadWriteCloser, error) {
 	}
 	p.comm = comm
 	if tracing() {
-		tracef("serial %s: opened, %s", path, describeComm(h))
+		tracef("serial %s: opened, %s%s", path, describeComm(h), writeSizeNote(comm))
 		go p.probe(probeEvery)
 	}
 	return p, nil
@@ -83,6 +83,23 @@ func commReadTimeouts() windows.CommTimeouts {
 // commReadWait is how long one read waits for a first byte, in milliseconds. It
 // is long so that an idle agent wakes (and traces) rarely.
 const commReadWait = 60000
+
+// commWriteChunk is the most bytes one WriteFile to a real COM port carries.
+//
+// Hyper-V's virtual UART drops bytes the guest sends faster than the host
+// drains them, and with nothing to hold the guest back (the agent turns flow
+// control off, and the emulation ignores the baud rate) a WriteFile that
+// serial.sys has to feed to the UART over several FIFO fills loses runs of
+// 2 to 13 bytes. The reply frame then reaches the host mangled, the host skips
+// it as noise and the exec never completes, while a short ping reply gets
+// through often enough to make `up` look healthy. Measured on windows-dev
+// (Hyper-V nested in a VM), writing 2000 to 8000 bytes: one write lost 18% to
+// 25% of them, 32 byte writes about 4%, 16 and 24 byte writes a few bytes in
+// about one run of eight, and 8 to 10 byte writes lost none in 24 runs of 8000
+// bytes. Each write costs about the same whatever its size, so this trades
+// speed (about 1 KB/s on that host) for a stream that arrives intact. QEMU's
+// COM1 has no such limit and keeps up with the small writes.
+const commWriteChunk = 8
 
 // commLine returns dcb with the agent's line settings: 115200 baud, 8 data
 // bits, no parity, one stop bit, binary mode, DTR and RTS on, no flow control.
@@ -234,21 +251,28 @@ func (p *port) Read(b []byte) (int, error) {
 	}
 }
 
-// Write sends all of b to the host.
-func (p *port) Write(b []byte) (int, error) {
-	total := 0
-	for len(b) > 0 {
-		n, err := p.transfer(b, true)
-		total += n
-		if err != nil {
-			return total, err
-		}
-		if n == 0 {
-			return total, io.ErrShortWrite
-		}
-		b = b[n:]
+// commWriteSize is the most bytes one write carries: commWriteChunk on a real
+// COM port, no bound on anything else (a pipe, the virtio-serial port).
+func commWriteSize(comm bool) int {
+	if comm {
+		return commWriteChunk
 	}
-	return total, nil
+	return 0
+}
+
+// writeSizeNote is what the open trace says about the write size.
+func writeSizeNote(comm bool) string {
+	if max := commWriteSize(comm); max > 0 {
+		return fmt.Sprintf("; writes of at most %dB", max)
+	}
+	return ""
+}
+
+// Write sends all of b to the host. On a real COM port it does so in small
+// writes (commWriteChunk): see there.
+func (p *port) Write(b []byte) (int, error) {
+	max := commWriteSize(p.comm)
+	return writeChunked(func(c []byte) (int, error) { return p.transfer(c, true) }, b, max)
 }
 
 // Close cancels the I/O in flight, which ends a blocked Read, and releases the
