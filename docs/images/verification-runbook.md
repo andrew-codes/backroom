@@ -286,7 +286,7 @@ Pass: `verify-remote.sh` prints `all checks passed` for the kernel image.
 
 The disk image run is expected to fail at `FAIL restore did not bring back the snapshot` until the first-`exec` hang below is fixed. In the recorded run the boot, `exec`, stdin, `cp`, console and root-device checks passed before that line. The first `exec` after a boot is the one that hangs. The likelier cause of this line is that the restore check's first `exec` after the snapshot restore's boot returned empty output, so the script read the marker as not restored; the write itself is not what failed. The line stays FAIL until the first-`exec` hang is fixed.
 
-The shipped `scripts/verify-remote-guest.sh` does not finish the Windows check today. With a short guest name it passes `up`, the `exec` checks and `cp` guest to host, then hangs at `cp: host to guest` with its 200,000-byte file (see below). It never reaches snapshot, restore, branch or down, and it has no screenshot, input or guest-state check. Until that is fixed, run the same checks by hand, with a 1 KB file (the size that passes). Keep this definition in its own folder as `win-check.yaml`:
+The shipped `scripts/verify-remote-guest.sh` does not finish the Windows check today. With a short guest name it passes `up`, the `exec` checks and `cp` guest to host, then hangs at `cp: host to guest` with its 200,000-byte file (see below). It never reaches snapshot, restore, branch or down, and it has no screenshot, input or guest-state check. Until that is fixed, run the same checks by hand, with a 1,000-byte file (the size that passes). Keep this definition in its own folder as `win-check.yaml`:
 
 ```yaml
 version: 1
@@ -305,7 +305,7 @@ resources:
 
 ```sh
 B="/path/to/backroom/bin/backroom -c win-check.yaml"
-head -c 1024 /dev/urandom | base64 > small.txt             # 1 KB
+head -c 1000 /dev/urandom > small.txt                       # 1,000 bytes, the size that passed
 $B up                                                       # creates win-check and boots it, about two minutes
 $B exec win-check -- cmd /c ver
 $B exec win-check -- cmd /c exit 7                          # exit code 7
@@ -322,12 +322,15 @@ $B exec win-check -- powershell -NoProfile -Command "Get-Content C:\marker.txt" 
 $B up win-check-b
 $B exec win-check-b -- powershell -NoProfile -Command "Get-Content C:\marker.txt"     # before
 $B input key win-check ctrl+alt+delete                      # the sign-in prompt
+sleep 8                                                     # the prompt draws a few seconds later
 $B screenshot win-check --file win-check.png
 $B down win-check-b
 $B down win-check
 ```
 
 Pass: `cmd /c ver` prints the Windows version, `cmd /c exit 7` returns 7, `cmp` prints nothing, the marker reads `before` after the restore and in the branch, the screenshot is a PNG and shows the sign-in prompt, and `down` leaves no guest in `ls`.
+
+On this host the block exits 0 but does not meet that pass. In the recorded run `cmd /c ver`, the file round trip, the snapshot and the screenshot passed, and the screenshot showed the sign-in prompt. Both marker reads, the first `exec` after the restore's boot and after the branch's boot, printed NUL bytes instead of `before`. A `cmd /c exit 7` run prints no code, so its result is not seen. The marker check stays FAIL until the first-`exec` defect below is fixed; the block exit status does not show it. The recorded run is `evidence/win-check-block-run.log`.
 
 ### Measured times
 
