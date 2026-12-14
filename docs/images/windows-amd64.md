@@ -32,6 +32,12 @@ brew install qemu
 brew tap hashicorp/tap && brew install hashicorp/tap/packer
 ```
 
+On Debian or Ubuntu, install QEMU, the UEFI firmware and the ISO tool Packer's answer disc needs (`build.sh --check` stops without xorriso), then Packer from HashiCorp's release:
+
+```sh
+sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xorriso
+```
+
 - The Windows 11 x64 ISO you are licensed to use. QEMU locks the ISO while it runs, which a network share refuses (`Failed to lock byte 100`), so copy it to a local disk first. The build only reads it.
 - Optionally the virtio-win ISO.
 

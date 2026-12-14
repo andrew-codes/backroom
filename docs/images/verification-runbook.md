@@ -142,3 +142,95 @@ Pass: the script prints `all checks passed` and exits 0 for each bundle.
 Known limits that are not failures: `cp` is not implemented on Hyper-V (the script does not test it), the Linux image has no Hyper-V integration daemons so `ports` and `mode: share` need a different image, and a Hyper-V guest's disk cannot be larger than the image's disk (4 GiB for the Linux bundle, 64 GiB for the Windows one by default).
 
 A Windows `exec` that hangs after a successful `up` means the image's agent predates the COM1 write fix (see above): rebuild the image, or check that `C:\backroom\agent.log` says `writes of at most 8B` when the port opens. If it does and `exec` still hangs, the `-Trace` logs and that log are the evidence the [trace guide](../backends/index.md#trace-a-hung-exec) asks for.
+
+## Check 3: Ubuntu 24.04 amd64 host with KVM
+
+This check runs backroom's own drivers on a Linux host: the built-in `qemu` driver for Linux and Windows guests, and `libvirt` for both. It was run on an Ubuntu 24.04.5 amd64 VM with 32 vCPUs, 50 GiB of memory and nested KVM (`/dev/kvm` open read-write for the user), with 457 GB free. Keep at least 60 GB free: the Windows disk is a 64 GiB sparse file that used 16 GB, and the bundle is 9 GB more.
+
+### Packages
+
+```sh
+sudo apt-get update
+sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools libvirt-daemon-system libvirt-clients xorriso
+sudo usermod -aG libvirt,kvm "$USER"    # log out and back in before libvirt commands
+```
+
+`xorriso` is the ISO tool Packer's answer disc needs. `images/windows-amd64/build.sh --check` stops with an install hint when none of `xorriso`, `mkisofs`, `hdiutil` or `oscdimg` is on `PATH`. Also install Go, Docker (running `linux/amd64` containers for the disk image) and Packer from HashiCorp's release archive, checked against its `SHA256SUMS`.
+
+The verified run used different builds of the same tools: QEMU 11.1.2, libvirt 12.8.0, swtpm 0.11.0 and xorriso 1.5.8 from Nix, with libvirt in session mode (`qemu:///session`). The Ubuntu 24.04 packages above (QEMU 8.2, libvirt 10.0, swtpm 0.7, OVMF 2024.02) were not run end to end on this host. A rerun on Ubuntu's own packages is the check that confirms them.
+
+### Build the images on the host
+
+Export the `PKR_VAR_*` inputs as in [Build the images on a Mac](#build-the-images-on-a-mac), with your Windows 11 x64 ISO under a local path.
+
+```sh
+make build
+make e2e-image                          # bin/e2e-image.tar.gz, the minimal kernel image
+make linux-amd64-disk-image             # bin/linux-amd64-disk-image.tar.gz, needs Docker
+make agent-windows-amd64
+sh images/windows-amd64/build.sh --check    # tools, firmware and inputs; fails without an ISO tool
+make windows-amd64-disk                 # images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2
+make windows-amd64-image                # bin/windows-amd64-image.tar.gz
+bin/backroom image import bin/windows-amd64-image.tar.gz win11-amd64:1 --digest sha256:<digest make windows-amd64-image printed>
+```
+
+On a host with KVM, `build.sh` picks `kvm` as the accelerator, so the Windows install is measured in hours on Apple silicon and under an hour here.
+
+### qemu driver commands
+
+```sh
+make e2e                                # minimal image, CLI through the qemu driver
+make e2e-amd64-disk                     # disk image, qemu with KVM
+scripts/verify-save-state.sh -b bin/backroom -c backroom.yaml -g linux   # pause to disk, see pause-to-disk.md
+```
+
+The `-c` definition names the qemu driver and the disk image. [Pause to disk](../backends/pause-to-disk.md) shows the definition.
+
+Pass: `make e2e` and `make e2e-amd64-disk` exit 0, `verify-save-state.sh` reports every check as passed (30 of 30 here), and a CLI pass covering `cp` both ways, `share` and `copy` mounts, `provision`, `ports`, `pause` and `resume`, `screenshot` and `input` succeeds.
+
+### libvirt commands
+
+Define a directory pool named `default` in the session once, then point the scripts at the session:
+
+```sh
+virsh -c qemu:///session pool-define-as default dir --target "$HOME/.local/share/libvirt/images"
+mkdir -p "$HOME/.local/share/libvirt/images"
+virsh -c qemu:///session pool-start default
+export BACKROOM_LIBVIRT_URI=qemu:///session BACKROOM_LIBVIRT_NETWORK=user
+sh images/linux-amd64-disk/verify-remote.sh libvirt bin/e2e-image.tar.gz kernel
+sh images/linux-amd64-disk/verify-remote.sh libvirt bin/linux-amd64-disk-image.tar.gz
+scripts/verify-remote-guest.sh -k libvirt -i win11-amd64:1 -g windows -b bin/backroom
+```
+
+The Windows script names its guest with 22 characters, and swtpm's certificate field caps a libvirt guest name at 18. Until that is fixed, run the script from a copy whose guest name is 18 characters or fewer. `up` fails with the name too long otherwise.
+
+Pass: `verify-remote.sh` prints `all checks passed` for the kernel image. The disk image run fails at its first `exec` until the hang listed below is fixed. For the Windows guest: `up`, `exec` (`cmd /c ver`, PowerShell, exit code 7 and stdin), `cp` guest to host, `snapshot`, `restore` and `branch` with the guest state checked, `screenshot` and `input` (ctrl+alt+delete) and `down` all pass, and `ls` no longer lists the guest.
+
+### Measured times
+
+Each time is one run on this host, except the Linux disk build, whose first try stalled on a mirror and was restarted.
+
+| Step | Result | Time |
+| --- | --- | --- |
+| `make e2e-image` (minimal image) | Pass | 6 s |
+| `make linux-amd64-disk-image` | Pass | 2 min 56 s |
+| `make agent-windows-amd64` | Pass | 3 s |
+| `make windows-amd64-disk` (Windows 11 Pro 25H2) | Pass, peak 6.7 GiB memory | 56 min 15 s |
+| `make windows-amd64-image` (9.0 GB bundle) | Pass | 8 min 24 s |
+| `backroom image import` of the Windows bundle | Pass | 1 min 32 s |
+| `make e2e` on qemu | Pass | 2 min 15 s |
+| `make e2e-amd64-disk` on qemu | Pass | 2 min 56 s |
+| `verify-save-state.sh` on the disk image, qemu | Pass, 30 of 30 | 38 s |
+| CLI pass on qemu: `cp`, mounts, `provision`, `ports` | Pass | 6 min 26 s |
+| `verify-remote.sh` kernel image, libvirt | Pass | 14 s |
+| Windows guest boot to a first answer, libvirt | Pass, 110 to 145 s over 6 boots | 110 to 145 s |
+
+### Known failures on this host
+
+These failed in the verified run, so a pass needs them fixed or a different route. Each is an open defect, not part of this check:
+
+- On libvirt, the first `exec` after a Linux disk guest boots can hang with no timeout (4 of 5 boots). The kernel image does not show it.
+- `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out on both drivers. The docs give about 100 KB/s.
+- A Windows guest name over 18 characters cannot start on libvirt (see above).
+- `cp` from the host into a Windows guest over COM1 hangs or arrives short from 64 KB up. `cp` out and 1 KB in pass.
+- `doctor --config` reports that a Windows amd64 definition on the qemu driver can run, but `up` refuses it with `not_supported`, by design.
