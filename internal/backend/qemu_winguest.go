@@ -15,7 +15,14 @@ import (
 	"github.com/andrew-codes/backroom/internal/qemu"
 )
 
-// File names inside a VM directory used by arm64 (Windows) guests.
+// File names inside a VM directory used by guests that boot from UEFI and by
+// Windows guests.
+// Environment variables that choose the devices of a Windows amd64 guest.
+const (
+	EnvWindowsDisk = "BACKROOM_QEMU_WINDOWS_DISK"
+	EnvWindowsNIC  = "BACKROOM_QEMU_WINDOWS_NIC"
+)
+
 const (
 	uefiVarsFile = "vars.fd"
 	tpmSocket    = "tpm.sock"
@@ -30,25 +37,32 @@ func (b *qemuBackend) seedUEFIVars(dir, imagePath string, m *image.Manifest) err
 	if m.UEFIVars != "" {
 		return qemu.CopyFile(filepath.Join(imagePath, m.UEFIVars), dst)
 	}
-	bin, err := exec.LookPath(qemu.BinaryARM64)
+	name := qemu.BinaryFor(m.Arch)
+	bin, err := exec.LookPath(name)
 	if err != nil {
-		return fmt.Errorf("%s not found on PATH; install QEMU (brew install qemu)", qemu.BinaryARM64)
+		return fmt.Errorf("%s not found on PATH; install QEMU (brew install qemu)", name)
 	}
-	_, tmpl, err := qemu.FindUEFI(bin)
+	_, tmpl, err := findFirmware(m.Arch, bin)
 	if err != nil {
 		return err
 	}
 	return qemu.CopyFile(tmpl, dst)
 }
 
-// prepareARM64 fills in the firmware fields of m, for a guest that boots from
-// UEFI, and (with launchTPM) starts swtpm for a Windows guest. A Linux guest with a kernel boots
-// directly and needs neither.
-func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, manifest *image.Manifest, m *qemu.Machine, launchTPM bool) error {
-	if manifest.GuestOS() == image.OSLinux && manifest.Kernel != "" {
-		return nil
+// findFirmware locates the UEFI code image and the empty variable store
+// template for a guest architecture: edk2 for arm64, OVMF for amd64.
+func findFirmware(arch, bin string) (code, vars string, err error) {
+	if arch == qemu.ArchARM64 {
+		return qemu.FindUEFI(bin)
 	}
-	code, _, err := qemu.FindUEFI(bin)
+	return qemu.FindOVMF(bin)
+}
+
+// prepareFirmware fills in the firmware fields of m, for a guest that boots from
+// UEFI, and (with launchTPM) starts swtpm for a Windows guest. Callers pass only
+// a guest that needs UEFI (needsUEFI).
+func (b *qemuBackend) prepareFirmware(ctx context.Context, dir, bin string, manifest *image.Manifest, m *qemu.Machine, launchTPM bool) error {
+	code, _, err := findFirmware(manifest.Arch, bin)
 	if err != nil {
 		return err
 	}
@@ -59,6 +73,11 @@ func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, manifes
 	}
 	if manifest.GuestOS() != image.OSWindows {
 		return nil
+	}
+	if manifest.Arch != qemu.ArchARM64 {
+		if err := windowsAMD64Devices(m); err != nil {
+			return err
+		}
 	}
 	useTPM, err := windowsTPM(manifest, m.Accel)
 	if err != nil || !useTPM {
@@ -73,7 +92,27 @@ func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, manifes
 	return nil
 }
 
-// windowsTPM says whether a Windows arm64 guest gets a software TPM. The
+// windowsAMD64Devices sets the disk bus and NIC model of a Windows amd64 guest
+// from BACKROOM_QEMU_WINDOWS_DISK and BACKROOM_QEMU_WINDOWS_NIC. The defaults,
+// SATA and e1000e, need no driver in the image; virtio needs virtio-win.
+func windowsAMD64Devices(m *qemu.Machine) error {
+	disk, nic := os.Getenv(EnvWindowsDisk), os.Getenv(EnvWindowsNIC)
+	switch disk {
+	case "", qemu.DiskSATA, qemu.DiskVirtio:
+		m.WindowsDisk = disk
+	default:
+		return fmt.Errorf("%s=%q: use %s or %s", EnvWindowsDisk, disk, qemu.DiskSATA, qemu.DiskVirtio)
+	}
+	switch nic {
+	case "", qemu.NICE1000E, qemu.NICVirtio:
+		m.WindowsNIC = nic
+	default:
+		return fmt.Errorf("%s=%q: use %s or %s", EnvWindowsNIC, nic, qemu.NICE1000E, qemu.NICVirtio)
+	}
+	return nil
+}
+
+// windowsTPM says whether a Windows guest gets a software TPM. The
 // manifest's tpm field decides; unset means yes unless the accelerator is hvf,
 // where QEMU cannot realize tpm-tis-device on Apple silicon (HV_BAD_ARGUMENT
 // from the 4K MMIO region on 16K host pages).

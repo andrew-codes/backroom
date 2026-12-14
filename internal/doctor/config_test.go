@@ -48,12 +48,47 @@ func TestConfigWindowsGuestOnMac(t *testing.T) {
 	}
 }
 
-func TestConfigAMD64WindowsGuestNeedsNoSwtpm(t *testing.T) {
+func TestConfigAMD64WindowsGuestNeedsSwtpmAndOVMF(t *testing.T) {
 	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
 	r := RunConfig(context.Background(), h, cfgFor("qemu"), bundle("windows", "amd64", "qcow2", false))
+	b := r.Backends[0]
+	if r.Ready || b.Ready {
+		t.Fatalf("a Windows amd64 guest without swtpm and OVMF is not ready: %+v", r)
+	}
+	if c := find(t, b, "swtpm"); c.Status != StatusFail || !strings.Contains(c.Hint, "swtpm") {
+		t.Errorf("swtpm = %+v", c)
+	}
+	if c := find(t, b, "uefi-firmware"); c.Status != StatusFail || !strings.Contains(c.Hint, "OVMF") || !strings.Contains(c.Hint, "BACKROOM_OVMF_CODE") {
+		t.Errorf("uefi-firmware = %+v", c)
+	}
+
+	h.tools = tools("qemu-system-x86_64", "qemu-img", "swtpm")
+	h.uefi = true
+	r = RunConfig(context.Background(), h, cfgFor("qemu"), bundle("windows", "amd64", "qcow2", false))
+	if c := find(t, r.Backends[0], "uefi-firmware"); c.Status != StatusOK || c.Detail != "/fw/OVMF_CODE.fd" {
+		t.Errorf("uefi-firmware = %+v, want the OVMF code path", c)
+	}
+}
+
+func TestConfigAMD64LinuxGuestNeedsNoFirmware(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	r := RunConfig(context.Background(), h, cfgFor("qemu"), bundle("linux", "amd64", "qcow2", false))
+	for _, c := range r.Backends[0].Checks {
+		if c.Name == "swtpm" || c.Name == "uefi-firmware" {
+			t.Errorf("amd64 Linux guest does not need %s", c.Name)
+		}
+	}
+}
+
+func TestConfigAMD64WindowsTPMFalseNeedsNoSwtpm(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img"), uefi: true}
+	no := false
+	img := bundle("windows", "amd64", "qcow2", false)
+	img.Manifest.TPM = &no
+	r := RunConfig(context.Background(), h, cfgFor("qemu"), img)
 	for _, c := range r.Backends[0].Checks {
 		if c.Name == "swtpm" {
-			t.Errorf("amd64 guest does not start swtpm: %+v", c)
+			t.Error("tpm: false must not require swtpm")
 		}
 	}
 }

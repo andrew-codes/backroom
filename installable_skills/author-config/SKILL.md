@@ -17,7 +17,7 @@ The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `contain
 | macOS (Apple silicon) | arm64 Linux, Windows 11 ARM64 | `qemu` | set `backend: qemu` |
 | macOS (Apple silicon) | Linux whose disk boots under UEFI (no kernel in the bundle) | `utm` | set `backend: utm` |
 | macOS 26 (Apple silicon) | Linux from an OCI image (`image.name` is a registry reference) | `container` | set `backend: container`. No screenshot or input, no `network: none`. Not run live for this guide |
-| Linux | amd64 or arm64 Linux | `qemu` | yes |
+| Linux | amd64 or arm64 Linux, Windows 11 amd64 | `qemu` | yes. A Windows guest needs OVMF and swtpm, and `mode: copy` mounts |
 | Linux with KVM | Linux of the host's architecture, headless (no screenshot, input or share mounts) | `firecracker` | set `backend: firecracker` |
 | Windows | Windows or Linux x86-64 (vhdx image) | `hyperv` | yes |
 | Windows | Linux of the host architecture (rootfs image) | `wsl2` | set `backend: wsl2`; no display, no per-guest `resources`, no `network.mode: none` |

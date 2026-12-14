@@ -36,7 +36,7 @@ Each `SKILL.md` has `name` and `description` front matter, so any agent that rea
 | macOS, Apple silicon | macOS, arm64 Linux | Apple Virtualization (`vz`, the default) |
 | macOS, Apple silicon | arm64 Linux, Windows 11 ARM64 | QEMU (`backend: qemu`) |
 | macOS, Apple silicon | Linux that boots its disk under UEFI | UTM (`backend: utm`, not yet run against a real UTM) |
-| Linux | amd64 and arm64 Linux | QEMU |
+| Linux | amd64 and arm64 Linux, Windows 11 amd64 | QEMU |
 | Windows | Windows and Linux, x86-64 | Hyper-V |
 | Windows | Linux, host architecture | WSL 2 (`backend: wsl2`), headless with no display: no `screenshot` or `input` |
 | any | amd64 Linux and Windows 11 disk images (and arm64 on libvirt) on a Proxmox or libvirt host you reach over the network | `proxmox`, `libvirt` (`backend: proxmox` or `libvirt`, settings from the environment) |

@@ -29,13 +29,14 @@ type Manifest struct {
 	// OS is the guest operating system: "linux" (the default) or "windows".
 	// A Windows image is amd64 (the proxmox, libvirt, hyperv, virtualbox and
 	// vmware drivers) or arm64 (the qemu driver on a Mac). An arm64 Linux
-	// image runs on the vz driver, on qemu and on libvirt; the qemu driver runs amd64 Linux and arm64 Windows.
+	// image runs on the vz driver, on qemu and on libvirt; the qemu driver runs amd64 Linux and Windows and arm64 Linux and Windows.
 	OS string `json:"os,omitempty"`
-	// UEFIVars is an optional UEFI variable store (a 64 MiB pflash image) that
-	// seeds each VM, for images whose boot entries live in NVRAM. When empty,
-	// a fresh store from the QEMU installation is used.
+	// UEFIVars is an optional UEFI variable store (a pflash image) that seeds
+	// each VM, for images whose boot entries live in NVRAM. Only the qemu driver
+	// reads it, for arm64 images and Windows amd64 images. When empty, a fresh
+	// store from the QEMU installation is used.
 	UEFIVars string `json:"uefi_vars,omitempty"`
-	// TPM says whether the qemu driver gives a Windows arm64 guest a software
+	// TPM says whether the qemu driver gives a Windows guest a software
 	// TPM 2.0. Unset means "when the accelerator can": every accelerator but
 	// hvf, which cannot map the TPM's MMIO region on Apple silicon (QEMU
 	// fails with HV_BAD_ARGUMENT). False never adds one. True on hvf is an
@@ -109,11 +110,11 @@ func (m *Manifest) validate(dir string) error {
 	if m.Disk != "" && m.DiskFormat == DiskRootFS && (m.GuestOS() != OSLinux || m.Kernel != "") {
 		return errors.New("a rootfs disk is a Linux root file system for WSL2; it has no kernel and is not a Windows image")
 	}
-	if m.UEFIVars != "" && m.Arch != "arm64" {
-		return errors.New("uefi_vars is only supported for arm64 images")
+	if m.UEFIVars != "" && m.Arch != "arm64" && m.GuestOS() != OSWindows {
+		return errors.New("uefi_vars is only supported for arm64 and Windows images")
 	}
-	if m.TPM != nil && (m.GuestOS() != OSWindows || m.Arch != "arm64") {
-		return errors.New("tpm is only supported for arm64 Windows images")
+	if m.TPM != nil && m.GuestOS() != OSWindows {
+		return errors.New("tpm is only supported for Windows images")
 	}
 	if m.Kernel == "" && m.Disk == "" {
 		return errors.New("one of kernel or disk is required")

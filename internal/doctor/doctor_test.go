@@ -61,6 +61,12 @@ func (f *fakeHost) FindUEFI(string) (string, string, error) {
 	}
 	return "", "", errors.New("none")
 }
+func (f *fakeHost) FindOVMF(string) (string, string, error) {
+	if f.uefi {
+		return "/fw/OVMF_CODE.fd", "/fw/OVMF_VARS.fd", nil
+	}
+	return "", "", errors.New("none")
+}
 func (f *fakeHost) HasMacOSImage(config.ImageRef) bool               { return f.macImage }
 func (f *fakeHost) MacOSAgentReady(config.ImageRef) bool             { return f.macAgent }
 func (f *fakeHost) HyperV(context.Context) (hyperv.Preflight, error) { return f.hv, f.hvErr }
@@ -395,6 +401,7 @@ func TestSystemHost(t *testing.T) {
 		}
 	}
 	_, _, _ = h.FindUEFI("")
+	_, _, _ = h.FindOVMF("")
 	if runtime.GOOS != "windows" {
 		_, _ = h.HyperV(context.Background())
 	}

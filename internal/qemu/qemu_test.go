@@ -441,3 +441,121 @@ func TestArgsDisplaySize(t *testing.T) {
 		t.Errorf("half a size must be ignored:\n%s", a)
 	}
 }
+
+func windowsAMD64Machine() Machine {
+	return Machine{
+		Name: "win", Accel: AccelKVM, Arch: ArchAMD64, OS: OSWindows, CPUs: 4, MemoryMiB: 8192,
+		Disk: "/vm/disk.qcow2", DiskFormat: "qcow2",
+		UEFICode: "/fw/OVMF_CODE.fd", UEFIVars: "/vm/vars.fd", TPMSocket: "/vm/tpm.sock",
+		QMPSocket: "/vm/qmp.sock", AgentSocket: "/vm/agent.sock", PIDFile: "/vm/qemu.pid",
+	}
+}
+
+func TestArgsWindowsAMD64(t *testing.T) {
+	joined := " " + strings.Join(windowsAMD64Machine().Args(), " ") + " "
+	for _, want := range []string{
+		"-machine q35,accel=kvm",
+		"-cpu host",
+		"-rtc base=localtime",
+		// OVMF as two pflash units: code read-only, the VM's own variable store writable.
+		"-drive if=pflash,format=raw,unit=0,readonly=on,file=/fw/OVMF_CODE.fd",
+		"-drive if=pflash,format=raw,unit=1,file=/vm/vars.fd",
+		// The agent is COM1 to Windows: the first ISA serial port.
+		"-chardev socket,id=agent,path=/vm/agent.sock,server=on,wait=off -serial chardev:agent",
+		"-device ide-hd,drive=disk0,bus=ide.0,bootindex=0",
+		"-device e1000e,netdev=net0,romfile=",
+		"-tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-crb,tpmdev=tpm0",
+		"-chardev socket,id=chrtpm,path=/vm/tpm.sock",
+		"-vga std",
+	} {
+		if !strings.Contains(joined, " "+want+" ") && !strings.Contains(joined, want) {
+			t.Errorf("args missing %q:\n%s", want, joined)
+		}
+	}
+	for _, bad := range []string{"virtio-blk-pci", "virtio-net-pci", "virtserialport", "tpm-tis-device", "-kernel"} {
+		if strings.Contains(joined, bad) {
+			t.Errorf("args must not contain %q:\n%s", bad, joined)
+		}
+	}
+}
+
+func TestArgsWindowsAMD64VirtioOptInAndNoTPM(t *testing.T) {
+	m := windowsAMD64Machine()
+	m.WindowsDisk, m.WindowsNIC, m.TPMSocket, m.Accel = DiskVirtio, NICVirtio, "", AccelTCG
+	joined := strings.Join(m.Args(), " ")
+	for _, want := range []string{"virtio-blk-pci,drive=disk0,bootindex=0", "virtio-net-pci,netdev=net0,romfile=", "-cpu max", "accel=tcg"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("args missing %q:\n%s", want, joined)
+		}
+	}
+	for _, bad := range []string{"ide-hd", "e1000e", "tpm"} {
+		if strings.Contains(joined, bad) {
+			t.Errorf("args must not contain %q:\n%s", bad, joined)
+		}
+	}
+}
+
+func TestArgsAMD64LinuxIsUnchangedByWindowsSupport(t *testing.T) {
+	m := windowsAMD64Machine()
+	m.OS = OSLinux
+	m.UEFICode, m.UEFIVars, m.TPMSocket = "", "", ""
+	joined := strings.Join(m.Args(), " ")
+	for _, want := range []string{"virtio-blk-pci,drive=disk0", "virtio-net-pci,netdev=net0,romfile="} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("args missing %q:\n%s", want, joined)
+		}
+	}
+	for _, bad := range []string{"pflash", "e1000e", "localtime"} {
+		if strings.Contains(joined, bad) {
+			t.Errorf("Linux amd64 args must not contain %q:\n%s", bad, joined)
+		}
+	}
+}
+
+func TestFindOVMF(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin", "qemu-system-x86_64")
+	share := filepath.Join(root, "share", "qemu")
+	for _, d := range []string{filepath.Dir(bin), share} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(bin, nil, 0o700); err != nil { //nolint:gosec // test stand-in
+		t.Fatal(err)
+	}
+	t.Setenv(EnvOVMFCode, "")
+	t.Setenv(EnvOVMFVars, "")
+
+	// A lone code image is not enough: the variable store must come from the same build.
+	if err := os.WriteFile(filepath.Join(share, "edk2-x86_64-code.fd"), []byte("c"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := FindOVMF(bin); err == nil || !strings.Contains(err.Error(), "OVMF") {
+		t.Fatalf("code without vars: err = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(share, "edk2-i386-vars.fd"), []byte("v"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, vars, err := FindOVMF(bin)
+	if err != nil || filepath.Base(code) != "edk2-x86_64-code.fd" || filepath.Base(vars) != "edk2-i386-vars.fd" {
+		t.Fatalf("FindOVMF = %q %q %v", code, vars, err)
+	}
+
+	// The env pair wins, and must be a pair.
+	c, v := filepath.Join(root, "c.fd"), filepath.Join(root, "v.fd")
+	for _, p := range []string{c, v} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(EnvOVMFCode, c)
+	t.Setenv(EnvOVMFVars, v)
+	if gc, gv, err := FindOVMF(bin); err != nil || gc != c || gv != v {
+		t.Errorf("env override = %q %q %v", gc, gv, err)
+	}
+	t.Setenv(EnvOVMFVars, filepath.Join(root, "missing.fd"))
+	if _, _, err := FindOVMF(bin); err == nil || !strings.Contains(err.Error(), EnvOVMFVars) {
+		t.Errorf("half an override must fail naming the variables, got %v", err)
+	}
+}

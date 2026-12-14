@@ -324,6 +324,22 @@ func uefiCheck(h Host, qemuBin Check) Check {
 	return ok("uefi-firmware", code)
 }
 
+func ovmfCheck(h Host, qemuBin Check) Check {
+	bin := ""
+	if qemuBin.Status == StatusOK {
+		bin = qemuBin.Detail
+	}
+	code, _, err := h.FindOVMF(bin)
+	if err != nil {
+		install := "brew install qemu  # ships edk2-x86_64-code.fd"
+		if h.OS() != "darwin" {
+			install = "sudo apt install ovmf  # Fedora: sudo dnf install edk2-ovmf"
+		}
+		return missing("uefi-firmware", "x86-64 UEFI firmware (OVMF) not found", install+"; or set "+qemu.EnvOVMFCode+" and "+qemu.EnvOVMFVars)
+	}
+	return ok("uefi-firmware", code)
+}
+
 func checkVZ(ctx context.Context, h Host) []Check {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

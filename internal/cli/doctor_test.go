@@ -124,6 +124,7 @@ func (h tuxHost) OpenRW(string) error {
 	}
 	return os.ErrNotExist
 }
+func (h tuxHost) FindOVMF(string) (string, string, error) { return h.FindUEFI("") }
 func (h tuxHost) FindUEFI(string) (string, string, error) {
 	if h.uefi {
 		return "/fw/code.fd", "/fw/vars.fd", nil

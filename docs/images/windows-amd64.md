@@ -1,9 +1,9 @@
 ---
-title: Windows 11 amd64 for Proxmox, libvirt and Hyper-V
+title: Windows 11 amd64 for QEMU, Proxmox, libvirt and Hyper-V
 order: 6
 ---
 
-# Windows 11 amd64 for Proxmox, libvirt and Hyper-V
+# Windows 11 amd64 for QEMU, Proxmox, libvirt and Hyper-V
 
 The [`proxmox`](../backends/proxmox.md) and [`libvirt`](../backends/libvirt.md) backends run Windows 11 guests on a hypervisor in your lab, and the [`hyperv`](../backends/index.md#windows-hyper-v) backend runs them on a Windows host. The guest boots UEFI with a virtual TPM 2.0, has no display you need, and answers `exec`, `cp`, `snapshot`, `restore` and `branch` through the backroom agent on its first serial port (COM1).
 
@@ -16,6 +16,8 @@ backroom boots a ready-to-boot disk, in `qcow2` or `raw`. It does not boot an in
 - Windows 11 amd64, installed, with a UEFI (GPT) layout. Proxmox and libvirt boot it with OVMF and a TPM 2.0, which is also what Windows 11 setup asks for, so a guest installed on either one already has the layout.
 - The backroom guest agent, started at every boot as SYSTEM and listening on `\\.\COM1`.
 - Optional: the [virtio-win](https://fedoraproject.org/wiki/Windows_Virtual_drivers) drivers `viostor` or `vioscsi` (disk) and `NetKVM` (network). Without them the guest boots from a SATA disk with an e1000e network card, which Windows has drivers for. With them, set `BACKROOM_PROXMOX_WINDOWS_DISK=scsi` and `BACKROOM_PROXMOX_WINDOWS_NIC=virtio` (libvirt: `virtio` for both) to boot faster. A disk with no virtio drivers cannot boot from a virtio bus; it stops with `INACCESSIBLE_BOOT_DEVICE`.
+
+The built-in `qemu` driver runs the same image on any host that has QEMU: see [Run it with the qemu driver](#run-it-with-the-qemu-driver).
 
 The agent serves its protocol on COM1 by default, so no extra drivers are needed for the agent channel. The qemu driver on a Mac uses a virtio-serial port instead, which is why the installer takes a `-Channel` argument.
 
@@ -147,3 +149,17 @@ backroom down
 - `copy` mounts work, with a drive path as `target` (`C:\work`). `provision` runs `powershell` or `cmd`. `share` mounts are not supported on a remote guest. `ports` work through the agent channel on a Linux or macOS backroom host, see [forwarding ports](../backends/proxmox.md#forwarding-ports).
 
 To check a real host end to end, run `scripts/verify-remote-guest.sh`, see [Proxmox VE](../backends/proxmox.md#verify-on-your-cluster).
+
+## Run it with the qemu driver
+
+The `qemu` driver (the default on Linux, and `backend: qemu` anywhere else) boots a Windows 11 amd64 image on the local machine. It needs `qemu-system-x86_64` and `qemu-img`, OVMF (the x86-64 UEFI firmware) and `swtpm` on `PATH`. On Debian or Ubuntu: `sudo apt install qemu-system-x86 qemu-utils ovmf swtpm`. `backroom doctor --config` checks each of them and says what is missing. Use KVM (`/dev/kvm` readable) for a usable speed; under software emulation Windows takes far longer than the 10 minute boot wait.
+
+The VM is the same machine the Proxmox and libvirt backends define: `q35`, OVMF with a TPM 2.0 (swtpm), a SATA disk and an e1000e network card, and the agent on COM1 (the first serial port, exposed as `agent.sock` in the VM's directory). Each VM gets its own copy of the UEFI variable store and its own TPM state, so branches and snapshots do not share them.
+
+- `backroom up` waits for the agent for 10 minutes (`BACKROOM_BOOT_TIMEOUT` changes it). The guest needs at least 2GiB of memory; Windows 11 wants 4GiB or more.
+- `exec`, `cp`, `snapshot`, `restore`, `branch`, `pause --save` and `resume` work as on any other qemu guest. `mounts` need `mode: copy` (no 9p driver in Windows). `display.width` and `display.height` are refused: the std VGA card has no size property.
+- `BACKROOM_QEMU_WINDOWS_DISK=virtio` and `BACKROOM_QEMU_WINDOWS_NIC=virtio` switch to virtio devices, for an image that carries the virtio-win drivers. A disk with no virtio drivers cannot boot from a virtio bus.
+- `BACKROOM_OVMF_CODE` and `BACKROOM_OVMF_VARS` point at the OVMF code and variable-store files when they are not where QEMU or the distribution installs them.
+- A Windows amd64 guest on an Apple silicon Mac runs under software emulation, which is too slow to use.
+
+The decision is recorded in `agent-docs/decisions/0047-qemu-runs-windows-amd64.md`.

@@ -135,10 +135,7 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if manifest.DiskFormat == image.DiskRootFS {
 		return VM{}, errors.New("this image is a WSL 2 root file system archive (disk_format \"rootfs\"); only the wsl2 backend runs it, on a Windows host")
 	}
-	if manifest.Arch == qemu.ArchAMD64 && manifest.GuestOS() == image.OSWindows {
-		return VM{}, fmt.Errorf("%w: the qemu driver runs Windows on arm64 only; this image is windows/amd64, which the proxmox, libvirt and hyperv backends run", ErrNotSupported)
-	}
-	if manifest.Arch == qemu.ArchARM64 && manifest.GuestOS() == image.OSWindows && c.Resources.Memory < 2*config.GiB {
+	if manifest.GuestOS() == image.OSWindows && c.Resources.Memory < 2*config.GiB {
 		return VM{}, fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", c.Resources.Memory)
 	}
 	if err := checkDisplay("the qemu driver", c.Display, qemuDisplaySizeWhy(manifest), 1); err != nil {
@@ -185,8 +182,8 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, fmt.Errorf("create disk: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 
-	// A Windows guest and a Linux guest that boots from its disk need UEFI.
-	if manifest.Arch == qemu.ArchARM64 && (manifest.GuestOS() == image.OSWindows || manifest.Kernel == "") {
+	// A Windows guest and an arm64 Linux guest that boots from its disk need UEFI.
+	if needsUEFI(manifest) {
 		if err := b.seedUEFIVars(dir, spec.ImagePath, manifest); err != nil {
 			return VM{}, err
 		}
@@ -213,14 +210,27 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	return VM{ID: c.Name, Name: c.Name}, nil
 }
 
+// needsUEFI says whether the guest boots from UEFI firmware with its own
+// variable store: every Windows guest, and an arm64 Linux guest with no kernel.
+func needsUEFI(m *image.Manifest) bool {
+	if m.GuestOS() == image.OSWindows {
+		return true
+	}
+	return m.Arch == qemu.ArchARM64 && m.Kernel == ""
+}
+
 // qemuDisplaySizeWhy says why a guest's screen size cannot be set, or "" when
-// it can. A Windows guest on arm64 uses ramfb, a fixed framebuffer whose mode
-// the firmware picks; every other guest has a display device with a size property.
+// it can. A Windows arm64 guest uses ramfb and a Windows amd64 guest the std VGA
+// card; both have a mode the firmware picks. Every other guest has a display
+// device with a size property.
 func qemuDisplaySizeWhy(m *image.Manifest) string {
-	if m.Arch == qemu.ArchARM64 && m.GuestOS() == image.OSWindows {
+	if m.GuestOS() != image.OSWindows {
+		return ""
+	}
+	if m.Arch == qemu.ArchARM64 {
 		return "a Windows arm64 guest uses a ramfb framebuffer whose size the firmware picks"
 	}
-	return ""
+	return "a Windows amd64 guest uses the std VGA card, which has no size property; its mode comes from the firmware"
 }
 
 // Start boots the VM and returns once the guest agent answers, so exec works
@@ -359,8 +369,8 @@ func (b *qemuBackend) buildMachine(ctx context.Context, id string, rec *vmRecord
 			m.Initrd = filepath.Join(rec.ImagePath, manifest.Initrd)
 		}
 	}
-	if manifest.Arch == qemu.ArchARM64 {
-		if err := b.prepareARM64(ctx, dir, bin, manifest, &m, launchTPM); err != nil {
+	if needsUEFI(manifest) {
+		if err := b.prepareFirmware(ctx, dir, bin, manifest, &m, launchTPM); err != nil {
 			return m, err
 		}
 	}
