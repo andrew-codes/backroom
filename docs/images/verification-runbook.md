@@ -189,27 +189,82 @@ scripts/verify-save-state.sh -b bin/backroom -c backroom.yaml -g linux   # pause
 
 [Pause to disk](../backends/pause-to-disk.md) shows the definition `verify-save-state.sh` reads.
 
-The recorded CLI pass ran its steps with a script that is not in the repository, so the commands below are those steps. They use a `backroom.yaml` with `backend: qemu` and the disk image imported as `linux-amd64-disk:1` (`backroom image import bin/linux-amd64-disk-image.tar.gz linux-amd64-disk:1 --digest sha256:<digest make printed>`). It declares a `mounts` entry with `mode: share` from a host folder to `/work`, a `mounts` entry with `mode: copy` to `/copy`, a `provision` step that writes a marker file, and a `ports` forward from host 8080 to guest 80 with a web server on port 80 (see [Getting started](../getting-started/index.md)):
+The recorded CLI pass ran its steps with a script outside the repository. The commands below run the same steps as backroom commands, since the repository has no script that runs them. Keep these files in one folder:
+
+- `linux-check.yaml`, the definition below, with `backend: qemu` and the disk image
+- `host/host-file.txt` and `copy-src/host-file.txt`, each holding one line of text
+- `small.txt`, a 1 KB file
+- `serve.pl`, a minimal web server for the guest, below
+
+```yaml
+version: 1
+name: linux-check
+backend: qemu
+image:
+  name: linux-amd64-disk
+  tag: "1"
+resources:
+  cpus: 2
+  memory: 2GiB
+  disk: 4GiB
+mounts:
+  - source: ./host
+    target: /work
+  - source: ./copy-src
+    target: /copy
+    mode: copy
+provision:
+  - name: marker
+    run: echo provisioned > /var/lib/provisioned
+ports:
+  - host: 8080
+    guest: 80
+```
+
+The disk image has Perl with `IO::Socket::INET`, so `serve.pl` needs nothing installed. It answers every request with `ok`:
+
+```perl
+#!/usr/bin/perl
+use strict;
+use warnings;
+use IO::Socket::INET;
+
+my $srv = IO::Socket::INET->new(LocalAddr => '0.0.0.0', LocalPort => 80, Listen => 16, ReuseAddr => 1)
+  or die "listen on port 80: $!";
+while (my $client = $srv->accept) {
+    while (my $line = <$client>) {
+        last if $line =~ /^\r?\n$/;    # the request headers end at a blank line
+    }
+    print $client "HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\nok\n";
+    close $client;
+}
+```
+
+Run the commands from that folder, with `B` set to the repository's `bin/backroom`:
 
 ```sh
-B="backroom -c backroom.yaml"
-$B up linux-check --wait                                    # provision and mounts run before it returns
-$B exec linux-check -- cat /work/host-file.txt              # the share shows a host file
+B="/path/to/backroom/bin/backroom -c linux-check.yaml"
+$B image import /path/to/linux-amd64-disk-image.tar.gz linux-amd64-disk:1 --digest sha256:<digest make printed>   # once
+$B up                                                       # creates linux-check; mounts and provision run before it returns
+$B exec linux-check -- cat /work/host-file.txt              # the share shows the host file
 $B exec linux-check -- cat /copy/host-file.txt              # the copy mount has the host file
 $B exec linux-check -- cat /var/lib/provisioned             # the provision step ran
 $B cp ./small.txt linux-check:/tmp/small.txt
 $B cp linux-check:/tmp/small.txt ./back.txt && cmp small.txt back.txt
+$B cp ./serve.pl linux-check:/tmp/serve.pl
+$B exec linux-check -- sh -c 'setsid -f perl /tmp/serve.pl </dev/null >/tmp/serve.log 2>&1'
+sleep 1
+curl -s http://127.0.0.1:8080/                              # ok, through the ports forward
 $B exec linux-check -- sh -c 'echo before-pause > /tmp/marker'
 $B pause linux-check && $B resume linux-check
 $B exec linux-check -- cat /tmp/marker                      # before-pause
-curl -s http://127.0.0.1:8080/                              # the ports forward answers
 $B screenshot linux-check --file linux-check.png
 $B input type linux-check "backroom-input-ok"
 $B input key linux-check enter
 $B down linux-check
 ```
 
-Pass: `make e2e` and `make e2e-amd64-disk` exit 0, and `verify-save-state.sh` reports every check as passed (30 of 30 here). For the commands above: each exits 0, the share and copy mount files and the provision marker read back, `cmp` finds the copied file identical, the marker reads `before-pause` after `resume`, the forward answers from the host, the screenshot is a PNG, and `down` leaves no `linux-check` in `ls`.
+Pass: `make e2e` and `make e2e-amd64-disk` exit 0, and `verify-save-state.sh` reports every check as passed (30 of 30 here). For the commands above: each exits 0, `cat` prints the line in each host file and `provisioned`, `cmp` prints nothing, `curl` prints `ok`, the marker reads `before-pause` after `resume`, the screenshot is a PNG, and `down` leaves no `linux-check` in `ls`.
 
 ### libvirt commands
 
@@ -229,32 +284,50 @@ The Windows script names its guest with 22 characters, and swtpm's certificate f
 
 Pass: `verify-remote.sh` prints `all checks passed` for the kernel image.
 
-The disk image run is expected to fail at `FAIL restore did not bring back the snapshot` until the first-`exec` hang below is fixed. In the recorded run the boot, `exec`, stdin, `cp`, console and root-device checks passed before that line. The first `exec` after a boot is the one that hangs, so a state write the script makes through `exec` never happened, and its restore check reported the snapshot as not restored.
+The disk image run is expected to fail at `FAIL restore did not bring back the snapshot` until the first-`exec` hang below is fixed. In the recorded run the boot, `exec`, stdin, `cp`, console and root-device checks passed before that line. The first `exec` after a boot is the one that hangs. The likelier cause of this line is that the restore check's first `exec` after the snapshot restore's boot returned empty output, so the script read the marker as not restored; the write itself is not what failed. The line stays FAIL until the first-`exec` hang is fixed.
 
-The shipped `scripts/verify-remote-guest.sh` does not finish the Windows check today. With a short guest name it passes `up`, the `exec` checks and `cp` guest to host, then hangs at `cp: host to guest` with its 200,000-byte file (see below). It never reaches snapshot, restore, branch or down, and it has no screenshot, input or guest-state check. Until that is fixed, run the same checks by hand, with a 1 KB file (the size that passes), from a `backroom.yaml` with `backend: libvirt` and `image: win11-amd64:1` (see [Run it](windows-amd64.md#run-it)):
+The shipped `scripts/verify-remote-guest.sh` does not finish the Windows check today. With a short guest name it passes `up`, the `exec` checks and `cp` guest to host, then hangs at `cp: host to guest` with its 200,000-byte file (see below). It never reaches snapshot, restore, branch or down, and it has no screenshot, input or guest-state check. Until that is fixed, run the same checks by hand, with a 1 KB file (the size that passes). Keep this definition in its own folder as `win-check.yaml`:
+
+```yaml
+version: 1
+name: win-check
+backend: libvirt
+image:
+  name: win11-amd64
+  tag: "1"
+resources:
+  cpus: 4
+  memory: 8GiB
+  disk: 64GiB
+```
+
+`win-check.yaml` uses the image from [Run it](windows-amd64.md#run-it). The marker is written after the snapshot, so a restore that did nothing would read `after`. Run the commands from that folder, with `B` set to the repository's `bin/backroom`:
 
 ```sh
-B="backroom -c win.yaml"
-$B up win-check
+B="/path/to/backroom/bin/backroom -c win-check.yaml"
+head -c 1024 /dev/urandom | base64 > small.txt             # 1 KB
+$B up                                                       # creates win-check and boots it, about two minutes
 $B exec win-check -- cmd /c ver
 $B exec win-check -- cmd /c exit 7                          # exit code 7
 $B cp ./small.txt win-check:C:/Windows/Temp/small.txt
 $B cp win-check:C:/Windows/Temp/small.txt ./back.txt && cmp small.txt back.txt
-$B exec win-check -- powershell -NoProfile -Command "Set-Content C:\marker.txt state-before"
-$B snapshot create clean win-check --stop
-$B branch win-check-b win-check
-$B restore clean win-check
+$B exec win-check -- powershell -NoProfile -Command "Set-Content C:\marker.txt before"
+$B snapshot create clean win-check --stop                   # the snapshot holds "before"
+$B branch win-check-b win-check                             # a branch of the stopped VM
 $B up win-check
-$B exec win-check -- powershell -NoProfile -Command "Get-Content C:\marker.txt"     # state-before
+$B exec win-check -- powershell -NoProfile -Command "Set-Content C:\marker.txt after"
+$B restore clean win-check --stop                           # back to the snapshot, left stopped
+$B up win-check
+$B exec win-check -- powershell -NoProfile -Command "Get-Content C:\marker.txt"       # before
 $B up win-check-b
-$B exec win-check-b -- powershell -NoProfile -Command "Get-Content C:\marker.txt"   # state-before
+$B exec win-check-b -- powershell -NoProfile -Command "Get-Content C:\marker.txt"     # before
+$B input key win-check ctrl+alt+delete                      # the sign-in prompt
 $B screenshot win-check --file win-check.png
-$B input key win-check ctrl+alt+delete                      # raises the sign-in prompt
 $B down win-check-b
 $B down win-check
 ```
 
-Pass: each `exec` prints what it should (`cmd /c ver` the Windows version, exit code 7), the 1 KB file reads back identical, the marker reads `state-before` in the restored guest and in the branch, the screenshot is a PNG, ctrl+alt+delete raises the sign-in prompt, and `down` leaves no guest in `ls`.
+Pass: `cmd /c ver` prints the Windows version, `cmd /c exit 7` returns 7, `cmp` prints nothing, the marker reads `before` after the restore and in the branch, the screenshot is a PNG and shows the sign-in prompt, and `down` leaves no guest in `ls`.
 
 ### Measured times
 
