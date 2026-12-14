@@ -53,6 +53,9 @@ func TestQEMUCreatesWindowsAMD64WithItsOwnVarsCopy(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(b.vmDir("w1"), uefiVarsFile)); string(got) != "ovmf-template-vars" {
 		t.Errorf("vars = %q, want the OVMF template", got)
 	}
+	if rec, _, err := b.load("w1"); err != nil || !rec.AgentOnCOM {
+		t.Errorf("the record of a Windows amd64 VM must say its agent is on COM (rec %+v, err %v)", rec, err)
+	}
 	// Two VMs from one image must not share a variable store.
 	if _, err := b.Create(ctx, CreateSpec{Config: winAMD64Config("w2", 4*config.GiB), ImagePath: windowsAMD64Bundle(t)}); err != nil {
 		t.Fatal(err)
@@ -205,19 +208,28 @@ func TestSeedUEFIVarsAMD64NeedsX86Emulator(t *testing.T) {
 
 // The Windows amd64 agent channel is COM1, which drops host to guest lines over
 // about 4 KB; no other qemu guest has that limit.
-func TestAgentClientChunksOnlyForWindowsAMD64(t *testing.T) {
-	b := newTestBackend(t)
+func TestOnlyWindowsAMD64UsesCOM(t *testing.T) {
 	for name, c := range map[string]struct {
 		manifest string
-		want     int
+		want     bool
 	}{
-		"windows amd64": {windowsAMD64Manifest, agent.COMChunk},
-		"windows arm64": {`{"schema":1,"arch":"arm64","os":"windows","disk":"d","disk_format":"qcow2"}`, 0},
-		"linux amd64":   {`{"schema":1,"arch":"amd64","disk":"d","disk_format":"qcow2"}`, 0},
+		"windows amd64": {windowsAMD64Manifest, true},
+		"windows arm64": {`{"schema":1,"arch":"arm64","os":"windows","disk":"d","disk_format":"qcow2"}`, false},
+		"linux amd64":   {`{"schema":1,"arch":"amd64","disk":"d","disk_format":"qcow2"}`, false},
 	} {
 		dir := bundle(t, c.manifest, map[string]string{"d": "x", "win.qcow2": "x"})
-		if got := b.agentClient(t.TempDir(), windowsManifest(t, dir)).Chunk; got != c.want {
-			t.Errorf("%s: chunk = %d, want %d", name, got, c.want)
+		if got := usesCOM(windowsManifest(t, dir)); got != c.want {
+			t.Errorf("%s: usesCOM = %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+func TestAgentClientChunksOnlyOnCOM(t *testing.T) {
+	b := newTestBackend(t)
+	if got := b.agentClient("/vm", true).Chunk; got != agent.COMChunk {
+		t.Errorf("COM chunk = %d, want %d", got, agent.COMChunk)
+	}
+	if got := b.agentClient("/vm", false).Chunk; got != 0 {
+		t.Errorf("non-COM chunk = %d, want 0", got)
 	}
 }

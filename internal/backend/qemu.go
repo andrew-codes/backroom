@@ -79,6 +79,9 @@ type vmRecord struct {
 	// Copied is set once the copy mounts were made on first boot.
 	Copied bool `json:"copied,omitempty"`
 	// Provision are the first-boot steps; Provisioned is set once they all ran.
+	// AgentOnCOM is set for a Windows amd64 guest, whose agent channel is the
+	// COM1 serial port: it drops host to guest lines over about 4 KB.
+	AgentOnCOM  bool               `json:"agent_on_com,omitempty"`
 	Provision   []config.Provision `json:"provision,omitempty"`
 	Provisioned bool               `json:"provisioned,omitempty"`
 	State       State              `json:"state"`
@@ -190,18 +193,19 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	}
 
 	rec := &vmRecord{
-		ID:        c.Name,
-		Created:   time.Now().UTC(),
-		ImagePath: spec.ImagePath,
-		CPUs:      c.Resources.CPUs,
-		MemoryMiB: uint64(c.Resources.Memory / config.MiB),
-		Ports:     c.Ports,
-		Network:   c.Network.Mode,
-		Display:   c.Display,
-		Exec:      c.ExecDefaults(),
-		Mounts:    mounts,
-		Provision: c.Provision,
-		State:     StateCreated,
+		ID:         c.Name,
+		Created:    time.Now().UTC(),
+		ImagePath:  spec.ImagePath,
+		CPUs:       c.Resources.CPUs,
+		MemoryMiB:  uint64(c.Resources.Memory / config.MiB),
+		Ports:      c.Ports,
+		Network:    c.Network.Mode,
+		Display:    c.Display,
+		Exec:       c.ExecDefaults(),
+		Mounts:     mounts,
+		Provision:  c.Provision,
+		State:      StateCreated,
+		AgentOnCOM: usesCOM(manifest),
 	}
 	if err := b.save(dir, rec); err != nil {
 		return VM{}, err
@@ -312,7 +316,7 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 			}
 		}
 	}()
-	client := b.agentClient(dir, manifest)
+	client := b.agentClient(dir, usesCOM(manifest))
 	if err := client.WaitReady(waitCtx, qemuBootTimeout(manifest)); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
 		return Booted(fmt.Errorf("guest did not become ready (accel %s): %w\nqemu log %s:\n%s", m.Accel, err, logPath, tail(logPath)))
@@ -472,11 +476,7 @@ func (b *qemuBackend) Exec(ctx context.Context, id string, req ExecRequest) (Exe
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return ExecResult{}, err
 	}
-	client, err := b.agentClientFor(rec, dir)
-	if err != nil {
-		return ExecResult{}, err
-	}
-	resp, err := client.Exec(ctx, req.Command, req.Env, req.Dir, req.User)
+	resp, err := b.agentClient(dir, rec.AgentOnCOM).Exec(ctx, req.Command, req.Env, req.Dir, req.User)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -496,35 +496,27 @@ func (b *qemuBackend) Copy(ctx context.Context, id string, req CopyRequest) erro
 	if rec.State == StatePaused {
 		return pausedErr(id)
 	}
-	client, err := b.agentClientFor(rec, dir)
-	if err != nil {
-		return err
-	}
+	client := b.agentClient(dir, rec.AgentOnCOM)
 	if req.ToGuest {
 		return client.Put(ctx, req.HostPath, req.GuestPath)
 	}
 	return client.Get(ctx, req.GuestPath, req.HostPath)
 }
 
-// agentClient dials the VM's agent socket. A Windows amd64 guest's channel is
-// COM1, which loses host to guest lines over about 4 KB, so it gets small
-// chunks; every other guest uses a virtio-serial port or a UART the Linux
-// guest drains.
-func (b *qemuBackend) agentClient(dir string, m *image.Manifest) agent.Client {
+// usesCOM says whether the guest's agent channel is a Windows COM port: a
+// Windows amd64 guest, where the arm64 one uses virtio-serial.
+func usesCOM(m *image.Manifest) bool {
+	return m.GuestOS() == image.OSWindows && m.Arch != qemu.ArchARM64
+}
+
+// agentClient dials the VM's agent socket. A guest on COM1 loses host to guest
+// lines over about 4 KB (decision 0047), so it gets small chunks.
+func (b *qemuBackend) agentClient(dir string, onCOM bool) agent.Client {
 	c := agent.Client{Socket: filepath.Join(dir, "agent.sock")}
-	if m != nil && m.GuestOS() == image.OSWindows && m.Arch != qemu.ArchARM64 {
+	if onCOM {
 		c.Chunk = agent.COMChunk
 	}
 	return c
-}
-
-// agentClientFor is agentClient for the image of rec.
-func (b *qemuBackend) agentClientFor(rec *vmRecord, dir string) (agent.Client, error) {
-	m, err := image.LoadManifest(rec.ImagePath)
-	if err != nil {
-		return agent.Client{}, err
-	}
-	return b.agentClient(dir, m), nil
 }
 
 // ExecStream runs a command in the guest through the agent and streams its output.
@@ -542,11 +534,7 @@ func (b *qemuBackend) ExecStream(ctx context.Context, id string, req ExecRequest
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return 0, err
 	}
-	client, err := b.agentClientFor(rec, dir)
-	if err != nil {
-		return 0, err
-	}
-	return execStreamIO(ctx, client, req, stdout, stderr)
+	return execStreamIO(ctx, b.agentClient(dir, rec.AgentOnCOM), req, stdout, stderr)
 }
 
 // Status reports the VM's state, checking that a "running" VM still is.
