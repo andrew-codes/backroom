@@ -308,10 +308,10 @@ B="/path/to/backroom/bin/backroom -c win-check.yaml"
 head -c 1000 /dev/urandom > small.txt                       # 1,000 bytes, the size that passed
 $B up                                                       # creates win-check and boots it, about two minutes
 $B exec win-check -- cmd /c ver
-$B exec win-check -- cmd /c exit 7                          # exit code 7
+$B exec win-check -- cmd /c exit 7; echo "exit $?"          # prints exit 7
 $B cp ./small.txt win-check:C:/Windows/Temp/small.txt
 $B cp win-check:C:/Windows/Temp/small.txt ./back.txt && cmp small.txt back.txt
-$B exec win-check -- powershell -NoProfile -Command "Set-Content C:\marker.txt before"
+$B exec win-check -- powershell -NoProfile -Command "Set-Content C:\marker.txt before; Write-VolumeCache -DriveLetter C"
 $B snapshot create clean win-check --stop                   # the snapshot holds "before"
 $B branch win-check-b win-check                             # a branch of the stopped VM
 $B up win-check
@@ -330,7 +330,7 @@ $B down win-check
 
 Pass: `cmd /c ver` prints the Windows version, `cmd /c exit 7` returns 7, `cmp` prints nothing, the marker reads `before` after the restore and in the branch, the screenshot is a PNG and shows the sign-in prompt, and `down` leaves no guest in `ls`.
 
-On this host the block exits 0 but does not meet that pass. In the recorded run `cmd /c ver`, the file round trip, the snapshot and the screenshot passed, and the screenshot showed the sign-in prompt. Both marker reads, the first `exec` after the restore's boot and after the branch's boot, printed NUL bytes instead of `before`. A `cmd /c exit 7` run prints no code, so its result is not seen. The marker check stays FAIL until the first-`exec` defect below is fixed; the block exit status does not show it. The recorded run is `evidence/win-check-block-run.log`.
+In the first recorded run on this host the block exited 0, but both marker reads after boot printed eight NUL bytes each instead of `before`. Those eight bytes are the length of `before` with its line ending, so the file was there with no data: the marker write had not reached the disk when `snapshot create --stop` powered the guest off. The block now flushes the write before the snapshot and prints the exit code of `cmd /c exit 7`. Until a rerun of the block shows `before` on both reads, the marker check is not verified on this host.
 
 ### Measured times
 
