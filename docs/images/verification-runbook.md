@@ -1,11 +1,11 @@
 ---
-title: Images for the Proxmox and Hyper-V verifications
+title: Images for the Proxmox, Hyper-V and Linux host verifications
 order: 7
 ---
 
-# Images for the Proxmox and Hyper-V verifications
+# Images for the Proxmox, Hyper-V and Linux host verifications
 
-This page is a runbook for two checks of the real-hardware matrix: a macOS host that controls amd64 Linux and Windows guests on Proxmox, and a Windows host (the `windows-dev` VM) that controls Linux and Windows guests with Hyper-V. It says which image each check needs, how to build them on a Mac, how to hand them over, and what counts as a pass. Nothing here is run by CI. The commands that talk to Proxmox or to the Windows host are yours to run.
+This page is a runbook for three checks of the real-hardware matrix: a macOS host that controls amd64 Linux and Windows guests on Proxmox, a Windows host (the `windows-dev` VM) that controls Linux and Windows guests with Hyper-V, and an Ubuntu 24.04 amd64 host with KVM that runs backroom's own `qemu` and `libvirt` drivers (Check 3). It says which image each check needs, how to build them, how to hand them over, and what counts as a pass. Nothing here is run by CI. The commands that talk to Proxmox, to the Windows host or to libvirt are yours to run.
 
 ## Which image for which check
 
@@ -15,6 +15,9 @@ This page is a runbook for two checks of the real-hardware matrix: a macOS host 
 | 1b | macOS, Proxmox node | Windows 11 amd64 | `windows-amd64-image.tar.gz` (qcow2) | `windows-amd64-disk`, then `windows-amd64-image` |
 | 2a | `windows-dev`, Hyper-V | Linux amd64 | `linux-amd64-hyperv-image.tar.gz` (VHDX) | `make linux-amd64-hyperv-image` |
 | 2b | `windows-dev`, Hyper-V | Windows 11 amd64 | `windows-amd64-hyperv-image.tar.gz` (VHDX) | `windows-amd64-disk`, then `windows-amd64-hyperv-image` |
+| 3 | Ubuntu 24.04 KVM host, `qemu` driver | Linux amd64 | `e2e-image.tar.gz` (kernel), `linux-amd64-disk-image.tar.gz` (raw disk) | `make e2e-image`, `make linux-amd64-disk-image` |
+| 3 | Ubuntu 24.04 KVM host, `libvirt` driver (`qemu:///session`) | Linux amd64 | the same two images | the same make targets |
+| 3 | Ubuntu 24.04 KVM host, `libvirt` driver (`qemu:///session`) | Windows 11 amd64 | `windows-amd64-image.tar.gz` (qcow2) | `windows-amd64-disk`, then `windows-amd64-image` |
 
 The Windows disk is built once and wrapped twice. Proxmox and libvirt upload a qcow2 (wrapped by `make-bundle.sh`); Hyper-V boots a VHDX (wrapped by `make-hyperv-bundle.sh`). Each bundle is a tar.gz of `manifest.json` and one disk, with the backroom guest agent already inside the disk.
 
@@ -145,7 +148,7 @@ A Windows `exec` that hangs after a successful `up` means the image's agent pred
 
 ## Check 3: Ubuntu 24.04 amd64 host with KVM
 
-This check runs backroom's own drivers on a Linux host: the built-in `qemu` driver for Linux and Windows guests, and `libvirt` for both. It was run on an Ubuntu 24.04.5 amd64 VM with 32 vCPUs, 50 GiB of memory and nested KVM (`/dev/kvm` open read-write for the user), with 457 GB free. Keep at least 60 GB free: the Windows disk is a 64 GiB sparse file that used 16 GB, and the bundle is 9 GB more.
+This check runs backroom's own drivers on a Linux host: the built-in `qemu` driver for Linux guests (it refuses Windows amd64 by design, decision 0036), and `libvirt` for Linux and Windows guests. It was run on an Ubuntu 24.04.5 amd64 VM with 32 vCPUs, 50 GiB of memory and nested KVM (`/dev/kvm` open read-write for the user), with 457 GB free. Keep at least 60 GB free: the Windows disk is a 64 GiB sparse file that used 16 GB, and the bundle is 9 GB more.
 
 ### Packages
 
@@ -184,9 +187,29 @@ make e2e-amd64-disk                     # disk image, qemu with KVM
 scripts/verify-save-state.sh -b bin/backroom -c backroom.yaml -g linux   # pause to disk, see pause-to-disk.md
 ```
 
-The `-c` definition names the qemu driver and the disk image. [Pause to disk](../backends/pause-to-disk.md) shows the definition.
+[Pause to disk](../backends/pause-to-disk.md) shows the definition `verify-save-state.sh` reads.
 
-Pass: `make e2e` and `make e2e-amd64-disk` exit 0, `verify-save-state.sh` reports every check as passed (30 of 30 here), and a CLI pass covering `cp` both ways, `share` and `copy` mounts, `provision`, `ports`, `pause` and `resume`, `screenshot` and `input` succeeds.
+The recorded CLI pass ran its steps with a script that is not in the repository, so the commands below are those steps. They use a `backroom.yaml` with `backend: qemu` and the disk image imported as `linux-amd64-disk:1` (`backroom image import bin/linux-amd64-disk-image.tar.gz linux-amd64-disk:1 --digest sha256:<digest make printed>`). It declares a `mounts` entry with `mode: share` from a host folder to `/work`, a `mounts` entry with `mode: copy` to `/copy`, a `provision` step that writes a marker file, and a `ports` forward from host 8080 to guest 80 with a web server on port 80 (see [Getting started](../getting-started/index.md)):
+
+```sh
+B="backroom -c backroom.yaml"
+$B up linux-check --wait                                    # provision and mounts run before it returns
+$B exec linux-check -- cat /work/host-file.txt              # the share shows a host file
+$B exec linux-check -- cat /copy/host-file.txt              # the copy mount has the host file
+$B exec linux-check -- cat /var/lib/provisioned             # the provision step ran
+$B cp ./small.txt linux-check:/tmp/small.txt
+$B cp linux-check:/tmp/small.txt ./back.txt && cmp small.txt back.txt
+$B exec linux-check -- sh -c 'echo before-pause > /tmp/marker'
+$B pause linux-check && $B resume linux-check
+$B exec linux-check -- cat /tmp/marker                      # before-pause
+curl -s http://127.0.0.1:8080/                              # the ports forward answers
+$B screenshot linux-check --file linux-check.png
+$B input type linux-check "backroom-input-ok"
+$B input key linux-check enter
+$B down linux-check
+```
+
+Pass: `make e2e` and `make e2e-amd64-disk` exit 0, and `verify-save-state.sh` reports every check as passed (30 of 30 here). For the commands above: each exits 0, the share and copy mount files and the provision marker read back, `cmp` finds the copied file identical, the marker reads `before-pause` after `resume`, the forward answers from the host, the screenshot is a PNG, and `down` leaves no `linux-check` in `ls`.
 
 ### libvirt commands
 
@@ -204,7 +227,34 @@ scripts/verify-remote-guest.sh -k libvirt -i win11-amd64:1 -g windows -b bin/bac
 
 The Windows script names its guest with 22 characters, and swtpm's certificate field caps a libvirt guest name at 18. Until that is fixed, run the script from a copy whose guest name is 18 characters or fewer. `up` fails with the name too long otherwise.
 
-Pass: `verify-remote.sh` prints `all checks passed` for the kernel image. The disk image run fails at its first `exec` until the hang listed below is fixed. For the Windows guest: `up`, `exec` (`cmd /c ver`, PowerShell, exit code 7 and stdin), `cp` guest to host, `snapshot`, `restore` and `branch` with the guest state checked, `screenshot` and `input` (ctrl+alt+delete) and `down` all pass, and `ls` no longer lists the guest.
+Pass: `verify-remote.sh` prints `all checks passed` for the kernel image.
+
+The disk image run is expected to fail at `FAIL restore did not bring back the snapshot` until the first-`exec` hang below is fixed. In the recorded run the boot, `exec`, stdin, `cp`, console and root-device checks passed before that line. The first `exec` after a boot is the one that hangs, so a state write the script makes through `exec` never happened, and its restore check reported the snapshot as not restored.
+
+The shipped `scripts/verify-remote-guest.sh` does not finish the Windows check today. With a short guest name it passes `up`, the `exec` checks and `cp` guest to host, then hangs at `cp: host to guest` with its 200,000-byte file (see below). It never reaches snapshot, restore, branch or down, and it has no screenshot, input or guest-state check. Until that is fixed, run the same checks by hand, with a 1 KB file (the size that passes), from a `backroom.yaml` with `backend: libvirt` and `image: win11-amd64:1` (see [Run it](windows-amd64.md#run-it)):
+
+```sh
+B="backroom -c win.yaml"
+$B up win-check
+$B exec win-check -- cmd /c ver
+$B exec win-check -- cmd /c exit 7                          # exit code 7
+$B cp ./small.txt win-check:C:/Windows/Temp/small.txt
+$B cp win-check:C:/Windows/Temp/small.txt ./back.txt && cmp small.txt back.txt
+$B exec win-check -- powershell -NoProfile -Command "Set-Content C:\marker.txt state-before"
+$B snapshot create clean win-check --stop
+$B branch win-check-b win-check
+$B restore clean win-check
+$B up win-check
+$B exec win-check -- powershell -NoProfile -Command "Get-Content C:\marker.txt"     # state-before
+$B up win-check-b
+$B exec win-check-b -- powershell -NoProfile -Command "Get-Content C:\marker.txt"   # state-before
+$B screenshot win-check --file win-check.png
+$B input key win-check ctrl+alt+delete                      # raises the sign-in prompt
+$B down win-check-b
+$B down win-check
+```
+
+Pass: each `exec` prints what it should (`cmd /c ver` the Windows version, exit code 7), the 1 KB file reads back identical, the marker reads `state-before` in the restored guest and in the branch, the screenshot is a PNG, ctrl+alt+delete raises the sign-in prompt, and `down` leaves no guest in `ls`.
 
 ### Measured times
 
