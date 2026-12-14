@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/qemu"
 )
@@ -199,5 +200,24 @@ func TestSeedUEFIVarsAMD64NeedsX86Emulator(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if err := b.seedUEFIVars(t.TempDir(), "", windowsManifest(t, windowsAMD64Bundle(t))); err == nil || !strings.Contains(err.Error(), qemu.Binary) {
 		t.Errorf("err = %v, want it to name %s", err, qemu.Binary)
+	}
+}
+
+// The Windows amd64 agent channel is COM1, which drops host to guest lines over
+// about 4 KB; no other qemu guest has that limit.
+func TestAgentClientChunksOnlyForWindowsAMD64(t *testing.T) {
+	b := newTestBackend(t)
+	for name, c := range map[string]struct {
+		manifest string
+		want     int
+	}{
+		"windows amd64": {windowsAMD64Manifest, agent.COMChunk},
+		"windows arm64": {`{"schema":1,"arch":"arm64","os":"windows","disk":"d","disk_format":"qcow2"}`, 0},
+		"linux amd64":   {`{"schema":1,"arch":"amd64","disk":"d","disk_format":"qcow2"}`, 0},
+	} {
+		dir := bundle(t, c.manifest, map[string]string{"d": "x", "win.qcow2": "x"})
+		if got := b.agentClient(t.TempDir(), windowsManifest(t, dir)).Chunk; got != c.want {
+			t.Errorf("%s: chunk = %d, want %d", name, got, c.want)
+		}
 	}
 }

@@ -312,7 +312,7 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 			}
 		}
 	}()
-	client := agent.Client{Socket: filepath.Join(dir, "agent.sock")}
+	client := b.agentClient(dir, manifest)
 	if err := client.WaitReady(waitCtx, qemuBootTimeout(manifest)); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
 		return Booted(fmt.Errorf("guest did not become ready (accel %s): %w\nqemu log %s:\n%s", m.Accel, err, logPath, tail(logPath)))
@@ -472,7 +472,11 @@ func (b *qemuBackend) Exec(ctx context.Context, id string, req ExecRequest) (Exe
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return ExecResult{}, err
 	}
-	resp, err := b.agentClient(dir).Exec(ctx, req.Command, req.Env, req.Dir, req.User)
+	client, err := b.agentClientFor(rec, dir)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	resp, err := client.Exec(ctx, req.Command, req.Env, req.Dir, req.User)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -492,14 +496,35 @@ func (b *qemuBackend) Copy(ctx context.Context, id string, req CopyRequest) erro
 	if rec.State == StatePaused {
 		return pausedErr(id)
 	}
-	if req.ToGuest {
-		return b.agentClient(dir).Put(ctx, req.HostPath, req.GuestPath)
+	client, err := b.agentClientFor(rec, dir)
+	if err != nil {
+		return err
 	}
-	return b.agentClient(dir).Get(ctx, req.GuestPath, req.HostPath)
+	if req.ToGuest {
+		return client.Put(ctx, req.HostPath, req.GuestPath)
+	}
+	return client.Get(ctx, req.GuestPath, req.HostPath)
 }
 
-func (b *qemuBackend) agentClient(dir string) agent.Client {
-	return agent.Client{Socket: filepath.Join(dir, "agent.sock")}
+// agentClient dials the VM's agent socket. A Windows amd64 guest's channel is
+// COM1, which loses host to guest lines over about 4 KB, so it gets small
+// chunks; every other guest uses a virtio-serial port or a UART the Linux
+// guest drains.
+func (b *qemuBackend) agentClient(dir string, m *image.Manifest) agent.Client {
+	c := agent.Client{Socket: filepath.Join(dir, "agent.sock")}
+	if m != nil && m.GuestOS() == image.OSWindows && m.Arch != qemu.ArchARM64 {
+		c.Chunk = agent.COMChunk
+	}
+	return c
+}
+
+// agentClientFor is agentClient for the image of rec.
+func (b *qemuBackend) agentClientFor(rec *vmRecord, dir string) (agent.Client, error) {
+	m, err := image.LoadManifest(rec.ImagePath)
+	if err != nil {
+		return agent.Client{}, err
+	}
+	return b.agentClient(dir, m), nil
 }
 
 // ExecStream runs a command in the guest through the agent and streams its output.
@@ -517,7 +542,11 @@ func (b *qemuBackend) ExecStream(ctx context.Context, id string, req ExecRequest
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return 0, err
 	}
-	return execStreamIO(ctx, agent.Client{Socket: filepath.Join(dir, "agent.sock")}, req, stdout, stderr)
+	client, err := b.agentClientFor(rec, dir)
+	if err != nil {
+		return 0, err
+	}
+	return execStreamIO(ctx, client, req, stdout, stderr)
 }
 
 // Status reports the VM's state, checking that a "running" VM still is.

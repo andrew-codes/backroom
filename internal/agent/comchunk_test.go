@@ -1,0 +1,71 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// maxWrite records the longest single write a client makes to the agent: each
+// request is one write of one JSON line.
+type maxWrite struct {
+	io.ReadWriteCloser
+	longest *int
+}
+
+func (m maxWrite) Write(p []byte) (int, error) {
+	if len(p) > *m.longest {
+		*m.longest = len(p)
+	}
+	return m.ReadWriteCloser.Write(p)
+}
+
+// serial.sys loses a host to guest line over about 4096 bytes (decision 0046),
+// so a client with Chunk set to COMChunk must never send a longer request.
+func TestCOMChunkKeepsPutAndStdinLinesUnder4KB(t *testing.T) {
+	skipWindows(t)
+	c := serveOn(t)
+	c.Chunk = COMChunk
+	longest := 0
+	dial := c.dial
+	c.Dial = func(ctx context.Context) (io.ReadWriteCloser, error) {
+		conn, err := dial(ctx)
+		return maxWrite{conn, &longest}, err
+	}
+
+	work := t.TempDir()
+	payload := make([]byte, 40*1024)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(work, "blob.bin")
+	writeFile(t, src, payload, 0o640)
+	dst := filepath.Join(work, "out.bin")
+	if err := c.Put(context.Background(), src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dst); !bytes.Equal(got, payload) {
+		t.Fatal("put through small chunks changed the file")
+	}
+	if longest >= 4096 {
+		t.Errorf("longest put request was %d bytes, serial.sys drops anything over 4096", longest)
+	}
+
+	longest = 0
+	var out syncBuf
+	stdin := strings.Repeat("x", 30*1024)
+	if _, err := c.ExecStreamIO(context.Background(), []string{"cat"}, nil, "", "", StreamIO{Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != stdin {
+		t.Errorf("stdin echoed %d bytes, want %d", len(out.String()), len(stdin))
+	}
+	if longest >= 4096 {
+		t.Errorf("longest stdin request was %d bytes, serial.sys drops anything over 4096", longest)
+	}
+}
