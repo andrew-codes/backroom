@@ -157,6 +157,7 @@ The `qemu` driver (the default on Linux, and `backend: qemu` anywhere else) boot
 The VM is the same machine the Proxmox and libvirt backends define: `q35`, OVMF with a TPM 2.0 (swtpm), a SATA disk and an e1000e network card, and the agent on COM1 (the first serial port, exposed as `agent.sock` in the VM's directory). Each VM gets its own copy of the UEFI variable store and its own TPM state, so branches and snapshots do not share them.
 
 - `backroom up` waits for the agent for 10 minutes (`BACKROOM_BOOT_TIMEOUT` changes it). The guest needs at least 2GiB of memory; Windows 11 wants 4GiB or more.
+- `cp` is slow: about 1 KB/s from the guest and a few KB/s into it, because the COM1 serial port has no flow control. Copy small files; put large data in the image or fetch it from inside the guest.
 - `exec`, `cp`, `snapshot`, `restore`, `branch`, `pause --save` and `resume` work as on any other qemu guest. `mounts` need `mode: copy` (no 9p driver in Windows). `display.width` and `display.height` are refused: the std VGA card has no size property.
 - `BACKROOM_QEMU_WINDOWS_DISK=virtio` and `BACKROOM_QEMU_WINDOWS_NIC=virtio` switch to virtio devices, for an image that carries the virtio-win drivers. A disk with no virtio drivers cannot boot from a virtio bus.
 - `BACKROOM_OVMF_CODE` and `BACKROOM_OVMF_VARS` point at the OVMF code and variable-store files when they are not where QEMU or the distribution installs them.
