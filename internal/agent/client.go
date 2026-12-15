@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"sync"
 	"time"
@@ -35,11 +36,20 @@ type Client struct {
 	Chunk int
 }
 
-// checkLine refuses a request line a COM port guest would lose. Without Chunk
-// the line is not limited here.
-func (c Client) checkLine(op string, n int) error {
-	if c.Chunk > 0 && n > COMLineMax {
-		return fmt.Errorf("the %s request is %d bytes, over the %d byte limit of a guest whose agent channel is a COM port (serial.sys drops longer lines); shorten the command, its arguments or its environment", op, n, COMLineMax)
+// checkLine refuses a request a COM port guest would lose, before any
+// connection is made. Without Chunk the line is not limited here. The id is
+// sized at its longest.
+func (c Client) checkLine(req Request) error {
+	if c.Chunk <= 0 {
+		return nil
+	}
+	req.ID = math.MaxUint64
+	data, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	if n := len(data) + 2; n > COMLineMax {
+		return fmt.Errorf("the %s request is %d bytes, over the %d byte limit of a guest whose agent channel is a COM port (serial.sys drops longer lines); shorten the command, its arguments or its environment", req.Op, n, COMLineMax)
 	}
 	return nil
 }
@@ -261,6 +271,9 @@ func (c *credit) close() {
 }
 
 func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int, error) {
+	if err := c.checkLine(req); err != nil {
+		return 0, err
+	}
 	conn, err := c.dial(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("connect to guest agent: %w", err)
@@ -274,9 +287,6 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 	req.ID = binary.BigEndian.Uint64(idb[:])
 	data, err := json.Marshal(req)
 	if err != nil {
-		return 0, err
-	}
-	if err := c.checkLine(req.Op, len(data)+2); err != nil {
 		return 0, err
 	}
 	// The leading newline ends any partial line left in the guest's buffer.
@@ -397,6 +407,9 @@ func pumpStdin(r io.Reader, size int, window *credit, send func(Request)) {
 }
 
 func (c Client) do(ctx context.Context, req Request) (Response, error) {
+	if err := c.checkLine(req); err != nil {
+		return Response{}, err
+	}
 	conn, err := c.dial(ctx)
 	if err != nil {
 		return Response{}, fmt.Errorf("connect to guest agent: %w", err)
@@ -421,9 +434,6 @@ func (c Client) do(ctx context.Context, req Request) (Response, error) {
 	req.ID = binary.BigEndian.Uint64(idb[:])
 	data, err := json.Marshal(req)
 	if err != nil {
-		return Response{}, err
-	}
-	if err := c.checkLine(req.Op, len(data)+2); err != nil {
 		return Response{}, err
 	}
 	// The leading newline ends any partial line left in the guest's buffer.
