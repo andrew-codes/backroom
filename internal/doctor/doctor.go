@@ -240,6 +240,9 @@ func checkQEMU(ctx context.Context, h Host) []Check {
 	if h.OS() == "darwin" {
 		checks = append(checks, optional(uefiCheck(h, nat), forWin))
 	}
+	if linux && native == qemu.Binary {
+		checks = append(checks, optional(ovmfCheck(h, nat), forWin))
+	}
 	checks = append(checks, optional(tool(h, "packer", packerHint(h)), forBld))
 	return checks
 }

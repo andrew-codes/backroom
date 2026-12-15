@@ -4,6 +4,7 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,39 @@ import (
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/qemu"
 )
+
+// skipUnderHVF skips a test that needs a TPM: an Intel Mac runs an amd64
+// guest under hvf, where no swtpm is started.
+func skipUnderHVF(t *testing.T) {
+	t.Helper()
+	if detectAccel(qemu.ArchAMD64) == qemu.AccelHVF {
+		t.Skip("hvf runs the guest without a TPM; no swtpm is started")
+	}
+}
+
+// onlyFakeQEMUOnPath leaves just the fake qemu's directory on PATH, so
+// swtpm is missing whatever the host has installed.
+func onlyFakeQEMUOnPath(t *testing.T, name string) {
+	t.Helper()
+	t.Setenv("PATH", filepath.Dir(mustLook(t, name)))
+}
+
+// longestLine is the longest request line the client sent: each request is one
+// JSON line plus the newline before and after it.
+func longestLine(t *testing.T, g *fakeAgentGuest, ops ...string) int {
+	t.Helper()
+	longest := 0
+	for _, op := range ops {
+		for _, r := range g.requests(op) {
+			data, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			longest = max(longest, len(data)+2)
+		}
+	}
+	return longest
+}
 
 const windowsAMD64Manifest = `{"schema":1,"arch":"amd64","os":"windows","disk":"win.qcow2","disk_format":"qcow2"}`
 
@@ -77,13 +111,13 @@ func TestQEMUCreatesWindowsAMD64WithItsOwnVarsCopy(t *testing.T) {
 		t.Errorf("w3 vars = %q, want the bundle's", got)
 	}
 
-	// Windows 11 needs 2GiB; a screen size cannot be set on the std VGA card.
+	// Windows 11 needs 2GiB; a screen size is not set or verified for this guest.
 	if _, err := b.Create(ctx, CreateSpec{Config: winAMD64Config("w4", config.GiB), ImagePath: windowsAMD64Bundle(t)}); err == nil || !strings.Contains(err.Error(), "2GiB") {
 		t.Errorf("small memory err = %v", err)
 	}
 	sized := winAMD64Config("w5", 4*config.GiB)
 	sized.Display = config.Display{Width: 1280, Height: 720}
-	if _, err := b.Create(ctx, CreateSpec{Config: sized, ImagePath: windowsAMD64Bundle(t)}); err == nil || !strings.Contains(err.Error(), "std VGA") {
+	if _, err := b.Create(ctx, CreateSpec{Config: sized, ImagePath: windowsAMD64Bundle(t)}); err == nil || !strings.Contains(err.Error(), "neither sets nor verifies") {
 		t.Errorf("display size err = %v", err)
 	}
 	if _, err := os.Stat(b.vmDir("w5")); !os.IsNotExist(err) {
@@ -122,6 +156,7 @@ func startWindowsAMD64(t *testing.T, b *qemuBackend) (dir, qemuArgs string) {
 }
 
 func TestWindowsAMD64StartBuildsTheMachineAndStartsSwtpm(t *testing.T) {
+	skipUnderHVF(t)
 	b := newTestBackend(t)
 	dir, qemuArgs := startWindowsAMD64(t, b)
 	swtpmArgs := filepath.Join(t.TempDir(), "swtpm.args")
@@ -159,35 +194,11 @@ func TestWindowsAMD64StartBuildsTheMachineAndStartsSwtpm(t *testing.T) {
 func TestWindowsAMD64StartWithoutSwtpmFails(t *testing.T) {
 	b := newTestBackend(t)
 	startWindowsAMD64(t, b)
+	skipUnderHVF(t)
 	fakeBin(t, "qemu-system-x86_64", `exit 0`)
-	t.Setenv("PATH", filepath.Dir(mustLook(t, "qemu-system-x86_64"))+string(os.PathListSeparator)+"/usr/bin:/bin")
+	onlyFakeQEMUOnPath(t, "qemu-system-x86_64")
 	if err := b.Start(context.Background(), "win"); err == nil || !strings.Contains(err.Error(), "swtpm not found") {
 		t.Fatalf("Start err = %v, want swtpm not found (Windows 11 needs a TPM)", err)
-	}
-}
-
-func TestWindowsAMD64DeviceOverrides(t *testing.T) {
-	b := newTestBackend(t)
-	dir, qemuArgs := startWindowsAMD64(t, b)
-	fakeSwtpm(t, filepath.Join(t.TempDir(), "swtpm.args"))
-	fakeBin(t, "qemu-system-x86_64", `echo "$@" > `+qemuArgs+`; exit 1`)
-
-	t.Setenv(EnvWindowsDisk, "virtio")
-	t.Setenv(EnvWindowsNIC, "virtio")
-	_ = b.Start(context.Background(), "win")
-	got, _ := os.ReadFile(qemuArgs)
-	if !strings.Contains(string(got), "virtio-blk-pci,drive=disk0,bootindex=0") || !strings.Contains(string(got), "virtio-net-pci,netdev=net0") {
-		t.Errorf("virtio opt-in not applied: %s", got)
-	}
-
-	for _, env := range []string{EnvWindowsDisk, EnvWindowsNIC} {
-		t.Setenv(EnvWindowsDisk, "")
-		t.Setenv(EnvWindowsNIC, "")
-		t.Setenv(env, "ide")
-		if err := b.Start(context.Background(), "win"); err == nil || !strings.Contains(err.Error(), env) {
-			t.Errorf("%s=ide: err = %v, want a refusal naming the variable", env, err)
-		}
-		assertSwtpmGone(t, dir)
 	}
 }
 
@@ -231,5 +242,80 @@ func TestAgentClientChunksOnlyOnCOM(t *testing.T) {
 	}
 	if got := b.agentClient("/vm", false).Chunk; got != 0 {
 		t.Errorf("non-COM chunk = %d, want 0", got)
+	}
+}
+
+// The agent channel of a Windows amd64 guest is a COM port that loses a line
+// over 4096 bytes, so the driver's own copy paths must stay under it.
+func TestWindowsAMD64CopyLinesStayUnderTheCOMLimit(t *testing.T) {
+	skipUnderHVF(t)
+	b := newTestBackend(t)
+	ctx := context.Background()
+	dir, _ := startWindowsAMD64(t, b)
+	t.Setenv(EnvBootTimeout, "10s")
+	fakeSwtpm(t, filepath.Join(t.TempDir(), "swtpm.args"))
+	g := &fakeAgentGuest{}
+	bootFakeAgentGuest(t, dir, g)
+	// Start never saves a record it did not change, so write the COM flag the
+	// way Create does.
+	rec, _, err := b.load("win")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.AgentOnCOM = true
+	if err := b.save(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "win"); err != nil {
+		t.Fatal(err)
+	}
+
+	src := filepath.Join(t.TempDir(), "blob.bin")
+	if err := os.WriteFile(src, []byte(strings.Repeat("0123456789abcdef", 4096)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Copy(ctx, "win", CopyRequest{HostPath: src, GuestPath: `C:\blob.bin`, ToGuest: true}); err != nil {
+		t.Fatalf("Copy: %v", err)
+	}
+	if n := len(g.requests(agent.OpPut)); n < 20 {
+		t.Fatalf("a 64 KiB file went in %d put requests, want it split into small ones", n)
+	}
+	if longest := longestLine(t, g, agent.OpPut); longest >= 4096 {
+		t.Errorf("longest put line = %d bytes, a COM port drops anything over 4096", longest)
+	}
+}
+
+func TestWindowsAMD64CopyMountLinesStayUnderTheCOMLimit(t *testing.T) {
+	skipUnderHVF(t)
+	b := newTestBackend(t)
+	dir, _ := startWindowsAMD64(t, b)
+	t.Setenv(EnvBootTimeout, "10s")
+	fakeSwtpm(t, filepath.Join(t.TempDir(), "swtpm.args"))
+	src := filepath.Join(t.TempDir(), "src")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "big.txt"), []byte(strings.Repeat("0123456789abcdef", 4096)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, err := b.load("win")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.AgentOnCOM = true
+	rec.Mounts = []vmMount{{Source: src, Target: `C:\work`, Mode: config.MountCopy}}
+	if err := b.save(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	g := &fakeAgentGuest{}
+	bootFakeAgentGuest(t, dir, g)
+	if err := b.Start(context.Background(), "win"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if n := len(g.requests(agent.OpPut)); n < 20 {
+		t.Fatalf("the copy mount went in %d put requests, want it split into small ones", n)
+	}
+	if longest := longestLine(t, g, agent.OpPut); longest >= 4096 {
+		t.Errorf("longest put line = %d bytes, a COM port drops anything over 4096", longest)
 	}
 }

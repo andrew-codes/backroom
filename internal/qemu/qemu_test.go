@@ -455,7 +455,7 @@ func TestArgsWindowsAMD64(t *testing.T) {
 	joined := " " + strings.Join(windowsAMD64Machine().Args(), " ") + " "
 	for _, want := range []string{
 		"-machine q35,accel=kvm",
-		"-cpu host",
+		"-cpu host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff",
 		"-rtc base=localtime",
 		// OVMF as two pflash units: code read-only, the VM's own variable store writable.
 		"-drive if=pflash,format=raw,unit=0,readonly=on,file=/fw/OVMF_CODE.fd",
@@ -479,16 +479,16 @@ func TestArgsWindowsAMD64(t *testing.T) {
 	}
 }
 
-func TestArgsWindowsAMD64VirtioOptInAndNoTPM(t *testing.T) {
+func TestArgsWindowsAMD64WithoutTPMUnderTCG(t *testing.T) {
 	m := windowsAMD64Machine()
-	m.WindowsDisk, m.WindowsNIC, m.TPMSocket, m.Accel = DiskVirtio, NICVirtio, "", AccelTCG
+	m.TPMSocket, m.Accel = "", AccelTCG
 	joined := strings.Join(m.Args(), " ")
-	for _, want := range []string{"virtio-blk-pci,drive=disk0,bootindex=0", "virtio-net-pci,netdev=net0,romfile=", "-cpu max", "accel=tcg"} {
+	for _, want := range []string{"ide-hd,drive=disk0,bus=ide.0,bootindex=0", "e1000e,netdev=net0,romfile=", "-cpu max", "accel=tcg"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("args missing %q:\n%s", want, joined)
 		}
 	}
-	for _, bad := range []string{"ide-hd", "e1000e", "tpm"} {
+	for _, bad := range []string{"virtio-blk", "virtio-net", "tpm"} {
 		if strings.Contains(joined, bad) {
 			t.Errorf("args must not contain %q:\n%s", bad, joined)
 		}

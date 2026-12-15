@@ -79,12 +79,12 @@ type vmRecord struct {
 	// Copied is set once the copy mounts were made on first boot.
 	Copied bool `json:"copied,omitempty"`
 	// Provision are the first-boot steps; Provisioned is set once they all ran.
-	// AgentOnCOM is set for a Windows amd64 guest, whose agent channel is the
-	// COM1 serial port: it drops host to guest lines over about 4 KB.
-	AgentOnCOM  bool               `json:"agent_on_com,omitempty"`
 	Provision   []config.Provision `json:"provision,omitempty"`
 	Provisioned bool               `json:"provisioned,omitempty"`
-	State       State              `json:"state"`
+	// AgentOnCOM is set for a Windows amd64 guest, whose agent channel is the
+	// COM1 serial port: it drops host to guest lines over about 4 KB.
+	AgentOnCOM bool  `json:"agent_on_com,omitempty"`
+	State      State `json:"state"`
 	// diskChain is the snapshot and branch state of the disk (layers.go).
 	diskChain
 }
@@ -224,9 +224,10 @@ func needsUEFI(m *image.Manifest) bool {
 }
 
 // qemuDisplaySizeWhy says why a guest's screen size cannot be set, or "" when
-// it can. A Windows arm64 guest uses ramfb and a Windows amd64 guest the std VGA
-// card; both have a mode the firmware picks. Every other guest has a display
-// device with a size property.
+// it can. A Windows arm64 guest uses ramfb, whose mode the firmware picks. A
+// Windows amd64 guest keeps the mode OVMF picks on the std VGA card, because
+// Windows' basic display driver does not follow a size backroom could ask for.
+// Every other guest has a display device with a size property.
 func qemuDisplaySizeWhy(m *image.Manifest) string {
 	if m.GuestOS() != image.OSWindows {
 		return ""
@@ -234,7 +235,7 @@ func qemuDisplaySizeWhy(m *image.Manifest) string {
 	if m.Arch == qemu.ArchARM64 {
 		return "a Windows arm64 guest uses a ramfb framebuffer whose size the firmware picks"
 	}
-	return "a Windows amd64 guest uses the std VGA card, which has no size property; its mode comes from the firmware"
+	return "backroom neither sets nor verifies a screen size for a Windows amd64 guest: its basic display driver keeps the mode the firmware picks"
 }
 
 // Start boots the VM and returns once the guest agent answers, so exec works

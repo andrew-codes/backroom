@@ -142,12 +142,14 @@ func TestWindowsStartRunsSwtpmAndQEMU(t *testing.T) {
 	} else {
 		// No swtpm, no TPM, no Windows 11.
 		fakeBin(t, "qemu-system-aarch64", `exit 0`)
-		t.Setenv("PATH", filepath.Dir(mustLook(t, "qemu-system-aarch64"))+string(os.PathListSeparator)+"/usr/bin:/bin")
+		t.Setenv("PATH", filepath.Dir(mustLook(t, "qemu-system-aarch64")))
 		if err := b.Start(ctx, "win"); err == nil || !strings.Contains(err.Error(), "swtpm not found") {
 			t.Fatalf("Start err = %v", err)
 		}
 
-		// swtpm starts, then qemu fails: the TPM must not be left running.
+		// swtpm starts, then qemu fails: the TPM must not be left running. The
+		// fake swtpm needs sleep and dirname, so the system directories return.
+		t.Setenv("PATH", filepath.Dir(mustLook(t, "qemu-system-aarch64"))+string(os.PathListSeparator)+"/usr/bin:/bin")
 		argLog := filepath.Join(t.TempDir(), "swtpm.args")
 		fakeSwtpm(t, argLog)
 		fakeBin(t, "qemu-system-aarch64", `echo bad-machine >&2; exit 1`)

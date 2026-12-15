@@ -41,15 +41,6 @@ const MountTagPrefix = "backroom"
 // AgentPortName is the virtio-serial port name the Windows guest agent opens.
 const AgentPortName = agent.PortName
 
-// Disk buses and NIC models of a Windows amd64 guest. SATA and e1000e are the
-// ones Windows boots with no extra driver.
-const (
-	DiskSATA   = "sata"
-	DiskVirtio = "virtio"
-	NICE1000E  = "e1000e"
-	NICVirtio  = "virtio"
-)
-
 // Machine is everything needed to build a headless x86-64 guest command line.
 type Machine struct {
 	Name  string
@@ -72,10 +63,6 @@ type Machine struct {
 	// UEFICode and UEFIVars are the pflash firmware images of an arm64 guest
 	// and of a Windows amd64 guest (OVMF).
 	UEFICode, UEFIVars string
-	// WindowsDisk and WindowsNIC pick the bus and the network card of a
-	// Windows amd64 guest: DiskSATA or DiskVirtio, NICE1000E or NICVirtio.
-	// Empty means the driverless default, SATA and e1000e.
-	WindowsDisk, WindowsNIC string
 	// TPMSocket is the control socket of a software TPM (swtpm). Empty means
 	// no TPM device.
 	TPMSocket string
@@ -175,13 +162,15 @@ func (m Machine) baseArgs() []string {
 // argsWindowsAMD64 builds the command line of a Windows 11 amd64 guest: q35 with
 // OVMF as two pflash units (the second is the VM's own variable store), the
 // agent on COM1, a SATA disk and an e1000e NIC (both inbox drivers, so an image
-// without virtio-win boots), the std VGA card (OVMF's GOP drives it with no
+// without virtio-win boots; no other device is offered), the std VGA card (OVMF's GOP drives it with no
 // driver) and an optional swtpm-backed TPM 2.0, which Windows 11 requires.
 // The RTC runs on local time, as Windows expects.
 func (m Machine) argsWindowsAMD64() []string {
 	cpu := "max"
 	if m.Accel == AccelKVM {
-		cpu = "host"
+		// The Hyper-V enlightenments libvirt's Windows guests get: Windows
+		// spins and idles far less under KVM with them.
+		cpu = "host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff"
 	}
 	args := []string{
 		"-name", m.Name,
@@ -205,12 +194,8 @@ func (m Machine) argsWindowsAMD64() []string {
 	args = append(args, m.netArgs()...)
 	if m.Disk != "" {
 		args = append(args, "-drive", fmt.Sprintf("if=none,id=disk0,file=%s,format=%s", escape(m.Disk), m.DiskFormat))
-		if m.WindowsDisk == DiskVirtio {
-			args = append(args, "-device", "virtio-blk-pci,drive=disk0,bootindex=0")
-		} else {
-			// "ide.0" is the SATA controller every q35 machine has.
-			args = append(args, "-device", "ide-hd,drive=disk0,bus=ide.0,bootindex=0")
-		}
+		// "ide.0" is the SATA controller every q35 machine has.
+		args = append(args, "-device", "ide-hd,drive=disk0,bus=ide.0,bootindex=0")
 	}
 	args = append(args, m.inputArgs()...)
 	if m.TPMSocket != "" {
@@ -404,7 +389,7 @@ func (m Machine) netArgs() []string {
 		return nil
 	}
 	nic := "virtio-net-pci"
-	if m.OS == OSWindows && m.Arch != ArchARM64 && m.WindowsNIC != NICVirtio {
+	if m.OS == OSWindows && m.Arch != ArchARM64 {
 		nic = "e1000e"
 	}
 	return []string{

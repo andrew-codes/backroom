@@ -69,3 +69,28 @@ func TestCOMChunkKeepsPutAndStdinLinesUnder4KB(t *testing.T) {
 		t.Errorf("longest stdin request was %d bytes, serial.sys drops anything over 4096", longest)
 	}
 }
+
+// A COM port guest loses a request line over about 4 KB, so the client
+// refuses one with an error that names the limit instead of hanging.
+func TestCOMClientRefusesALongExecLine(t *testing.T) {
+	skipWindows(t)
+	c := serveOn(t)
+	long := []string{"echo", strings.Repeat("a", 5000)}
+
+	if _, err := c.Exec(context.Background(), long, nil, "", ""); err != nil {
+		t.Fatalf("a client without Chunk must not limit the line: %v", err)
+	}
+	c.Chunk = COMChunk
+	_, err := c.Exec(context.Background(), long, nil, "", "")
+	if err == nil || !strings.Contains(err.Error(), "COM port") || !strings.Contains(err.Error(), "3800") {
+		t.Fatalf("Exec error = %v", err)
+	}
+	var out syncBuf
+	_, err = c.ExecStreamIO(context.Background(), long, nil, "", "", StreamIO{Stdout: &out, Stderr: io.Discard})
+	if err == nil || !strings.Contains(err.Error(), "COM port") {
+		t.Fatalf("ExecStreamIO error = %v", err)
+	}
+	if _, err := c.Exec(context.Background(), []string{"echo", "hi"}, nil, "", ""); err != nil {
+		t.Fatalf("a short command must still run: %v", err)
+	}
+}

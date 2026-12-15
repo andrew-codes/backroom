@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Boot a Windows or Linux guest on a real Proxmox or libvirt host and run what
-# the remote drivers promise: doctor, up, exec (output, exit code, stdin), cp in
+# Boot a Windows or Linux guest on a real Proxmox or libvirt host, or with the
+# local qemu driver (-k qemu), and run what the driver promises: doctor, up, exec (output, exit code, stdin), cp in
 # both directions, snapshot, restore, branch and down. Nothing here fakes a
 # hypervisor: the result is the proof that a guest booted and answered `exec`.
 #
@@ -124,7 +124,7 @@ step "doctor --config accepts the definition" br doctor || { echo "stopping: doc
 export BACKROOM_BOOT_TIMEOUT=$timeout
 start=$(date +%s)
 if ! step "up boots the guest and the agent answers" br up; then
-  echo "stopping: no guest to test. Look at the console in the hypervisor UI; see docs/backends/$kind.md"
+  echo "stopping: no guest to test. Look at the console in the hypervisor UI; see docs/backends/$kind.md (qemu: the VM directory's qemu.log)"
   exit 1
 fi
 echo "      booted in $(($(date +%s) - start))s"

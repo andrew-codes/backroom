@@ -32,9 +32,9 @@ The `display` section is applied when the VM is created, so it is fixed for that
 
 | Driver | `width` and `height` | `scale` |
 | --- | --- | --- |
-| `qemu`, amd64 guest | `virtio-vga` with an EDID preferred mode in place of the std VGA card | `1` only |
+| `qemu`, amd64 Linux guest | `virtio-vga` with an EDID preferred mode in place of the std VGA card | `1` only |
 | `qemu`, arm64 Linux guest | `virtio-gpu-pci,edid=on,xres=,yres=` | `1` only |
-| `qemu`, Windows 11 amd64 guest | not supported: the std VGA card has no size property | `1` only |
+| `qemu`, Windows 11 amd64 guest | not supported: backroom neither sets nor verifies a size, and Windows' basic display driver keeps the mode the firmware picks | `1` only |
 | `qemu`, Windows 11 ARM64 guest | not supported: `ramfb` has no size property and the firmware picks the mode | `1` only |
 | `vz`, macOS guest | the graphics display's pixel size | `1` or `2`, as 72 or 144 pixels per inch (the default stays 1920x1080 at 144) |
 | `vz`, Linux guest | the virtio-gpu scanout size | `1` only |

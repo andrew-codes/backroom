@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/image"
@@ -17,18 +18,28 @@ import (
 
 // File names inside a VM directory used by guests that boot from UEFI and by
 // Windows guests.
-// Environment variables that choose the devices of a Windows amd64 guest.
-const (
-	EnvWindowsDisk = "BACKROOM_QEMU_WINDOWS_DISK"
-	EnvWindowsNIC  = "BACKROOM_QEMU_WINDOWS_NIC"
-)
-
 const (
 	uefiVarsFile = "vars.fd"
 	tpmSocket    = "tpm.sock"
 	swtpmPID     = "swtpm.pid"
 	tpmStateDir  = "tpm"
 )
+
+// installHint is the package command for a missing tool: apt names on Linux,
+// the Homebrew formula elsewhere.
+func installHint(aptPackages, brewFormula string) string {
+	if runtime.GOOS == "linux" {
+		return "sudo apt install " + aptPackages
+	}
+	return "brew install " + brewFormula
+}
+
+func qemuAptPackage(arch string) string {
+	if arch == qemu.ArchARM64 {
+		return "qemu-system-arm"
+	}
+	return "qemu-system-x86"
+}
 
 // seedUEFIVars gives the VM its own writable UEFI variable store, taken from
 // the image bundle when it ships one, else from QEMU's empty template.
@@ -40,7 +51,7 @@ func (b *qemuBackend) seedUEFIVars(dir, imagePath string, m *image.Manifest) err
 	name := qemu.BinaryFor(m.Arch)
 	bin, err := exec.LookPath(name)
 	if err != nil {
-		return fmt.Errorf("%s not found on PATH; install QEMU (brew install qemu)", name)
+		return fmt.Errorf("%s not found on PATH; install QEMU (%s)", name, installHint(qemuAptPackage(m.Arch)+" qemu-utils", "qemu"))
 	}
 	_, tmpl, err := findFirmware(m.Arch, bin)
 	if err != nil {
@@ -74,11 +85,6 @@ func (b *qemuBackend) prepareFirmware(ctx context.Context, dir, bin string, mani
 	if manifest.GuestOS() != image.OSWindows {
 		return nil
 	}
-	if manifest.Arch != qemu.ArchARM64 {
-		if err := windowsAMD64Devices(m); err != nil {
-			return err
-		}
-	}
 	useTPM, err := windowsTPM(manifest, m.Accel)
 	if err != nil || !useTPM {
 		return err
@@ -89,26 +95,6 @@ func (b *qemuBackend) prepareFirmware(ctx context.Context, dir, bin string, mani
 		}
 	}
 	m.TPMSocket = filepath.Join(dir, tpmSocket)
-	return nil
-}
-
-// windowsAMD64Devices sets the disk bus and NIC model of a Windows amd64 guest
-// from BACKROOM_QEMU_WINDOWS_DISK and BACKROOM_QEMU_WINDOWS_NIC. The defaults,
-// SATA and e1000e, need no driver in the image; virtio needs virtio-win.
-func windowsAMD64Devices(m *qemu.Machine) error {
-	disk, nic := os.Getenv(EnvWindowsDisk), os.Getenv(EnvWindowsNIC)
-	switch disk {
-	case "", qemu.DiskSATA, qemu.DiskVirtio:
-		m.WindowsDisk = disk
-	default:
-		return fmt.Errorf("%s=%q: use %s or %s", EnvWindowsDisk, disk, qemu.DiskSATA, qemu.DiskVirtio)
-	}
-	switch nic {
-	case "", qemu.NICE1000E, qemu.NICVirtio:
-		m.WindowsNIC = nic
-	default:
-		return fmt.Errorf("%s=%q: use %s or %s", EnvWindowsNIC, nic, qemu.NICE1000E, qemu.NICVirtio)
-	}
 	return nil
 }
 
@@ -131,7 +117,7 @@ func windowsTPM(manifest *image.Manifest, accel string) (bool, error) {
 func (b *qemuBackend) startSwtpm(ctx context.Context, dir string) error {
 	bin, err := exec.LookPath("swtpm")
 	if err != nil {
-		return errors.New("swtpm not found on PATH; Windows 11 needs a TPM (brew install swtpm)")
+		return fmt.Errorf("swtpm not found on PATH; Windows 11 needs a TPM (%s)", installHint("swtpm", "swtpm"))
 	}
 	state := filepath.Join(dir, tpmStateDir)
 	if err := os.MkdirAll(state, 0o700); err != nil {

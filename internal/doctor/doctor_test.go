@@ -309,6 +309,19 @@ func TestDarwinQEMUOptional(t *testing.T) {
 	}
 }
 
+func TestLinuxAMD64QEMUWarnsAboutMissingOVMF(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	b := backendNamed(t, Run(context.Background(), h), "qemu")
+	c := find(t, b, "uefi-firmware")
+	if !b.Ready || c.Status != StatusWarn || c.Required || !strings.Contains(c.Hint, "apt install ovmf") {
+		t.Errorf("ready=%v check=%+v", b.Ready, c)
+	}
+	h.uefi = true
+	if c := find(t, backendNamed(t, Run(context.Background(), h), "qemu"), "uefi-firmware"); c.Status != StatusOK {
+		t.Errorf("with OVMF: %+v", c)
+	}
+}
+
 func TestDarwinNoQEMU(t *testing.T) {
 	h := darwinHost()
 	h.tools = tools()

@@ -154,12 +154,13 @@ To check a real host end to end, run `scripts/verify-remote-guest.sh`, see [Prox
 
 The `qemu` driver (the default on Linux, and `backend: qemu` anywhere else) boots a Windows 11 amd64 image on the local machine. It needs `qemu-system-x86_64` and `qemu-img`, OVMF (the x86-64 UEFI firmware) and `swtpm` on `PATH`. On Debian or Ubuntu: `sudo apt install qemu-system-x86 qemu-utils ovmf swtpm`. `backroom doctor --config` checks each of them and says what is missing. Use KVM (`/dev/kvm` readable) for a usable speed; under software emulation Windows takes far longer than the 10 minute boot wait.
 
-The VM is the same machine the Proxmox and libvirt backends define: `q35`, OVMF with a TPM 2.0 (swtpm), a SATA disk and an e1000e network card, and the agent on COM1 (the first serial port, exposed as `agent.sock` in the VM's directory). Each VM gets its own copy of the UEFI variable store and its own TPM state, so branches and snapshots do not share them.
+The VM is close to the machine the Proxmox and libvirt backends define: `q35`, OVMF with a TPM 2.0 (swtpm), the Hyper-V enlightenments libvirt sets (under KVM), a SATA disk and an e1000e network card, and the agent on COM1 (the first serial port, exposed as `agent.sock` in the VM's directory). Each VM gets its own copy of the UEFI variable store and its own TPM state, so branches and snapshots do not share them.
 
 - `backroom up` waits for the agent for 10 minutes (`BACKROOM_BOOT_TIMEOUT` changes it). The guest needs at least 2GiB of memory; Windows 11 wants 4GiB or more.
+- A command line, its arguments and environment together must stay under about 3.8 KB: the COM1 port loses longer lines, so `exec` refuses a longer request with an error that names the limit. Put a long script in a file and `cp` it in.
 - `cp` is slow: about 1 KB/s from the guest and a few KB/s into it, because the COM1 serial port has no flow control. Copy small files; put large data in the image or fetch it from inside the guest.
-- `exec`, `cp`, `snapshot`, `restore`, `branch`, `pause --save` and `resume` work as on any other qemu guest. `mounts` need `mode: copy` (no 9p driver in Windows). `display.width` and `display.height` are refused: the std VGA card has no size property.
-- `BACKROOM_QEMU_WINDOWS_DISK=virtio` and `BACKROOM_QEMU_WINDOWS_NIC=virtio` switch to virtio devices, for an image that carries the virtio-win drivers. A disk with no virtio drivers cannot boot from a virtio bus.
+- `exec`, `cp`, `snapshot`, `restore`, `branch`, `pause --save` and `resume` work as on any other qemu guest. `mounts` need `mode: copy` (no 9p driver in Windows). `display.width` and `display.height` are refused: backroom neither sets nor verifies a screen size for this guest, and Windows' basic display driver keeps the mode the firmware picks.
+- The disk is always SATA and the network card an e1000e, which Windows has drivers for. The qemu driver has no virtio setting.
 - `BACKROOM_OVMF_CODE` and `BACKROOM_OVMF_VARS` point at the OVMF code and variable-store files when they are not where QEMU or the distribution installs them.
 - A Windows amd64 guest on an Apple silicon Mac runs under software emulation, which is too slow to use.
 
