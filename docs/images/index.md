@@ -62,7 +62,7 @@ For an arm64 Linux guest on a Mac, `make linux-arm64-image` builds the equivalen
 
 For an amd64 Linux guest with a bootable disk, which the [Proxmox](../backends/proxmox.md) and [libvirt](../backends/libvirt.md) backends need, `make linux-amd64-disk-image` builds a Debian disk image that runs the agent on `ttyS0`: see [Bootable amd64 Linux disk image](linux-amd64-disk.md). The `minimal` image above is kernel-only, so it runs on libvirt (the kernel and initramfs are uploaded as pool volumes) but not on Proxmox.
 
-For a Mac that builds the amd64 Linux and Windows images for the Proxmox and Hyper-V verifications, and the commands that hand them over, see [Images for the Proxmox and Hyper-V verifications](verification-runbook.md).
+For the amd64 Linux and Windows images for the Proxmox and Hyper-V verifications on a Mac, for the Ubuntu 24.04 KVM host check, and the commands that hand them over, see [Images for the Proxmox, Hyper-V and Linux host verifications](verification-runbook.md).
 
 ## Import and use it
 

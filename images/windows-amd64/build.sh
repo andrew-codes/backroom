@@ -30,6 +30,13 @@ need() {
 need qemu-system-x86_64 "brew install qemu (macOS) or apt install qemu-system-x86 (Debian, Ubuntu)"
 need qemu-img "brew install qemu (macOS) or apt install qemu-utils (Debian, Ubuntu)"
 need packer "brew tap hashicorp/tap && brew install hashicorp/tap/packer"
+# Packer's answer disc (cd_content) needs one of these by name; it rejects genisoimage.
+if ! command -v xorriso >/dev/null 2>&1 && ! command -v mkisofs >/dev/null 2>&1 &&
+  ! command -v hdiutil >/dev/null 2>&1 && ! command -v oscdimg >/dev/null 2>&1; then
+  echo "missing: an ISO tool for Packer's answer disc (xorriso, mkisofs, hdiutil or oscdimg)" >&2
+  echo "  apt install xorriso (Debian, Ubuntu); macOS has hdiutil already" >&2
+  missing=1
+fi
 [ "$missing" -eq 0 ] || exit 1
 
 # Accelerator: only when the caller did not choose one.

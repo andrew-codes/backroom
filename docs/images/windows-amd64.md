@@ -32,6 +32,12 @@ brew install qemu
 brew tap hashicorp/tap && brew install hashicorp/tap/packer
 ```
 
+On Debian or Ubuntu, install QEMU, the UEFI firmware and the ISO tool Packer's answer disc needs (`build.sh --check` stops without xorriso), then Packer from HashiCorp's release:
+
+```sh
+sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xorriso
+```
+
 - The Windows 11 x64 ISO you are licensed to use. QEMU locks the ISO while it runs, which a network share refuses (`Failed to lock byte 100`), so copy it to a local disk first. The build only reads it.
 - Optionally the virtio-win ISO.
 
@@ -49,7 +55,7 @@ sh images/windows-amd64/build.sh                 # packer init and build
 
 `windows_image_name` is an image name inside the ISO's `install.wim` (`Windows 11 Pro`, `Home`, `Enterprise`, `Education` and their `N` editions have a generic install key built in; any other name needs `PKR_VAR_windows_product_key`). The generic keys install but never activate Windows. The result is `images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2`, a sparse 64 GiB disk (`PKR_VAR_vm_disk_size`).
 
-`build.sh` picks the accelerator: `kvm` on a Linux host with `/dev/kvm`, `hvf` on an Intel Mac, otherwise `tcg`, software emulation. **On an Apple silicon Mac there is no x86 acceleration, so the install runs under emulation and takes hours.** `PKR_VAR_winrm_timeout` (default `8h`) is how long Packer waits for the finished install. On a machine with KVM the same build takes well under an hour.
+`build.sh` picks the accelerator: `kvm` on a Linux host with `/dev/kvm`, `hvf` on an Intel Mac, otherwise `tcg`, software emulation. **On an Apple silicon Mac there is no x86 acceleration, so the install runs under emulation and takes hours.** `PKR_VAR_winrm_timeout` (default `8h`) is how long Packer waits for the finished install. On a machine with KVM the same build took 56 minutes on the Ubuntu 24.04 host in [Check 3 of the verification runbook](verification-runbook.md#check-3-ubuntu-2404-amd64-host-with-kvm).
 
 `build.sh --debug` keeps the VM when the build fails and serves its screen on `vnc://127.0.0.1:5999` (macOS: Finder, Go, Connect to Server); it waits 25 minutes for WinRM unless `PKR_VAR_winrm_timeout` is set. Stop a kept VM with `pkill -f windows-amd64.qcow2`. Set `PACKER_LOG=1` to print the exact QEMU command line.
 
