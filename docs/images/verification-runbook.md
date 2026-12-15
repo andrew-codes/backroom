@@ -330,7 +330,7 @@ $B down win-check
 
 Pass: `cmd /c ver` prints the Windows version, `cmd /c exit 7` returns 7, `cmp` prints nothing, the marker reads `before` after the restore and in the branch, the screenshot is a PNG and shows the sign-in prompt, and `down` leaves no guest in `ls`.
 
-In the first recorded run on this host the block exited 0, but both marker reads after boot printed eight NUL bytes each instead of `before`. Those eight bytes are the length of `before` with its line ending, so the file was there with no data: the marker write had not reached the disk when `snapshot create --stop` powered the guest off. The block now flushes the write before the snapshot and prints the exit code of `cmd /c exit 7`. Until a rerun of the block shows `before` on both reads, the marker check is not verified on this host.
+In the first recorded run on this host the block exited 0, but both marker reads after boot printed eight NUL bytes each instead of `before`. Those eight bytes are the length of `before` with its line ending, so the file was there with no data: the marker write had not reached the disk when `snapshot create --stop` powered the guest off. The block now flushes the write before the snapshot and prints the exit code of `cmd /c exit 7`. On the rerun, both marker reads printed `before`, `cmd /c exit 7` printed `exit 7`, and the screenshot showed the sign-in prompt.
 
 ### Measured times
 
