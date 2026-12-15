@@ -5,13 +5,14 @@ order: 7
 
 # Custom CI runners
 
-Backroom's backend tests drive real virtual machines, so some of them cannot run on GitHub-hosted runners. This folder documents the custom runners, which are defined and built from this repo.
+Backroom's backend tests drive real virtual machines. The Hyper-V test runs on a GitHub-hosted Windows runner. Tests that cannot run on a hosted runner need a custom one; this folder documents the custom runner definitions, which are built from this repo.
 
 | Runner | Needed for | Status | Docs |
 |---|---|---|---|
-| Windows (Hyper-V in a Proxmox VM) | Hyper-V backend tests | Phase 0: image definition and nested virtualization probe | [windows.md](windows.md) |
+| GitHub-hosted `windows-2025` | Hyper-V backend tests (Linux guests) | In use: [`hyperv.yml`](../../.github/workflows/hyperv.yml) | [windows.md](windows.md) |
+| Windows (Hyper-V in a Proxmox VM) | Hyper-V backend tests, Windows guests | Unused option: image definition and nested virtualization probe | [windows.md](windows.md#self-hosted-option-hyper-v-in-a-proxmox-vm) |
 | Linux (QEMU/KVM) | QEMU/KVM backend tests | Not started. Try hosted `ubuntu-latest` first | - |
-| macOS (Apple Virtualization) | Apple Virtualization backend tests | Not started | - |
+| macOS (Apple Virtualization) | Apple Virtualization backend tests | Not started. `vz-integration` runs by hand only until a runner exists | - |
 
 Everything that applies to every runner, above all how this public repo keeps fork code off self-hosted machines, lives in [security.md](security.md). Read it before you add or change any workflow that uses a self-hosted runner.
 

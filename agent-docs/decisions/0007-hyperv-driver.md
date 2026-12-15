@@ -1,6 +1,6 @@
 # 0007 - Hyper-V driver shape
 
-Status: accepted (captain intent for issue 17). Refines 0003 and 0005.
+Status: accepted (captain intent for issue 17). Refines 0003 and 0005. The CI line of the last bullet is superseded by 0048.
 
 - Control plane: the Hyper-V PowerShell cmdlets (`New-VM`, `New-VHD -Differencing`, `Start-VM`, `Stop-VM -TurnOff`, `Remove-VM`, `Get-VM`), run in Windows PowerShell 5.1 as `-EncodedCommand`. Chosen over calling WMI (`root\virtualization\v2`) from Go because that needs COM bindings (a cgo-free COM dependency such as go-ole) and the v2 provider is verbose and easy to get wrong, while the cmdlets are the supported, documented admin surface and wrap those same WMI calls. Cost: about half a second of PowerShell start-up per operation, so `List` asks for all VMs in one run. The one place the cmdlets fall short, screenshots, uses `Invoke-CimMethod` on `Msvm_VirtualSystemManagementService` from the same script mechanism.
 - Testability: Hyper-V sits behind two small interfaces. `hyperv.Runner` (run a script) is faked to test script text and output parsing. `backend.hypervControl` is faked to test the driver, so the whole driver runs on any OS. Only `ExecRunner`, `DialPipe` and `Default()` need Windows; tests for the first run wherever a PowerShell exists, the pipe test runs on Windows only.
@@ -10,4 +10,4 @@ Status: accepted (captain intent for issue 17). Refines 0003 and 0005.
 - VM shape: generation 2, static memory, no checkpoints, automatic stop action TurnOff, Secure Boot off (unsigned images), COM1 on the pipe. Network: the `Default Switch` when present, else `BACKROOM_HYPERV_SWITCH`, else none. A Hyper-V VM is named `backroom-<name>`, so List and the driver never touch the user's own VMs.
 - `Stop` and `Delete` are `Stop-VM -TurnOff` and `Remove-VM`, like pulling the plug; VMs are ephemeral.
 - Mounts, provision and port forwards came later, see 0014. Not done here: copy, snapshot, clone, input, arm64 guests, a published Hyper-V image, Secure Boot templates.
-- Integration test: `internal/cli/e2e_hyperv_windows_test.go`, tag `hyperv_integration`, run by `.github/workflows/hyperv.yml` on the self-hosted runner for trusted triggers only.
+- Integration test: `internal/cli/e2e_hyperv_windows_test.go`, tag `hyperv_integration`, run by `.github/workflows/hyperv.yml` (originally on a self-hosted runner for trusted triggers only; see 0048 for where it runs now).
