@@ -124,7 +124,11 @@ step "doctor --config accepts the definition" br doctor || { echo "stopping: doc
 export BACKROOM_BOOT_TIMEOUT=$timeout
 start=$(date +%s)
 if ! step "up boots the guest and the agent answers" br up; then
-  echo "stopping: no guest to test. Look at the console in the hypervisor UI; see docs/backends/$kind.md (qemu: the VM directory's qemu.log)"
+  if [ "$kind" = qemu ]; then
+    echo "stopping: no guest to test. Read qemu.log in the VM's directory under the backroom home; for a Windows guest see docs/images/windows-amd64.md, for Linux docs/backends/index.md"
+  else
+    echo "stopping: no guest to test. Look at the console in the hypervisor UI; see docs/backends/$kind.md"
+  fi
   exit 1
 fi
 echo "      booted in $(($(date +%s) - start))s"
