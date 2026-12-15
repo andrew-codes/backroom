@@ -189,7 +189,7 @@ func availHint(osName string, offered []string) string {
 
 // checkQEMUFor is the qemu check list for one guest: the qemu-system binary
 // of the image's architecture, and swtpm and UEFI firmware where the guest
-// boots that way (both arm64 only). Without a readable manifest it asks for what any guest of
+// boots that way (every Windows guest, and an arm64 Linux guest with no kernel). Without a readable manifest it asks for what any guest of
 // this host's architecture needs.
 func checkQEMUFor(ctx context.Context, h Host, m *image.Manifest) []Check {
 	arch := h.Arch()
@@ -211,15 +211,26 @@ func checkQEMUFor(ctx context.Context, h Host, m *image.Manifest) []Check {
 	if m == nil {
 		return checks
 	}
-	// A Mac runs the guest under hvf, which cannot attach a TPM, so swtpm is
-	// not needed there. Elsewhere it is, unless the image opts out.
-	if m.GuestOS() == image.OSWindows && m.Arch == "arm64" && h.OS() != "darwin" && (m.TPM == nil || *m.TPM) {
+	if m.GuestOS() == image.OSWindows && qemuNeedsTPM(h, m) {
 		checks = append(checks, tool(h, "swtpm", swtpmHint(h)))
 	}
 	if m.Arch == "arm64" && (m.GuestOS() == image.OSWindows || m.Kernel == "") {
 		checks = append(checks, uefiCheck(h, sys))
 	}
+	if m.Arch != "arm64" && m.GuestOS() == image.OSWindows {
+		checks = append(checks, ovmfCheck(h, sys))
+	}
 	return checks
+}
+
+// qemuNeedsTPM says whether the qemu driver starts swtpm for a Windows guest.
+// A Mac runs a guest of its own architecture under hvf, which cannot attach a
+// TPM, so swtpm is not needed there. Elsewhere it is, unless the image opts out.
+func qemuNeedsTPM(h Host, m *image.Manifest) bool {
+	if m.TPM != nil && !*m.TPM {
+		return false
+	}
+	return h.OS() != "darwin" || h.Arch() != m.Arch
 }
 
 // imageChecks says whether the image exists and whether the selected backend

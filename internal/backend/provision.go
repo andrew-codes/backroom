@@ -53,14 +53,16 @@ func copyToGuest(ctx context.Context, client guestClient, guestOS, source, mount
 	return nil
 }
 
-// mkdirCommand creates dir and its parents, and succeeds when it exists.
+// mkdirCommand creates dir and its parents, and succeeds when it exists. On
+// Windows it calls .NET's CreateDirectory, which takes the path literally:
+// New-Item has no -LiteralPath parameter and -Path expands wildcards.
 func mkdirCommand(windows bool, dir string) []string {
 	if !windows {
 		return []string{"mkdir", "-p", dir}
 	}
 	quoted := "'" + strings.ReplaceAll(dir, "'", "''") + "'"
 	return []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-		"$ErrorActionPreference = 'Stop'; New-Item -ItemType Directory -Force -LiteralPath " + quoted + " | Out-Null"}
+		"$ErrorActionPreference = 'Stop'; [void][System.IO.Directory]::CreateDirectory(" + quoted + ")"}
 }
 
 // guestRun runs a command in the guest and turns a failure into an error that

@@ -20,6 +20,53 @@ const (
 	uefiVarsName = "edk2-arm-vars.fd"
 )
 
+// Environment overrides for the OVMF firmware of Windows amd64 guests.
+const (
+	EnvOVMFCode = "BACKROOM_OVMF_CODE"
+	EnvOVMFVars = "BACKROOM_OVMF_VARS"
+)
+
+// ovmfPair is an OVMF code image and the variable store template built with it.
+type ovmfPair struct{ code, vars string }
+
+// ovmfPairs are the file names OVMF ships under: QEMU's own edk2 build, the
+// Debian and Ubuntu 4M packages (the code and variable sizes must match, so
+// the 4M and the older 2M builds are never mixed), and Fedora's layout.
+var ovmfPairs = []ovmfPair{
+	{"edk2-x86_64-code.fd", "edk2-i386-vars.fd"},
+	{"OVMF_CODE_4M.fd", "OVMF_VARS_4M.fd"},
+	{"OVMF_CODE.fd", "OVMF_VARS.fd"},
+	{"OVMF_CODE.4m.fd", "OVMF_VARS.4m.fd"},
+}
+
+// FindOVMF locates the x86-64 UEFI code image and the empty variable store
+// template for a Windows amd64 guest. Both env overrides win when set; else
+// the share directory next to the resolved qemu binary is searched, then the
+// system OVMF directories. The code and the variables always come from one pair.
+func FindOVMF(qemuBin string) (code, vars string, err error) {
+	if c, v := os.Getenv(EnvOVMFCode), os.Getenv(EnvOVMFVars); c != "" || v != "" {
+		if fileExists(c) && fileExists(v) {
+			return c, v, nil
+		}
+		return "", "", errors.New(EnvOVMFCode + " and " + EnvOVMFVars + " must both name existing files")
+	}
+	var dirs []string
+	if resolved, rerr := filepath.EvalSymlinks(qemuBin); rerr == nil {
+		dirs = append(dirs, filepath.Join(filepath.Dir(resolved), "..", "share", "qemu"))
+	}
+	dirs = append(dirs, "/opt/homebrew/share/qemu", "/usr/local/share/qemu", "/usr/share/qemu",
+		"/usr/share/OVMF", "/usr/share/edk2/ovmf", "/usr/share/edk2-ovmf/x64")
+	for _, d := range dirs {
+		for _, p := range ovmfPairs {
+			c, v := filepath.Join(d, p.code), filepath.Join(d, p.vars)
+			if fileExists(c) && fileExists(v) {
+				return filepath.Clean(c), filepath.Clean(v), nil
+			}
+		}
+	}
+	return "", "", errors.New("x86-64 UEFI firmware (OVMF) not found; install OVMF (the ovmf package) or set " + EnvOVMFCode + " and " + EnvOVMFVars)
+}
+
 // FindUEFI locates the arm64 UEFI code image and the empty variable store
 // template. The env overrides win; otherwise the share directory next to the
 // resolved qemu binary is searched (Homebrew and distro layouts), then the

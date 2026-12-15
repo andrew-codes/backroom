@@ -340,6 +340,7 @@ func TestQEMUExecDefaults(t *testing.T) {
 	if err := proc.Start(); err != nil {
 		t.Fatal(err)
 	}
+	waitCmdlineNames(t, proc.Process.Pid, dir)
 	t.Cleanup(func() { _ = proc.Process.Kill(); _ = proc.Wait() })
 	if err := os.WriteFile(filepath.Join(dir, "qemu.pid"), []byte(strconv.Itoa(proc.Process.Pid)), 0o600); err != nil {
 		t.Fatal(err)
@@ -433,6 +434,7 @@ func liveFakeQEMU(t *testing.T, dir string) (kill func()) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	waitCmdlineNames(t, cmd.Process.Pid, dir)
 	reaped := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(reaped) }()
 	kill = func() { _ = cmd.Process.Kill() }

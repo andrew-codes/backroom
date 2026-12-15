@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"sync"
 	"time"
@@ -28,6 +29,45 @@ type Client struct {
 	// Poll is the pause between pings in WaitReady; zero means 250ms. A driver
 	// whose guest is up in well under a second sets it lower.
 	Poll time.Duration
+	// Chunk is the most bytes of a put stream or of stdin that one request
+	// carries; zero means ChunkSize (and stdinChunk for stdin). A guest on a
+	// COM port sets COMChunk. A get is not limited: the guest to host
+	// direction already writes in small pieces.
+	Chunk int
+}
+
+// checkLine refuses a request a COM port guest would lose, before any
+// connection is made. Without Chunk the line is not limited here. The id is
+// sized at its longest.
+func (c Client) checkLine(req Request) error {
+	if c.Chunk <= 0 {
+		return nil
+	}
+	req.ID = math.MaxUint64
+	data, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	if n := len(data) + 2; n > COMLineMax {
+		return fmt.Errorf("the %s request is %d bytes, over the %d byte limit of a guest whose agent channel is a COM port (serial.sys drops longer lines); shorten the command, its arguments or its environment", req.Op, n, COMLineMax)
+	}
+	return nil
+}
+
+// chunk is the size of a put request: Chunk, else ChunkSize.
+func (c Client) chunk() int {
+	if c.Chunk > 0 && c.Chunk < ChunkSize {
+		return c.Chunk
+	}
+	return ChunkSize
+}
+
+// stdinSize is the most stdin one frame carries: Chunk, else stdinChunk.
+func (c Client) stdinSize() int {
+	if c.Chunk > 0 && c.Chunk < stdinChunk {
+		return c.Chunk
+	}
+	return stdinChunk
 }
 
 // Ping succeeds once the guest agent answers.
@@ -231,6 +271,9 @@ func (c *credit) close() {
 }
 
 func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int, error) {
+	if err := c.checkLine(req); err != nil {
+		return 0, err
+	}
 	conn, err := c.dial(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("connect to guest agent: %w", err)
@@ -286,7 +329,7 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 	window := newCredit()
 	defer window.close()
 	if req.Stdin {
-		go pumpStdin(sio.Stdin, window, send)
+		go pumpStdin(sio.Stdin, c.stdinSize(), window, send)
 	}
 	if req.TTY && sio.Resize != nil {
 		go func() {
@@ -346,8 +389,8 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 // pumpStdin copies r to the guest as stdin frames, never more than the window
 // ahead of what the guest consumed, and ends with the EOF marker. It stops when
 // the window is closed.
-func pumpStdin(r io.Reader, window *credit, send func(Request)) {
-	buf := make([]byte, stdinChunk)
+func pumpStdin(r io.Reader, size int, window *credit, send func(Request)) {
+	buf := make([]byte, size)
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
@@ -364,6 +407,9 @@ func pumpStdin(r io.Reader, window *credit, send func(Request)) {
 }
 
 func (c Client) do(ctx context.Context, req Request) (Response, error) {
+	if err := c.checkLine(req); err != nil {
+		return Response{}, err
+	}
 	conn, err := c.dial(ctx)
 	if err != nil {
 		return Response{}, fmt.Errorf("connect to guest agent: %w", err)

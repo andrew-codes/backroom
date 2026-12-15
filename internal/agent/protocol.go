@@ -92,6 +92,16 @@ const errUnknownOpPrefix = "unknown op"
 // both ends must handle.
 const ChunkSize = 192 << 10
 
+// COMChunk is the file and stdin chunk for a guest whose agent channel is a
+// Windows COM port. serial.sys has a 4096 byte receive buffer and no flow
+// control, so a host to guest line over about 4 KB is lost (decision 0046). A
+// 2 KiB chunk is about 2.7 KB once base64 encoded, with room for the frame.
+const COMChunk = 2 << 10
+
+// COMLineMax is the longest request line a client with Chunk set sends: it is
+// COMChunk's frame with room to spare, and under the 4096 byte serial buffer.
+const COMLineMax = 3800
+
 // Request is a host to guest message.
 type Request struct {
 	ID      uint64            `json:"id"`

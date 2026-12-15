@@ -60,7 +60,8 @@ type Machine struct {
 
 	Disk, DiskFormat string
 
-	// UEFICode and UEFIVars are the pflash firmware images of an arm64 guest.
+	// UEFICode and UEFIVars are the pflash firmware images of an arm64 guest
+	// and of a Windows amd64 guest (OVMF).
 	UEFICode, UEFIVars string
 	// TPMSocket is the control socket of a software TPM (swtpm). Empty means
 	// no TPM device.
@@ -123,6 +124,9 @@ func (m Machine) baseArgs() []string {
 	if m.Arch == ArchARM64 {
 		return m.argsARM64()
 	}
+	if m.OS == OSWindows {
+		return m.argsWindowsAMD64()
+	}
 	cpu := "max"
 	if m.Accel == AccelKVM {
 		cpu = "host"
@@ -153,6 +157,55 @@ func (m Machine) baseArgs() []string {
 	args = append(args, m.inputArgs()...)
 	args = append(args, m.kernelArgs()...)
 	return append(args, m.shareArgs()...)
+}
+
+// argsWindowsAMD64 builds the command line of a Windows 11 amd64 guest: q35 with
+// OVMF as two pflash units (the second is the VM's own variable store), the
+// agent on COM1, a SATA disk and an e1000e NIC (both inbox drivers, so an image
+// without virtio-win boots; no other device is offered), the std VGA card (OVMF's GOP drives it with no
+// driver) and an optional swtpm-backed TPM 2.0, which Windows 11 requires.
+// The RTC runs on local time, as Windows expects.
+func (m Machine) argsWindowsAMD64() []string {
+	cpu := "max"
+	if m.Accel == AccelKVM {
+		// The Hyper-V enlightenments libvirt's Windows guests get: Windows
+		// spins and idles far less under KVM with them.
+		cpu = "host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff"
+	}
+	args := []string{
+		"-name", m.Name,
+		"-nodefaults", "-no-user-config", "-no-reboot",
+		"-machine", "q35,accel=" + m.Accel,
+		"-cpu", cpu,
+		"-smp", strconv.Itoa(m.CPUs),
+		"-m", strconv.FormatUint(m.MemoryMiB, 10),
+		"-rtc", "base=localtime",
+		"-display", "none",
+		"-vga", "std",
+		"-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + escape(m.UEFICode),
+		"-drive", "if=pflash,format=raw,unit=1,file=" + escape(m.UEFIVars),
+		"-chardev", "socket,id=qmp,path=" + escape(m.QMPSocket) + ",server=on,wait=off",
+		"-mon", "chardev=qmp,mode=control",
+		"-chardev", "socket,id=agent,path=" + escape(m.AgentSocket) + ",server=on,wait=off",
+		"-serial", "chardev:agent",
+		"-daemonize",
+		"-pidfile", m.PIDFile,
+	}
+	args = append(args, m.netArgs()...)
+	if m.Disk != "" {
+		args = append(args, "-drive", fmt.Sprintf("if=none,id=disk0,file=%s,format=%s", escape(m.Disk), m.DiskFormat))
+		// "ide.0" is the SATA controller every q35 machine has.
+		args = append(args, "-device", "ide-hd,drive=disk0,bus=ide.0,bootindex=0")
+	}
+	args = append(args, m.inputArgs()...)
+	if m.TPMSocket != "" {
+		args = append(args,
+			"-chardev", "socket,id=chrtpm,path="+escape(m.TPMSocket),
+			"-tpmdev", "emulator,id=tpm0,chardev=chrtpm",
+			"-device", "tpm-crb,tpmdev=tpm0",
+		)
+	}
+	return args
 }
 
 // kernelArgs are the direct kernel boot options, empty when Kernel is.
@@ -335,8 +388,12 @@ func (m Machine) netArgs() []string {
 	if m.NoNetwork {
 		return nil
 	}
+	nic := "virtio-net-pci"
+	if m.OS == OSWindows && m.Arch != ArchARM64 {
+		nic = "e1000e"
+	}
 	return []string{
 		"-netdev", "user,id=net0" + m.hostFwds(),
-		"-device", "virtio-net-pci,netdev=net0,romfile=",
+		"-device", nic + ",netdev=net0,romfile=",
 	}
 }

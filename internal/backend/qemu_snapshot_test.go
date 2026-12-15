@@ -254,6 +254,7 @@ func TestQEMUSnapshotRefusesRunningVM(t *testing.T) {
 	if err := proc.Start(); err != nil {
 		t.Fatal(err)
 	}
+	waitCmdlineNames(t, proc.Process.Pid, dir)
 	t.Cleanup(func() { _ = proc.Process.Kill(); _ = proc.Wait() })
 	if err := os.WriteFile(filepath.Join(dir, "qemu.pid"), []byte(strconv.Itoa(proc.Process.Pid)), 0o600); err != nil {
 		t.Fatal(err)

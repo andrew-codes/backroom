@@ -4,7 +4,6 @@ package backend
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,12 +142,14 @@ func TestWindowsStartRunsSwtpmAndQEMU(t *testing.T) {
 	} else {
 		// No swtpm, no TPM, no Windows 11.
 		fakeBin(t, "qemu-system-aarch64", `exit 0`)
-		t.Setenv("PATH", filepath.Dir(mustLook(t, "qemu-system-aarch64"))+string(os.PathListSeparator)+"/usr/bin:/bin")
+		t.Setenv("PATH", filepath.Dir(mustLook(t, "qemu-system-aarch64")))
 		if err := b.Start(ctx, "win"); err == nil || !strings.Contains(err.Error(), "swtpm not found") {
 			t.Fatalf("Start err = %v", err)
 		}
 
-		// swtpm starts, then qemu fails: the TPM must not be left running.
+		// swtpm starts, then qemu fails: the TPM must not be left running. The
+		// fake swtpm needs sleep and dirname, so the system directories return.
+		t.Setenv("PATH", filepath.Dir(mustLook(t, "qemu-system-aarch64"))+string(os.PathListSeparator)+"/usr/bin:/bin")
 		argLog := filepath.Join(t.TempDir(), "swtpm.args")
 		fakeSwtpm(t, argLog)
 		fakeBin(t, "qemu-system-aarch64", `echo bad-machine >&2; exit 1`)
@@ -263,23 +264,6 @@ func TestARM64LinuxNeedsNoWindowsMemoryMinimum(t *testing.T) {
 		ImagePath: linux,
 	}); err != nil {
 		t.Errorf("arm64 linux guest with 1GiB: %v", err)
-	}
-}
-
-func TestQEMURefusesWindowsAMD64(t *testing.T) {
-	b := newTestBackend(t)
-	dir := t.TempDir()
-	for name, body := range map[string]string{
-		"manifest.json": `{"schema":1,"arch":"amd64","os":"windows","disk":"win.qcow2","disk_format":"qcow2"}`, "win.qcow2": "disk",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cfg := config.Config{Name: "w", Resources: config.Resources{CPUs: 2, Memory: 4 * config.GiB, Disk: 64 * config.GiB}}
-	_, err := b.Create(context.Background(), CreateSpec{Config: cfg, ImagePath: dir})
-	if !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "proxmox, libvirt and hyperv") {
-		t.Fatalf("err = %v", err)
 	}
 }
 

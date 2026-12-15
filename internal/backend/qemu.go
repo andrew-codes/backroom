@@ -81,7 +81,10 @@ type vmRecord struct {
 	// Provision are the first-boot steps; Provisioned is set once they all ran.
 	Provision   []config.Provision `json:"provision,omitempty"`
 	Provisioned bool               `json:"provisioned,omitempty"`
-	State       State              `json:"state"`
+	// AgentOnCOM is set for a Windows amd64 guest, whose agent channel is the
+	// COM1 serial port: it drops host to guest lines over about 4 KB.
+	AgentOnCOM bool  `json:"agent_on_com,omitempty"`
+	State      State `json:"state"`
 	// diskChain is the snapshot and branch state of the disk (layers.go).
 	diskChain
 }
@@ -135,10 +138,7 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if manifest.DiskFormat == image.DiskRootFS {
 		return VM{}, errors.New("this image is a WSL 2 root file system archive (disk_format \"rootfs\"); only the wsl2 backend runs it, on a Windows host")
 	}
-	if manifest.Arch == qemu.ArchAMD64 && manifest.GuestOS() == image.OSWindows {
-		return VM{}, fmt.Errorf("%w: the qemu driver runs Windows on arm64 only; this image is windows/amd64, which the proxmox, libvirt and hyperv backends run", ErrNotSupported)
-	}
-	if manifest.Arch == qemu.ArchARM64 && manifest.GuestOS() == image.OSWindows && c.Resources.Memory < 2*config.GiB {
+	if manifest.GuestOS() == image.OSWindows && c.Resources.Memory < 2*config.GiB {
 		return VM{}, fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", c.Resources.Memory)
 	}
 	if err := checkDisplay("the qemu driver", c.Display, qemuDisplaySizeWhy(manifest), 1); err != nil {
@@ -185,26 +185,27 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, fmt.Errorf("create disk: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 
-	// A Windows guest and a Linux guest that boots from its disk need UEFI.
-	if manifest.Arch == qemu.ArchARM64 && (manifest.GuestOS() == image.OSWindows || manifest.Kernel == "") {
+	// A Windows guest and an arm64 Linux guest that boots from its disk need UEFI.
+	if needsUEFI(manifest) {
 		if err := b.seedUEFIVars(dir, spec.ImagePath, manifest); err != nil {
 			return VM{}, err
 		}
 	}
 
 	rec := &vmRecord{
-		ID:        c.Name,
-		Created:   time.Now().UTC(),
-		ImagePath: spec.ImagePath,
-		CPUs:      c.Resources.CPUs,
-		MemoryMiB: uint64(c.Resources.Memory / config.MiB),
-		Ports:     c.Ports,
-		Network:   c.Network.Mode,
-		Display:   c.Display,
-		Exec:      c.ExecDefaults(),
-		Mounts:    mounts,
-		Provision: c.Provision,
-		State:     StateCreated,
+		ID:         c.Name,
+		Created:    time.Now().UTC(),
+		ImagePath:  spec.ImagePath,
+		CPUs:       c.Resources.CPUs,
+		MemoryMiB:  uint64(c.Resources.Memory / config.MiB),
+		Ports:      c.Ports,
+		Network:    c.Network.Mode,
+		Display:    c.Display,
+		Exec:       c.ExecDefaults(),
+		Mounts:     mounts,
+		Provision:  c.Provision,
+		State:      StateCreated,
+		AgentOnCOM: usesCOM(manifest),
 	}
 	if err := b.save(dir, rec); err != nil {
 		return VM{}, err
@@ -213,14 +214,28 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	return VM{ID: c.Name, Name: c.Name}, nil
 }
 
+// needsUEFI says whether the guest boots from UEFI firmware with its own
+// variable store: every Windows guest, and an arm64 Linux guest with no kernel.
+func needsUEFI(m *image.Manifest) bool {
+	if m.GuestOS() == image.OSWindows {
+		return true
+	}
+	return m.Arch == qemu.ArchARM64 && m.Kernel == ""
+}
+
 // qemuDisplaySizeWhy says why a guest's screen size cannot be set, or "" when
-// it can. A Windows guest on arm64 uses ramfb, a fixed framebuffer whose mode
-// the firmware picks; every other guest has a display device with a size property.
+// it can. A Windows arm64 guest uses ramfb, whose mode the firmware picks. A
+// Windows amd64 guest keeps the mode OVMF picks on the std VGA card, because
+// Windows' basic display driver does not follow a size backroom could ask for.
+// Every other guest has a display device with a size property.
 func qemuDisplaySizeWhy(m *image.Manifest) string {
-	if m.Arch == qemu.ArchARM64 && m.GuestOS() == image.OSWindows {
+	if m.GuestOS() != image.OSWindows {
+		return ""
+	}
+	if m.Arch == qemu.ArchARM64 {
 		return "a Windows arm64 guest uses a ramfb framebuffer whose size the firmware picks"
 	}
-	return ""
+	return "backroom neither sets nor verifies a screen size for a Windows amd64 guest: its basic display driver keeps the mode the firmware picks"
 }
 
 // Start boots the VM and returns once the guest agent answers, so exec works
@@ -302,7 +317,7 @@ func (b *qemuBackend) Start(ctx context.Context, id string) error {
 			}
 		}
 	}()
-	client := agent.Client{Socket: filepath.Join(dir, "agent.sock")}
+	client := b.agentClient(dir, usesCOM(manifest))
 	if err := client.WaitReady(waitCtx, qemuBootTimeout(manifest)); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
 		return Booted(fmt.Errorf("guest did not become ready (accel %s): %w\nqemu log %s:\n%s", m.Accel, err, logPath, tail(logPath)))
@@ -359,8 +374,8 @@ func (b *qemuBackend) buildMachine(ctx context.Context, id string, rec *vmRecord
 			m.Initrd = filepath.Join(rec.ImagePath, manifest.Initrd)
 		}
 	}
-	if manifest.Arch == qemu.ArchARM64 {
-		if err := b.prepareARM64(ctx, dir, bin, manifest, &m, launchTPM); err != nil {
+	if needsUEFI(manifest) {
+		if err := b.prepareFirmware(ctx, dir, bin, manifest, &m, launchTPM); err != nil {
 			return m, err
 		}
 	}
@@ -462,7 +477,7 @@ func (b *qemuBackend) Exec(ctx context.Context, id string, req ExecRequest) (Exe
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return ExecResult{}, err
 	}
-	resp, err := b.agentClient(dir).Exec(ctx, req.Command, req.Env, req.Dir, req.User)
+	resp, err := b.agentClient(dir, rec.AgentOnCOM).Exec(ctx, req.Command, req.Env, req.Dir, req.User)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -482,14 +497,27 @@ func (b *qemuBackend) Copy(ctx context.Context, id string, req CopyRequest) erro
 	if rec.State == StatePaused {
 		return pausedErr(id)
 	}
+	client := b.agentClient(dir, rec.AgentOnCOM)
 	if req.ToGuest {
-		return b.agentClient(dir).Put(ctx, req.HostPath, req.GuestPath)
+		return client.Put(ctx, req.HostPath, req.GuestPath)
 	}
-	return b.agentClient(dir).Get(ctx, req.GuestPath, req.HostPath)
+	return client.Get(ctx, req.GuestPath, req.HostPath)
 }
 
-func (b *qemuBackend) agentClient(dir string) agent.Client {
-	return agent.Client{Socket: filepath.Join(dir, "agent.sock")}
+// usesCOM says whether the guest's agent channel is a Windows COM port: a
+// Windows amd64 guest, where the arm64 one uses virtio-serial.
+func usesCOM(m *image.Manifest) bool {
+	return m.GuestOS() == image.OSWindows && m.Arch != qemu.ArchARM64
+}
+
+// agentClient dials the VM's agent socket. A guest on COM1 loses host to guest
+// lines over about 4 KB (decision 0047), so it gets small chunks.
+func (b *qemuBackend) agentClient(dir string, onCOM bool) agent.Client {
+	c := agent.Client{Socket: filepath.Join(dir, "agent.sock")}
+	if onCOM {
+		c.Chunk = agent.COMChunk
+	}
+	return c
 }
 
 // ExecStream runs a command in the guest through the agent and streams its output.
@@ -507,7 +535,7 @@ func (b *qemuBackend) ExecStream(ctx context.Context, id string, req ExecRequest
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return 0, err
 	}
-	return execStreamIO(ctx, agent.Client{Socket: filepath.Join(dir, "agent.sock")}, req, stdout, stderr)
+	return execStreamIO(ctx, b.agentClient(dir, rec.AgentOnCOM), req, stdout, stderr)
 }
 
 // Status reports the VM's state, checking that a "running" VM still is.

@@ -188,7 +188,7 @@ backroom doctor --config backroom.yaml
 
 Checks every backend this OS offers and says whether it is ready, with the reason and the exact fix for anything missing. It only reads the host and changes nothing, so run it first on a new machine or in a script before `up`.
 
-- Linux: `qemu` (the `qemu-system` binary for the host architecture, `qemu-img`, access to `/dev/kvm`).
+- Linux: `qemu` (the `qemu-system` binary for the host architecture, `qemu-img`, access to `/dev/kvm`; optional `swtpm`, and on an x86-64 host the OVMF firmware, for Windows 11 guests).
 - macOS: `vz` (Apple silicon, macOS 13 or newer, `backroom-vzhost` next to `backroom` and signed with the `com.apple.security.virtualization` entitlement, Rosetta) and `qemu` (`qemu-system-aarch64`, `qemu-img`) and `utm` (`osascript` and UTM 5 or newer).
 - Windows: `hyperv` (Windows PowerShell, the Hyper-V service, Administrator or Hyper-V Administrators rights) and `wsl2` (`wsl.exe` and a working WSL 2).
 - Every OS also lists `virtualbox` (`VBoxManage`) and `vmware` (`vmrun`) as optional fallbacks that are never the default. They are ready when their tool is found.
@@ -236,7 +236,7 @@ Giving `--config` (or `-c`) with a file narrows the report to what that definiti
   - `mounts`: a Windows guest takes `mode: copy` only (a share needs a Linux guest) and no `owner`; a Linux guest takes no Windows drive path as a target; on the vz backend a copy mount needs the guest agent, which a macOS base image built without it lacks.
   - `ports`: the Hyper-V backend forwards TCP only, so a `udp` port fails there.
   - `provision`: a step's `shell` must exist in the guest (`cmd` and `powershell.exe` only on Windows, `sh` and `bash` elsewhere) and `user` is refused on a Windows guest; on the vz backend provision needs the guest agent of a macOS base image.
-- What the guest needs, as required checks: the `qemu-system` binary for the image's architecture and `qemu-img`; `swtpm` for an arm64 Windows guest, except on a Mac (no TPM under `hvf`) or when the image manifest says `"tpm": false`; the arm64 UEFI firmware for a Windows guest or an arm64 image that boots from its disk. The host-wide extras (`packer`, Rosetta, the other `qemu-system` architecture) are left out; `/dev/kvm` stays a warning.
+- What the guest needs, as required checks: the `qemu-system` binary for the image's architecture and `qemu-img`; `swtpm` for a Windows guest, except on a Mac running a guest of its own architecture (no TPM under `hvf`) or when the image manifest says `"tpm": false`; the UEFI firmware (OVMF for amd64, the arm64 firmware for arm64) for a Windows guest or an arm64 image that boots from its disk. The host-wide extras (`packer`, Rosetta, the other `qemu-system` architecture) are left out; `/dev/kvm` stays a warning.
 
 The exit code is 0 when the definition can run here and 1 when it cannot. The report has the same shape as above with one backend and a `config` object:
 

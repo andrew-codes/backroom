@@ -9,19 +9,37 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/qemu"
 )
 
-// File names inside a VM directory used by arm64 (Windows) guests.
+// File names inside a VM directory used by guests that boot from UEFI and by
+// Windows guests.
 const (
 	uefiVarsFile = "vars.fd"
 	tpmSocket    = "tpm.sock"
 	swtpmPID     = "swtpm.pid"
 	tpmStateDir  = "tpm"
 )
+
+// installHint is the package command for a missing tool: apt names on Linux,
+// the Homebrew formula elsewhere.
+func installHint(aptPackages, brewFormula string) string {
+	if runtime.GOOS == "linux" {
+		return "sudo apt install " + aptPackages
+	}
+	return "brew install " + brewFormula
+}
+
+func qemuAptPackage(arch string) string {
+	if arch == qemu.ArchARM64 {
+		return "qemu-system-arm"
+	}
+	return "qemu-system-x86"
+}
 
 // seedUEFIVars gives the VM its own writable UEFI variable store, taken from
 // the image bundle when it ships one, else from QEMU's empty template.
@@ -30,25 +48,32 @@ func (b *qemuBackend) seedUEFIVars(dir, imagePath string, m *image.Manifest) err
 	if m.UEFIVars != "" {
 		return qemu.CopyFile(filepath.Join(imagePath, m.UEFIVars), dst)
 	}
-	bin, err := exec.LookPath(qemu.BinaryARM64)
+	name := qemu.BinaryFor(m.Arch)
+	bin, err := exec.LookPath(name)
 	if err != nil {
-		return fmt.Errorf("%s not found on PATH; install QEMU (brew install qemu)", qemu.BinaryARM64)
+		return fmt.Errorf("%s not found on PATH; install QEMU (%s)", name, installHint(qemuAptPackage(m.Arch)+" qemu-utils", "qemu"))
 	}
-	_, tmpl, err := qemu.FindUEFI(bin)
+	_, tmpl, err := findFirmware(m.Arch, bin)
 	if err != nil {
 		return err
 	}
 	return qemu.CopyFile(tmpl, dst)
 }
 
-// prepareARM64 fills in the firmware fields of m, for a guest that boots from
-// UEFI, and (with launchTPM) starts swtpm for a Windows guest. A Linux guest with a kernel boots
-// directly and needs neither.
-func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, manifest *image.Manifest, m *qemu.Machine, launchTPM bool) error {
-	if manifest.GuestOS() == image.OSLinux && manifest.Kernel != "" {
-		return nil
+// findFirmware locates the UEFI code image and the empty variable store
+// template for a guest architecture: edk2 for arm64, OVMF for amd64.
+func findFirmware(arch, bin string) (code, vars string, err error) {
+	if arch == qemu.ArchARM64 {
+		return qemu.FindUEFI(bin)
 	}
-	code, _, err := qemu.FindUEFI(bin)
+	return qemu.FindOVMF(bin)
+}
+
+// prepareFirmware fills in the firmware fields of m, for a guest that boots from
+// UEFI, and (with launchTPM) starts swtpm for a Windows guest. Callers pass only
+// a guest that needs UEFI (needsUEFI).
+func (b *qemuBackend) prepareFirmware(ctx context.Context, dir, bin string, manifest *image.Manifest, m *qemu.Machine, launchTPM bool) error {
+	code, _, err := findFirmware(manifest.Arch, bin)
 	if err != nil {
 		return err
 	}
@@ -73,7 +98,7 @@ func (b *qemuBackend) prepareARM64(ctx context.Context, dir, bin string, manifes
 	return nil
 }
 
-// windowsTPM says whether a Windows arm64 guest gets a software TPM. The
+// windowsTPM says whether a Windows guest gets a software TPM. The
 // manifest's tpm field decides; unset means yes unless the accelerator is hvf,
 // where QEMU cannot realize tpm-tis-device on Apple silicon (HV_BAD_ARGUMENT
 // from the 4K MMIO region on 16K host pages).
@@ -92,7 +117,7 @@ func windowsTPM(manifest *image.Manifest, accel string) (bool, error) {
 func (b *qemuBackend) startSwtpm(ctx context.Context, dir string) error {
 	bin, err := exec.LookPath("swtpm")
 	if err != nil {
-		return errors.New("swtpm not found on PATH; Windows 11 needs a TPM (brew install swtpm)")
+		return fmt.Errorf("swtpm not found on PATH; Windows 11 needs a TPM (%s)", installHint("swtpm", "swtpm"))
 	}
 	state := filepath.Join(dir, tpmStateDir)
 	if err := os.MkdirAll(state, 0o700); err != nil {

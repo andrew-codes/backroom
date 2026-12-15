@@ -34,6 +34,8 @@ type Host interface {
 	Output(ctx context.Context, name string, args ...string) (string, error)
 	// FindUEFI locates the arm64 UEFI firmware QEMU needs for Windows guests.
 	FindUEFI(qemuBin string) (code, vars string, err error)
+	// FindOVMF locates the x86-64 UEFI firmware QEMU needs for Windows amd64 guests.
+	FindOVMF(qemuBin string) (code, vars string, err error)
 	// HyperV probes the Hyper-V service and the caller's rights over it.
 	HyperV(ctx context.Context) (hyperv.Preflight, error)
 	// HasMacOSImage reports whether the vz store holds the macOS base image
@@ -94,6 +96,9 @@ func (SystemHost) Output(ctx context.Context, name string, args ...string) (stri
 
 // FindUEFI implements Host.
 func (SystemHost) FindUEFI(qemuBin string) (string, string, error) { return qemu.FindUEFI(qemuBin) }
+
+// FindOVMF implements Host.
+func (SystemHost) FindOVMF(qemuBin string) (string, string, error) { return qemu.FindOVMF(qemuBin) }
 
 // HyperV implements Host.
 func (SystemHost) HyperV(ctx context.Context) (hyperv.Preflight, error) {

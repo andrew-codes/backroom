@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Boot a Windows or Linux guest on a real Proxmox or libvirt host and run what
-# the remote drivers promise: doctor, up, exec (output, exit code, stdin), cp in
+# Boot a Windows or Linux guest on a real Proxmox or libvirt host, or with the
+# local qemu driver (-k qemu), and run what the driver promises: doctor, up, exec (output, exit code, stdin), cp in
 # both directions, snapshot, restore, branch and down. Nothing here fakes a
 # hypervisor: the result is the proof that a guest booted and answered `exec`.
 #
-#   scripts/verify-remote-guest.sh -k proxmox|libvirt -i <image>:<tag> [-g windows|linux] [-b bin/backroom]
+#   scripts/verify-remote-guest.sh -k proxmox|libvirt|qemu -i <image>:<tag> [-g windows|linux] [-b bin/backroom]
 #                                  [-m 8GiB] [-d 64GiB] [-p cpus] [-t boot-timeout] [-s]
 #
-# -k  the backend to test (its BACKROOM_* settings must already be exported)
+# -k  the backend to test (a remote kind's BACKROOM_* settings must already be exported; qemu runs on this host)
 # -i  the image, already imported with `backroom image import`
 # -g  guest OS of the image; default windows
 # -m, -d, -p  guest memory, disk and CPUs (default 8GiB, 64GiB, 4; a Windows 11 guest wants 4GiB or more)
@@ -44,7 +44,7 @@ while getopts "k:i:g:b:m:d:p:t:sh" o; do
     *) usage ;;
   esac
 done
-case $kind in proxmox | libvirt) ;; *) echo "-k must be proxmox or libvirt" >&2; usage ;; esac
+case $kind in proxmox | libvirt | qemu) ;; *) echo "-k must be proxmox, libvirt or qemu" >&2; usage ;; esac
 case $guest in windows | linux) ;; *) echo "-g must be windows or linux" >&2; usage ;; esac
 case $img in *:*) ;; *) echo "-i must be <name>:<tag>" >&2; usage ;; esac
 [ -x "$bin" ] || { echo "no backroom binary at $bin (run make build, or pass -b)" >&2; exit 2; }
@@ -124,7 +124,11 @@ step "doctor --config accepts the definition" br doctor || { echo "stopping: doc
 export BACKROOM_BOOT_TIMEOUT=$timeout
 start=$(date +%s)
 if ! step "up boots the guest and the agent answers" br up; then
-  echo "stopping: no guest to test. Look at the console in the hypervisor UI; see docs/backends/$kind.md"
+  if [ "$kind" = qemu ]; then
+    echo "stopping: no guest to test. Read qemu.log in the VM's directory under the backroom home; for a Windows guest see docs/images/windows-amd64.md, for Linux docs/backends/index.md"
+  else
+    echo "stopping: no guest to test. Look at the console in the hypervisor UI; see docs/backends/$kind.md"
+  fi
   exit 1
 fi
 echo "      booted in $(($(date +%s) - start))s"

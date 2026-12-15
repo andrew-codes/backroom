@@ -61,6 +61,12 @@ func (f *fakeHost) FindUEFI(string) (string, string, error) {
 	}
 	return "", "", errors.New("none")
 }
+func (f *fakeHost) FindOVMF(string) (string, string, error) {
+	if f.uefi {
+		return "/fw/OVMF_CODE.fd", "/fw/OVMF_VARS.fd", nil
+	}
+	return "", "", errors.New("none")
+}
 func (f *fakeHost) HasMacOSImage(config.ImageRef) bool               { return f.macImage }
 func (f *fakeHost) MacOSAgentReady(config.ImageRef) bool             { return f.macAgent }
 func (f *fakeHost) HyperV(context.Context) (hyperv.Preflight, error) { return f.hv, f.hvErr }
@@ -303,6 +309,19 @@ func TestDarwinQEMUOptional(t *testing.T) {
 	}
 }
 
+func TestLinuxAMD64QEMUWarnsAboutMissingOVMF(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	b := backendNamed(t, Run(context.Background(), h), "qemu")
+	c := find(t, b, "uefi-firmware")
+	if !b.Ready || c.Status != StatusWarn || c.Required || !strings.Contains(c.Hint, "apt install ovmf") {
+		t.Errorf("ready=%v check=%+v", b.Ready, c)
+	}
+	h.uefi = true
+	if c := find(t, backendNamed(t, Run(context.Background(), h), "qemu"), "uefi-firmware"); c.Status != StatusOK {
+		t.Errorf("with OVMF: %+v", c)
+	}
+}
+
 func TestDarwinNoQEMU(t *testing.T) {
 	h := darwinHost()
 	h.tools = tools()
@@ -395,6 +414,7 @@ func TestSystemHost(t *testing.T) {
 		}
 	}
 	_, _, _ = h.FindUEFI("")
+	_, _, _ = h.FindOVMF("")
 	if runtime.GOOS != "windows" {
 		_, _ = h.HyperV(context.Background())
 	}

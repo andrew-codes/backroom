@@ -778,7 +778,7 @@ func TestCopyMountOnWindowsGuest(t *testing.T) {
 			t.Fatalf("%s: %v", target, err)
 		}
 		cmds := execCommands(g)
-		if len(cmds) != 1 || cmds[0][0] != "powershell.exe" || !strings.Contains(cmds[0][len(cmds[0])-1], "-LiteralPath "+want.mkdir) {
+		if len(cmds) != 1 || cmds[0][0] != "powershell.exe" || !strings.Contains(cmds[0][len(cmds[0])-1], "[System.IO.Directory]::CreateDirectory("+want.mkdir+")") {
 			t.Errorf("%s: exec = %v", target, cmds)
 		}
 		puts := g.requests(agent.OpPut)

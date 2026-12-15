@@ -240,6 +240,9 @@ func checkQEMU(ctx context.Context, h Host) []Check {
 	if h.OS() == "darwin" {
 		checks = append(checks, optional(uefiCheck(h, nat), forWin))
 	}
+	if linux && native == qemu.Binary {
+		checks = append(checks, optional(ovmfCheck(h, nat), forWin))
+	}
 	checks = append(checks, optional(tool(h, "packer", packerHint(h)), forBld))
 	return checks
 }
@@ -320,6 +323,22 @@ func uefiCheck(h Host, qemuBin Check) Check {
 			install = "sudo apt install qemu-efi-aarch64  # Fedora: sudo dnf install edk2-aarch64"
 		}
 		return missing("uefi-firmware", "arm64 UEFI firmware (edk2) not found", install+"; or set "+qemu.EnvUEFICode+" and "+qemu.EnvUEFIVars)
+	}
+	return ok("uefi-firmware", code)
+}
+
+func ovmfCheck(h Host, qemuBin Check) Check {
+	bin := ""
+	if qemuBin.Status == StatusOK {
+		bin = qemuBin.Detail
+	}
+	code, _, err := h.FindOVMF(bin)
+	if err != nil {
+		install := "brew install qemu  # ships edk2-x86_64-code.fd"
+		if h.OS() != "darwin" {
+			install = "sudo apt install ovmf  # Fedora: sudo dnf install edk2-ovmf"
+		}
+		return missing("uefi-firmware", "x86-64 UEFI firmware (OVMF) not found", install+"; or set "+qemu.EnvOVMFCode+" and "+qemu.EnvOVMFVars)
 	}
 	return ok("uefi-firmware", code)
 }

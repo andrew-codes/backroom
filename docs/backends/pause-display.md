@@ -32,8 +32,9 @@ The `display` section is applied when the VM is created, so it is fixed for that
 
 | Driver | `width` and `height` | `scale` |
 | --- | --- | --- |
-| `qemu`, amd64 guest | `virtio-vga` with an EDID preferred mode in place of the std VGA card | `1` only |
+| `qemu`, amd64 Linux guest | `virtio-vga` with an EDID preferred mode in place of the std VGA card | `1` only |
 | `qemu`, arm64 Linux guest | `virtio-gpu-pci,edid=on,xres=,yres=` | `1` only |
+| `qemu`, Windows 11 amd64 guest | not supported: backroom neither sets nor verifies a size, and Windows' basic display driver keeps the mode the firmware picks | `1` only |
 | `qemu`, Windows 11 ARM64 guest | not supported: `ramfb` has no size property and the firmware picks the mode | `1` only |
 | `vz`, macOS guest | the graphics display's pixel size | `1` or `2`, as 72 or 144 pixels per inch (the default stays 1920x1080 at 144) |
 | `vz`, Linux guest | the virtio-gpu scanout size | `1` only |
@@ -50,6 +51,6 @@ error: the qemu driver cannot apply display.scale 2, only up to 1: not supported
 Cases that fail this way, which are every case in the tables marked not supported or `1` only:
 
 - `display.scale: 2` on any driver except `vz` with a macOS guest. A HiDPI screen is a guest setting those drivers have no way to request.
-- `display.width` and `display.height` on `qemu` with a Windows 11 ARM64 guest, and on `container` and `firecracker`, which have no display.
+- `display.width` and `display.height` on `qemu` with a Windows 11 guest (arm64 or amd64), and on `container` and `firecracker`, which have no display.
 
 The guest has to read the size. A Linux guest with the kernel's virtio-gpu driver does (the console and `screenshot` show the new size); one without keeps its own mode. A `screenshot` and the pointer coordinates of `input click` and `input move` are in the same pixels as `width` and `height`.

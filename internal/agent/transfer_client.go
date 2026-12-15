@@ -45,10 +45,11 @@ func (c Client) put(ctx context.Context, hostPath, guestPath, name string) error
 	go func() { pw.CloseWithError(packTar(pw, hostPath, name)) }()
 	defer func() { _ = pr.Close() }()
 
-	br := bufio.NewReaderSize(pr, ChunkSize)
+	size := c.chunk()
+	br := bufio.NewReaderSize(pr, size)
 	var offset int64
 	for {
-		buf := make([]byte, ChunkSize)
+		buf := make([]byte, size)
 		n, rerr := io.ReadFull(br, buf)
 		if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
 			return rerr
