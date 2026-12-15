@@ -12,7 +12,7 @@ The Hyper-V backend tests run on a GitHub-hosted Windows runner. The Proxmox rec
 [`.github/workflows/hyperv.yml`](../../.github/workflows/hyperv.yml) has two jobs:
 
 1. On `ubuntu-latest`, `make linux-amd64-hyperv-image` builds a Linux test image as a VHDX bundle and uploads it as a workflow artifact.
-2. On `windows-2025`, the job downloads the bundle, sets `BACKROOM_E2E_HYPERV_IMAGE` and `BACKROOM_E2E_REQUIRE=1`, and runs the `E2EHyperV` test: it boots a Linux guest in Hyper-V and checks exec, screenshot and down. With `BACKROOM_E2E_REQUIRE=1` a missing image fails the job instead of skipping it.
+2. On `windows-2025`, the job downloads the bundle, sets `BACKROOM_E2E_HYPERV_IMAGE` and `BACKROOM_E2E_REQUIRE=1`, and runs `TestE2EHyperVGuestLifecycle`: it boots a Linux guest in Hyper-V and checks exec, screenshot and down. With `BACKROOM_E2E_REQUIRE=1` a missing image fails the job instead of skipping it.
 
 It runs on pull requests that touch Hyper-V code, on push to main and by hand. It has no secrets and a read-only token, and the only artifact is the Linux test image, never a Windows image. A hosted Windows runner has 4 CPUs, 16 GB of memory and 14 GB of disk, and is new for every job. GitHub lists Hyper-V in the image but does not promise that nested guests start. If the test stops booting a guest there, read the job's "Show the Hyper-V state" step first.
 
@@ -99,7 +99,7 @@ Leave VBS and Memory Integrity off. Only the Hyper-V role is installed.
 Forum reports from AMD hosts describe VMs that freeze after minutes to hours with Hyper-V enabled. If the probe or the soak fails, try these on a clone, one at a time, and re-run the probe after each:
 
 1. `cpu: host` (the default, already tried)
-2. A named AMD model that matches the host generation (the Ryzen 9 9950X is Zen 5), for example `qm set <vmid> --cpu EPYC-Genoa`. List what your node supports with `pvesh get /nodes/<node>/capabilities/qemu/cpu`.
+2. A named AMD model that matches the host generation (the Ryzen 9 9950X is Zen 5, so pick the newest model your node lists). List what your node supports with `pvesh get /nodes/<node>/capabilities/qemu/cpu`.
 3. `qm set <vmid> --args '-cpu host,+svm,hv_passthrough'` or similar.
 
 Do not use `hv-evmcs`, it is Intel only. If freezes continue, check the host BIOS C-state settings. Record which setting you used with the probe's JSON output so the result is reproducible.
