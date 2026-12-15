@@ -30,8 +30,8 @@ const (
 // guest: image import, up, status, list, exec, screenshot, down. It needs an
 // elevated session (or Hyper-V Administrators) and skips, or fails when
 // BACKROOM_E2E_REQUIRE is set, if the image or Hyper-V is missing. The build tag
-// keeps it out of ordinary runs; the self-hosted workflow in
-// .github/workflows/hyperv.yml sets it.
+// keeps it out of ordinary runs; the hosted Linux-guest job in
+// .github/workflows/hyperv.yml sets it. Windows guests are run by hand.
 func TestE2EHyperVGuestLifecycle(t *testing.T) {
 	unavailable := func(format string, args ...any) {
 		t.Helper()

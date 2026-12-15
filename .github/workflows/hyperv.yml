@@ -1,12 +1,29 @@
 name: hyperv
 
-# Boots a real guest on the self-hosted Windows runner and drives it through
-# the CLI. Self-hosted jobs must never be reachable from a fork PR, so this
-# workflow only runs on trusted triggers (see docs/runners/security.md).
+# Boots a real Linux guest in Hyper-V on a GitHub-hosted Windows runner and
+# drives it through the CLI. Both jobs run on GitHub-hosted machines, so
+# pull requests, forks included, are safe to run here: there is no self-hosted
+# runner, no secret, and a read-only token (see docs/runners/security.md).
+#
+# Job 1 builds the Linux test image on Linux. Job 2 downloads it on
+# windows-2025 and runs the test. Only the Linux test image ever becomes a
+# workflow artifact. Windows guests are not covered here.
 
 on:
   push:
     branches: [main]
+  pull_request:
+    paths:
+      - ".github/workflows/hyperv.yml"
+      - "internal/backend/hyperv*"
+      - "internal/hyperv/**"
+      - "internal/agent/**"
+      - "internal/cli/e2e_hyperv*"
+      - "internal/cli/commands.go"
+      - "internal/image/**"
+      - "cmd/backroom-agent/**"
+      - "images/linux-amd64-disk/**"
+      - "Makefile"
   workflow_dispatch:
 
 permissions:
@@ -14,20 +31,14 @@ permissions:
 
 concurrency:
   group: hyperv-${{ github.ref }}
-  cancel-in-progress: false
+  # Only a superseded pull request run is cancelled; a running main or manual run finishes.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  e2e-hyperv:
-    name: e2e (windows hyper-v)
-    runs-on: [self-hosted, windows, backroom-windows-hyperv]
+  image:
+    name: linux test image (vhdx)
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      # A bundle with a vhdx disk and the backroom agent on COM1. Set the repo
-      # variable HYPERV_E2E_IMAGE to its path on the runner. Without it the
-      # test skips, so the job stays green until an image exists.
-      BACKROOM_E2E_HYPERV_IMAGE: ${{ vars.HYPERV_E2E_IMAGE }}
-      BACKROOM_E2E_HYPERV_GUEST: ${{ vars.HYPERV_E2E_GUEST }}
-      BACKROOM_E2E_REQUIRE: ${{ vars.HYPERV_E2E_IMAGE != '' && '1' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,5 +46,52 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Install qemu-img
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-utils
+      - name: Build the Linux disk image as a VHDX bundle
+        run: make linux-amd64-hyperv-image
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-amd64-hyperv-image
+          path: bin/linux-amd64-hyperv-image.tar.gz
+          # The bundle is already gzip-compressed.
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  e2e-hyperv:
+    name: e2e (windows hyper-v)
+    needs: image
+    # GitHub lists Hyper-V in the windows-2025 image (4 CPUs, 16 GB memory,
+    # 14 GB disk). Nested guests are not promised; the test says so if they fail.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      BACKROOM_E2E_HYPERV_IMAGE: ${{ github.workspace }}\hyperv-image\linux-amd64-hyperv-image.tar.gz
+      # A missing image or an unusable Hyper-V fails the test instead of skipping it.
+      BACKROOM_E2E_REQUIRE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-amd64-hyperv-image
+          path: hyperv-image
+      - name: Show the Hyper-V state
+        shell: powershell
+        # Diagnostics only: a missing download folder must not stop the test, which owns that failure.
+        continue-on-error: true
+        run: |
+          Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All | Format-List FeatureName, State
+          Get-Service vmms | Format-List Name, Status
+          Get-VMHost | Format-List Name, LogicalProcessorCount, MemoryCapacity
+          Get-ChildItem hyperv-image -ErrorAction SilentlyContinue | Format-Table Name, Length
       - name: Boot a guest and drive it through the CLI
-        run: go test -count=1 -tags hyperv_integration -run E2EHyperV -v ./internal/cli
+        # The mounts and ports test needs hv_kvp_daemon, which this image does not carry.
+        run: go test -count=1 -tags hyperv_integration -run '^TestE2EHyperVGuestLifecycle$' -v ./internal/cli

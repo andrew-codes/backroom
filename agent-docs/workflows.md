@@ -35,7 +35,7 @@
 1. Needs a Windows host with Hyper-V, an elevated shell (or Hyper-V Administrators), and a bundle with a `vhdx` disk and the agent on COM1 (see `docs/backends/index.md`).
 2. `$env:BACKROOM_E2E_HYPERV_IMAGE="<bundle.tar.gz>"; go test -count=1 -tags hyperv_integration -run E2EHyperV -v ./internal/cli`. Set `BACKROOM_E2E_HYPERV_GUEST=windows` for a Windows guest.
 3. The build tag keeps it out of every other run, and it skips without the image. `BACKROOM_E2E_REQUIRE=1` turns skips into failures.
-4. CI runs it from `.github/workflows/hyperv.yml` on the self-hosted `backroom-windows-hyperv` runner, only on push to main and manual dispatch, never on pull requests (`make runners-policy` enforces this). It needs the repo variable `HYPERV_E2E_IMAGE`.
+4. CI runs it from `.github/workflows/hyperv.yml` on GitHub-hosted machines: a Linux job builds the Linux test image with `make linux-amd64-hyperv-image` and uploads it as an artifact, then a `windows-2025` job downloads it and runs the test with `BACKROOM_E2E_REQUIRE=1`. It runs on pull requests that touch Hyper-V code, on push to main and by hand. Only a Linux test image may become an artifact; Windows guests stay off CI (decision 0048).
 5. Off Windows, check compilation with `GOOS=windows go vet -tags hyperv_integration ./...`.
 
 ## Run the Windows-on-Mac end-to-end test
@@ -107,5 +107,5 @@ Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh 
 3. `ensure-pr-release-label.yml` runs on `pull_request_target`. Never add a checkout or any step that runs pull request code.
 4. `build-release.yml` holds the build and is called by `release.yml` (published release, never reads draft assets, also runs the Homebrew job) and by `draft-release.yml` (every merge to main, replaces the draft's assets through `scripts/replace-draft-assets.sh`, no Homebrew). It takes the version from the release or draft tag through `scripts/release-version.sh` (test: `make test-release-scripts`, run by `make test` and CI) and packages with `scripts/package-release.sh`. The macOS helpers are built by `make build-vz` on a macOS runner, ad hoc signed.
 5. Pin third-party actions by commit SHA with the tag in a comment, as `ci.yml` does.
-6. Check locally with `go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/<file>`. The runner-label warnings for the self-hosted workflows are expected.
+6. Check locally with `go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/<file>`. The runner-label warnings for the self-hosted workflow (`vz-integration.yml`) are expected.
 7. After v0.1.0 is published, delete `release-drafter-first.yml` and `release-notes-0.1.0.md`; `draft-release.yml` already ignores them once a release is published.

@@ -3,21 +3,11 @@ name: vz-integration
 # Boots real macOS and Linux guests on the self-hosted Apple silicon runner. It never runs
 # for pull requests: a self-hosted job must not be reachable from fork PRs
 # (see agent-docs/runners.md and `make runners-policy`). Run it by hand from the
-# Actions tab, or on pushes to main.
+# Actions tab. It does not run on push: no Mac runner is registered yet, so a push run
+# would queue with nobody to pick it up. Restore the `push` trigger (branches: [main], with
+# the path filter) once a Mac runner exists.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "cmd/backroom-vzhost/**"
-      - "cmd/backroom-agent/**"
-      - "internal/backend/vz*"
-      - "internal/vz*/**"
-      - "internal/agent/**"
-      - "images/linux-arm64/**"
-      - "internal/ipsw/**"
-      - "packaging/**"
-      - ".github/workflows/vz-integration.yml"
   workflow_dispatch:
 
 permissions:

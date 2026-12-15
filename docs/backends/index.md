@@ -106,7 +106,7 @@ An image is a tar.gz with a `manifest.json` and a VHDX. Whatever the guest OS, i
 - Linux guest: use a UEFI-bootable cloud or server image converted with `qemu-img convert -O vhdx -o subformat=dynamic disk.qcow2 base.vhdx`. Build the agent with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o backroom-agent ./cmd/backroom-agent` and run it from a systemd service (`ExecStart=/usr/local/bin/backroom-agent -dev /dev/ttyS0`).
 - Pack it with `tar -czf win.tar.gz manifest.json base.vhdx` (`tar` ships with Windows), then `backroom image import win.tar.gz win:1`.
 
-`images/linux-amd64-disk/make-hyperv-bundle.sh` and `images/windows-amd64/make-hyperv-bundle.sh` build these bundles from the amd64 Linux disk image and from the scripted Windows 11 build (`make linux-amd64-hyperv-image`, `make windows-amd64-hyperv-image`); see the [verification runbook](../images/verification-runbook.md). These recipes are not yet exercised on real hardware by the project's CI. See [verify on a Windows host](#verify-on-a-windows-host).
+`images/linux-amd64-disk/make-hyperv-bundle.sh` and `images/windows-amd64/make-hyperv-bundle.sh` build these bundles from the amd64 Linux disk image and from the scripted Windows 11 build (`make linux-amd64-hyperv-image`, `make windows-amd64-hyperv-image`); see the [verification runbook](../images/verification-runbook.md). CI boots the Linux bundle in Hyper-V on a GitHub-hosted Windows runner (`.github/workflows/hyperv.yml`); Windows guests are tested by hand on a Windows host. See [verify on a Windows host](#verify-on-a-windows-host).
 
 ### Verify on a Windows host
 

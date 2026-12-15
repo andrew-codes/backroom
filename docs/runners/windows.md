@@ -3,11 +3,26 @@ title: Windows runner
 order: 1
 ---
 
-# Windows runner (Hyper-V in a Proxmox VM)
+# Windows runner
 
-The Hyper-V backend tests need a real Hyper-V host. GitHub-hosted Windows runners do not appear to support nested virtualization, so we run our own: a Windows Server VM on Proxmox with the Hyper-V role enabled.
+The Hyper-V backend tests run on a GitHub-hosted Windows runner. The Proxmox recipe further down is an unused option, kept in case hosted nested virtualization stops working.
 
-This is **Phase 0**. It answers one question before anything else is built: **does Hyper-V actually work nested inside a Proxmox VM on an AMD EPYC host?** There is no verified recipe for AMD EPYC with PVE 8.3 and Windows Hyper-V, and Microsoft does not support Hyper-V on non-Microsoft hypervisors. So the plan is:
+## Hosted: `windows-2025` (in use)
+
+[`.github/workflows/hyperv.yml`](../../.github/workflows/hyperv.yml) has two jobs:
+
+1. On `ubuntu-latest`, `make linux-amd64-hyperv-image` builds a Linux test image as a VHDX bundle and uploads it as a workflow artifact.
+2. On `windows-2025`, the job downloads the bundle, sets `BACKROOM_E2E_HYPERV_IMAGE` and `BACKROOM_E2E_REQUIRE=1`, and runs `TestE2EHyperVGuestLifecycle`: it boots a Linux guest in Hyper-V and checks exec, screenshot and down. With `BACKROOM_E2E_REQUIRE=1` a missing image fails the job instead of skipping it.
+
+It runs on pull requests that touch Hyper-V code, on push to main and by hand. It has no secrets and a read-only token, and the only artifact is the Linux test image, never a Windows image. A hosted Windows runner has 4 CPUs, 16 GB of memory and 14 GB of disk, and is new for every job. GitHub lists Hyper-V in the image but does not promise that nested guests start. If the test stops booting a guest there, read the job's "Show the Hyper-V state" step first.
+
+This covers Linux guests only. Windows guests are tested by hand on a Windows machine with Hyper-V. Decision: `agent-docs/decisions/0048-hyperv-ci-on-hosted-windows.md`.
+
+## Self-hosted option: Hyper-V in a Proxmox VM
+
+Nothing here is needed while the hosted job works. A self-hosted job must follow [security.md](security.md), so it may not run on pull requests.
+
+This option is **Phase 0**. It answers one question before anything else is built: **does Hyper-V actually work nested inside a Proxmox VM on an AMD Ryzen 9 9950X host?** There is no verified recipe for that CPU with PVE 9.3 and Windows Hyper-V, and Microsoft does not support Hyper-V on non-Microsoft hypervisors. So the plan is:
 
 1. Build a Windows Server template with Packer (this repo defines it).
 2. Run the probe inside one long-lived VM cloned from it, including a long soak.
@@ -39,7 +54,7 @@ Run these on the Proxmox host:
 |---|---|---|
 | CPU has AMD-V | `grep -c svm /proc/cpuinfo` | A number above 0. If 0, enable SVM in the BIOS. |
 | Nested virtualization is on | `cat /sys/module/kvm_amd/parameters/nested` | `1` (AMD shows `1`, not `Y`) |
-| Proxmox version | `pveversion` | 8.3.x is what the host runs today |
+| Proxmox version | `pveversion` | 9.3.x is what the host runs today |
 
 If nested is off, the standard change from the [Proxmox wiki](https://pve.proxmox.com/wiki/Nested_Virtualization) is `/etc/modprobe.d/kvm-amd.conf` containing `options kvm-amd nested=1`, then reload the module with all VMs stopped, or reboot. Newer kernels may already default it on, so check first.
 
@@ -81,10 +96,10 @@ Leave VBS and Memory Integrity off. Only the Hyper-V role is installed.
 
 #### If the guest freezes or fails the probe
 
-Forum reports from AMD EPYC hosts describe VMs that freeze after minutes to hours with Hyper-V enabled. If the probe or the soak fails, try these on a clone, one at a time, and re-run the probe after each:
+Forum reports from AMD hosts describe VMs that freeze after minutes to hours with Hyper-V enabled. If the probe or the soak fails, try these on a clone, one at a time, and re-run the probe after each:
 
 1. `cpu: host` (the default, already tried)
-2. A named EPYC model that matches the host generation, for example `qm set <vmid> --cpu EPYC-Milan`. List what your node supports with `pvesh get /nodes/<node>/capabilities/qemu/cpu`.
+2. A named AMD model that matches the host generation (the Ryzen 9 9950X is Zen 5, so pick the newest model your node lists). List what your node supports with `pvesh get /nodes/<node>/capabilities/qemu/cpu`.
 3. `qm set <vmid> --args '-cpu host,+svm,hv_passthrough'` or similar.
 
 Do not use `hv-evmcs`, it is Intel only. If freezes continue, check the host BIOS C-state settings. Record which setting you used with the probe's JSON output so the result is reproducible.

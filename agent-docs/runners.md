@@ -1,6 +1,6 @@
 # CI runners
 
-Custom runner definitions live in `runners/`. Human runbook: `docs/runners/windows.md`. Security rules: `docs/runners/security.md`. Read both before changing anything under `runners/` or any workflow that uses a self-hosted label.
+Hyper-V tests run on GitHub-hosted `windows-2025` (decision 0048); the custom runner definitions in `runners/` are an unused option kept for the day hosted nested virtualization stops working. Custom runner definitions live in `runners/`. Human runbook: `docs/runners/windows.md`. Security rules: `docs/runners/security.md`. Read both before changing anything under `runners/` or any workflow that uses a self-hosted label.
 
 ## Layout
 
@@ -13,7 +13,8 @@ Custom runner definitions live in `runners/`. Human runbook: `docs/runners/windo
 
 - Never commit an ISO, image, product key, password, token, rendered answer file or JIT config. Secrets come from `PKR_VAR_*` or an untracked `*.auto.pkrvars.hcl`. Do not give them defaults.
 - No runner registration, token or URL is baked into an image.
-- A workflow with a self-hosted job may only use the triggers `push`, `workflow_dispatch` and `schedule`. `make runners-policy` fails otherwise. Add new runner labels to `SELF_HOSTED_LABELS` in the checker.
+- A workflow with a self-hosted job may only use the triggers `push`, `workflow_dispatch` and `schedule`. `make runners-policy` fails otherwise. Add new runner labels to `SELF_HOSTED_LABELS` in the checker. Today only `vz-integration.yml` has a self-hosted job, and it starts by `workflow_dispatch` alone until a Mac runner exists.
+- `hyperv.yml` has no self-hosted job and may run on `pull_request`. It holds no secrets, and the only artifact it makes is the Linux test image. Never upload a Windows image there.
 - Keep PowerShell compatible with Windows PowerShell 5.1.
 - Ephemeral controller, Linux and macOS runners are later phases.
 
@@ -29,4 +30,4 @@ Without a Proxmox host. Never run `packer build` or contact Proxmox from CI or a
 
 ## Not verified on real hardware
 
-Nested Hyper-V stability on the EPYC host with PVE 8.3, the UEFI `boot_command` key presses, VirtIO driver paths for the ISO in use, and `run.cmd --jitconfig` on the pinned runner version. Phase 0 exists to answer these.
+Nested Hyper-V stability on the Ryzen 9 9950X host with PVE 9.3, the UEFI `boot_command` key presses, VirtIO driver paths for the ISO in use, and `run.cmd --jitconfig` on the pinned runner version. Phase 0 exists to answer these.
