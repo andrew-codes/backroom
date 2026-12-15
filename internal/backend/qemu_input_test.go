@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // inputQMP serves the QMP protocol on dir/qmp.sock and records each command.
@@ -83,6 +84,7 @@ func runningQEMU(t *testing.T, b *qemuBackend, id string) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = proc.Process.Kill(); _ = proc.Wait() })
+	waitCmdlineNames(t, proc.Process.Pid, dir)
 	if err := os.WriteFile(filepath.Join(dir, "qemu.pid"), []byte(strconv.Itoa(proc.Process.Pid)), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -159,5 +161,19 @@ func TestQEMUInputErrors(t *testing.T) {
 	runningQEMU(t, b, "noqmp") // alive, but no QMP socket
 	if err := b.Input(ctx, "noqmp", InputEvent{Kind: "key", Keys: "a"}); err == nil || !strings.Contains(err.Error(), "qmp") {
 		t.Errorf("no socket err = %v", err)
+	}
+}
+
+// waitCmdlineNames waits until the stand-in qemu process shows dir in its
+// command line, which is how liveness recognises a VM. Start returns once the
+// child is forked, but the command line names dir only after the exec of sh:
+// under load that comes late, and a fresh VM would read as not running.
+func waitCmdlineNames(t *testing.T, pid int, dir string) {
+	t.Helper()
+	for i := 0; i < 500 && !pidAlive(pid, dir); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !pidAlive(pid, dir) {
+		t.Fatal("the stand-in qemu process never showed its command line")
 	}
 }

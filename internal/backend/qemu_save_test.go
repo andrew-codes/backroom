@@ -167,6 +167,7 @@ func savableVM(t *testing.T, b *qemuBackend, id string, f *migQMP) string {
 	if err := proc.Start(); err != nil {
 		t.Fatal(err)
 	}
+	waitCmdlineNames(t, proc.Process.Pid, dir)
 	reaped := make(chan struct{})
 	go func() { _ = proc.Wait(); close(reaped) }()
 	t.Cleanup(func() { _ = proc.Process.Kill(); <-reaped })
@@ -687,6 +688,7 @@ func TestQEMUDialAliveGivesUpWhenQEMUDiesOrNeverAnswers(t *testing.T) {
 	if err := proc.Start(); err != nil {
 		t.Fatal(err)
 	}
+	waitCmdlineNames(t, proc.Process.Pid, dir)
 	reaped := make(chan struct{})
 	go func() { _ = proc.Wait(); close(reaped) }()
 	t.Cleanup(func() { _ = proc.Process.Kill(); <-reaped })
