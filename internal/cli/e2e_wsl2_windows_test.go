@@ -137,7 +137,7 @@ func TestE2EWSL2GuestLifecycle(t *testing.T) {
 	if code, _, _ := run("exec", name, "--", "touch", "/root/after-snapshot"); code != ExitOK {
 		t.Fatal("touch failed")
 	}
-	if code, _, _ := run("snapshot", "restore", "clean", "--stop"); code != ExitOK {
+	if code, _, _ := run("restore", "clean", "--stop"); code != ExitOK {
 		t.Fatal("restore failed")
 	}
 	if code, _, _ := run("up"); code != ExitOK {
