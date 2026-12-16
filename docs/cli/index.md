@@ -295,7 +295,7 @@ Input goes to the guest's virtual keyboard and pointer only. The host's focus, k
 - `--button` is `left` (default), `right` or `middle`. The `vz` backend only supports `left` and says so.
 - With `--output toon` or `--output json` the result is `{"vm": "demo", "kind": "key", "sent": "key ctrl+c"}`.
 
-To check that a backend leaves the host alone, run `scripts/verify-no-host-focus.sh <name>` against a running VM. It compares the host's focused window and mouse position before and after driving the guest. It exits 0 when nothing changed, 1 when something did, and 2 when it could not tell (for example no X11 session or no Automation permission). Exit 2 is never a pass. See [Backends](../backends/index.md#host-focus).
+To check that a backend leaves the host alone, run `scripts/verify-no-host-focus.sh <name>` against a running VM. It compares the host's focused window and mouse position before and after driving the guest. It exits 0 when nothing changed, 1 when something did, and 2 when it could not tell (for example no X11 session, no Automation permission, or a locked or disconnected Windows session). Exit 2 is never a pass. See [Backends](../backends/index.md#host-focus).
 
 ### reap
 
