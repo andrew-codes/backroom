@@ -91,7 +91,7 @@ Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh 
 
 ## Change input
 
-1. Input changes on any backend: boot a guest, run `scripts/verify-no-host-focus.sh <name>` and expect PASS (exit 0). Exit 2 means the host probe could not run, which is not a pass. Also type into the guest and read the result back with `exec`; a QEMU guest needs a moment before the typed command has run.
+1. Input changes on any backend: boot a guest, run `scripts/verify-no-host-focus.sh <name>` and expect PASS (exit 0). Exit 2 means the host probe could not run, which is not a pass. On Windows, run it in a connected, unlocked session; a locked or disconnected one gives exit 2. Also type into the guest and read the result back with `exec`; a QEMU guest needs a moment before the typed command has run.
 
 ## Work on the firecracker driver
 

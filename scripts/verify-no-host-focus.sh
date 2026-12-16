@@ -14,7 +14,8 @@
 #         a pass: fix the probe (see the message) and run again.
 #
 # Probes: macOS uses osascript JXA (NSWorkspace frontmost app, NSEvent mouse position). Linux needs an X11
-# session with xdotool. Windows (Git Bash) uses PowerShell and user32.
+# session with xdotool. Windows (Git Bash) uses PowerShell and user32, and
+# needs a connected, unlocked desktop: a locked one gives no reading.
 # FOCUS_PROBE=<command> replaces the built-in probe; the command prints
 # "<focused window>|<x,y>" (used to test this script and to add a platform).
 # Do not touch the mouse or switch windows while it runs.
@@ -26,7 +27,7 @@ while getopts "b:c:h" o; do
   case $o in
     b) bin=$OPTARG ;;
     c) cfg=$OPTARG ;;
-    *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
   esac
 done
 shift $((OPTIND - 1))
@@ -53,15 +54,29 @@ probe() {
       [ -n "$mouse" ] || return 1
       echo "$win|$mouse" ;;
     MINGW* | MSYS* | CYGWIN*)
+      # While this session's desktop is not the input desktop (locked,
+      # disconnected, a UAC prompt), GetCursorPos fails and GetForegroundWindow
+      # returns 0. Printing those empty values would make every reading equal,
+      # and the script would pass without having seen the host.
+      local out
       # shellcheck disable=SC2016
-      powershell.exe -NoProfile -Command '
+      out=$(powershell.exe -NoProfile -Command '
 Add-Type -Namespace W -Name U -MemberDefinition @"
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetCursorPos(out System.Drawing.Point p);
+[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)] public static extern bool GetCursorPos(out System.Drawing.Point p);
 "@ -ReferencedAssemblies System.Drawing
 $p = New-Object System.Drawing.Point
-[void][W.U]::GetCursorPos([ref]$p)
-"{0}|{1},{2}" -f [W.U]::GetForegroundWindow(), $p.X, $p.Y' | tr -d '\r' ;;
+if (-not [W.U]::GetCursorPos([ref]$p)) {
+  [Console]::Error.WriteLine("GetCursorPos failed (Win32 error " + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error() + "): the desktop of this session is not the input desktop, as when it is locked, disconnected or showing a UAC prompt.")
+  exit 1
+}
+$w = [W.U]::GetForegroundWindow()
+if ($w -eq [System.IntPtr]::Zero) {
+  [Console]::Error.WriteLine("no window has focus (GetForegroundWindow returned 0), as when the desktop is locked or focus is moving between windows.")
+  exit 1
+}
+"{0}|{1},{2}" -f $w, $p.X, $p.Y') || return 1
+      printf '%s\n' "${out//$'\r'/}" ;;
     *) echo "no probe for $(uname -s)" >&2; return 1 ;;
   esac
 }

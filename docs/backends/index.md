@@ -33,7 +33,7 @@ Each backend must keep the host usable: input and screenshots target the guest o
 
 ## Host focus
 
-`scripts/verify-no-host-focus.sh [-b bin/backroom] [-c backroom.yaml] <name>` checks this against a running VM on any backend. It reads the host's focused window and pointer position twice to be sure the reading is stable, drives the guest (screenshot, key, type, move, click), reads them again and compares. macOS uses `osascript`, Linux needs an X11 session and `xdotool`, Windows (Git Bash) uses PowerShell. If the host cannot be probed it exits 2 and says why; it does not pass. Leave the mouse and windows alone while it runs.
+`scripts/verify-no-host-focus.sh [-b bin/backroom] [-c backroom.yaml] <name>` checks this against a running VM on any backend. It reads the host's focused window and pointer position twice to be sure the reading is stable, drives the guest (screenshot, key, type, move, click), reads them again and compares. macOS uses `osascript`, Linux needs an X11 session and `xdotool`, Windows (Git Bash) uses PowerShell and needs a connected, unlocked desktop: while the session is locked or disconnected, Windows gives no focused window or pointer position. If the host cannot be probed it exits 2 and says why; it does not pass. Leave the mouse and windows alone while it runs.
 
 ## Linux (QEMU/KVM)
 
