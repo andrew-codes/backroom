@@ -26,7 +26,7 @@ Do not use it for work a plain process can do. Use the host directly.
 | Linux | amd64 or arm64 Linux | `qemu` | up, exec, `cp`, screenshot, input, mounts, provision, ports |
 | Linux with KVM | Windows 11 amd64 | `qemu` | exec, `cp`, screenshot, input, copy mounts, ports. You supply the image, see [the Windows amd64 image guide](https://github.com/andrew-codes/backroom/blob/main/docs/images/windows-amd64.md). Needs OVMF and swtpm |
 | Linux with KVM | Linux of the host's architecture | `firecracker` | up, exec, `cp`, copy mounts, provision, ports. **No screenshot and no input** (`not_supported`), so it cannot run a desktop app: use `qemu` for that. Project docs only, not run live here |
-| Windows | Windows or Linux x86-64 | `hyperv` | up, exec, screenshot, input, mounts, provision, ports. No `cp`. Needs an elevated session |
+| Windows | Windows or Linux x86-64 | `hyperv` | up, exec, `cp`, screenshot, input, mounts, provision, ports. `cp` is slow (about 1 KB/s on a Windows guest, 0.25 KB/s on a Linux one), so keep files small. Needs an elevated session |
 | Windows | Linux, host architecture | `wsl2` (`backend: wsl2`) | no display: `screenshot` and `input` fail with `not_supported`, so it cannot test a desktop app. Use it for command-line work, see [the WSL 2 backend doc](https://github.com/andrew-codes/backroom/blob/main/docs/backends/wsl2.md) |
 
 The image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` (X session drawn, seen in a screenshot) and `TestE2EArm64DiskImageStateOnQEMU`; both skip without their image variable. The `xcalc` and `input` steps in this guide were not run end to end by the guide's author. macOS guests, Windows guests and Hyper-V were not run (they need images or a Windows host); their rows come from the project docs. Hyper-V `input` is unit-tested but has not been run against a real guest.
@@ -70,7 +70,7 @@ Use `--output toon` everywhere you parse results. Take the VM name from `name:` 
 
    - Copy at first boot: `mounts: [{source: ./dist, target: /app, mode: copy}]` in the definition.
    - Live host directory: `mode: share` (the default). It works on `qemu` and Hyper-V Linux guests. On `vz` it is attached as virtio-fs tag `backroom` and you mount it yourself: `backroom exec <name> -- mount -t virtiofs backroom /mnt`.
-   - After boot with `cp` (`qemu` only): `backroom cp ./app.bin <name>:/tmp/app.bin`.
+   - After boot with `cp` (every backend except `vz`; slow on `hyperv`): `backroom cp ./app.bin <name>:/tmp/app.bin`.
 
 3. Launch the app in the background so `exec` returns. On the repo's disk-backed image the display is `:0` and apps run as `builder`: `backroom exec <name> -- sh -c 'runuser -u builder -- env DISPLAY=:0 nohup xcalc > /tmp/app.log 2>&1 &'`. In general, the guest agent returns when the command exits, so background it and send output to a file:
 

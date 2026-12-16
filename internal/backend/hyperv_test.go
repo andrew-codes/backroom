@@ -318,10 +318,6 @@ func TestHyperVIdentity(t *testing.T) {
 	if b.Name() != "hyperv" {
 		t.Errorf("Name = %q", b.Name())
 	}
-	ctx := context.Background()
-	if err := b.Copy(ctx, "x", CopyRequest{}); !errors.Is(err, ErrNotImplemented) {
-		t.Errorf("Copy err = %v", err)
-	}
 }
 
 func TestHyperVCreate(t *testing.T) {

@@ -95,7 +95,7 @@ error:
 | `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
 | `screenshot <name>` | works on Linux and `libvirt`; `container` and `wsl2` have no display and return `not_supported` | Capture the guest display as a PNG |
 | `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz`, `hyperv` and `libvirt`; keys and text only on `virtualbox`; keys, text and click on `utm` (no move); `container`, `wsl2` and `vmware` return `not_supported` | Send keyboard and mouse input to the guest display |
-| `cp <src> <dst>` | works with the `qemu`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` backends | Copy files between host and VM |
+| `cp <src> <dst>` | works with the `qemu`, `hyperv`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` backends | Copy files between host and VM |
 | `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Save, list and delete disk snapshots of a VM |
 | `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Return a VM's disk to a snapshot |
 | `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` (a full copy on `wsl2`) | Create a VM from a copy-on-write copy of another |

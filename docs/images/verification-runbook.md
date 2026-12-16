@@ -142,7 +142,7 @@ Add `-Snapshots` to also run `snapshot create`, `branch`, `restore` and `up` of 
 
 Pass: the script prints `all checks passed` and exits 0 for each bundle.
 
-Known limits that are not failures: `cp` is not implemented on Hyper-V (the script does not test it), the Linux image has no Hyper-V integration daemons so `ports` and `mode: share` need a different image, and a Hyper-V guest's disk cannot be larger than the image's disk (4 GiB for the Linux bundle, 64 GiB for the Windows one by default).
+The script also copies a 1 KB and a 200 KB random file to the guest and back with `cp` and compares SHA-256 of the original and the returned file; it prints the time of each. `cp` goes over COM1, so the 200 KB file takes minutes each way (measured on windows-dev: Windows guest 203 s up and 269 s back, Linux guest 810 s up and 703 s back); `-CpTimeoutSeconds` (default 1800) bounds each copy. Known limits that are not failures: the Linux image has no Hyper-V integration daemons so `ports` and `mode: share` need a different image, and a Hyper-V guest's disk cannot be larger than the image's disk (4 GiB for the Linux bundle, 64 GiB for the Windows one by default).
 
 A Windows `exec` that hangs after a successful `up` means the image's agent predates the COM1 write fix (see above): rebuild the image, or check that `C:\backroom\agent.log` says `writes of at most 8B` when the port opens. If it does and `exec` still hangs, the `-Trace` logs and that log are the evidence the [trace guide](../backends/index.md#trace-a-hung-exec) asks for.
 
