@@ -371,6 +371,59 @@ func TestWSL2CreateCleansUp(t *testing.T) {
 	}
 }
 
+// WSL opens its welcome window on the host after an import while its first-use
+// flag is unset and the new distro is the user's only one (decision 0050), so
+// up, restore and branch all set the flag before they import.
+func TestWSL2ImportsMarkWelcomeSeenFirst(t *testing.T) {
+	b, fake, _ := newTestWSL2(t)
+	b.markWelcomeSeen = func() error { return fake.do("mark-welcome-seen", "") }
+	ctx := context.Background()
+	if _, err := b.Create(ctx, wslSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Snapshot(ctx, "web", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Restore(ctx, "web", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Clone(ctx, "web", "copy"); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range fake.calls {
+		if c == "mark-welcome-seen" || strings.HasPrefix(c, "import ") {
+			got = append(got, c)
+		}
+	}
+	want := []string{
+		"mark-welcome-seen", "import backroom-web rootfs.tar.gz",
+		"mark-welcome-seen", "import backroom-web s1.tar",
+		"mark-welcome-seen", "import backroom-copy branch.tar",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("flag and import calls = %q, want %q", got, want)
+	}
+}
+
+// A flag that cannot be set only lets the window open, so the import goes on
+// and the user is told why a window may appear.
+func TestWSL2ImportGoesOnWhenTheWelcomeFlagFails(t *testing.T) {
+	b, fake, _ := newTestWSL2(t)
+	b.markWelcomeSeen = func() error { return errors.New("Access is denied.") }
+	var warned []string
+	b.warn = func(msg string) { warned = append(warned, msg) }
+	if _, err := b.Create(context.Background(), wslSpec(t, "web")); err != nil {
+		t.Fatalf("Create = %v", err)
+	}
+	if fake.count("import backroom-web rootfs.tar.gz") != 1 {
+		t.Errorf("calls = %v", fake.calls)
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0], "welcome window") || !strings.Contains(warned[0], "Access is denied.") {
+		t.Errorf("warnings = %q", warned)
+	}
+}
+
 func TestWSL2NamesError(t *testing.T) {
 	b, fake, _ := newTestWSL2(t)
 	fake.fail["names"] = errors.New("wsl.exe not found")
