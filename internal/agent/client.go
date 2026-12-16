@@ -49,7 +49,7 @@ func (c Client) checkLine(req Request) error {
 		return err
 	}
 	if n := len(data) + 2; n > COMLineMax {
-		return fmt.Errorf("the %s request is %d bytes, over the %d byte limit of a guest whose agent channel is a COM port (serial.sys drops longer lines); shorten the command, its arguments or its environment", req.Op, n, COMLineMax)
+		return fmt.Errorf("the %s request is %d bytes, over the %d byte limit of a guest whose agent channel is a COM port (a COM port drops longer lines: serial.sys on Windows, and a Linux guest on Hyper-V never answered one); shorten the command, its arguments or its environment", req.Op, n, COMLineMax)
 	}
 	return nil
 }

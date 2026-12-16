@@ -45,7 +45,7 @@ func TestHyperVCopyRoundTripsBytesBothWays(t *testing.T) {
 // Intent: copy needs a running guest, as exec does.
 func TestHyperVCopyNeedsARunningGuest(t *testing.T) {
 	ctx := context.Background()
-	b, fake := newTestHyperV(t, agentDial)
+	b, _ := newTestHyperV(t, agentDial)
 	req := CopyRequest{HostPath: "a", GuestPath: "b", ToGuest: true}
 	if err := b.Copy(ctx, "nope", req); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown vm err = %v", err)
@@ -63,12 +63,11 @@ func TestHyperVCopyNeedsARunningGuest(t *testing.T) {
 	if err := b.Copy(ctx, "web", req); err == nil || !strings.Contains(err.Error(), "paused") {
 		t.Errorf("paused vm err = %v", err)
 	}
-	_ = fake
 }
 
-// Intent (decisions 0046, 0047 and 0049): COM1 loses host to guest lines over
-// about 4 KB on Windows, and a Linux guest on windows-dev never answered a
-// 256 KB put line, so no Hyper-V guest gets a long put line.
+// Intent (decisions 0046, 0047 and 0049): COM1 loses long host to guest lines
+// (a Windows guest over about 4 KB; a Linux guest never answered a 256 KB put
+// line on windows-dev), so a put to any Hyper-V guest is split into small lines.
 func TestHyperVCopyKeepsLinesUnderTheCOMLimit(t *testing.T) {
 	t.Setenv(EnvBootTimeout, "10s")
 	data := []byte(strings.Repeat("0123456789abcdef", 4096))
@@ -76,7 +75,10 @@ func TestHyperVCopyKeepsLinesUnderTheCOMLimit(t *testing.T) {
 	if err := os.WriteFile(host, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	longest := func(manifest string) (puts, line int) {
+	for name, manifest := range map[string]string{
+		"windows": `{"schema":1,"arch":"amd64","os":"windows","disk":"base.vhdx","disk_format":"vhdx"}`,
+		"linux":   vhdxManifest,
+	} {
 		g := &hvGuest{}
 		b, _ := newTestHyperV(t, g.dial)
 		spec := hvSpec(t, "vm")
@@ -89,6 +91,7 @@ func TestHyperVCopyKeepsLinesUnderTheCOMLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 		reqs := g.requests(agent.OpPut)
+		line := 0
 		for _, r := range reqs {
 			enc, err := json.Marshal(r)
 			if err != nil {
@@ -96,14 +99,8 @@ func TestHyperVCopyKeepsLinesUnderTheCOMLimit(t *testing.T) {
 			}
 			line = max(line, len(enc)+2)
 		}
-		return len(reqs), line
-	}
-	for name, manifest := range map[string]string{
-		"windows": `{"schema":1,"arch":"amd64","os":"windows","disk":"base.vhdx","disk_format":"vhdx"}`,
-		"linux":   vhdxManifest,
-	} {
-		if n, line := longest(manifest); n < 20 || line >= 4096 {
-			t.Errorf("%s guest: %d put requests, longest line %d; want 20 or more under 4096", name, n, line)
+		if len(reqs) < 20 || line >= 4096 {
+			t.Errorf("%s guest: %d put requests, longest line %d; want 20 or more under 4096", name, len(reqs), line)
 		}
 	}
 }

@@ -219,7 +219,7 @@ try {
         # cp both ways: a 1 KB and a 200 KB file go to the guest and come back, and the
         # bytes that return must equal the bytes that left. The 200 KB file spans many put
         # chunks (a Windows guest takes small ones, decision 0049).
-        $guestDir = if ($Guest -eq 'windows') { 'C:' } else { '/tmp/' }
+        $guestDir = if ($Guest -eq 'windows') { 'C:\Windows\Temp\' } else { '/tmp/' }
         foreach ($size in @(1KB, 200KB)) {
             $label = "$($size / 1KB)kb"
             $src = Join-Path $work "cp-$label.bin"

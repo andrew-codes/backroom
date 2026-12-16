@@ -143,8 +143,9 @@ func (b *hypervBackend) save(dir string, rec *hypervRecord) error {
 }
 
 // agentClient reaches the guest agent over the VM's COM1 pipe. COM1 loses host
-// to guest lines over about 4 KB (decisions 0046 and 0047), and on a real host
-// a Linux guest's much longer put line never arrived either (decision 0049),
+// to guest lines over about 4 KB on a Windows guest (decisions 0046 and 0047).
+// A Linux guest got no answer to a 256 KB put line in 30 minutes, 2.5 times
+// what its measured 370 B/s needs, while 2 KB chunks arrived (decision 0049),
 // so every guest gets small chunks for put, copy mounts and stdin.
 func (b *hypervBackend) agentClient(id string) agent.Client {
 	return agent.Client{Chunk: agent.COMChunk, Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
