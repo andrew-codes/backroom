@@ -187,14 +187,10 @@ func (b *wsl2Backend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if err != nil {
 		return VM{}, err
 	}
-	distro := wsl.DistroName(c.Name)
-	names, err := b.ctl.Names(ctx)
-	if err != nil {
+	if err := b.checkNameFree(ctx, c.Name); err != nil {
 		return VM{}, err
 	}
-	if slices.Contains(names, distro) {
-		return VM{}, fmt.Errorf("%w: %q", ErrExists, c.Name)
-	}
+	distro := wsl.DistroName(c.Name)
 
 	dir := b.vmDir(c.Name)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {

@@ -58,7 +58,7 @@ Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9
    backroom doctor --config backroom.yaml
    ```
 
-   Exit 0: `this definition can run on this host`. Exit 1 lists `FAIL` checks each with a `fix:`; for a missing image the fix is the exact `backroom image import` command, or `backroom image pull` when the registry cannot be read. An image that is only in a registry passes, and `up` pulls it. It cannot see a taken host port, a full disk or a guest that does not boot.
+   Exit 0: `this definition can run on this host`. Exit 1 lists `FAIL` checks each with a `fix:`; for a missing image the fix is the exact `backroom image import` command, or `backroom image pull` when the registry cannot be read. An image that is only in a registry passes, and `up` pulls it. It cannot see a full disk or a guest that does not boot, and another program can still take a port before `up` runs.
 
 4. Boot it only after both pass: `backroom --output toon up --wait`.
 
@@ -175,7 +175,7 @@ stop_timeout: 30s
 | `invalid_config ... field X not found` | a typo or unsupported field; fix the name |
 | `doctor --config` says `image: image not found` | run the `fix:` line, `backroom image import ...` |
 | `mounts` fails with `does not exist on this host` | create the source directory, or fix `source`; a relative one starts at the directory backroom runs in |
-| `up-preflight` fails | `up` first looks for the VM on every backend with settings; fix the `BACKROOM_PROXMOX_*` or `BACKROOM_LIBVIRT_*` settings it names, or unset them |
+| `up-preflight` fails | read the detail. Settings: `up` looks for the VM on every backend with settings, so fix or unset the `BACKROOM_PROXMOX_*` or `BACKROOM_LIBVIRT_*` ones it names. A taken port: stop the program or change `ports[].host`. `vm already exists`: change `name` |
 | `state-path` fails | set `BACKROOM_HOME` to a shorter directory or shorten `name` |
 | `image-backend` fails | the backend cannot boot that image: `hyperv` needs `vhdx`, `qemu` refuses `vhdx` and `rootfs`, `wsl2` needs a `rootfs` archive of the host architecture, `vz` needs an arm64 Linux bundle with a raw disk or a macOS base image, `firecracker` needs a bundle with a kernel, a raw disk or none, and the host's architecture, `utm` needs a Linux bundle with a qcow2 or raw disk and no kernel |
 | `ports ... need a network` | remove `ports` or set `network.mode: nat` |

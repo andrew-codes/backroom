@@ -238,12 +238,14 @@ func GuestBooted(err error) bool {
 }
 
 // StartPreflighter is implemented by drivers that can tell, before creating a
-// VM, that starting it would be refused. `up` and `run` call it first so a
-// refused start leaves no VM behind. The macOS vz driver uses it for Apple's
-// two-guest limit.
+// VM, that something else on the host stands in its way: a VM of that name, a
+// taken port, Apple's limit of two macOS guests. `up` and `run` call it first so
+// a refused start leaves no VM behind, and `doctor --config` calls it when the
+// VM does not exist.
 type StartPreflighter interface {
-	// PreflightStart returns the error Start would return for the VM that
-	// Create would build from spec, without creating anything.
+	// PreflightStart returns the error Create, or Start of the VM it would
+	// build from spec, would return, without creating anything. The answer can
+	// change before they run, so they do not rely on it.
 	PreflightStart(ctx context.Context, spec CreateSpec) error
 }
 

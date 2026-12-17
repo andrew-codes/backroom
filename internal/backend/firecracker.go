@@ -189,6 +189,11 @@ func checkFirecrackerImage(m *image.Manifest, ref string) error {
 	return nil
 }
 
+// PreflightStart implements StartPreflighter.
+func (b *firecrackerBackend) PreflightStart(_ context.Context, spec CreateSpec) error {
+	return checkHostPorts(spec.Config.Ports)
+}
+
 // Create defines the VM and copies its disk. It does not start it.
 func (b *firecrackerBackend) Create(_ context.Context, spec CreateSpec) (VM, error) {
 	c := spec.Config

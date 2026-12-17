@@ -143,12 +143,8 @@ func (b *hypervBackend) Clone(ctx context.Context, id, name string) (VM, error) 
 	if err := b.requireOff(ctx, id); err != nil {
 		return VM{}, err
 	}
-	states, err := b.ctl.VMStates(ctx)
-	if err != nil {
+	if err := b.checkNameFree(ctx, name); err != nil {
 		return VM{}, err
-	}
-	if _, taken := states[name]; taken {
-		return VM{}, fmt.Errorf("%w: %q", ErrExists, name)
 	}
 	childDir := b.vmDir(name)
 	if err := os.Mkdir(childDir, 0o700); err != nil {

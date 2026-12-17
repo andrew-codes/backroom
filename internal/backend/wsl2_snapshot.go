@@ -166,14 +166,10 @@ func (b *wsl2Backend) Clone(ctx context.Context, id, name string) (VM, error) {
 	if err := b.requireOff(ctx, id); err != nil {
 		return VM{}, err
 	}
-	names, err := b.ctl.Names(ctx)
-	if err != nil {
+	if err := b.checkNameFree(ctx, name); err != nil {
 		return VM{}, err
 	}
 	distro := wsl.DistroName(name)
-	if slices.Contains(names, distro) {
-		return VM{}, fmt.Errorf("%w: %q", ErrExists, name)
-	}
 	childDir := b.vmDir(name)
 	if err := os.Mkdir(childDir, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {

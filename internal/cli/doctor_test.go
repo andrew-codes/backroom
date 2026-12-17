@@ -145,8 +145,9 @@ func (h tuxHost) MacOSImage(config.ImageRef) (*vzstore.Image, error) {
 	}
 	return nil, h.macErr
 }
-func (tuxHost) Home() (string, error)                                      { return "/br", nil }
-func (h tuxHost) AskBackends(context.Context, config.Config, string) error { return h.ask }
+func (tuxHost) Home() (string, error)                                       { return "/br", nil }
+func (h tuxHost) FindVM(context.Context, string) (bool, error)              { return false, h.ask }
+func (tuxHost) PreflightStart(context.Context, config.Config, string) error { return nil }
 
 // bundleOf builds an image archive from a manifest and the files it names.
 func bundleOf(t *testing.T, manifest string, files ...string) string {

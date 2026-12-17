@@ -137,10 +137,8 @@ func (b *containerBackend) Create(ctx context.Context, spec CreateSpec) (VM, err
 	if _, err := b.store.load(id); err == nil {
 		return VM{}, fmt.Errorf("%w: %q; remove it with `backroom down %s`", ErrExists, id, id)
 	}
-	if _, found, err := b.inspect(ctx, id); err != nil {
+	if err := b.checkNameFree(ctx, id); err != nil {
 		return VM{}, err
-	} else if found {
-		return VM{}, fmt.Errorf("%w: the container tool already has a container named %q that backroom does not manage", ErrExists, id)
 	}
 	flags, publish, copies, err := containerFlags(c)
 	if err != nil {

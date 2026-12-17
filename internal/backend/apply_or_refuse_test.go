@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -333,4 +334,59 @@ func holds(v any, key string, want any) bool {
 		return slices.ContainsFunc(v, func(e any) bool { return holds(e, key, want) })
 	}
 	return false
+}
+
+// A yes from PreflightStart lets `up` go on, and doctor repeats it, so each
+// driver answers for what its own Create or Start would refuse: a host port it
+// binds itself and a name it shares with VMs backroom did not make.
+func TestEveryDriverPreflightsPortsAndNames(t *testing.T) {
+	bindsPorts := []string{config.BackendQEMU, config.BackendVZ, config.BackendFirecracker, config.BackendProxmox, config.BackendLibvirt}
+	sharesNames := []string{config.BackendHyperV, config.BackendContainer, config.BackendWSL2, config.BackendVirtualBox, config.BackendVMware, config.BackendProxmox, config.BackendLibvirt}
+	ctx := context.Background()
+	for _, dc := range driverCases() {
+		t.Run(dc.driver+"/"+dc.guest, func(t *testing.T) {
+			d := dc.setup(t)
+			p, ok := d.b.(StartPreflighter)
+			if !ok {
+				if dc.driver != config.BackendUTM {
+					t.Fatal("the driver answers nothing before create")
+				}
+				return
+			}
+			busy, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			port := config.Port{Host: config.Single(busy.Addr().(*net.TCPAddr).Port), Guest: config.Single(80)}
+			d.spec.Config.Ports = []config.Port{port}
+			before := tree(t, d.home)
+
+			err = p.PreflightStart(ctx, d.spec)
+			if slices.Contains(bindsPorts, dc.driver) != (err != nil) {
+				t.Errorf("with the port taken: %v", err)
+			}
+			var bind *net.OpError
+			if err != nil && (!errors.As(err, &bind) || !strings.Contains(err.Error(), port.Host.String())) {
+				t.Errorf("err = %v, want the bind error naming port %s", err, port.Host)
+			}
+			_ = busy.Close()
+			if err := p.PreflightStart(ctx, d.spec); err != nil {
+				t.Errorf("with the port free: %v", err)
+			}
+			if after := tree(t, d.home); !slices.Equal(before, after) {
+				t.Errorf("the preflight changed the state directory:\nbefore %v\nafter  %v", before, after)
+			}
+
+			if !slices.Contains(sharesNames, dc.driver) {
+				return
+			}
+			d.spec.Config.Ports = nil
+			if _, err := d.b.Create(ctx, d.spec); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.PreflightStart(ctx, d.spec); !errors.Is(err, ErrExists) {
+				t.Errorf("with the name taken: %v, want ErrExists", err)
+			}
+		})
+	}
 }

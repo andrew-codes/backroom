@@ -304,7 +304,7 @@ func TestConfigRemoteWindowsAndArm64(t *testing.T) {
 	}
 	// An unreachable host is not asked again, about the guest or by the questions
 	// of up.
-	h.asked = nil
+	h.finds, h.preflights = nil, nil
 	h.remotes[config.BackendProxmox] = RemoteProbe{Configured: true, CheckErr: errors.New("connection refused")}
 	r = RunConfig(ctx, h, cfgFor("proxmox"), bundle("windows", "amd64", "qcow2", false))
 	for _, c := range r.Backends[0].Checks {
@@ -312,7 +312,7 @@ func TestConfigRemoteWindowsAndArm64(t *testing.T) {
 			t.Errorf("asked an unreachable hypervisor: %+v", c)
 		}
 	}
-	if len(h.asked) != 0 {
+	if len(h.finds)+len(h.preflights) != 0 {
 		t.Error("asked the backends although the definition's own one does not answer")
 	}
 }

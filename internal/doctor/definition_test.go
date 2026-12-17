@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 
+	"github.com/andrew-codes/backroom/internal/backend"
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
@@ -257,23 +259,47 @@ func TestStatePathCheck(t *testing.T) {
 func TestUpPreflight(t *testing.T) {
 	img := bundle("", "amd64", "qcow2", false)
 	img.Dir = "/images/abc"
-	for _, tc := range []struct {
-		err  error
-		hint string
+	all := tools("qemu-system-x86_64", "qemu-img")
+	incomplete := errors.New("proxmox: proxmox is incomplete: set BACKROOM_PROXMOX_NODE")
+	for name, tc := range map[string]struct {
+		h          fakeHost
+		ready      bool
+		hint       string
+		preflights int
 	}{
-		{nil, ""},
-		{errors.New("proxmox: proxmox is incomplete: set BACKROOM_PROXMOX_NODE"), "unset its settings"},
-		{fmt.Errorf("%w (running: a, b)", vzstore.ErrGuestLimit), "backroom down"},
+		"nothing in the way":     {fakeHost{tools: all}, true, "", 1},
+		"the VM exists":          {fakeHost{tools: all, found: true, preErr: backend.ErrExists}, true, "", 0},
+		"a backend is half set":  {fakeHost{tools: all, findErr: incomplete}, false, "unset its settings", 0},
+		"two macOS guests run":   {fakeHost{tools: all, preErr: fmt.Errorf("%w (running: a, b)", vzstore.ErrGuestLimit)}, false, "backroom down", 1},
+		"the name is taken":      {fakeHost{tools: all, preErr: fmt.Errorf("%w: web", backend.ErrExists)}, false, "another name", 1},
+		"a port is taken":        {fakeHost{tools: all, preErr: fmt.Errorf("ports: %w", &net.OpError{Op: "listen", Err: errors.New("in use")})}, false, "another host port", 1},
+		"the hypervisor refuses": {fakeHost{tools: all, preErr: errors.New("access denied")}, false, "fix what the detail names", 1},
 	} {
-		h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img"), askErr: tc.err}
-		r := RunConfig(context.Background(), h, cfgFor(""), img)
-		c := find(t, r.Backends[0], "up-preflight")
-		if r.Ready != (tc.err == nil) || !strings.Contains(c.Hint, tc.hint) || (c.Hint == "") != (tc.err == nil) {
-			t.Errorf("%v: ready=%v check=%+v", tc.err, r.Ready, c)
-		}
-		if len(h.asked) != 1 || h.asked[0] != img.Dir {
-			t.Errorf("asked about images %q, want %q", h.asked, img.Dir)
-		}
+		t.Run(name, func(t *testing.T) {
+			h := tc.h
+			h.os, h.arch = "linux", "amd64"
+			r := RunConfig(context.Background(), &h, cfgFor(""), img)
+			c := find(t, r.Backends[0], "up-preflight")
+			if r.Ready != tc.ready || !strings.Contains(c.Hint, tc.hint) || (c.Hint == "") != tc.ready {
+				t.Errorf("ready=%v check=%+v", r.Ready, c)
+			}
+			if len(h.finds) != 1 || h.finds[0] != cfgFor("").Name {
+				t.Errorf("looked for %q", h.finds)
+			}
+			if len(h.preflights) != tc.preflights || tc.preflights == 1 && h.preflights[0] != img.Dir {
+				t.Errorf("preflights with images %q, want %d", h.preflights, tc.preflights)
+			}
+		})
+	}
+	// A driver whose tool is missing would fail the preflight for that again, but
+	// the other backends still have to answer.
+	h := &fakeHost{os: "linux", arch: "amd64", preErr: errors.New("no qemu")}
+	if c, has := checkNamed(RunConfig(context.Background(), h, cfgFor(""), img), "up-preflight"); has {
+		t.Errorf("without the tool: %+v", c)
+	}
+	h.findErr = incomplete
+	if c, has := checkNamed(RunConfig(context.Background(), h, cfgFor(""), img), "up-preflight"); !has || c.Status != StatusFail {
+		t.Errorf("without the tool and with a half set backend: %+v", c)
 	}
 }
 

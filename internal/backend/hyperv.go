@@ -186,12 +186,8 @@ func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	if err := checkHyperVDisk(guest, c.Resources); err != nil {
 		return VM{}, err
 	}
-	states, err := b.ctl.VMStates(ctx)
-	if err != nil {
+	if err := b.checkNameFree(ctx, c.Name); err != nil {
 		return VM{}, err
-	}
-	if _, taken := states[c.Name]; taken {
-		return VM{}, fmt.Errorf("%w: %q", ErrExists, c.Name)
 	}
 
 	dir := b.vmDir(c.Name)

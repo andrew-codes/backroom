@@ -48,12 +48,14 @@ type Host interface {
 	Home() (string, error)
 	// DiskSize is the size in bytes a guest sees of an image's disk file.
 	DiskSize(ctx context.Context, path, format string) (uint64, error)
-	// AskBackends asks this host's backends what `up` asks them before it
-	// creates c: whether one of them already has the VM, which every backend
-	// with settings must answer, and whether the VM could start now. image is
-	// the image's directory, or "" for an image a backend keeps itself or one
-	// that is not on this host yet.
-	AskBackends(ctx context.Context, c config.Config, image string) error
+	// FindVM asks this host's backends what `up` asks them first: whether one of
+	// them already has the VM called name. Every backend with settings must
+	// answer.
+	FindVM(ctx context.Context, name string) (found bool, err error)
+	// PreflightStart asks the definition's backend what `up` asks it before it
+	// creates c. image is the image's directory, or "" for an image a backend
+	// keeps itself or one that is not on this host yet.
+	PreflightStart(ctx context.Context, c config.Config, image string) error
 	// Remote reads the settings of a remote kind and asks its hypervisor; see
 	// RemoteProbe. It never returns a secret.
 	Remote(ctx context.Context, kind string) RemoteProbe
@@ -150,21 +152,34 @@ func (SystemHost) DiskSize(ctx context.Context, path, format string) (uint64, er
 	return hyperv.PowerShell{Runner: hyperv.ExecRunner{}}.DiskSize(ctx, path)
 }
 
-// AskBackends implements Host.
-func (SystemHost) AskBackends(ctx context.Context, c config.Config, image string) error {
+// FindVM implements Host.
+func (SystemHost) FindVM(ctx context.Context, name string) (bool, error) {
+	b, err := backend.Routed()
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
+	defer cancel()
+	_, err = b.Status(ctx, name)
+	if errors.Is(err, backend.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// PreflightStart implements Host.
+func (SystemHost) PreflightStart(ctx context.Context, c config.Config, image string) error {
 	b, err := backend.Routed()
 	if err != nil {
 		return err
 	}
+	p, ok := b.(backend.StartPreflighter)
+	if !ok {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
 	defer cancel()
-	if _, err := b.Status(ctx, c.Name); !errors.Is(err, backend.ErrNotFound) {
-		return err
-	}
-	if p, ok := b.(backend.StartPreflighter); ok {
-		return p.PreflightStart(ctx, backend.CreateSpec{Config: c, ImagePath: image})
-	}
-	return nil
+	return p.PreflightStart(ctx, backend.CreateSpec{Config: c, ImagePath: image})
 }
 
 // RemoteGuest implements Host.

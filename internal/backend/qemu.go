@@ -118,6 +118,11 @@ func (b *qemuBackend) save(dir string, rec *vmRecord) error {
 	return os.Rename(tmp, filepath.Join(dir, "vm.json"))
 }
 
+// PreflightStart implements StartPreflighter.
+func (b *qemuBackend) PreflightStart(_ context.Context, spec CreateSpec) error {
+	return checkHostPorts(spec.Config.Ports)
+}
+
 // Create defines the VM and its copy-on-write disk. It does not start it.
 func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	c := spec.Config

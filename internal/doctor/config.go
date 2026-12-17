@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -138,6 +139,7 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 			checks = append(checks, remoteGuestCheck(ctx, h, name, probe, img.Manifest.GuestOS(), img.Manifest.Arch)...)
 		}
 	}
+	ready := !slices.ContainsFunc(checks, func(c Check) bool { return c.Required && c.Status == StatusFail })
 	if name == config.BackendContainer {
 		// The image is an OCI reference the container tool pulls on first use,
 		// so there is no store to look in.
@@ -148,7 +150,7 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 	checks = append(checks, definitionChecks(ctx, h, name, c, img)...)
 	checks = append(checks, statePathCheck(h, name, c.Name)...)
 	if answers {
-		checks = append(checks, upChecks(ctx, h, c, img)...)
+		checks = append(checks, upChecks(ctx, h, c, img, ready)...)
 	}
 	b := finish(name, len(offered) > 0 && name == offered[0], checks)
 	r.Backends = []Backend{b}
@@ -266,18 +268,39 @@ func statePathCheck(h Host, driver, vm string) []Check {
 	return []Check{ok("state-path", path+" fits a unix socket path")}
 }
 
-// upChecks asks the backends what `up` asks them before it creates the VM.
-func upChecks(ctx context.Context, h Host, c config.Config, img ImageInfo) []Check {
-	err := h.AskBackends(ctx, c, img.Dir)
-	switch {
-	case errors.Is(err, vzstore.ErrGuestLimit):
-		return []Check{missing("up-preflight", err.Error(), "backroom down <name>, for one of the macOS VMs that run now")}
-	case err != nil:
+// upChecks asks the backends what `up` asks them before it creates the VM. ready
+// says that the definition's own backend passed its checks: one whose tool is
+// missing would only fail the preflight for the same reason again.
+func upChecks(ctx context.Context, h Host, c config.Config, img ImageInfo, ready bool) []Check {
+	found, err := h.FindVM(ctx, c.Name)
+	if err != nil {
 		return []Check{missing("up-preflight", err.Error(),
 			"`up` first asks every backend with settings whether it has this VM: fix the one the detail names, or unset its settings ("+
 				"BACKROOM_PROXMOX_*, BACKROOM_LIBVIRT_*, "+remote.EnvCredentials+")")}
 	}
-	return []Check{ok("up-preflight", "every backend `up` asks about this VM answered")}
+	if found {
+		return []Check{ok("up-preflight", "the VM "+c.Name+" exists already; `up` starts it as it was created")}
+	}
+	if !ready {
+		return nil
+	}
+	if err := h.PreflightStart(ctx, c, img.Dir); err != nil {
+		return []Check{missing("up-preflight", err.Error(), preflightHint(err))}
+	}
+	return []Check{ok("up-preflight", "nothing on this host stands in the way of a new VM called "+c.Name)}
+}
+
+func preflightHint(err error) string {
+	var bind *net.OpError
+	switch {
+	case errors.Is(err, vzstore.ErrGuestLimit):
+		return "backroom down <name>, for one of the macOS VMs that run now"
+	case errors.Is(err, backend.ErrExists):
+		return "set another name in backroom.yaml, or remove the VM or guest that has this one"
+	case errors.As(err, &bind) && bind.Op == "listen":
+		return "stop the program that uses the port, or set another host port under ports in backroom.yaml"
+	}
+	return "fix what the detail names; `up` asks this before it creates the VM"
 }
 
 func orLatest(tag string) string {

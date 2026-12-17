@@ -172,11 +172,15 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	return VM{ID: id, Name: c.Name}, nil
 }
 
-// PreflightStart refuses, before Create writes anything, a macOS guest that
-// Start would refuse for Apple's two-guest limit. Anything it cannot decide
-// (an image that does not resolve, a Linux guest) is left to Create and Start.
+// PreflightStart refuses, before Create writes anything, host ports that are
+// taken and a macOS guest that Start would refuse for Apple's two-guest limit.
+// Anything it cannot decide (an image that does not resolve, the limit for a
+// Linux guest) is left to Create and Start.
 func (v *vz) PreflightStart(_ context.Context, spec CreateSpec) error {
 	c := spec.Config
+	if err := checkHostPorts(c.Ports); err != nil {
+		return err
+	}
 	id, err := v.id(c.Name)
 	if err != nil {
 		return nil //nolint:nilerr // Create reports the invalid name

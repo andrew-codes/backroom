@@ -244,9 +244,7 @@ func (b *remoteBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	if err != nil {
 		return VM{}, err
 	}
-	if g, err := b.host.Get(ctx, c.Name); err == nil {
-		return VM{}, fmt.Errorf("%w: %q (owner %q) on this %s host", ErrExists, c.Name, g.Labels.Owner, b.kind)
-	} else if !errors.Is(err, remote.ErrNotFound) {
+	if err := b.checkNameFree(ctx, c.Name); err != nil {
 		return VM{}, err
 	}
 	cs := remote.CreateSpec{
@@ -615,9 +613,7 @@ func (b *remoteBackend) Clone(ctx context.Context, id, name string) (VM, error) 
 	if err := b.requireStopped(ctx, id); err != nil {
 		return VM{}, err
 	}
-	if _, err := b.host.Get(ctx, name); err == nil {
-		return VM{}, fmt.Errorf("%w: %q", ErrExists, name)
-	} else if !errors.Is(err, remote.ErrNotFound) {
+	if err := b.checkNameFree(ctx, name); err != nil {
 		return VM{}, err
 	}
 	rec, err := b.load(id)
