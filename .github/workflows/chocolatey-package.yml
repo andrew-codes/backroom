@@ -8,8 +8,8 @@ name: Chocolatey package
 # The key is CHOCOLATEY_API_KEY, kept as a secret of the `chocolatey` GitHub
 # environment, which allows only main and v* tags. Without it the job still
 # builds and packs the package, skips the send with a notice, and the release still
-# ships. The key is read through the
-# environment of the push step and never put on a command line.
+# ships. `choco push` takes the key as an argument, on a single-use runner where
+# Actions masks the secret in logs.
 #
 # Chocolatey refuses a second version of a package until the first one is
 # approved, so a push can fail while the previous version waits for review.
@@ -75,4 +75,7 @@ jobs:
         shell: pwsh
         env:
           CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
-        run: ./scripts/push-chocolatey.ps1 -Package (Get-ChildItem "$env:RUNNER_TEMP/nupkg/backroom.*.nupkg").FullName
+        run: |
+          $pkg = (Get-ChildItem "$env:RUNNER_TEMP/nupkg/backroom.*.nupkg").FullName
+          choco push $pkg --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

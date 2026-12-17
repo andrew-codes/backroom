@@ -17,8 +17,6 @@ on:
       - ".github/workflows/release.yml"
       - "packaging/**"
       - "scripts/new-store-packages.ps1"
-      - "scripts/push-chocolatey.ps1"
-      - "scripts/test-push-chocolatey.ps1"
       - "scripts/test-windows-packages.ps1"
   push:
     branches: [main]
@@ -66,11 +64,6 @@ jobs:
       - name: Install, run, update and remove
         shell: pwsh
         run: ./scripts/test-windows-packages.ps1 -Tool chocolatey -ArchiveRoot "$env:RUNNER_TEMP/releases" -Work "$env:RUNNER_TEMP/work" -InstallChocolatey
-
-      - name: Check the Chocolatey push request
-        if: matrix.arch == 'x64'
-        shell: pwsh
-        run: ./scripts/test-push-chocolatey.ps1
 
   chocolatey-skips-without-key:
     name: Chocolatey job skips without a key
