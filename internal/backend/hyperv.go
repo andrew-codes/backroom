@@ -301,8 +301,8 @@ func (b *hypervBackend) Start(ctx context.Context, id string) error {
 			}
 		}
 	}()
-	// An unreadable manifest leaves the default wait: the boot goes on, and
-	// setup reports the manifest once the agent answers.
+	// An unreadable manifest leaves the default wait and does not stop the
+	// boot here: a restore does not need it, and setup fails on it on any other boot.
 	manifest, manifestErr := image.LoadManifest(rec.ImagePath)
 	guestOS := ""
 	if manifestErr == nil {
