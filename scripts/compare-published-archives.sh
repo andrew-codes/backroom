@@ -24,15 +24,10 @@ repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY must be set}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# Both times are UTC in the same format, so they compare as text.
 view=$(gh release view "$tag" --repo "$repo" --json publishedAt,assets)
-times=$(printf '%s' "$view" | jq -r '[.publishedAt // "", ([.assets[] | select(.name == "checksums.txt") | .createdAt] | first // "")] | @tsv')
-published_at=$(printf '%s' "$times" | cut -f1)
-uploaded_at=$(printf '%s' "$times" | cut -f2)
-
-keep=false
-if [ -n "$published_at" ] && [ -n "$uploaded_at" ] && [ "$uploaded_at" \> "$published_at" ]; then
-	keep=true
+# Both times are UTC in the same format, so jq compares them as text.
+keep=$(printf '%s' "$view" | jq -r '.publishedAt as $p | ([.assets[] | select(.name == "checksums.txt") | .createdAt] | first) as $u | ($p != null and $u != null and $u > $p)' | tr -d "")
+if [ "$keep" = true ]; then
 	gh release download "$tag" --repo "$repo" --pattern checksums.txt --dir "$tmp"
 	[ -s "$tmp/checksums.txt" ] || { echo "::error::The published checksums.txt is empty." >&2; exit 1; }
 fi
