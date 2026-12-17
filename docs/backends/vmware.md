@@ -37,6 +37,7 @@ This backend was written against the `vmrun` documentation and a fake command ru
 - The agent rides on COM1, which the `.vmx` wires to a serial pipe in server mode: a unix socket `<state dir>/vmware/<name>/agent.sock`, or the named pipe `\\.\pipe\backroom-vmware-<name>` on Windows. No VMware Tools and no guest network are needed for `exec`, `cp` or `provision`.
 - A VM gets one NAT adapter, or none with `network.mode: none`. Arm64 guests and Windows guests use EFI; arm64 guests use an NVMe disk and the others SATA.
 - `snapshot`, `restore` and `snapshot rm` use `vmrun snapshot`, `revertToSnapshot` and `deleteSnapshot` on a stopped VM. `branch` runs `vmrun clone ... full`.
+- `up` waits for the guest agent for 2 minutes by default, and for 10 minutes for a Windows guest. Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `20m`) to change the wait.
 - `down` powers the VM off with `vmrun stop hard` and deletes it with `vmrun deleteVM`.
 
 ## Limits
