@@ -1,4 +1,4 @@
-# 0053 - winget and Chocolatey packages, and archives that never change
+# 0056 - winget and Chocolatey packages, and archives that never change
 
 Status: accepted (the two Windows stores of the release pipeline; refines the release workflow of `docs/contributing/releases.md`).
 
