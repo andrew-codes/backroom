@@ -132,7 +132,7 @@ func TestE2EHyperVGuestLifecycle(t *testing.T) {
 }
 
 // typeLongCommandAtConsole signs in as root at a Linux guest's text console
-// with input, types a 372-character command full of capitals and symbols, and
+// with input, types a 373-character command full of capitals and symbols, and
 // reads back what it wrote. input type once failed on Hyper-V past about 28
 // lowercase letters, because the whole PowerShell script went on one command
 // line. The image's root has no password (images/linux-amd64-disk/inside.sh).
@@ -152,7 +152,7 @@ func typeLongCommandAtConsole(t *testing.T, run func(...string) (int, string, st
 		return strings.Contains(out, "bash")
 	})
 	if code, _, _ := run("input", "type", name, "echo '"+want+"' > /tmp/typed"); code != ExitOK {
-		t.Fatal("input type of a 372-character command failed")
+		t.Fatal("input type of a 373-character command failed")
 	}
 	if code, _, _ := run("input", "key", name, "enter"); code != ExitOK {
 		t.Fatal("input key enter failed")
