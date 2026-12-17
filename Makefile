@@ -91,7 +91,7 @@ e2e-image: ## Build the minimal Linux guest image for the e2e test (Debian or Ub
 	sh images/minimal/build.sh $(E2E_IMAGE)
 
 e2e: e2e-image ## Boot a real guest and drive it through the CLI (needs QEMU; uses KVM if present)
-	BACKROOM_E2E_IMAGE=$(abspath $(E2E_IMAGE)) go test -count=1 -run E2E -v -covermode=atomic -coverpkg=./internal/... -coverprofile=$(E2E_COVER) ./internal/cli
+	BACKROOM_E2E_IMAGE="$(abspath $(E2E_IMAGE))" go test -count=1 -run E2E -v -covermode=atomic -coverpkg=./internal/... -coverprofile=$(E2E_COVER) ./internal/cli
 
 test-vz-integration: build ## Boot a real macOS guest (darwin/arm64 only; see docs/backends/macos.md)
 	BACKROOM_VZ_INTEGRATION=1 BACKROOM_VZHOST="$(CURDIR)/$(BIN_DIR)/backroom-vzhost" go test -count=1 -timeout 30m -run TestVZIntegration -v ./internal/backend
@@ -105,10 +105,10 @@ firecracker-image: ## Build the minimal Linux guest image for the firecracker dr
 	sh images/firecracker/build.sh $(FIRECRACKER_IMAGE)
 
 e2e-firecracker: build firecracker-image ## Boot a real Firecracker microVM and drive it through the CLI (Linux with /dev/kvm and firecracker on PATH)
-	BACKROOM_E2E_FIRECRACKER_IMAGE=$(abspath $(FIRECRACKER_IMAGE)) go test -count=1 -timeout 10m -run E2EFirecracker -v ./internal/cli
+	BACKROOM_E2E_FIRECRACKER_IMAGE="$(abspath $(FIRECRACKER_IMAGE))" go test -count=1 -timeout 10m -run E2EFirecracker -v ./internal/cli
 
 e2e-arm64: linux-arm64-image ## Boot an arm64 Linux guest on qemu and drive it through the CLI: mounts, provision, ports, cp (needs qemu-system-aarch64; hvf on Apple silicon)
-	BACKROOM_E2E_ARM64_IMAGE=$(abspath $(LINUX_ARM64_IMAGE)) go test -count=1 -timeout 20m -run E2EArm64 -v ./internal/cli
+	BACKROOM_E2E_ARM64_IMAGE="$(abspath $(LINUX_ARM64_IMAGE))" go test -count=1 -timeout 20m -run E2EArm64 -v ./internal/cli
 
 test-vz-linux-integration: build linux-arm64-image ## Boot real arm64 Linux guests on vz (darwin/arm64 only; see docs/backends/linux-on-macos.md)
 	BACKROOM_VZ_LINUX_IMAGE="$(abspath $(LINUX_ARM64_IMAGE))" BACKROOM_VZHOST="$(CURDIR)/$(BIN_DIR)/backroom-vzhost" go test -count=1 -timeout 20m -run TestVZLinuxIntegration -v ./internal/backend
@@ -118,7 +118,7 @@ linux-arm64-disk-image: ## Build the disk-backed arm64 Linux guest image with a 
 	sh images/linux-arm64-disk/build.sh $(LINUX_ARM64_DISK_IMAGE)
 
 e2e-arm64-disk: linux-arm64-disk-image ## Boot the disk-backed arm64 Linux image on qemu and check snapshot, restore and branch keep guest files (needs qemu-system-aarch64)
-	BACKROOM_E2E_ARM64_DISK_IMAGE=$(abspath $(LINUX_ARM64_DISK_IMAGE)) go test -count=1 -timeout 20m -run E2EArm64Disk -v ./internal/cli
+	BACKROOM_E2E_ARM64_DISK_IMAGE="$(abspath $(LINUX_ARM64_DISK_IMAGE))" go test -count=1 -timeout 20m -run E2EArm64Disk -v ./internal/cli
 
 .PHONY: linux-amd64-disk-image e2e-amd64-disk linux-amd64-hyperv-image windows-amd64-disk windows-amd64-image windows-amd64-hyperv-image
 
@@ -127,7 +127,7 @@ linux-amd64-disk-image: ## Build the bootable amd64 Linux disk image for the rem
 	sh images/linux-amd64-disk/build.sh $(LINUX_AMD64_DISK_IMAGE)
 
 e2e-amd64-disk: linux-amd64-disk-image ## Boot the amd64 Linux disk image on the local qemu driver (software emulation on a Mac) and drive it through the CLI (needs qemu-system-x86_64)
-	BACKROOM_E2E_AMD64_DISK_IMAGE=$(abspath $(LINUX_AMD64_DISK_IMAGE)) go test -count=1 -timeout 30m -run E2EAmd64Disk -v ./internal/cli
+	BACKROOM_E2E_AMD64_DISK_IMAGE="$(abspath $(LINUX_AMD64_DISK_IMAGE))" go test -count=1 -timeout 30m -run E2EAmd64Disk -v ./internal/cli
 
 linux-amd64-hyperv-image: linux-amd64-disk-image ## Convert the amd64 Linux disk image into a VHDX bundle for the hyperv backend (needs qemu-img)
 	sh images/linux-amd64-disk/make-hyperv-bundle.sh $(LINUX_AMD64_DISK_IMAGE) $(LINUX_AMD64_HYPERV_IMAGE)
