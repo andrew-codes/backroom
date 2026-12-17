@@ -21,11 +21,12 @@ import (
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
-// The vz driver is pure Go and compiles on every OS so its logic is unit-tested
-// everywhere; only Default (vz_darwin.go) selects it. Each running VM is owned
-// by a separate backroom-vzhost process (cgo, Code-Hex/vz) that outlives the
-// CLI and serves a unix control socket in the VM directory; see
-// agent-docs/decisions/0009-macos-vz-driver.md.
+// The vz driver is pure Go and compiles on every OS; only Default
+// (vz_sys_darwin.go) selects it. Its unit tests serve a fake backroom-vzhost on
+// unix sockets and run guest commands with sh, so they run on Linux and macOS.
+// Each running VM is owned by a separate backroom-vzhost process (cgo,
+// Code-Hex/vz) that outlives the CLI and serves a unix control socket in the VM
+// directory; see agent-docs/decisions/0009-macos-vz-driver.md.
 
 // vzSys is the part of the driver that touches the operating system.
 type vzSys interface {
@@ -44,19 +45,7 @@ type vzSys interface {
 	Run(ctx context.Context, host string, args []string, onLine func(string)) ([]byte, error)
 }
 
-func newVZ(st *vzstore.Store, sys vzSys) *vz {
-	return &vz{store: st, sys: sys, stub: stub{name: "vz"}, timeouts: defaultVZTimeouts}
-}
-
 type vzTimeouts struct{ hostStart, agentReady, stop, poll, agentPoll time.Duration }
-
-var defaultVZTimeouts = vzTimeouts{
-	hostStart:  30 * time.Second,
-	agentReady: 5 * time.Minute,
-	stop:       2 * time.Minute,
-	poll:       250 * time.Millisecond,
-	agentPoll:  time.Second,
-}
 
 type vz struct {
 	stub

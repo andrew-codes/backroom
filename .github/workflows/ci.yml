@@ -29,7 +29,13 @@ jobs:
         with:
           version: v2.15.0
           install-only: true
+      # golangci-lint checks only the files its GOOS builds. Developers run
+      # make lint on macOS and Windows too, so lint as each OS backroom ships for.
       - run: make lint
+      - name: make lint (GOOS=darwin)
+        run: GOOS=darwin make lint
+      - name: make lint (GOOS=windows)
+        run: GOOS=windows make lint
       - run: make test-release-scripts
 
   static-analysis:
