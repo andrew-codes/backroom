@@ -293,9 +293,11 @@ backroom ls
 To see where the space went, look at the state folder. With the `BACKROOM_HOME` from step 3 it is `~/backroom-lab`; without it, it is `~/Library/Application Support/backroom`:
 
 ```sh
-du -sh "$BACKROOM_HOME"/vz/* "$BACKROOM_HOME"/images "$BACKROOM_HOME"/vms "$BACKROOM_HOME"/layers 2>/dev/null
-du -sh ~/backroom-guests/*.tar.gz ~/backroom-src 2>/dev/null
+du -sh "$BACKROOM_HOME/vz" "$BACKROOM_HOME/images" "$BACKROOM_HOME/vms" "$BACKROOM_HOME/layers" 2>/dev/null
+du -sh ~/backroom-guests ~/backroom-src 2>/dev/null
 ```
+
+The folders are named without globs, so a folder that does not exist yet is skipped instead of stopping the command in zsh.
 
 What takes the space:
 
@@ -325,8 +327,10 @@ Stop and delete every guest first (`backroom ls`, then `backroom down` for each)
 - **Imported bundles without that folder.** backroom has no `image rm` command yet. `backroom image ls` lists the imported bundles and tags. To remove one, delete its tag pointer, `images/refs/<name>/<tag>`, and the bundle folder, `images/blobs/<digest hex>`, under the state folder. Do this only when no other tag uses the same digest.
 - **The macOS restore image and base image** are under `vz/ipsw/` and `vz/images/macos/`. The restore image cache is safe to delete: `backroom image pull` downloads it again.
 - **Files this guide made in your folders.** `~/backroom-guests`, which holds the definition files, the sample folder and the Windows bundle, and `~/backroom-src`, the clone with its `bin/` and the Windows build output. Delete them once you no longer need them.
-- **Downloads.** The two ISOs in `~/isos`. Delete them only if nothing else uses them.
+- **Downloads.** The two ISOs in `~/isos`, and the folder itself. Delete them only if nothing else uses them.
+- **Go's module cache.** `make build` in the clone downloads Go modules into `~/go/pkg/mod`. `go clean -modcache` removes them. Run it only if you do not use Go for anything else.
 - **Homebrew packages this guide installed.** `brew uninstall backroom` and `brew untap andrew-codes/tap` remove backroom. `brew uninstall go xz qemu swtpm` and `brew uninstall hashicorp/tap/packer` remove the build tools, and `brew untap hashicorp/tap` removes its tap. Some of these may be used by other software on your Mac. Check with `brew uses --installed <formula>` before you remove one.
+- **What stays.** Homebrew and the Xcode command line tools are prerequisites this guide starts from, so it does not remove them.
 
 ## Troubleshooting
 
