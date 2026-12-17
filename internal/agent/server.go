@@ -98,7 +98,7 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 					}
 				case OpTunnel:
 					rctx, cancel := context.WithCancel(sctx)
-					st := &execStream{cancel: cancel, stdin: newStdinPump(), credit: newCredit()}
+					st := &execStream{cancel: cancel, stdin: newStdinPump(), credit: newCredit(TunnelWindow)}
 					streams.Store(req.ID, st)
 					wg.Add(1)
 					go func() {

@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -127,6 +129,113 @@ func TestExecStreamStdinPingFailure(t *testing.T) {
 	c := Client{Dial: func(context.Context) (io.ReadWriteCloser, error) { return nil, errors.New("no pipe") }}
 	if _, err := c.ExecStreamIO(context.Background(), []string{"x"}, nil, "", "", StreamIO{Stdin: strings.NewReader("")}); err == nil {
 		t.Error("want the dial error")
+	}
+}
+
+// guestLine is a line a fake guest agent read, and how to answer it.
+type guestLine struct {
+	req   Request
+	reply func(Response)
+}
+
+// comGuest is a client for a guest on a COM port (Chunk set) and a fake agent
+// that answers ping with stdin support and hands every other line to the test.
+func comGuest(t *testing.T) (Client, <-chan guestLine) {
+	t.Helper()
+	lines := make(chan guestLine)
+	return Client{Chunk: COMChunk, Dial: func(context.Context) (io.ReadWriteCloser, error) {
+		host, guest := net.Pipe()
+		go func() {
+			defer func() { _ = guest.Close() }()
+			br := bufio.NewReader(guest)
+			for {
+				line, err := br.ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				var req Request
+				if json.Unmarshal(line, &req) != nil || req.Op == "" {
+					continue
+				}
+				reply := func(r Response) {
+					r.ID = req.ID
+					data, _ := json.Marshal(r)
+					_, _ = guest.Write(append(data, '\n'))
+				}
+				if req.Op == OpPing {
+					reply(Response{Features: []string{FeatureStdin}})
+					continue
+				}
+				select {
+				case lines <- guestLine{req, reply}:
+				case <-t.Context().Done():
+					return
+				}
+			}
+		}()
+		return host, nil
+	}}, lines
+}
+
+// A Linux guest on Hyper-V lost a second 2 KiB stdin frame sent before the
+// first was acknowledged, and everything after it, so `backroom exec vm -- cat
+// < file` never ended. Over a COM port the host sends the next stdin frame
+// only once the guest acknowledged the last.
+func TestExecStreamStdinOverACOMPortSendsOneFrameAtATime(t *testing.T) {
+	c, lines := comGuest(t)
+	in := bytes.Repeat([]byte("x"), 3*COMChunk)
+	done := make(chan error, 1)
+	go func() {
+		code, err := c.ExecStreamIO(t.Context(), []string{"cat"}, nil, "", "", StreamIO{Stdin: bytes.NewReader(in)})
+		if err == nil && code != 0 {
+			err = errors.New("the command failed")
+		}
+		done <- err
+	}()
+
+	var exec guestLine
+	select {
+	case exec = <-lines:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no exec request")
+	}
+	if exec.req.Op != OpExecStream || !exec.req.Stdin {
+		t.Fatalf("first request = %+v", exec.req)
+	}
+	// The fake guest acknowledges a frame only after a quiet spell, which is
+	// when a client that does not wait sends the next one.
+	got, pending := 0, 0
+	for eof := false; !eof; {
+		var quiet <-chan time.Time
+		if pending > 0 {
+			quiet = time.After(300 * time.Millisecond)
+		}
+		select {
+		case l := <-lines:
+			switch {
+			case l.req.Op != OpStdin:
+				t.Fatalf("unexpected request %+v", l.req)
+			case l.req.EOF:
+				eof = true
+			case pending > 0:
+				t.Fatalf("a %d byte stdin frame came while %d bytes were not acknowledged", len(l.req.Data), pending)
+			default:
+				pending = len(l.req.Data)
+				got += pending
+			}
+		case <-quiet:
+			exec.reply(Response{Ack: pending})
+			pending = 0
+		case <-time.After(10 * time.Second):
+			t.Fatalf("stdin stalled after %d bytes", got)
+		}
+	}
+	if got != len(in) {
+		t.Errorf("the guest got %d stdin bytes, want %d", got, len(in))
+	}
+	exec.reply(Response{Done: true})
+	if err := <-done; err != nil {
+		t.Error(err)
 	}
 }
 

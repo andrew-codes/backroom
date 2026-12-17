@@ -19,17 +19,6 @@ func terminalFile(w any) *os.File {
 	return f
 }
 
-// isDevNull reports whether f is the null device, which a script or a CI job
-// often hands a command as its stdin: there is nothing to forward.
-func isDevNull(f *os.File) bool {
-	fi, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	null, err := os.Stat(os.DevNull)
-	return err == nil && os.SameFile(fi, null)
-}
-
 // terminalSize reports the size of the first of files that is a terminal.
 func terminalSize(files ...*os.File) backend.TermSize {
 	for _, f := range files {

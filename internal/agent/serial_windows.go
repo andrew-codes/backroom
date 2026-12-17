@@ -30,7 +30,8 @@ import (
 // WriteFile on the same handle: a response is only written once the host sends
 // another request. A ping that wins the race against the next read still
 // answers, which made `up` look healthy, but an exec whose answer comes later
-// never returned.
+// never returned. The host's end of that pipe has the same need, so
+// hyperv.DialPipe opens it with OpenSerial too.
 func OpenSerial(path string) (io.ReadWriteCloser, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {

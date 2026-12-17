@@ -70,6 +70,19 @@ func (c Client) stdinSize() int {
 	return stdinChunk
 }
 
+// stdinWindow is how many stdin bytes may be sent and not yet acknowledged:
+// StdinWindow, or one chunk for a guest on a COM port. A COM port has no flow
+// control, and on a Linux guest on Hyper-V a second 2 KiB stdin frame sent
+// before the first was acknowledged was lost with everything after it, so the
+// command never saw the end of its input. One frame at a time is how put
+// already sends a file there.
+func (c Client) stdinWindow() int {
+	if c.Chunk > 0 {
+		return c.stdinSize()
+	}
+	return StdinWindow
+}
+
 // Ping succeeds once the guest agent answers.
 func (c Client) Ping(ctx context.Context) error {
 	resp, err := c.do(ctx, Request{Op: OpPing})
@@ -226,17 +239,18 @@ func writeAll(w io.Writer, p []byte) error {
 // stdinChunk is the most stdin bytes one frame carries.
 const stdinChunk = 32 * 1024
 
-// credit is the host's side of the stdin window: it lets the sender have at
-// most StdinWindow bytes outstanding, that is sent and not yet acknowledged.
+// credit is the sender's side of a window: it lets the sender have at most
+// size bytes outstanding, that is sent and not yet acknowledged.
 type credit struct {
 	mu     sync.Mutex
 	cond   *sync.Cond
+	size   int
 	used   int
 	closed bool
 }
 
-func newCredit() *credit {
-	c := &credit{}
+func newCredit(size int) *credit {
+	c := &credit{size: size}
 	c.cond = sync.NewCond(&c.mu)
 	return c
 }
@@ -246,7 +260,7 @@ func newCredit() *credit {
 func (c *credit) acquire(n int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for !c.closed && c.used > 0 && c.used+n > StdinWindow {
+	for !c.closed && c.used > 0 && c.used+n > c.size {
 		c.cond.Wait()
 	}
 	if c.closed {
@@ -326,7 +340,7 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 		}
 	}()
 
-	window := newCredit()
+	window := newCredit(c.stdinWindow())
 	defer window.close()
 	if req.Stdin {
 		go pumpStdin(sio.Stdin, c.stdinSize(), window, send)

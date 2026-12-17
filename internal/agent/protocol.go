@@ -66,7 +66,8 @@ const (
 
 // StdinWindow is how many stdin bytes the host may have sent that the agent has
 // not acknowledged yet. It bounds the agent's memory for a command that does
-// not read its stdin.
+// not read its stdin. A client with Chunk set, for a guest on a COM port, has
+// one chunk outstanding at most instead (Client.stdinWindow).
 const StdinWindow = 256 << 10
 
 // TunnelWindow is how many bytes the agent may have sent into a tunnel that the

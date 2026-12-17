@@ -15,18 +15,26 @@ import (
 // errPipeBusy is ERROR_PIPE_BUSY: every instance of the pipe has a client.
 const errPipeBusy syscall.Errno = 231
 
-var cancelIoEx = syscall.NewLazyDLL("kernel32.dll").NewProc("CancelIoEx")
-
 // DialPipe connects to the named pipe Hyper-V serves for a guest COM port. It
 // retries while the pipe is missing (the VM is still starting) or busy, until
 // ctx ends. With BACKROOM_DEBUG_AGENT set it traces each retry to stderr.
+//
+// The pipe is opened with agent.OpenSerial, the guest agent's own port: each
+// Read and Write is its own overlapped operation, so they run at the same time.
+// On a synchronous handle Windows holds the file object's lock for the whole of
+// a ReadFile, so the read an exec always has pending would hold back every
+// stdin, cancel and resize frame until the guest sent output, and a command
+// waiting for its input would never see it end (decision 0043 is the guest
+// side). An *os.File opened overlapped is no way around it: its Read and Write
+// share an offset field without a lock, which the race detector reports. Close
+// cancels a pending Read.
 func DialPipe(ctx context.Context, path string) (io.ReadWriteCloser, error) {
 	start := time.Now()
 	for attempt := 1; ; attempt++ {
-		f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // pipe name built from a validated vm name
+		p, err := agent.OpenSerial(path)
 		if err == nil {
 			agent.Debugf("pipe %s: opened after %d attempt(s) in %s", path, attempt, time.Since(start).Round(time.Millisecond))
-			return &pipeConn{f: f, path: path}, nil
+			return p, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errPipeBusy) {
 			agent.Debugf("pipe %s: open failed for good: %v", path, err)
@@ -42,22 +50,4 @@ func DialPipe(ctx context.Context, path string) (io.ReadWriteCloser, error) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-}
-
-// pipeConn is a pipe handle opened synchronously. A blocked Read only ends
-// when its I/O is cancelled, so Close cancels it first; plain os.File.Close
-// would wait for the read to return.
-type pipeConn struct {
-	f    *os.File
-	path string
-}
-
-func (p *pipeConn) Read(b []byte) (int, error)  { return p.f.Read(b) }
-func (p *pipeConn) Write(b []byte) (int, error) { return p.f.Write(b) }
-
-func (p *pipeConn) Close() error {
-	r, _, err := cancelIoEx.Call(p.f.Fd(), 0) // NULL overlapped: cancel all pending I/O
-	// ERROR_NOT_FOUND just means nothing was pending.
-	agent.Debugf("pipe %s: close, CancelIoEx cancelled=%t (%v)", p.path, r != 0, err)
-	return p.f.Close()
 }
