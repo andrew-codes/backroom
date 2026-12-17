@@ -2,6 +2,6 @@
 
 package wsl
 
-// MarkWelcomeSeen does nothing off Windows, where there is no WSL to open a
-// window.
-func MarkWelcomeSeen() error { return nil }
+// MarkWelcomeSeen is nil off Windows, where there is no WSL to open a window;
+// the wsl2 driver skips a nil one.
+var MarkWelcomeSeen func() error

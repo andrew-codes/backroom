@@ -16,8 +16,8 @@ const (
 // MarkWelcomeSeen sets WSL's first-use flag for the current user, so the next
 // import does not open WSL's welcome window on the host desktop. A successful
 // import leaves the flag at 1 either way, so the only difference it makes is
-// the window. A flag that is already set is left alone.
-func MarkWelcomeSeen() error { return markWelcomeSeen(registry.CURRENT_USER, userKey) }
+// the window. A flag that is already set is left alone. It is nil off Windows.
+var MarkWelcomeSeen = func() error { return markWelcomeSeen(registry.CURRENT_USER, userKey) }
 
 func markWelcomeSeen(root registry.Key, path string) error {
 	k, _, err := registry.CreateKey(root, path, registry.QUERY_VALUE|registry.SET_VALUE)
