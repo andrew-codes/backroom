@@ -28,7 +28,7 @@ image:
 
 A tag works too (`tag: "1.0"`), but a digest is exact and a tag can move. When both are set the digest wins. A registry on a port is written `localhost:5050/team/img`. A name without a host (`minimal`, `org/img`) is a local-store name, as before.
 
-`up` looks in the local store first. Only when the image is missing and the name has a registry host does it pull, verifying every chunk and the manifest digest, and then boots from the store. An image already in the store is never downloaded again, and nothing is checked against the registry once it is cached, so a pinned config works offline after the first pull.
+`up` looks in the local store first. Only when the image is missing and the name has a registry host does it pull, verifying every chunk and the manifest digest, and then boots from the store. An image already in the store is never downloaded again, and nothing is checked against the registry once it is cached, so a pinned config works offline after the first pull. `doctor --config` looks only in the local store, so run `backroom image pull <ref>` before it, or it reports the image as missing.
 
 `backroom doctor --config` looks in the same two places. For an image that is only in the registry it reads the manifest, which is a few small requests, checks it against the definition and the host, and leaves the disk where it is.
 

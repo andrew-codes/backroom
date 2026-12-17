@@ -5,7 +5,25 @@ order: 4
 
 # Images
 
-An image is what a VM boots from. It lives in a local image store on each machine, never in your repository. Your `backroom.yaml` only [references it](../concepts/config-versus-image.md) by name and tag or digest. This repository ships no images, but it does ship a script that builds a minimal one.
+An image is what a VM boots from. It lives in a local image store on each machine, never in your repository. Your `backroom.yaml` only [references it](../concepts/config-versus-image.md) by name and tag or digest. This repository ships no images, but it ships scripts that build the ones in the table below.
+
+## Which image each backend boots
+
+| Backend | Host | Boots | Build or get it |
+| --- | --- | --- | --- |
+| `vz` | Apple silicon Mac | a macOS guest, or an arm64 Linux bundle | [macOS guests](../backends/macos.md), [Disk-backed arm64 Linux](linux-arm64-disk.md) |
+| `qemu` | Linux or Windows amd64 | a Linux amd64 bundle, or Windows 11 amd64 | `sh images/minimal/build.sh`, [amd64 Linux disk](linux-amd64-disk.md), [Windows 11 amd64](windows-amd64.md) |
+| `qemu` | Apple silicon Mac | an arm64 Linux bundle, or Windows 11 ARM64 | [Disk-backed arm64 Linux](linux-arm64-disk.md), [Windows 11 ARM64](windows-arm64.md) |
+| `hyperv` | Windows | Windows 11 amd64 (`vhdx`) | [Windows 11 amd64](windows-amd64.md) |
+| `libvirt` | Linux | a kernel bundle, an amd64 Linux disk, or Windows 11 amd64 | [libvirt](../backends/libvirt.md), [amd64 Linux disk](linux-amd64-disk.md) |
+| `proxmox` | any, with a Proxmox host | an amd64 Linux disk, or Windows 11 amd64 | [Proxmox](../backends/proxmox.md) |
+| `firecracker` | Linux with KVM | a kernel bundle with an initramfs or a raw disk | `make firecracker-image`, [Firecracker](../backends/firecracker.md) |
+| `utm` | Apple silicon Mac | a Linux disk (`qcow2` or `raw`) that boots under UEFI | [UTM](../backends/utm.md) |
+| `virtualbox`, `vmware` | any, with the hypervisor installed | a disk in the hypervisor's format (`vdi`, `vmdk` or `vhd`), Linux or Windows | [VirtualBox](../backends/virtualbox.md), [VMware](../backends/vmware.md) |
+| `wsl2` | Windows | a Linux root file system (`rootfs`) | [WSL 2](../backends/wsl2.md) |
+| `container` | macOS | an OCI Linux image | [container](../backends/container.md) |
+
+The minimal bundle has a kernel and an initramfs and no disk, so only the backends that boot a kernel directly take it: `qemu`, `libvirt` and `firecracker`.
 
 ## The image bundle
 
@@ -91,4 +109,4 @@ A digest wins over a tag. `backroom up` fails with `not_found` if the image was 
 
 ## Where images are stored
 
-Under the state directory (`$BACKROOM_HOME`, else `~/.local/share/backroom` on Linux), in `images/`: extracted bundles in `blobs/<hex>/` and tag pointers in `refs/<name>/<tag>`. The digest is verified when you import, not on every use.
+Under the state directory (`$BACKROOM_HOME`, else `~/.local/share/backroom` on Linux, `~/Library/Application Support/backroom` on macOS and `%AppData%\backroom` on Windows), in `images/`: extracted bundles in `blobs/<hex>/` and tag pointers in `refs/<name>/<tag>`. The digest is verified when you import, not on every use.

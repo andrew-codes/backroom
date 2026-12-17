@@ -41,7 +41,7 @@ Backroom is a public repository. GitHub says self-hosted runners should almost n
 
 ## Enforced by CI
 
-The `runners` workflow runs `runners/tools/check_self_hosted_workflows.py` on every pull request. It fails when a workflow with any trigger other than `push`, `workflow_dispatch` or `schedule` has a job that:
+The `runners` workflow runs `runners/tools/check_self_hosted_workflows.py` on every pull request that changes a workflow, `runners/` or `docs/runners/`. It fails when a workflow with any trigger other than `push`, `workflow_dispatch` or `schedule` has a job that:
 
 - uses `self-hosted` or one of backroom's own runner labels in `runs-on`
 - uses a runner group in `runs-on`

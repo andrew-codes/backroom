@@ -7,7 +7,7 @@ order: 6
 
 ## Set up
 
-Install the Go version from `go.mod`, [golangci-lint](https://golangci-lint.run/) v2 and Node.js (for Markdown lint).
+Install the Go version from `go.mod`, [golangci-lint](https://golangci-lint.run/) v2, Node.js (for Markdown lint) and Python 3 (`make test` runs a script with it).
 
 ## Check your work
 
@@ -21,13 +21,13 @@ If you changed Go code, also run `make codeql` to see CodeQL results before CI d
 
 `make fmt-changed` rewrites only the Go files your branch changed with the configured formatters (gofmt and goimports); `make fmt-check-changed` prints the diff and fails instead. `make lint-changed`, `make vet-changed`, `make test-changed` and `make codeql-changed` run the same checks on only the packages and files your branch changed, and skip when no Go changed. The repo's `.no-mistakes.yaml` uses them for the [no-mistakes](https://github.com/kunchenguid/no-mistakes) pipeline.
 
-`make e2e` builds the minimal guest image and boots a real VM through the CLI. It needs Linux with QEMU, `apt-get` and `cpio` (see [Images](../images/index.md)), and uses KVM when `/dev/kvm` is usable. Plain `make test` skips that test when the image or QEMU is missing.
+`make e2e` builds the minimal guest image and boots a real VM through the CLI. It needs Linux with QEMU, `apt-get`, `cpio` and `zstd` (see [Images](../images/index.md)), and uses KVM when `/dev/kvm` is usable. Plain `make test` skips that test when the image or QEMU is missing.
 
 `make cover` runs the tests with the race detector and writes `coverage.out`. `make vuln` runs govulncheck. `make build-all` proves the binary cross-compiles. Run `make help` for the list.
 
 ## Pull requests
 
-Open pull requests against `main`. CI runs lint as Linux, macOS and Windows, static analysis, tests on Linux, macOS and Windows, the Linux end-to-end VM test, Markdown lint and cross-compilation. CodeQL for Go runs as its own workflow on pull requests, pushes to `main` and weekly. Coverage is reported to Codecov.
+Open pull requests against `main`. CI runs lint as Linux, macOS and Windows, static analysis, tests on Linux, macOS and Windows, the Linux end-to-end VM test, Markdown lint and cross-compilation. CodeQL for Go runs as its own workflow on pull requests, pushes to `main` and weekly. Coverage is reported to Codecov. Two more workflows run only when matching paths change: `hyperv` boots a real Hyper-V guest, and `runners` checks the self-hosted runner policy. Commits must be signed and review threads resolved before merge.
 
 ## Releases
 
@@ -40,7 +40,7 @@ Human docs live in this `docs/` tree. See the [docs layout note](../README.md) f
 ## Maintainers: one-time setup
 
 - Add a `CODECOV_TOKEN` repository secret and enable the repository in Codecov. Until then the coverage upload is skipped without failing CI.
-- Recommended required status checks on `main`: `lint`, `static analysis`, `test (ubuntu-latest)`, `test (macos-latest)`, `test (windows-latest)`, `markdown lint`, `cross-compile` and `analyze (go)`.
+- Recommended required status checks on `main`: `lint`, `static analysis`, `test (ubuntu-latest)`, `test (macos-latest)`, `test (windows-latest)`, `markdown lint`, `cross-compile` and `analyze (go)` and `e2e (linux qemu)`. The list is a recommendation; the ruleset on `main` itself requires signed commits and resolved review threads.
 
 ## License
 

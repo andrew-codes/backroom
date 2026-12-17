@@ -93,15 +93,15 @@ error:
 | `ls`, `list` | works on Linux | List VMs |
 | `exec <name> -- <cmd...>` | works on Linux | Run a command in a VM |
 | `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
-| `screenshot <name>` | works on Linux and `libvirt`; `container` and `wsl2` have no display and return `not_supported` | Capture the guest display as a PNG |
-| `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz`, `hyperv` and `libvirt`; keys and text only on `virtualbox`; keys, text and click on `utm` (no move); `container`, `wsl2` and `vmware` return `not_supported` | Send keyboard and mouse input to the guest display |
-| `cp <src> <dst>` | works with the `qemu`, `hyperv`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` backends | Copy files between host and VM |
-| `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Save, list and delete disk snapshots of a VM |
+| `screenshot <name>` | works on `qemu`, `vz`, `hyperv`, `virtualbox`, `utm`, `proxmox` and `libvirt`; `container`, `firecracker`, `wsl2` and `vmware` return `not_supported` | Capture the guest display as a PNG |
+| `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz`, `hyperv`, `proxmox` and `libvirt`; keys and text only on `virtualbox`; keys, text and click on `utm` (no move); `container`, `firecracker`, `wsl2` and `vmware` return `not_supported` | Send keyboard and mouse input to the guest display |
+| `cp <src> <dst>` | works with the `qemu`, `hyperv`, `container`, `firecracker`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` backends; `vz` has no `cp` and exits 2 with `not_implemented` | Copy files between host and VM |
+| `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz`, `firecracker`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Save, list and delete disk snapshots of a VM |
 | `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Return a VM's disk to a snapshot |
 | `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` (a full copy on `wsl2`) | Create a VM from a copy-on-write copy of another |
 | `reap` | works with `proxmox` and `libvirt`; removes same-named Proxmox guests by vmid | Delete guests leaked on a remote hypervisor |
 
-Commands marked stub validate their arguments and then return exit code 2.
+Exit code 2 (`not_implemented`) is left for a `vz` `cp`, a plain-name `image pull` off macOS, `reap` with no remote backend, and `pause` on drivers without it.
 
 `name` defaults to the `name` in the definition file for `down` and `status`. VM states are `created`, `running`, `paused`, `saved` and `stopped`.
 
@@ -123,14 +123,14 @@ With `--keep` the VM is not deleted: a running or paused VM is saved to disk lik
 
 ### pause and resume
 
-```sh
+```text
 backroom pause [--save] [name]
 backroom resume [name]
 ```
 
 `pause` freezes a running VM: its CPUs stop and its memory stays where it is, so `resume` continues exactly where the guest left off, with every process still running. Nothing is written to disk and nothing survives `down`, a host reboot or the VM's process dying. Both print the resulting status, `demo: paused` or `demo: running`, and both are safe to repeat. `name` defaults to the definition file's.
 
-A paused VM is still a live VM: it keeps its memory and its name. `exec`, `run`, `cp`, `input` and `up` refuse it with the `paused` error and tell you to `resume`. `status` and `ls` show `paused`, `down` removes it, and `snapshot`, `restore` and `branch` refuse it like a running one (they need a stopped VM). `screenshot` still works on `qemu` and returns the last frame. The guest's clock does not advance while paused, so it runs behind real time after `resume` until the guest corrects it.
+A paused VM is still a live VM: it keeps its memory and its name. `exec`, `cp`, `input` and `up` refuse it with the `paused` error and tell you to `resume`. `status` and `ls` show `paused`, `down` removes it, and `snapshot`, `restore` and `branch` refuse it like a running one (they need a stopped VM). `screenshot` still works on `qemu` and returns the last frame. The guest's clock does not advance while paused, so it runs behind real time after `resume` until the guest corrects it.
 
 A VM that is not running (`created` or `stopped`) cannot be paused. The drivers use QMP `stop` and `cont` (`qemu`), the Virtualization framework's pause and resume (`vz`), the Firecracker API (`firecracker`) and `Suspend-VM` and `Resume-VM` (`hyperv`). The `container` and `utm` backends cannot freeze a guest and return `not_supported`.
 
@@ -195,7 +195,9 @@ backroom doctor --config backroom.yaml
 Checks every backend this OS offers and says whether it is ready, with the reason and the exact fix for anything missing. It only reads the host and changes nothing, so run it first on a new machine or in a script before `up`.
 
 - Linux: `qemu` (the `qemu-system` binary for the host architecture, `qemu-img`, access to `/dev/kvm`; optional `swtpm`, and on an x86-64 host the OVMF firmware, for Windows 11 guests).
+- Linux: `firecracker` (see [Firecracker microVMs](../backends/firecracker.md)).
 - macOS: `vz` (Apple silicon, macOS 13 or newer, `backroom-vzhost` next to `backroom` and signed with the `com.apple.security.virtualization` entitlement, Rosetta) and `qemu` (`qemu-system-aarch64`, `qemu-img`) and `utm` (`osascript` and UTM 5 or newer).
+- macOS: `container` (Apple's `container` tool).
 - Windows: `hyperv` (Windows PowerShell, the Hyper-V service, Administrator or Hyper-V Administrators rights) and `wsl2` (`wsl.exe` and a working WSL 2).
 - Every OS also lists `virtualbox` (`VBoxManage`) and `vmware` (`vmrun`) as optional fallbacks that are never the default. They are ready when their tool is found.
 - Any OS: `proxmox` and `libvirt`, listed only when their `BACKROOM_PROXMOX_*` or `BACKROOM_LIBVIRT_*` settings (or `BACKROOM_REMOTE_CREDENTIALS`) are present. Doctor reads the settings, asks the hypervisor over the network (reachable, credentials accepted, certificate verified) and warns about leaked guests past their TTL. `doctor --config` checks the backend a definition names even when nothing is configured, and says which variables to set. See [Proxmox](../backends/proxmox.md) and [libvirt](../backends/libvirt.md).
@@ -280,7 +282,7 @@ Without `--file`, the PNG bytes go to stdout. With `--output toon` or `--output 
 
 ### snapshot, restore and branch
 
-```sh
+```text
 backroom snapshot create <snapshot> [vm] [--stop]
 backroom snapshot ls [vm]
 backroom snapshot rm <snapshot> [vm]

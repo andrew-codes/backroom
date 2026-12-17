@@ -10,10 +10,10 @@ The `proxmox` backend runs guests on a Proxmox VE host or cluster node through i
 ## Requirements
 
 - Proxmox VE 8.3 or newer (it creates disks with `import-from` an OVA, which 8.3 introduced), reachable over https from the machine that runs backroom.
-- An API token whose effective permissions cover what backroom calls. With privilege separation on (the default), a token gets the intersection of its own permissions and its user's, so grant both. On `/` (or on `/nodes/<node>`, `/vms` and each storage) that is `Sys.Audit`, `VM.Audit`, `VM.Allocate`, `VM.Clone`, `VM.Config.Disk`, `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Network`, `VM.Config.Options`, `VM.Config.HWType`, `VM.PowerMgmt`, `VM.Console`, `VM.Snapshot`, `VM.Snapshot.Rollback`, `Datastore.Audit`, `Datastore.AllocateSpace` and `Datastore.AllocateTemplate`. The built-in roles `PVEVMAdmin` and `PVEDatastoreAdmin` together cover all of them. Create the token in the web UI under Datacenter, Permissions, API Tokens, then add the permissions under Permissions for both the user and the token.
+- An API token whose effective permissions cover what backroom calls. With privilege separation on (the default), a token gets the intersection of its own permissions and its user's, so grant both. On `/` (or on `/nodes/<node>`, `/vms` and each storage) that is `Sys.Audit`, `VM.Audit`, `VM.Allocate`, `VM.Clone`, `VM.Config.Disk`, `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Network`, `VM.Config.Options`, `VM.Config.HWType`, `VM.PowerMgmt`, `VM.Console`, `VM.Snapshot`, `VM.Snapshot.Rollback`, `Datastore.Audit`, `Datastore.AllocateSpace` and `Datastore.AllocateTemplate`, and `SDN.Use` on the bridge's zone (`/sdn/zones/localnetwork/<bridge>`, or `/sdn/zones/localnetwork`), which Proxmox VE 8.0 and newer need to give a guest a network card. The built-in roles `PVEVMAdmin`, `PVEDatastoreAdmin`, `PVEAuditor` (for `Sys.Audit`) and `PVESDNUser` (for `SDN.Use`) together cover all of them. Create the token in the web UI under Datacenter, Permissions, API Tokens, then add the permissions under Permissions for both the user and the token.
 - A file storage with the `import` content type (default `local`: Datacenter, Storage, edit, Content) for the uploaded base disk, and a storage for the guest disks (for example `local-lvm`).
 - The same file storage, or another one named by `BACKROOM_PROXMOX_IMPORT_WORKING_STORAGE`, must also allow the `Disk image` content type: Proxmox unpacks the disk there before it copies it to the guest storage. `local` does not allow it by default; enable it under Datacenter, Storage, edit, Content. See [how the disk reaches Proxmox](#how-the-disk-reaches-proxmox).
-- A node whose `termproxy` accepts an API token. backroom reaches the guest agent through the serial console (`termproxy`), and `termproxy` checks the login it is sent with a call to `/access/ticket`, which on older nodes accepts a user but not a token id: the node task log then ends in `authentication request failed` and `up` never gets an answer from the guest. Only a node whose `pve-xtermjs` has the `/access/vncticket` endpoint (added in November 2025) accepts a token. Proxmox VE 8.2 and other older releases do not. `backroom doctor --config` and `up` ask the node for that endpoint and refuse before uploading the disk when it is missing. There is no other route to the serial port through the API, and backroom never takes a password, so the fix is to update the node's `pve-xtermjs` and `pve-manager` packages.
+- A node whose `termproxy` accepts an API token. backroom reaches the guest agent through the serial console (`termproxy`), and `termproxy` checks the login it is sent with a call to `/access/ticket`, which on older nodes accepts a user but not a token id: the node task log then ends in `authentication request failed` and `up` never gets an answer from the guest. Only a node whose `pve-xtermjs` has the `/access/vncticket` endpoint (added in November 2025) accepts a token. Proxmox VE 8.2 and other older releases do not. `up` asks the node for that endpoint for every guest and refuses before uploading the disk when it is missing. `backroom doctor --config` asks only for a Windows guest, so for a Linux guest on a node that refuses tokens it passes and `up` then fails (BACK-68). There is no other route to the serial port through the API, and backroom never takes a password, so the fix is to update the node's `pve-xtermjs` and `pve-manager` packages.
 - A bootable amd64 disk image bundle (`disk_format` qcow2 or raw). A Linux guest runs the backroom agent on its first serial port (`ttyS0`) and boots with SeaBIOS, or UEFI when `BACKROOM_PROXMOX_BIOS=ovmf`; `make linux-amd64-disk-image` builds one, see [Bootable amd64 Linux disk image](../images/linux-amd64-disk.md). A Windows 11 guest runs it on COM1, see [Windows guests](#windows-guests). A kernel-only bundle such as `minimal` cannot run here, see [Kernel-only images](#kernel-only-images).
 
 ## Settings
@@ -22,7 +22,7 @@ All settings come from the environment, or from the `proxmox:` section of a YAML
 
 | Variable | File key | Meaning |
 | --- | --- | --- |
-| `BACKROOM_PROXMOX_URL` | `url` | `https://pve.lab:8006`, required |
+| `BACKROOM_PROXMOX_URL` | `url` | `https://pve.example.com:8006`, required |
 | `BACKROOM_PROXMOX_TOKEN_ID` | `token_id` | `user@realm!tokenname`, required |
 | `BACKROOM_PROXMOX_TOKEN_SECRET` | `token_secret` | the token's secret, required (or `..._SECRET_FILE`) |
 | `BACKROOM_PROXMOX_NODE` | `node` | node that runs the guests, required |
@@ -41,7 +41,7 @@ All settings come from the environment, or from the `proxmox:` section of a YAML
 
 ## How the disk reaches Proxmox
 
-Proxmox VE 8.3 accepts exactly one file type for an import upload: `.ova`. That is the rule in its source (`UPLOAD_IMPORT_EXT_RE_1` in `pve-storage`), and it applies to both the upload API and `download-url`. A bare `.qcow2` or `.raw` is refused with `HTTP 400 invalid filename or wrong extension`, whatever the token's privileges. So backroom wraps the guest disk in an OVA: a tar archive with a small `.ovf` descriptor and the disk, streamed straight from the image with no temporary copy, and uploaded with an API token alone. Nothing needs SSH, a root password, or a route from the node back to your machine.
+The first Proxmox VE 8.3 packages accepted exactly one file type for an import upload: `.ova`. That is the rule in its source (`UPLOAD_IMPORT_EXT_RE_1` in `pve-storage`), and it applies to both the upload API and `download-url`. On those packages a bare `.qcow2` or `.raw` is refused with `HTTP 400 invalid filename or wrong extension`, whatever the token's privileges. libpve-storage-perl 8.3.6 (April 2025) and later also accept them, but backroom keeps the OVA because it works on every 8.3 and later node. So backroom wraps the guest disk in an OVA: a tar archive with a small `.ovf` descriptor and the disk, streamed straight from the image with no temporary copy, and uploaded with an API token alone. Nothing needs SSH, a root password, or a route from the node back to your machine.
 
 The guest is then created with `import-from=<storage>:import/backroom-<digest>.ova/backroom-<digest>.qcow2`. For a disk inside an OVA, Proxmox first extracts it into the import working storage (a regular file there, so that storage must be file based and allow `Disk image` content), then converts it onto the guest storage and deletes the extracted file. Plan for room for one extra copy of the disk, for the length of `up`. `backroom doctor` checks both storages.
 
@@ -54,13 +54,13 @@ To see the rules on your own node: `grep -n 'UPLOAD_IMPORT_EXT_RE_1\|OVA_CONTENT
 The server certificate is verified against the system roots by default. A fresh Proxmox has a self-signed certificate, so pick one of:
 
 - `BACKROOM_PROXMOX_CA_FILE=/path/ca.pem` to trust your own CA.
-- `BACKROOM_PROXMOX_FINGERPRINT=AA:BB:...` to pin the certificate (the SHA-256 fingerprint shown in Datacenter, Nodes, Certificates). The connection fails if the server presents any other.
+- `BACKROOM_PROXMOX_FINGERPRINT=AA:BB:...` to pin the certificate (the SHA-256 fingerprint shown under the node: select the node, then System, Certificates). The connection fails if the server presents any other.
 - `BACKROOM_PROXMOX_INSECURE=1` to skip verification. Anyone on the path can then read the API token, `doctor` warns, and plain `http` is refused unless this is set.
 
 ## How it works
 
 - `up` uploads the image's base disk to the import storage once, wrapped in an OVA (named after the disk's digest, so the next `up` from the same image uploads nothing), creates a VM with a `scsi0` disk imported from it and grown to `resources.disk`, a virtio NIC on the bridge (none with `network.mode: none`) and `serial0` as a socket. VM ids come from the cluster's next free id.
-- The guest agent protocol runs on the guest's first serial port. backroom opens it through the API: a `termproxy` ticket for `serial0` and a websocket to `vncwebsocket`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput (about 100 KB/s). Each request opens one connection, or all of them share one while the guest has [forwarded ports](#forwarding-ports).
+- The guest agent protocol runs on the guest's first serial port. backroom opens it through the API: a `termproxy` ticket for `serial0` and a websocket to `vncwebsocket`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput: on an Ubuntu KVM host about 10 KB/s into an amd64 Linux guest and 17 KB/s out, depending on the host (the slow direction is tracked in BACK-9). Each request opens one connection, or all of them share one while the guest has [forwarded ports](#forwarding-ports).
 - Each guest carries tags with its owner and expiry (`backroom`, `bk-owner-...`, `bk-expires-...`). `ls`, `status`, `exec` and the other commands see only the guests of your owner. See [reaping leaked guests](#reaping-leaked-guests).
 - Proxmox publishes a new VM's name and status to the cluster resource list only when the node's statistics daemon next runs (about ten seconds), while its tags are there at once; backroom reads the name from the VM's own config until then, so a guest it just made is found by name immediately.
 - Proxmox allows two guests with one name, which two simultaneous creates of the same name can produce. backroom then refuses to act on that name rather than guess, with one exception: `backroom reap` lists each of the guests by vmid and deletes the expired ones by vmid, so a same-named pair that outlived its TTL is cleaned up. A pair that has not expired is left for `--owner <name> --all` or for you to remove.
@@ -99,7 +99,7 @@ A bundle with `"os": "windows"` and `"arch": "amd64"` boots as a Windows 11 gues
 | `net0` | `e1000e` (default) or `virtio`, on the bridge | `BACKROOM_PROXMOX_WINDOWS_NIC` |
 | `serial0` | `socket` | Windows sees it as COM1; the agent listens there and backroom reaches it through the API like a Linux guest's `ttyS0` |
 
-- `exec`, `cp`, `copy` mounts and `provision` (`powershell`, the default, or `cmd`) work as on a Linux guest. `up` waits 10 minutes by default for a Windows guest to boot and start the agent; change it with `BACKROOM_BOOT_TIMEOUT`.
+- `exec`, `cp`, `copy` mounts and `provision` (`powershell`, the default, or `cmd`) work as on a Linux guest. `up` waits 10 minutes by default for a Windows guest to boot and start the agent; change it with `BACKROOM_BOOT_TIMEOUT`. Known limit: `cp` into a Windows guest over COM1 is reliable only for small files. A 1 KB file passed, and 64 KB and up hung or arrived short (BACK-11); the same applies to `mode: copy` mounts.
 - `snapshot`, `restore` and `branch` carry the EFI and TPM disks with the VM. A snapshot of a VM with a TPM needs a storage that can snapshot it (LVM-thin, ZFS, Ceph, or a directory storage with qcow2); if Proxmox refuses, the error says which storage.
 - `screenshot` and `input` work as for Linux guests.
 - `backroom doctor --config backroom.yaml` asks the node whether it offers the `q35` machine type and whether its console accepts an API token, and tells you if the image or the settings cannot work.
@@ -125,7 +125,7 @@ A killed job can leave a guest on shared hardware. Every guest has a TTL; `backr
 These run a real guest on a real node. They create a VM named `bkv-<pid>-<time>`, tagged with your owner, and remove it at the end, or on failure. Run them from a machine with this repository and a built `bin/backroom` (`make build`).
 
 ```sh
-export BACKROOM_PROXMOX_URL=https://pve.lab:8006
+export BACKROOM_PROXMOX_URL=https://pve.example.com:8006
 export BACKROOM_PROXMOX_TOKEN_ID='backroom@pve!ci'
 export BACKROOM_PROXMOX_TOKEN_SECRET_FILE=$HOME/.config/backroom/pve-token
 export BACKROOM_PROXMOX_NODE=pve1 BACKROOM_PROXMOX_STORAGE=local-lvm
@@ -145,7 +145,7 @@ The script runs `doctor --config`, `up`, `exec` (`ver`, PowerShell, exit code, s
 ## Try it
 
 ```sh
-export BACKROOM_PROXMOX_URL=https://pve.lab:8006
+export BACKROOM_PROXMOX_URL=https://pve.example.com:8006
 export BACKROOM_PROXMOX_TOKEN_ID='backroom@pve!ci'
 export BACKROOM_PROXMOX_TOKEN_SECRET_FILE=$HOME/.config/backroom/pve-token
 export BACKROOM_PROXMOX_NODE=pve1 BACKROOM_PROXMOX_STORAGE=local-lvm
@@ -217,7 +217,13 @@ backroom remote debug: relay answered the login with 2 bytes "OK"
 backroom remote debug: dropped the console banner "starting serial terminal on interface serial0"
 ```
 
-- Nothing after the login line, or `read ended: ... EOF`: the node's `termproxy` refused the ticket or `qm terminal` could not start. The error then carries the last lines of the node's task log of that termproxy (also under Datacenter > Tasks, "VNC Proxy"). The VM must be running, `serial0` must be `socket`, and the token needs `VM.Console` on `/vms/<vmid>`.
+- Nothing after the login line, or `read ended: ... EOF`: the node's `termproxy` refused the ticket or `qm terminal` could not start. The error then carries the last lines of the node's task log of that termproxy (also in the task list, as "VM/CT `<vmid>` - Console"). The VM must be running, `serial0` must be `socket`, and the token needs `VM.Console` on `/vms/<vmid>`.
 - A `101` in `/var/log/pveproxy/access.log` only says pveproxy accepted the websocket; it answers before termproxy has read anything.
 - The relay opens one connection at a time to the serial socket. A second client (the web console's xterm.js, another `backroom` command, `qm terminal`) holds the first back until it leaves.
 - If the login and the banner are fine and the guest still does not answer, the guest is not listening on its first serial port: boot it and read what it prints on the VM's console in the web UI.
+
+## Known limits
+
+- `cp` is slow on amd64 Linux guests: about 10 KB/s into a guest under KVM (BACK-9).
+- `cp` into a Windows guest over COM1 loses data above about 3 KB (BACK-11).
+- `doctor --config` does not run the console check for a Linux guest, so it can pass a definition that `up` then refuses (BACK-68).

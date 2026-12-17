@@ -60,4 +60,4 @@ backroom down
 
 `images/linux-amd64-disk/verify-remote.sh <proxmox|libvirt> <bundle>` runs the whole path through the real CLI and checks each step; the Proxmox and libvirt pages show how to run it.
 
-On the local `qemu` driver, `backend: qemu` runs the same image. On a Mac there is no x86 acceleration, so it boots under software emulation and takes a few minutes; `make e2e-amd64-disk` does that and checks the root device, the console, the root growth, and snapshot, restore and branch.
+On the local `qemu` driver, `backend: qemu` runs the same image. On an Apple silicon Mac there is no x86 acceleration, so it boots under software emulation and takes a few minutes; `make e2e-amd64-disk` does that and checks the root device, the console, the root growth, and snapshot, restore and branch.

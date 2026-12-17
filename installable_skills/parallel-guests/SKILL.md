@@ -15,7 +15,7 @@ Three patterns, from simplest to most flexible. The repo's disk-backed image (`m
 | macOS (Apple silicon) | macOS | `vz` | at most two macOS guests at once (Apple's limit) |
 | macOS (Apple silicon) | arm64 Linux, Windows 11 ARM64 | `qemu` | each VM is its own process |
 | macOS 26 (Apple silicon) | Linux from an OCI image | `container` | one lightweight VM per container. Not run live for this guide |
-| Linux | amd64, arm64 Linux, Windows 11 amd64 | `qemu` | KVM when `/dev/kvm` is readable, else slow software emulation |
+| Linux | amd64, arm64 Linux, Windows 11 amd64 | `qemu` | KVM when `/dev/kvm` is readable and writable, else slow software emulation |
 | Linux with KVM | Linux of the host's architecture | `firecracker` | one microVM process per guest and a tap and /30 subnet each, so guests run side by side; headless. Project docs only, not run live here |
 | Windows | Windows, Linux x86-64 | `hyperv` | needs an elevated session. Not run live for this guide |
 | Windows | Linux | `wsl2` | guests share one VM and kernel; a snapshot or branch is a full copy. Not run live for this guide |
@@ -93,7 +93,7 @@ Rules: names are unique across the state directory, host `ports` must not overla
 backroom --output toon ls
 ```
 
-prints `{"vms": [{"vm": {"id", "name"}, "state": "created|running|stopped"}]}`. `ls` finds the VMs of every backend.
+prints `{"vms": [{"vm": {"id", "name"}, "state": "created|running|stopped|paused|saved|unknown"}]}`. `ls` finds the VMs of every backend.
 
 ## Always clean up
 

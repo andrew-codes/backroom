@@ -5,7 +5,7 @@ order: 1
 
 # macOS guests (Apple Virtualization)
 
-The macOS backend runs macOS guests on Apple silicon with Apple's Virtualization framework. A guest runs headless: no window, no Dock icon, and the host keeps its focus. `up`, `status`, `ls`, `exec`, `screenshot` and `down` work against it.
+The macOS backend runs macOS guests on Apple silicon with Apple's Virtualization framework. A guest runs headless: no window, no Dock icon, and the host keeps its focus. `up`, `status`, `ls`, `exec`, `screenshot`, `input`, `pause`, `resume`, `snapshot`, `restore`, `branch` and `down` work against it. `cp` does not: it exits 2 with `not_implemented`.
 
 Linux guests use the same backend; see [Linux guests on a Mac](linux-on-macos.md).
 
@@ -39,8 +39,10 @@ All steps run on the Mac. The base image is built once and reused by every VM.
 
 2. **Finish Setup Assistant and install the agent.** This step needs you, because Apple requires a person to accept the macOS license and create the first account.
 
+    Run it from a clone of this repository at the release tag you installed, with `BACKROOM_BIN_DIR` set to the folder that holds `backroom`:
+
     ```sh
-    scripts/vz/prepare-image.sh macos:latest
+    BACKROOM_BIN_DIR="$PWD/bin" scripts/vz/prepare-image.sh macos:latest
     ```
 
     A window opens with the guest. Click through Setup Assistant, create a user (the examples use `admin` with password `admin`; pick your own for anything shared), and skip the Apple Account and other optional steps. Then open Terminal in the guest and run:

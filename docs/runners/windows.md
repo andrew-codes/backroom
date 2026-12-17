@@ -22,7 +22,7 @@ This covers Linux guests only. Windows guests are tested by hand on a Windows ma
 
 Nothing here is needed while the hosted job works. A self-hosted job must follow [security.md](security.md), so it may not run on pull requests.
 
-This option is **Phase 0**. It answers one question before anything else is built: **does Hyper-V actually work nested inside a Proxmox VM on an AMD Ryzen 9 9950X host?** There is no verified recipe for that CPU with PVE 9.3 and Windows Hyper-V, and Microsoft does not support Hyper-V on non-Microsoft hypervisors. So the plan is:
+This option is **Phase 0**. It answers one question before anything else is built: **does Hyper-V actually work nested inside a Proxmox VM on an AMD Ryzen host?** There is no verified recipe for that CPU with PVE 9.3 and Windows Hyper-V, and Microsoft does not support Hyper-V on non-Microsoft hypervisors. So the plan is:
 
 1. Build a Windows Server template with Packer (this repo defines it).
 2. Run the probe inside one long-lived VM cloned from it, including a long soak.
@@ -60,7 +60,7 @@ If nested is off, the standard change from the [Proxmox wiki](https://pve.proxmo
 
 If Windows 10 or newer guests blue screen at boot, the same wiki says to add `options kvm ignore_msrs=1`.
 
-Your home-ops notes say host changes go through the `apps/pve` Ansible playbook, not by hand. Make this change there if it turns out to be needed.
+Host changes go through the host's configuration playbook, not by hand. Make this change there if it turns out to be needed.
 
 Be aware that nested virtualization blocks live migration for the VM, and the wiki calls it unsuitable for production. That is fine for a single-host CI lab.
 
@@ -70,7 +70,7 @@ Packer needs a Proxmox API token, ideally for a dedicated user limited to a pool
 
 ### Storage and network
 
-- Both ISOs (Windows Server and the [virtio-win ISO](https://pve.proxmox.com/wiki/Windows_VirtIO_Drivers)) must already be on Proxmox storage. Packer references them by volume ID such as `nas-iso:iso/virtio-win.iso`.
+- Both ISOs (Windows Server and the [virtio-win ISO](https://pve.proxmox.com/wiki/Windows_VirtIO_Drivers)) must already be on Proxmox storage. Packer references them by volume ID such as `<storage>:iso/virtio-win.iso`.
 - `iso_storage_pool` must allow ISO content. Packer uploads a small answer-file ISO there. It contains the temporary build password, so after each build check that the storage no longer holds a `BKANSWER` ISO and delete it if it does.
 - The VM bridge needs DHCP and outbound internet. The build downloads Git, Go and the runner from GitHub and go.dev.
 - The machine running Packer must reach the VM on TCP 5985 (WinRM). Packer finds the VM's IP through the QEMU guest agent.
@@ -99,7 +99,7 @@ Leave VBS and Memory Integrity off. Only the Hyper-V role is installed.
 Forum reports from AMD hosts describe VMs that freeze after minutes to hours with Hyper-V enabled. If the probe or the soak fails, try these on a clone, one at a time, and re-run the probe after each:
 
 1. `cpu: host` (the default, already tried)
-2. A named AMD model that matches the host generation (the Ryzen 9 9950X is Zen 5, so pick the newest model your node lists). List what your node supports with `pvesh get /nodes/<node>/capabilities/qemu/cpu`.
+2. A named AMD model that matches the host generation (match the host CPU's generation, and pick the newest model your node lists). List what your node supports with `pvesh get /nodes/<node>/capabilities/qemu/cpu`.
 3. `qm set <vmid> --args '-cpu host,+svm,hv_passthrough'` or similar.
 
 Do not use `hv-evmcs`, it is Intel only. If freezes continue, check the host BIOS C-state settings. Record which setting you used with the probe's JSON output so the result is reproducible.
@@ -115,7 +115,7 @@ Set these as `PKR_VAR_<name>` environment variables, or in `runners/windows/pack
 | Variable | Notes |
 |---|---|
 | `proxmox_url`, `proxmox_username`, `proxmox_token`, `proxmox_node` | Proxmox API access. `proxmox_username` is the token ID such as `packer@pve!backroom`. |
-| `proxmox_insecure_tls` | `true` only for a self-signed homelab certificate |
+| `proxmox_insecure_tls` | `true` only for a self-signed certificate |
 | `vm_storage_pool`, `iso_storage_pool`, `network_bridge` | Where the VM, the answer ISO and the NIC go |
 | `windows_iso_file`, `virtio_iso_file` | Volume IDs of the ISOs already on Proxmox |
 | `windows_iso_checksum`, `virtio_iso_checksum` | `sha256:<hex>`, recommended |

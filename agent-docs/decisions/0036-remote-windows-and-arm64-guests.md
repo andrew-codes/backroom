@@ -2,6 +2,8 @@
 
 Status: accepted (captain intent for issue 93). Extends 0033; does not reopen it. Closes the guest part of issue 93 for Windows on Proxmox and libvirt and for arm64 on libvirt. Nothing here was booted on a real Proxmox or Windows host: see Verification.
 
+The qemu refusal of amd64 Windows in the Decisions below is replaced by [decision 0047](0047-qemu-runs-windows-amd64.md).
+
 ## Decisions
 
 - Manifest: `os: windows` images may now be `amd64` as well as `arm64`. amd64 Windows runs on `proxmox`, `libvirt` and (already) `hyperv`, `virtualbox`, `vmware`; the `qemu` driver refuses it with `ErrNotSupported` because its amd64 machine has no UEFI or TPM. arm64 Windows still runs on `qemu` on a Mac.

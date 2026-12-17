@@ -36,7 +36,7 @@ The VM's state is `saved`. It has no process and holds no host memory, only the 
 | `resume [name]`, `up [name]` | Start it again from the saved state, after checking that it still matches (below). They wait for the guest agent like any start. |
 | `up --fresh [name]` | Discard the saved memory and boot the VM from its disk. Like every stop in backroom this is a power cut for the guest, which does not get to flush, so run `sync` in it before `pause --save` when you may want to boot its disk afterwards. |
 | `status`, `ls` | Show `saved`. |
-| `exec`, `run`, `cp`, `input`, `screenshot`, `pause` | Fail with the `saved` error (exit 1), which names `backroom resume`. |
+| `exec`, `cp`, `input`, `screenshot`, `pause` | Fail with the `saved` error (exit 1), which names `backroom resume`. |
 | `snapshot`, `restore`, `branch` | Fail with the `saved` error, since they change the disk the memory belongs to. Pass `--stop` to discard the memory first. |
 | `down` | Deletes the VM and its saved state. |
 | `down --keep` | Leaves it as it is (see below). |
@@ -80,8 +80,8 @@ error: saved state does not match the vm: "demo": disk.qcow2 changed since it wa
 | The machine settings (CPUs, memory, devices, display, switch) differ, or QEMU was upgraded | `saved_stale` |
 | A `snapshot`, `restore` or `branch` was tried | refused with `saved`; nothing changed |
 | `backroom.yaml` was edited | nothing: a definition is read when the VM is created, so an existing VM is unaffected. Remake the VM with `down` and `up`, which also deletes its saved state |
-| The state file or its manifest is missing, damaged or from another driver | `saved_stale` |
-| A state left by a save that was interrupted | ignored and removed; the VM boots from its disk |
+| The state file is missing, or its manifest is damaged or from another driver | `saved_stale` (`hyperv`) |
+| A state left by a save that was interrupted, or a missing manifest (`vz` and `qemu`) | ignored and removed; the VM boots from its disk |
 
 On `vz`, a state that the macOS framework itself refuses to restore (another macOS version) fails the start with the framework's error and keeps the state. On `hyperv`, a `Saved` VM that backroom did not save (`Save-VM` by hand, or Hyper-V Manager) is refused the same way, since backroom cannot tell its disk is unchanged.
 
@@ -110,7 +110,8 @@ Once a state is restored it is spent: the manifest is removed before the guest r
 | macOS 27, Apple silicon, QEMU 11.1.3 with `hvf` | arm64 Linux image on `qemu` | The same, plus a 9p share mounted in the guest made the save fail cleanly while the guest kept running |
 | macOS 27, Apple silicon, QEMU with `hvf` | Windows 11 ARM64 image on `qemu` (no TPM under `hvf`) | Live, 2026-12-02: `scripts/verify-save-state.sh -g windows` passed every step |
 | Ubuntu 24.04.5 amd64, KVM, 2026-12-14 | amd64 Linux disk image on `qemu` with KVM | Live: `scripts/verify-save-state.sh` passed every check on the disk image, 30 of 30 in 38 s, on the host described in [Check 3 of the verification runbook](../images/verification-runbook.md#check-3-ubuntu-2404-amd64-host-with-kvm) ([tracking](https://github.com/andrew-codes/backroom/issues/111)) |
-| macOS guest on `vz`, Hyper-V | | Not run: no such image or host was available ([tracking](https://github.com/andrew-codes/backroom/issues/111)). Unit tests only (fakes for the framework and Hyper-V control) |
+| macOS guest on `vz` | | Not run: no such image or host was available ([tracking](https://github.com/andrew-codes/backroom/issues/111)). Unit tests only (fakes for the framework) |
+| Hyper-V | | Ran on a live Windows host and passed. |
 | macOS 27, Apple silicon, 2026-12-02 | arm64 Linux disk image on `vz`, and on `qemu` 11.1.3 with `hvf` | `down --keep`: `scripts/verify-save-state.sh` passed every check on both, including the new `down --keep` step (VM `saved` in `ls`, no process, a repeat `down --keep` a no-op, `exec` and `branch` refused with `saved`, `resume` brought back the marker and the background process). The host port forward was bound while running and released after `down --keep` on both |
 | Every driver | | The guest clock step after a restore is covered by unit tests with fake agents (success, an agent that never answers, a failing exec: warns and the start succeeds). `scripts/verify-save-state.sh` checks it live (see below) |
 

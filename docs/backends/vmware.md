@@ -11,7 +11,7 @@ This backend was written against the `vmrun` documentation and a fake command ru
 
 ## Requirements
 
-- VMware Fusion 13 or newer, or VMware Workstation Pro 17 or newer. VMware Player has no snapshot or clone commands and is not supported. `vmrun` is looked up in `BACKROOM_VMRUN`, then on `PATH`, then in the install location (`/Applications/VMware Fusion.app/Contents/Library/vmrun` on macOS, `C:\Program Files (x86)\VMware\VMware Workstation` on Windows). Install with `brew install --cask vmware-fusion` or `winget install VMware.WorkstationPro`.
+- VMware Fusion 13 or newer, or VMware Workstation Pro 17 or newer. VMware Player has no snapshot or clone commands and is not supported. `vmrun` is looked up in `BACKROOM_VMRUN`, then on `PATH`, then in the install location (`/Applications/VMware Fusion.app/Contents/Library/vmrun` on macOS, `C:\Program Files (x86)\VMware\VMware Workstation` on Windows). Download VMware Fusion or Workstation Pro from [the VMware product page](https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion). The Homebrew cask and the winget package for them are gone.
 - backroom passes `-T fusion` on macOS and `-T ws` elsewhere. Set `BACKROOM_VMWARE_PRODUCT` to `ws` or `fusion` to override.
 - An [image](../images/index.md) with a single-file `vmdk` disk (`disk_format: vmdk`) that runs the backroom guest agent on the first serial port (`ttyS0` on Linux, COM1 on Windows). Convert a disk with `qemu-img convert -O vmdk -o subformat=monolithicSparse disk.qcow2 disk.vmdk`.
 - A guest of the host's own architecture, as on VirtualBox.
@@ -29,6 +29,8 @@ This backend was written against the `vmrun` documentation and a fake command ru
 | `input` | not supported: exits 1 with `not_supported` |
 | `ports` | not supported: a definition with `ports` is refused at `up` with `not_supported` |
 | `display` | not supported: a size or `scale: 2` is refused at `up` with `not_supported` |
+| `pause`, `resume` | not implemented: exits 2 with `not_implemented` |
+| `pause --save`, `down --keep` | not supported: exits 1 with `not_supported` |
 
 ## How it works
 

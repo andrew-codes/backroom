@@ -11,7 +11,7 @@ This backend was written against the `VBoxManage` documentation and a fake comma
 
 ## Requirements
 
-- VirtualBox 7.0 or newer. `VBoxManage` is looked up in `BACKROOM_VBOXMANAGE`, then on `PATH`, then in the usual install location (`C:\Program Files\Oracle\VirtualBox` on Windows, `/usr/local/bin` on macOS). Install with `brew install --cask virtualbox`, `winget install Oracle.VirtualBox` or your Linux package manager.
+- VirtualBox 7.0 or newer on an x86 host; 7.1 or newer for Linux guests on an Apple silicon Mac; 7.2 or newer on a Windows on Arm host and for Windows 11 Arm guests. `VBoxManage` is looked up in `BACKROOM_VBOXMANAGE`, then on `PATH`, then in the usual install location (`C:\Program Files\Oracle\VirtualBox` on Windows, `/usr/local/bin` on macOS). Install with `brew install --cask virtualbox`, `winget install Oracle.VirtualBox` or your Linux package manager.
 - An [image](../images/index.md) with a `vdi`, `vmdk` or `vhd` disk (`disk_format` in the manifest) that runs the backroom guest agent on the first serial port (`ttyS0` on Linux, COM1 on Windows). A bare kernel and initramfs is not bootable here; use `qemu` for those. Convert a disk with `qemu-img convert -O vmdk disk.qcow2 disk.vmdk`.
 - A guest of the host's own architecture. VirtualBox virtualizes and does not emulate: on an Apple silicon Mac or an Arm Windows machine it runs arm64 guests, elsewhere amd64 guests. `backroom doctor --config` fails `guest-arch` for a mismatch.
 
@@ -29,6 +29,9 @@ This backend was written against the `VBoxManage` documentation and a fake comma
 | `mounts` | `mode: copy` only; a `mode: share` mount is refused at `up` with `not_supported` |
 | `display` | not supported: a size or `scale: 2` is refused at `up` with `not_supported` |
 | `provision`, `network.mode`, `stop_timeout` | works |
+| `pause`, `resume` | not available: exits 2 with `not_implemented` |
+| `pause --save`, `down --keep` | not supported: exits 1 with `not_supported` |
+| `display` | not applied: the setting is ignored without an error (BACK-66) |
 
 ## How it works
 
@@ -57,7 +60,7 @@ backroom image import ./bundle.tar.gz demo:1
 backroom doctor --config backroom.yaml        # backend: virtualbox
 backroom up --config backroom.yaml
 backroom exec demo -- uname -a
-backroom screenshot demo -o shot.png
+backroom screenshot demo --file shot.png
 backroom input type demo "echo hi" && backroom input key demo enter
 backroom down demo
 ```

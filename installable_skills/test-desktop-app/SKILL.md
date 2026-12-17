@@ -29,9 +29,9 @@ Do not use it for work a plain process can do. Use the host directly.
 | Windows | Windows or Linux x86-64 | `hyperv` | up, exec, `cp`, screenshot, input, mounts, provision, ports. `cp` is slow (about 1 KB/s on a Windows guest, 0.25 KB/s on a Linux one), so keep files small. Needs an elevated session |
 | Windows | Linux, host architecture | `wsl2` (`backend: wsl2`) | no display: `screenshot` and `input` fail with `not_supported`, so it cannot test a desktop app. Use it for command-line work, see [the WSL 2 backend doc](https://github.com/andrew-codes/backroom/blob/main/docs/backends/wsl2.md) |
 
-The image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` (X session drawn, seen in a screenshot) and `TestE2EArm64DiskImageStateOnQEMU`; both skip without their image variable. The `xcalc` and `input` steps in this guide were not run end to end by the guide's author. macOS guests, Windows guests and Hyper-V were not run (they need images or a Windows host); their rows come from the project docs. Hyper-V `input` is unit-tested but has not been run against a real guest.
+The image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` (X session drawn, seen in a screenshot) and `TestE2EArm64DiskImageStateOnQEMU`; both skip without their image variable. The `xcalc` and `input` steps in this guide were not run end to end by the guide's author. macOS guests, Windows guests and Hyper-V were not run (they need images or a Windows host); their rows come from the project docs. Hyper-V keyboard input is tested in CI on a real Linux guest; Hyper-V pointer input (`input click`) is not.
 
-Known limits: the image bundle comes from you (backroom ships none; the repo can build a minimal arm64 Linux console image with `make linux-arm64-image`, which has no desktop and keeps no state, and a disk-backed arm64 Linux image with Xorg, `xterm`, `xcalc` and a `builder` user with `make linux-arm64-disk-image`; otherwise use a guest image that has the display stack your app needs). `input type` assumes a US layout. On `vz` only the left mouse button works. Windows guests take `exec -t` (ConPTY, needs an image with a current agent) and reject `user`. The guest display is fixed at 1280 by 800 on `vz` Linux guests.
+Known limits: the image bundle comes from you (backroom ships none; the repo can build a minimal arm64 Linux console image with `make linux-arm64-image`, which has no desktop and keeps no state, and a disk-backed arm64 Linux image with Xorg, `xterm`, `xcalc` and a `builder` user with `make linux-arm64-disk-image`; otherwise use a guest image that has the display stack your app needs). `input type` assumes a US layout. On `vz` only the left mouse button works. Windows guests take `exec -t` (ConPTY, needs an image with a current agent) and reject `user`. The guest display is 1280 by 800 on `vz` Linux guests by default; `display: {width, height}` changes it.
 
 ## On a Windows guest
 
@@ -52,7 +52,7 @@ Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9
    backroom doctor --config backroom.yaml
    ```
 
-   Exit 0 means this exact definition can run on this host. Exit 1 prints which check failed (image missing, backend cannot boot the image, missing `qemu-system`, `swtpm` or firmware).
+   Exit 0 means the host, the image, and the mounts, ports and provision rules that doctor knows are fine. `up` can still refuse a field such as `display`, which doctor does not check (tracked in BACK-68). Exit 1 prints which check failed (image missing, backend cannot boot the image, missing `qemu-system`, `swtpm` or firmware).
 
 ## Steps
 
@@ -121,7 +121,7 @@ For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one comma
 | --- | --- |
 | `exec` or `run` exit N | the guest command exited N |
 | exit 130 | you or SIGTERM interrupted it; output so far is kept |
-| exit 1 with `{"error": ...}` | backroom failed. `code` is `error`, `invalid_config`, `not_supported`, `not_found`, `exists`, `running` |
+| exit 1 with `{"error": ...}` | backroom failed. `code` is `error`, `invalid_config`, `not_supported`, `not_found`, `exists`, `running`, `paused`, `saved` or `saved_stale` |
 | exit 2 | the command is not implemented for this backend (for example `cp` on `vz`) |
 | exit 1 with code `not_supported` | the backend cannot do it by design (`screenshot` or `input` on `firecracker`); pick a backend with a display |
 | `doctor` exit 1 | no backend ready, or the definition cannot run here |

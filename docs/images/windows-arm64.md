@@ -26,7 +26,7 @@ You can build such a disk from your own ISO with the scripted flow below, or bri
 brew install qemu swtpm
 ```
 
-`qemu` provides `qemu-system-aarch64`, `qemu-img` and the UEFI firmware. `swtpm` is only needed by a guest that runs on a host where QEMU can attach a TPM; on a Mac it is not used (see [No TPM on a Mac](#no-tpm-on-a-mac)). Check them:
+`qemu` provides `qemu-system-aarch64`, `qemu-img` and the UEFI firmware. `swtpm` is only needed by a guest that runs on a host where QEMU can attach a TPM; the build script checks for it on a Mac too and refuses to start without it (see [No TPM on a Mac](#no-tpm-on-a-mac)). Check them:
 
 ```sh
 qemu-system-aarch64 --version && qemu-img --version && swtpm --version
@@ -220,7 +220,7 @@ Stop the VM afterwards with `pkill -f windows-arm64.qcow2`.
 Wrap the disk into an image bundle. A VHDX works too: the script converts it with `qemu-img convert`.
 
 ```sh
-sh images/windows-arm64/make-bundle.sh output/windows-arm64/windows-arm64.qcow2 win11-arm64.tar.gz
+sh images/windows-arm64/make-bundle.sh images/windows-arm64/packer/output/windows-arm64/windows-arm64.qcow2 win11-arm64.tar.gz
 # prints sha256:<digest>
 backroom image import win11-arm64.tar.gz win11-arm64:1 --digest sha256:<digest>
 backroom image ls
@@ -287,5 +287,5 @@ It only builds on `darwin/arm64`.
 ## Not supported
 
 - Intel Macs and Windows on x86 (the guest must match the Mac's architecture for `hvf`).
-- Share mounts (there is no virtio-9p driver for Windows), `owner` on a copy mount, provisioning as another `user` and input events, which the QEMU backend does not implement for Windows guests. `mounts` with `mode: copy` work, with a drive path as `target` such as `C:\work`: the host directory is copied in once, on the first boot.
+- Share mounts (there is no virtio-9p driver for Windows), `owner` on a copy mount, provisioning as another `user`. `mounts` with `mode: copy` work, with a drive path as `target` such as `C:\work`: the host directory is copied in once, on the first boot.
 - Downloading Windows. Do not put an ISO, disk or bundle in a repository.

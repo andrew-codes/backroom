@@ -5,7 +5,7 @@ order: 7
 
 # Images for the Proxmox, Hyper-V and Linux host verifications
 
-This page is a runbook for three checks of the real-hardware matrix: a macOS host that controls amd64 Linux and Windows guests on Proxmox, a Windows host (the `windows-dev` VM) that controls Linux and Windows guests with Hyper-V, and an Ubuntu 24.04 amd64 host with KVM that runs backroom's own `qemu` and `libvirt` drivers (Check 3). It says which image each check needs, how to build them, how to hand them over, and what counts as a pass. Nothing here is run by CI. The commands that talk to Proxmox, to the Windows host or to libvirt are yours to run.
+This page is a runbook for three checks of the real-hardware matrix: a macOS host that controls amd64 Linux and Windows guests on Proxmox, a Windows 11 PC with Hyper-V that controls Linux and Windows guests, and an Ubuntu 24.04 amd64 host with KVM that runs backroom's own `qemu` and `libvirt` drivers (Check 3). It says which image each check needs, how to build them, how to hand them over, and what counts as a pass. CI covers the unit tests and the Linux `qemu` end-to-end test. The checks on this page, the verify scripts, Proxmox, libvirt and all Windows guests are run by hand. The commands that talk to Proxmox, to the Windows host or to libvirt are yours to run.
 
 ## Which image for which check
 
@@ -13,8 +13,8 @@ This page is a runbook for three checks of the real-hardware matrix: a macOS hos
 | --- | --- | --- | --- | --- |
 | 1a | macOS, Proxmox node | Linux amd64 | `linux-amd64-disk-image.tar.gz` (raw disk, BIOS and UEFI) | `make linux-amd64-disk-image` |
 | 1b | macOS, Proxmox node | Windows 11 amd64 | `windows-amd64-image.tar.gz` (qcow2) | `windows-amd64-disk`, then `windows-amd64-image` |
-| 2a | `windows-dev`, Hyper-V | Linux amd64 | `linux-amd64-hyperv-image.tar.gz` (VHDX) | `make linux-amd64-hyperv-image` |
-| 2b | `windows-dev`, Hyper-V | Windows 11 amd64 | `windows-amd64-hyperv-image.tar.gz` (VHDX) | `windows-amd64-disk`, then `windows-amd64-hyperv-image` |
+| 2a | Windows 11 PC, Hyper-V | Linux amd64 | `linux-amd64-hyperv-image.tar.gz` (VHDX) | `make linux-amd64-hyperv-image` |
+| 2b | Windows 11 PC, Hyper-V | Windows 11 amd64 | `windows-amd64-hyperv-image.tar.gz` (VHDX) | `windows-amd64-disk`, then `windows-amd64-hyperv-image` |
 | 3 | Ubuntu 24.04 KVM host, `qemu` driver | Linux amd64 | `e2e-image.tar.gz` (kernel), `linux-amd64-disk-image.tar.gz` (raw disk) | `make e2e-image`, `make linux-amd64-disk-image` |
 | 3 | Ubuntu 24.04 KVM host, `libvirt` driver (`qemu:///session`) | Linux amd64 | the same two images | the same make targets |
 | 3 | Ubuntu 24.04 KVM host, `libvirt` driver (`qemu:///session`) | Windows 11 amd64 | `windows-amd64-image.tar.gz` (qcow2) | `windows-amd64-disk`, then `windows-amd64-image` |
@@ -97,15 +97,15 @@ scripts/verify-remote-guest.sh -k proxmox -i win11-amd64:1 -g windows -b bin/bac
 
 Add `-s` if the storage cannot snapshot a guest with a TPM. The first boot waits up to 15 minutes. The image boots from SATA with an e1000e card, which is the default (`BACKROOM_PROXMOX_WINDOWS_DISK=sata`). If you built with the virtio-win ISO you can try `BACKROOM_PROXMOX_WINDOWS_DISK=scsi BACKROOM_PROXMOX_WINDOWS_NIC=virtio` afterwards and compare boot times.
 
-Pass: the script ends with `all checks passed` (doctor, up, `exec` of `cmd /c ver` and PowerShell, exit code 7, stdin, `cp` both ways, snapshot, restore, branch, down). A boot that stops at `INACCESSIBLE_BOOT_DEVICE` means the disk bus does not match the image's drivers; see [Windows 11 amd64](windows-amd64.md#what-the-disk-must-contain).
+Pass: the script ends with `ALL STEPS PASSED: a windows guest booted on proxmox and ran exec` (doctor, up, `exec` of `cmd /c ver` and PowerShell, exit code 7, stdin, `cp` both ways, snapshot, restore, branch, down). A boot that stops at `INACCESSIBLE_BOOT_DEVICE` means the disk bus does not match the image's drivers; see [Windows 11 amd64](windows-amd64.md#what-the-disk-must-contain).
 
-## Check 2: `windows-dev` as the Hyper-V host
+## Check 2: a Windows PC as the Hyper-V host
 
 ### Prepare the host
 
-`windows-dev` is a Windows VM, so Hyper-V runs nested inside it. The outer hypervisor has to pass virtualization extensions through (on Proxmox, a `host` CPU type for the VM) and give it enough CPU and memory for a Windows 11 guest next to the Windows host: a few vCPUs and 12 GiB or more. On a starved host `up` is slow, so set `BACKROOM_BOOT_TIMEOUT=15m`.
+If the Windows PC is itself a VM, Hyper-V runs nested inside it. The outer hypervisor has to pass virtualization extensions through (on Proxmox, a `host` CPU type for the VM) and give it enough CPU and memory for a Windows 11 guest next to the Windows host: a few vCPUs and 12 GiB or more. On a starved host `up` is slow, so set `BACKROOM_BOOT_TIMEOUT=15m`.
 
-From an elevated PowerShell on `windows-dev`:
+From an elevated PowerShell on the Windows PC:
 
 ```powershell
 # Hyper-V is enabled (State: Enabled), and the session may use it (prints VMs or nothing, never an error)
@@ -123,7 +123,7 @@ make build-all                                                # bin/backroom-win
 scp bin/backroom-windows-amd64.exe scripts/verify-hyperv.ps1 \
     "$CACHE/linux-amd64/linux-amd64-hyperv-image.tar.gz" \
     "$CACHE/windows-amd64/windows-amd64-hyperv-image.tar.gz" \
-    <user>@windows-dev:C:/backroom-verify/
+    <user>@<windows-pc>:C:/backroom-verify/
 ```
 
 Any other copy path works (an SMB share, a USB disk). The Windows bundle is a few GiB, so check the copy: `Get-FileHash -Algorithm SHA256 C:\backroom-verify\*.tar.gz` must match `shasum -a 256` on the Mac.
@@ -142,13 +142,13 @@ Add `-Snapshots` to also run `snapshot create`, `branch`, `restore` and `up` of 
 
 Pass: the script prints `all checks passed` and exits 0 for each bundle.
 
-The script also copies a 1 KB and a 200 KB random file to the guest and back with `cp` and compares SHA-256 of the original and the returned file; it prints the time of each. `cp` goes over COM1, so the 200 KB file takes minutes each way (measured on windows-dev: Windows guest 203 s up and 269 s back, Linux guest 810 s up and 703 s back); `-CpTimeoutSeconds` (default 1800) bounds each copy. Known limits that are not failures: the Linux image has no Hyper-V integration daemons so `ports` and `mode: share` need a different image, and a Hyper-V guest's disk cannot be larger than the image's disk (4 GiB for the Linux bundle, 64 GiB for the Windows one by default).
+The script also copies a 1 KB and a 200 KB random file to the guest and back with `cp` and compares SHA-256 of the original and the returned file; it prints the time of each. `cp` goes over COM1, so the 200 KB file takes minutes each way (measured on a Windows 11 PC with Hyper-V: Windows guest 203 s up and 269 s back, Linux guest 810 s up and 703 s back); `-CpTimeoutSeconds` (default 1800) bounds each copy. Known limits that are not failures: the Linux image has no Hyper-V integration daemons so `ports` and `mode: share` need a different image, and a Hyper-V guest's disk cannot be larger than the image's disk (4 GiB for the Linux bundle, 64 GiB for the Windows one by default).
 
 A Windows `exec` that hangs after a successful `up` means the image's agent predates the COM1 write fix (see above): rebuild the image, or check that `C:\backroom\agent.log` says `writes of at most 8B` when the port opens. If it does and `exec` still hangs, the `-Trace` logs and that log are the evidence the [trace guide](../backends/index.md#trace-a-hung-exec) asks for.
 
 ## Check 3: Ubuntu 24.04 amd64 host with KVM
 
-This check runs backroom's own drivers on a Linux host: the built-in `qemu` driver for Linux guests (it refuses Windows amd64 by design, decision 0036), and `libvirt` for Linux and Windows guests. It was run on an Ubuntu 24.04.5 amd64 VM with 32 vCPUs, 50 GiB of memory and nested KVM (`/dev/kvm` open read-write for the user), with 457 GB free. Keep at least 60 GB free: the Windows disk is a 64 GiB sparse file that used 16 GB, and the bundle is 9 GB more.
+This check runs backroom's own drivers on a Linux host: the built-in `qemu` driver for Linux and Windows 11 amd64 guests (decision 0047), and `libvirt` for Linux and Windows guests. It was run on an Ubuntu 24.04.5 amd64 VM with 32 vCPUs, 50 GiB of memory and nested KVM (`/dev/kvm` open read-write for the user), with 457 GB free. Keep at least 60 GB free: the Windows disk is a 64 GiB sparse file that used 16 GB, and the bundle is 9 GB more.
 
 ### Packages
 
