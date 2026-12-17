@@ -1059,15 +1059,15 @@ func TestDiskVirtualSize(t *testing.T) {
 	if err := os.WriteFile(raw, make([]byte, 4096), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := diskVirtualSize(raw, "raw"); err != nil || n != 4096 {
+	if n, err := DiskVirtualSize(raw, "raw"); err != nil || n != 4096 {
 		t.Errorf("raw = %d, %v", n, err)
 	}
 	short := filepath.Join(dir, "short")
 	_ = os.WriteFile(short, []byte("QFI"), 0o600)
-	if _, err := diskVirtualSize(short, "qcow2"); err == nil {
+	if _, err := DiskVirtualSize(short, "qcow2"); err == nil {
 		t.Error("short qcow2 accepted")
 	}
-	if _, err := diskVirtualSize(filepath.Join(dir, "none"), "qcow2"); err == nil {
+	if _, err := DiskVirtualSize(filepath.Join(dir, "none"), "qcow2"); err == nil {
 		t.Error("missing disk accepted")
 	}
 }

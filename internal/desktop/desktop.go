@@ -62,8 +62,6 @@ type Control interface {
 	DiskFile(m *image.Manifest) string
 	// CheckImage refuses an image the tool cannot boot.
 	CheckImage(m *image.Manifest) error
-	// CheckConfig refuses what the tool cannot do for this definition.
-	CheckConfig(c config.Config) error
 	// MakeDisk creates the VM's own disk at dest from the image's base disk.
 	MakeDisk(ctx context.Context, base, dest string, m *image.Manifest) error
 	// Define registers the VM. It does not start it.

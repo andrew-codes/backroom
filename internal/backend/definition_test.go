@@ -2,6 +2,8 @@ package backend
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -25,16 +27,32 @@ func refusedFields(driver string, g Guest, c config.Config) map[string]bool {
 }
 
 func TestCheckDefinition(t *testing.T) {
-	share := []config.Mount{{Source: "/a", Target: "/b", Mode: config.MountShare}}
-	cp := []config.Mount{{Source: "/a", Target: "/b", Mode: config.MountCopy}}
-	owned := []config.Mount{{Source: "/a", Target: "/b", Mode: config.MountCopy, Owner: "builder"}}
-	udp := []config.Port{{Protocol: "udp"}}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mount := func(source string, mode string) []config.Mount {
+		return []config.Mount{{Source: source, Target: "/b", Mode: mode}}
+	}
+	share, cp := mount(dir, config.MountShare), mount(dir, config.MountCopy)
+	owned := []config.Mount{{Source: dir, Target: "/b", Mode: config.MountCopy, Owner: "builder"}}
+	comma := []config.Mount{{Source: dir, Target: "/a,b", Mode: config.MountShare}}
+	tcp, udp := []config.Port{{Protocol: "tcp"}}, []config.Port{{Protocol: "udp"}}
 	prov := []config.Provision{{Name: "p", Run: "true"}}
 	badShell := []config.Provision{{Name: "p", Run: "true", Shell: config.ShellCmd}}
-	linux := Guest{OS: image.OSLinux, AgentReady: true}
-	win := Guest{OS: image.OSWindows, AgentReady: true}
+	none := config.Network{Mode: config.NetworkNone}
+	size := config.Display{Width: 1024, Height: 768}
+	res := func(cpus int, memory, disk config.Size) config.Config {
+		return config.Config{Resources: config.Resources{CPUs: cpus, Memory: memory, Disk: disk}}
+	}
+	linux := Guest{OS: image.OSLinux, Arch: "amd64", AgentReady: true}
+	win := Guest{OS: image.OSWindows, Arch: "amd64", AgentReady: true}
 	mac := Guest{OS: GuestMacOS}
 	macAgent := Guest{OS: GuestMacOS, AgentReady: true}
+	macNeeds := Guest{OS: GuestMacOS, AgentReady: true, MinCPUs: 4, MinMemory: 4 << 30}
+	raw := Guest{OS: image.OSLinux, AgentReady: true, DiskFormat: "raw", DiskBytes: 10 << 30}
+	qcow := Guest{OS: image.OSLinux, AgentReady: true, DiskFormat: "qcow2", DiskBytes: 10 << 30}
 	cases := []struct {
 		name   string
 		driver string
@@ -42,21 +60,54 @@ func TestCheckDefinition(t *testing.T) {
 		c      config.Config
 		want   []string
 	}{
-		{"qemu linux takes all", config.BackendQEMU, linux, config.Config{Mounts: share, Ports: udp, Provision: prov}, nil},
-		{"qemu windows share", config.BackendQEMU, win, config.Config{Mounts: share}, []string{FieldMounts}},
-		{"qemu windows copy", config.BackendQEMU, win, config.Config{Mounts: cp}, nil},
+		{"qemu linux takes all", config.BackendQEMU, linux, config.Config{Mounts: share, Ports: udp, Provision: prov, Display: size, Network: none}, nil},
+		{"qemu scale 1", config.BackendQEMU, linux, config.Config{Display: config.Display{Scale: 1}}, nil},
+		{"qemu scale 2", config.BackendQEMU, linux, config.Config{Display: config.Display{Scale: 2}}, []string{FieldDisplay}},
+		{"qemu missing copy source", config.BackendQEMU, linux, config.Config{Mounts: mount(filepath.Join(dir, "gone"), config.MountCopy)}, []string{FieldMounts}},
+		{"qemu missing share source", config.BackendQEMU, linux, config.Config{Mounts: mount(filepath.Join(dir, "gone"), config.MountShare)}, []string{FieldMounts}},
+		{"qemu copy of a file", config.BackendQEMU, linux, config.Config{Mounts: mount(file, config.MountCopy)}, nil},
+		{"qemu share of a file", config.BackendQEMU, linux, config.Config{Mounts: mount(file, config.MountShare)}, []string{FieldMounts}},
+		{"qemu unset variable", config.BackendQEMU, linux, config.Config{Mounts: mount("$BR_TEST_UNSET/x", config.MountCopy)}, []string{FieldMounts}},
 		{"qemu bad shell", config.BackendQEMU, linux, config.Config{Provision: badShell}, []string{FieldProvision}},
+		{"qemu windows share", config.BackendQEMU, win, config.Config{Resources: res(2, 4*config.GiB, 0).Resources, Mounts: share}, []string{FieldMounts}},
+		{"qemu windows copy", config.BackendQEMU, win, config.Config{Resources: res(2, 4*config.GiB, 0).Resources, Mounts: cp}, nil},
+		{"qemu windows memory", config.BackendQEMU, win, res(2, config.GiB, 0), []string{FieldResources}},
+		{"qemu windows size", config.BackendQEMU, win, config.Config{Resources: res(2, 4*config.GiB, 0).Resources, Display: size}, []string{FieldDisplay}},
 		{"hyperv udp", config.BackendHyperV, win, config.Config{Ports: udp}, []string{FieldPorts}},
 		{"hyperv windows share", config.BackendHyperV, win, config.Config{Mounts: share}, []string{FieldMounts}},
-		{"hyperv linux share", config.BackendHyperV, linux, config.Config{Mounts: share, Ports: []config.Port{{Protocol: "tcp"}}}, nil},
+		{"hyperv linux share", config.BackendHyperV, linux, config.Config{Mounts: share, Ports: tcp, Display: size, Network: none}, nil},
+		{"hyperv bigger disk", config.BackendHyperV, raw, res(1, 0, 20*config.GiB), []string{FieldResources}},
+		{"hyperv same disk", config.BackendHyperV, raw, res(1, 0, 10*config.GiB), nil},
+		{"hyperv unknown disk size", config.BackendHyperV, linux, res(1, 0, 20*config.GiB), nil},
 		{"vz mac copy no agent", config.BackendVZ, mac, config.Config{Mounts: cp}, []string{FieldMounts}},
 		{"vz mac share no agent", config.BackendVZ, mac, config.Config{Mounts: share}, nil},
 		{"vz mac provision no agent", config.BackendVZ, mac, config.Config{Provision: prov}, []string{FieldProvision}},
-		{"vz mac all with agent", config.BackendVZ, macAgent, config.Config{Mounts: cp, Provision: prov, Ports: udp}, nil},
+		{"vz mac all with agent", config.BackendVZ, macAgent, config.Config{Mounts: cp, Provision: prov, Ports: udp, Display: config.Display{Scale: 2}}, nil},
 		{"vz mac owner", config.BackendVZ, macAgent, config.Config{Mounts: owned}, []string{FieldMounts}},
 		{"vz linux owner", config.BackendVZ, linux, config.Config{Mounts: owned}, []string{FieldMounts}},
 		{"vz mac bad shell with agent", config.BackendVZ, macAgent, config.Config{Provision: badShell}, []string{FieldProvision}},
-		{"unknown driver", "other", win, config.Config{Mounts: share, Ports: udp}, nil},
+		{"vz mac too few cpus", config.BackendVZ, macNeeds, res(2, 8*config.GiB, 0), []string{FieldResources}},
+		{"vz mac too little memory", config.BackendVZ, macNeeds, res(4, 2*config.GiB, 0), []string{FieldResources}},
+		{"vz mac enough", config.BackendVZ, macNeeds, res(4, 4*config.GiB, 0), nil},
+		{"vz linux scale 2", config.BackendVZ, linux, config.Config{Display: config.Display{Scale: 2}}, []string{FieldDisplay}},
+		{"utm network none and share", config.BackendUTM, linux, config.Config{Network: none, Mounts: share}, []string{FieldNetwork, FieldMounts}},
+		{"utm copy", config.BackendUTM, linux, config.Config{Mounts: owned, Ports: tcp}, nil},
+		{"utm size", config.BackendUTM, linux, config.Config{Display: size}, []string{FieldDisplay}},
+		{"utm grows raw", config.BackendUTM, raw, res(1, 0, 30*config.GiB), []string{FieldResources}},
+		{"utm default disk on raw", config.BackendUTM, raw, res(1, 0, config.DefaultDisk), nil},
+		{"utm grows qcow2", config.BackendUTM, qcow, res(1, 0, 30*config.GiB), nil},
+		{"firecracker share", config.BackendFirecracker, linux, config.Config{Mounts: share}, []string{FieldMounts}},
+		{"firecracker copy, udp, no network", config.BackendFirecracker, linux, config.Config{Mounts: owned, Network: none, Ports: udp}, nil},
+		{"wsl2 network none and udp", config.BackendWSL2, linux, config.Config{Network: none, Ports: udp}, []string{FieldNetwork, FieldPorts}},
+		{"wsl2 share", config.BackendWSL2, linux, config.Config{Mounts: share, Ports: tcp}, nil},
+		{"container network none", config.BackendContainer, ContainerGuest(), config.Config{Network: none}, []string{FieldNetwork}},
+		{"container comma", config.BackendContainer, ContainerGuest(), config.Config{Mounts: comma}, []string{FieldMounts}},
+		{"container share", config.BackendContainer, ContainerGuest(), config.Config{Mounts: share, Ports: udp}, nil},
+		{"virtualbox share", config.BackendVirtualBox, linux, config.Config{Mounts: share, Ports: udp}, []string{FieldMounts}},
+		{"vmware ports", config.BackendVMware, linux, config.Config{Mounts: cp, Ports: tcp}, []string{FieldPorts}},
+		{"proxmox share and size", config.BackendProxmox, linux, config.Config{Mounts: share, Display: size}, []string{FieldDisplay, FieldMounts}},
+		{"libvirt windows user", config.BackendLibvirt, win, config.Config{Provision: []config.Provision{{Name: "p", Run: "x", User: "u"}}}, []string{FieldProvision}},
+		{"unknown driver", "other", win, config.Config{Mounts: mount("/nowhere", config.MountShare), Ports: udp}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,13 +134,15 @@ func TestCheckDefinition(t *testing.T) {
 // missing agent or, where the image has one, the owner of a copy mount. See
 // agent-docs/decisions/0022-doctor-config-checks-the-definition.md.
 func TestCheckDefinitionHints(t *testing.T) {
-	owned := []config.Mount{{Source: "/a", Target: "/b", Mode: config.MountCopy, Owner: "builder"}}
+	owned := []config.Mount{{Source: t.TempDir(), Target: "/b", Mode: config.MountCopy, Owner: "builder"}}
+	gone := []config.Mount{{Source: filepath.Join(t.TempDir(), "gone"), Target: "/b", Mode: config.MountCopy}}
 	for _, tc := range []struct {
 		name, field string
 		g           Guest
 		c           config.Config
 		want        string
 	}{
+		{"missing source", FieldMounts, Guest{OS: GuestMacOS, AgentReady: true}, config.Config{Mounts: gone}, "create the directory"},
 		{"provision without the agent", FieldProvision, Guest{OS: GuestMacOS}, config.Config{Provision: []config.Provision{{Name: "p", Run: "true"}}}, "guest-install.sh"},
 		{"copy mount without the agent", FieldMounts, Guest{OS: GuestMacOS}, config.Config{Mounts: owned}, "guest-install.sh"},
 		{"owner with the agent", FieldMounts, Guest{OS: GuestMacOS, AgentReady: true}, config.Config{Mounts: owned}, "run chown in a provision step"},

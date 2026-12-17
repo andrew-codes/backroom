@@ -163,26 +163,6 @@ func (b *wsl2Backend) save(dir string, rec *wsl2Record) error {
 	return os.Rename(tmp, filepath.Join(dir, "vm.json"))
 }
 
-// checkWSL2Setup rejects what a WSL 2 guest cannot do, so the mistake shows at
-// create and not at the first boot.
-func checkWSL2Setup(c config.Config) error {
-	if c.Network.Mode == config.NetworkNone {
-		return fmt.Errorf("network.mode none: %w: every WSL 2 distro shares one VM and one network, so a guest cannot be cut off from it", ErrNotSupported)
-	}
-	if err := checkDisplay("the wsl2 driver", c.Display, "a WSL 2 distro has no display", 1); err != nil {
-		return err
-	}
-	for _, p := range c.Ports {
-		if p.Protocol != "" && p.Protocol != "tcp" {
-			return fmt.Errorf("port %s: %w: wsl2 forwards tcp only, not %s", p.Host, ErrNotSupported, p.Protocol)
-		}
-	}
-	if err := checkMounts(image.OSLinux, c.Mounts, ""); err != nil {
-		return err
-	}
-	return checkProvision(image.OSLinux, c.Provision)
-}
-
 // Create imports the distro from the image's root file system. It does not
 // start it.
 func (b *wsl2Backend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
@@ -200,7 +180,7 @@ func (b *wsl2Backend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if err := checkWSL2Image(manifest, b.hostArch); err != nil {
 		return VM{}, err
 	}
-	if err := checkWSL2Setup(c); err != nil {
+	if err := FirstDefinitionError(config.BackendWSL2, BundleGuest(manifest), c); err != nil {
 		return VM{}, err
 	}
 	mounts, err := resolveMounts(c.Mounts)

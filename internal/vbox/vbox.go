@@ -102,9 +102,6 @@ func (m *Manage) CheckImage(mf *image.Manifest) error {
 	return nil
 }
 
-// CheckConfig implements desktop.Control. NAT port forwards work on VirtualBox.
-func (m *Manage) CheckConfig(config.Config) error { return nil }
-
 // MakeDisk implements desktop.Control with a full copy, `clonemedium`, which
 // registers nothing and leaves the image's base disk untouched.
 func (m *Manage) MakeDisk(ctx context.Context, base, dest string, mf *image.Manifest) error {

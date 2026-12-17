@@ -70,31 +70,6 @@ func containerImageRef(r config.ImageRef) string {
 	return r.Name + ":" + orDefault(r.Tag)
 }
 
-// checkContainerDefinition rejects what a container cannot do, at create, so
-// the mistake shows before anything runs.
-func checkContainerDefinition(c config.Config) error {
-	if c.Network.EffectiveMode() == config.NetworkNone {
-		return fmt.Errorf("network.mode none is %w by the container backend: the tool always attaches a network; use nat, or the vz or qemu backend", ErrNotSupported)
-	}
-	if err := checkDisplay("the container backend", c.Display, "a container has no display", 1); err != nil {
-		return err
-	}
-	if err := checkMounts(image.OSLinux, c.Mounts, ""); err != nil {
-		return err
-	}
-	for i, m := range c.Mounts {
-		if m.Mode != config.MountCopy {
-			if src := expandedSource(m); strings.Contains(src, ",") || strings.Contains(m.Target, ",") {
-				return fmt.Errorf("mounts[%d]: the container tool takes a mount as a comma separated list, so source %q and target %q cannot contain a comma", i, src, m.Target)
-			}
-			if st, err := os.Stat(expandedSource(m)); err != nil || !st.IsDir() {
-				return fmt.Errorf("mounts[%d]: source %q is not a directory on this host", i, m.Source)
-			}
-		}
-	}
-	return checkProvision(image.OSLinux, c.Provision)
-}
-
 func expandedSource(m config.Mount) string {
 	p, err := m.ResolveSource()
 	if err != nil {
@@ -156,7 +131,7 @@ func (b *containerBackend) Create(ctx context.Context, spec CreateSpec) (VM, err
 	if err := b.cli.Available(); err != nil {
 		return VM{}, err
 	}
-	if err := checkContainerDefinition(c); err != nil {
+	if err := FirstDefinitionError(config.BackendContainer, ContainerGuest(), c); err != nil {
 		return VM{}, err
 	}
 	if _, err := b.store.load(id); err == nil {

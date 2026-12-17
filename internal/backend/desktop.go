@@ -23,10 +23,6 @@ import (
 // desktopNamePattern is the DNS-label rule every driver uses for a VM name.
 var desktopNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// desktopMaxSocketPath is the shortest sun_path limit among Linux and the BSDs,
-// less the terminating NUL, so a VM directory that fits works everywhere.
-const desktopMaxSocketPath = 100
-
 // desktopBackend is the driver for the desktop hypervisors, VirtualBox and
 // VMware (decision 0027). Each VM has its own full disk copy in
 // <home>/<driver>/<name>/, the hypervisor's own definition of it, and the guest
@@ -121,7 +117,16 @@ func (b *desktopBackend) endpoint(id, dir string) string {
 	if b.pipes {
 		return `\\.\pipe\backroom-` + b.ctl.Name() + "-" + id
 	}
-	return filepath.Join(dir, "agent.sock")
+	return filepath.Join(dir, agentSocketFile)
+}
+
+// checkEndpoint refuses an agent socket whose path is too long. A named pipe
+// has no such limit.
+func (b *desktopBackend) checkEndpoint(id, dir string) error {
+	if b.pipes {
+		return nil
+	}
+	return checkSocketPath(b.endpoint(id, dir), maxSocketPath)
 }
 
 func (b *desktopBackend) agentClient(id, dir string) agent.Client {
@@ -130,20 +135,6 @@ func (b *desktopBackend) agentClient(id, dir string) agent.Client {
 		return agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) { return b.dial(ctx, ep) }}
 	}
 	return agent.Client{Socket: ep}
-}
-
-// checkDesktopMounts refuses what a desktop hypervisor cannot bring in: only
-// copies, because a share needs Guest Additions or VMware Tools in the image.
-func checkDesktopMounts(guestOS string, mounts []config.Mount, driver string) error {
-	if err := checkMounts(guestOS, mounts, ", and "+driver+" shares need its guest tools in the image"); err != nil {
-		return err
-	}
-	for i, m := range mounts {
-		if m.Mode != config.MountCopy {
-			return fmt.Errorf("mounts[%d]: %s has no share mounts (they need its guest tools in the image); use mode: copy: %w", i, driver, ErrNotSupported)
-		}
-	}
-	return nil
 }
 
 // Create defines the VM and its disk. It does not start it.
@@ -162,16 +153,7 @@ func (b *desktopBackend) Create(ctx context.Context, spec CreateSpec) (VM, error
 	if err := b.ctl.CheckImage(manifest); err != nil {
 		return VM{}, err
 	}
-	if err := b.ctl.CheckConfig(c); err != nil {
-		return VM{}, err
-	}
-	if err := checkDisplay("the "+b.ctl.Name()+" driver", c.Display, guestPicksSize, 1); err != nil {
-		return VM{}, err
-	}
-	if err := checkDesktopMounts(manifest.GuestOS(), c.Mounts, b.ctl.Name()); err != nil {
-		return VM{}, err
-	}
-	if err := checkProvision(manifest.GuestOS(), c.Provision); err != nil {
+	if err := FirstDefinitionError(b.ctl.Name(), BundleGuest(manifest), c); err != nil {
 		return VM{}, err
 	}
 	mounts, err := resolveMounts(c.Mounts)
@@ -179,8 +161,8 @@ func (b *desktopBackend) Create(ctx context.Context, spec CreateSpec) (VM, error
 		return VM{}, err
 	}
 	dir := b.vmDir(c.Name)
-	if !b.pipes && len(b.endpoint(c.Name, dir)) > desktopMaxSocketPath {
-		return VM{}, fmt.Errorf("the state directory %q is too long for the agent socket (%d chars max); set BACKROOM_HOME to a shorter path", dir, desktopMaxSocketPath)
+	if err := b.checkEndpoint(c.Name, dir); err != nil {
+		return VM{}, err
 	}
 	states, err := b.ctl.States(ctx)
 	if err != nil {
@@ -673,8 +655,8 @@ func (b *desktopBackend) Clone(ctx context.Context, id, name string) (VM, error)
 		return VM{}, fmt.Errorf("%w: %q", ErrExists, name)
 	}
 	childDir := b.vmDir(name)
-	if !b.pipes && len(b.endpoint(name, childDir)) > desktopMaxSocketPath {
-		return VM{}, fmt.Errorf("the state directory %q is too long for the agent socket (%d chars max)", childDir, desktopMaxSocketPath)
+	if err := b.checkEndpoint(name, childDir); err != nil {
+		return VM{}, err
 	}
 	if err := os.Mkdir(childDir, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {

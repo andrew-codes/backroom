@@ -137,8 +137,12 @@ func TestVZStartCopyFailureStopsTheVM(t *testing.T) {
 	ctx := context.Background()
 	v, _ := fixture(t, true)
 	s := spec("cf")
-	s.Config.Mounts = []config.Mount{{Source: filepath.Join(t.TempDir(), "gone"), Target: "/x/y", Mode: config.MountCopy}}
+	src := t.TempDir()
+	s.Config.Mounts = []config.Mount{{Source: src, Target: "/x/y", Mode: config.MountCopy}}
 	if _, err := v.Create(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(src); err != nil {
 		t.Fatal(err)
 	}
 	if err := v.Start(ctx, "cf"); err == nil || !strings.Contains(err.Error(), "copy ") {

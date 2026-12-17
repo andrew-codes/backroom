@@ -188,7 +188,7 @@ func (b *remoteBackend) kernelBoot() error {
 func (b *remoteBackend) OwnsImages(config.Config) bool { return false }
 
 // checkRemoteSetup refuses what a remote guest cannot do, so the mistake shows
-// at create. The shared checks cover the guest OS; the rest is remote-only.
+// at create: an image the hypervisor cannot boot, then the definition.
 func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config.Config) error {
 	if m.Disk == "" {
 		// A bare kernel and initramfs: the host uploads both to storage the
@@ -205,21 +205,7 @@ func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config
 	if err := checkRemoteGuest(kind, m); err != nil {
 		return err
 	}
-	if err := checkDisplay("the "+kind+" driver", c.Display, guestPicksSize, 1); err != nil {
-		return err
-	}
-	for i, mt := range c.Mounts {
-		if mt.Mode != config.MountCopy {
-			return fmt.Errorf("%w: mounts[%d]: a share mount cannot cross the network to a %s host; use mode: copy", ErrNotSupported, i, kind)
-		}
-	}
-	if err := checkRemotePorts(kind, c.Ports); err != nil {
-		return err
-	}
-	if err := checkMounts(m.GuestOS(), c.Mounts, ""); err != nil {
-		return err
-	}
-	return checkProvision(m.GuestOS(), c.Provision)
+	return FirstDefinitionError(kind, BundleGuest(m), c)
 }
 
 // checkRemoteGuest says whether a hypervisor kind can run the image's guest.

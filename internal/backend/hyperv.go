@@ -169,10 +169,8 @@ func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	if manifest.Disk == "" || manifest.DiskFormat != "vhdx" {
 		return VM{}, errors.New("hyper-v needs an image with a vhdx disk (disk_format \"vhdx\"); it cannot boot a bare kernel or a qcow2 or raw disk")
 	}
-	if err := checkDisplay("the hyperv driver", c.Display, "", 1); err != nil {
-		return VM{}, err
-	}
-	if err := FirstDefinitionError(config.BackendHyperV, Guest{OS: manifest.GuestOS(), AgentReady: true}, c); err != nil {
+	guest := BundleGuest(manifest)
+	if err := FirstDefinitionError(config.BackendHyperV, guest, c); err != nil {
 		return VM{}, err
 	}
 	mounts, err := resolveMounts(c.Mounts)
@@ -184,9 +182,9 @@ func (b *hypervBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	if err != nil {
 		return VM{}, fmt.Errorf("read base disk: %w", err)
 	}
-	if uint64(c.Resources.Disk) > size {
-		return VM{}, fmt.Errorf("resources.disk %s is larger than the image's base disk (%d bytes); Hyper-V differencing disks cannot grow, so build a bigger base image or lower the size",
-			formatSize(c.Resources.Disk), size)
+	guest.DiskBytes = size
+	if err := checkHyperVDisk(guest, c.Resources); err != nil {
+		return VM{}, err
 	}
 	states, err := b.ctl.VMStates(ctx)
 	if err != nil {

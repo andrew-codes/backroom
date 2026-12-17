@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/desktop"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/input"
@@ -66,13 +65,6 @@ func TestIdentityAndChecks(t *testing.T) {
 	}
 	if err := v.CheckImage(&image.Manifest{Disk: "d", DiskFormat: "vdi"}); err == nil || !strings.Contains(err.Error(), "vmdk") {
 		t.Errorf("vdi: %v", err)
-	}
-	if err := v.CheckConfig(config.Config{}); err != nil {
-		t.Error(err)
-	}
-	err := v.CheckConfig(config.Config{Ports: []config.Port{{}}})
-	if !errors.Is(err, desktop.ErrNotSupported) || !strings.Contains(err.Error(), "ports") {
-		t.Errorf("ports: %v", err)
 	}
 	for _, goos := range []string{"windows", "darwin", "linux"} {
 		if len(InstallPaths(goos)) == 0 {

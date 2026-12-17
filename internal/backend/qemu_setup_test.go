@@ -435,6 +435,10 @@ func TestStepOutputKeepsTheTail(t *testing.T) {
 func TestCreateRecordsMountsAndProvision(t *testing.T) {
 	b := newTestBackend(t)
 	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("share", 0o700); err != nil {
+		t.Fatal(err)
+	}
 	abs, _ := filepath.Abs("share")
 	_, err := b.Create(context.Background(), CreateSpec{
 		Config: config.Config{
@@ -616,7 +620,11 @@ sleep 0.3
 func TestCreateExpandsMountSourceAndRecordsMode(t *testing.T) {
 	b := newTestBackend(t)
 	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
-	t.Setenv("BR_SRC", "/srv/data")
+	src := filepath.Join(t.TempDir(), "code")
+	if err := os.Mkdir(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BR_SRC", filepath.Dir(src))
 	cfg := config.Config{
 		Name:      "ex1",
 		Resources: config.Resources{CPUs: 1, Memory: 512 * config.MiB, Disk: config.GiB},
@@ -626,7 +634,7 @@ func TestCreateExpandsMountSourceAndRecordsMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := loadRec(t, b, "ex1")
-	if len(rec.Mounts) != 1 || rec.Mounts[0].Source != "/srv/data/code" || rec.Mounts[0].Mode != config.MountCopy {
+	if len(rec.Mounts) != 1 || rec.Mounts[0].Source != src || rec.Mounts[0].Mode != config.MountCopy {
 		t.Errorf("mounts = %+v", rec.Mounts)
 	}
 

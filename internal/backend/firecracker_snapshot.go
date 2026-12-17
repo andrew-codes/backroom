@@ -153,8 +153,8 @@ func (b *firecrackerBackend) Clone(_ context.Context, id, name string) (VM, erro
 		return VM{}, err
 	}
 	childDir := b.vmDir(name)
-	if len(filepath.Join(childDir, "vsock.sock")) > maxSocketPath {
-		return VM{}, fmt.Errorf("state path %q is too long for unix sockets; set BACKROOM_HOME to a shorter directory", childDir)
+	if err := checkSocketPath(filepath.Join(childDir, vsockSocketFile), maxSocketPath); err != nil {
+		return VM{}, err
 	}
 	if err := os.Mkdir(childDir, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {

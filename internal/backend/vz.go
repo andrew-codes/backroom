@@ -124,17 +124,8 @@ func (v *vz) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, fmt.Errorf("read image metadata in %s: %w", imgDir, err)
 	}
 
-	if err := checkVZDisplay(c, guestMacOS); err != nil {
+	if err := FirstDefinitionError(config.BackendVZ, MacOSGuest(img), c); err != nil {
 		return VM{}, err
-	}
-	if err := FirstDefinitionError(config.BackendVZ, Guest{OS: guestMacOS, AgentReady: img.AgentReady}, c); err != nil {
-		return VM{}, err
-	}
-	if img.MinCPUs > 0 && c.Resources.CPUs >= 0 && uint64(c.Resources.CPUs) < img.MinCPUs {
-		return VM{}, fmt.Errorf("image %s:%s needs at least %d CPUs, config has %d; set resources.cpus", c.Image.Name, orDefault(c.Image.Tag), img.MinCPUs, c.Resources.CPUs)
-	}
-	if img.MinMemory > 0 && uint64(c.Resources.Memory) < img.MinMemory {
-		return VM{}, fmt.Errorf("image %s:%s needs at least %d MiB of memory, config has %d MiB; set resources.memory", c.Image.Name, orDefault(c.Image.Tag), (img.MinMemory+1<<20-1)>>20, uint64(c.Resources.Memory)>>20)
 	}
 
 	dir, done, err := v.newVMDir(id)
@@ -207,8 +198,8 @@ func (v *vz) PreflightStart(_ context.Context, spec CreateSpec) error {
 // directory again when Create fails.
 func (v *vz) newVMDir(id string) (string, func(ok bool), error) {
 	dir := v.store.VMDir(id)
-	if n := len(filepath.Join(dir, vzstore.AgentSockFile)); n >= maxSockPath {
-		return "", nil, fmt.Errorf("socket path %q is %d bytes, over the %d-byte unix socket limit; use a shorter vm name or BACKROOM_HOME", filepath.Join(dir, vzstore.AgentSockFile), n, maxSockPath)
+	if err := checkSocketPath(filepath.Join(dir, vzstore.AgentSockFile), maxVZSocketPath); err != nil {
+		return "", nil, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", nil, err
@@ -219,9 +210,6 @@ func (v *vz) newVMDir(id string) (string, func(ok bool), error) {
 		}
 	}, nil
 }
-
-// maxSockPath is macOS sun_path (104) minus the terminating NUL.
-const maxSockPath = 104
 
 func orDefault(s string) string {
 	if s == "" {

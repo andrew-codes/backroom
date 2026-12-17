@@ -189,19 +189,6 @@ func checkFirecrackerImage(m *image.Manifest, ref string) error {
 	return nil
 }
 
-const fcShareWhy = ", Firecracker has no virtio-fs or 9p device"
-
-// checkFirecrackerMounts allows copy mounts only. A host directory cannot be
-// shared into a microVM, so a share is a typed not-supported error.
-func checkFirecrackerMounts(mounts []config.Mount) error {
-	for i, m := range mounts {
-		if m.Mode != config.MountCopy {
-			return fmt.Errorf("mounts[%d]: mode share is %w%s; use mode: copy", i, ErrNotSupported, fcShareWhy)
-		}
-	}
-	return checkMounts(image.OSLinux, mounts, fcShareWhy)
-}
-
 // Create defines the VM and copies its disk. It does not start it.
 func (b *firecrackerBackend) Create(_ context.Context, spec CreateSpec) (VM, error) {
 	c := spec.Config
@@ -219,13 +206,7 @@ func (b *firecrackerBackend) Create(_ context.Context, spec CreateSpec) (VM, err
 	if err := checkFirecrackerImage(manifest, ref); err != nil {
 		return VM{}, err
 	}
-	if err := checkDisplay("the firecracker driver", c.Display, "a microVM has no display", 1); err != nil {
-		return VM{}, err
-	}
-	if err := checkFirecrackerMounts(c.Mounts); err != nil {
-		return VM{}, err
-	}
-	if err := checkProvision(image.OSLinux, c.Provision); err != nil {
+	if err := FirstDefinitionError(config.BackendFirecracker, BundleGuest(manifest), c); err != nil {
 		return VM{}, err
 	}
 	mounts, err := resolveMounts(c.Mounts)
@@ -233,10 +214,10 @@ func (b *firecrackerBackend) Create(_ context.Context, spec CreateSpec) (VM, err
 		return VM{}, err
 	}
 
-	dir := b.vmDir(c.Name)
-	if len(filepath.Join(dir, "vsock.sock")) > maxSocketPath {
-		return VM{}, fmt.Errorf("state path %q is too long for unix sockets; set BACKROOM_HOME to a shorter directory", dir)
+	if _, err := CheckStatePath(config.BackendFirecracker, runtime.GOOS, b.home, c.Name); err != nil {
+		return VM{}, err
 	}
+	dir := b.vmDir(c.Name)
 	if err := os.MkdirAll(b.vmsDir(), 0o700); err != nil {
 		return VM{}, err
 	}
@@ -337,7 +318,7 @@ func (rec *fcRecord) netOf() (*firecracker.Net, error) {
 }
 
 func (b *firecrackerBackend) client(dir string) agent.Client {
-	uds := filepath.Join(dir, "vsock.sock")
+	uds := filepath.Join(dir, vsockSocketFile)
 	// A microVM is up in a fraction of a second, so poll often: the default
 	// pause would be a visible part of the boot time.
 	return agent.Client{Poll: 20 * time.Millisecond, Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
@@ -431,7 +412,7 @@ func (b *firecrackerBackend) Start(ctx context.Context, id string) error {
 		BootArgs:  fcBootArgs(manifest, manifest.Disk != "", n),
 		CPUs:      rec.CPUs,
 		MemoryMiB: rec.MemoryMiB,
-		VsockUDS:  filepath.Join(dir, "vsock.sock"),
+		VsockUDS:  filepath.Join(dir, vsockSocketFile),
 	}
 	if manifest.Initrd != "" {
 		cfg.Initrd = filepath.Join(rec.ImagePath, manifest.Initrd)
@@ -711,7 +692,7 @@ func (b *firecrackerBackend) livePID(dir string) (int, bool) {
 }
 
 func (b *firecrackerBackend) cleanRuntimeFiles(dir string) {
-	for _, f := range []string{"api.sock", "vsock.sock", "firecracker.pid", "portfwd.pid", "portfwd.ready", "net.up"} {
+	for _, f := range []string{"api.sock", vsockSocketFile, "firecracker.pid", "portfwd.pid", "portfwd.ready", "net.up"} {
 		_ = os.Remove(filepath.Join(dir, f))
 	}
 }

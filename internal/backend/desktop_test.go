@@ -36,7 +36,6 @@ type fakeDesktop struct {
 	unsupported bool
 	// onStart runs when the VM starts.
 	onStart func(id string)
-	cfgErr  error
 }
 
 func newFakeDesktop() *fakeDesktop {
@@ -74,12 +73,11 @@ func (f *fakeDesktop) count(call string) int {
 	return n
 }
 
-func (f *fakeDesktop) Name() string                    { return "fakehv" }
+func (f *fakeDesktop) Name() string                    { return "virtualbox" }
 func (f *fakeDesktop) DiskFile(*image.Manifest) string { return "disk.vmdk" }
-func (f *fakeDesktop) CheckConfig(config.Config) error { return f.cfgErr }
 func (f *fakeDesktop) CheckImage(m *image.Manifest) error {
 	if m.Disk == "" || m.DiskFormat != "vmdk" {
-		return errors.New("fakehv needs a vmdk disk")
+		return errors.New("virtualbox needs a vmdk disk")
 	}
 	return nil
 }
@@ -247,7 +245,7 @@ func dtSpec(t *testing.T, name string) CreateSpec {
 
 func TestDesktopIdentity(t *testing.T) {
 	b, _ := newTestDesktop(t, deadDial)
-	if b.Name() != "fakehv" {
+	if b.Name() != "virtualbox" {
 		t.Errorf("Name = %q", b.Name())
 	}
 	if _, err := b.Status(context.Background(), "Bad_Name"); !errors.Is(err, ErrNotFound) {
@@ -257,7 +255,7 @@ func TestDesktopIdentity(t *testing.T) {
 
 func TestDesktopEndpoint(t *testing.T) {
 	b, _ := newTestDesktop(t, deadDial)
-	if got := b.endpoint("web", "/x"); got != `\\.\pipe\backroom-fakehv-web` {
+	if got := b.endpoint("web", "/x"); got != `\\.\pipe\backroom-virtualbox-web` {
 		t.Errorf("pipe endpoint = %q", got)
 	}
 	b.pipes = false
@@ -283,7 +281,7 @@ func TestDesktopCreate(t *testing.T) {
 	}
 	s := fake.specs[0]
 	if s.Arch != "amd64" || s.GuestOS != "linux" || s.CPUs != 2 || s.MemoryMiB != 512 || !s.NoNetwork ||
-		s.Agent != `\\.\pipe\backroom-fakehv-web` || !strings.HasSuffix(s.Disk, "disk.vmdk") {
+		s.Agent != `\\.\pipe\backroom-virtualbox-web` || !strings.HasSuffix(s.Disk, "disk.vmdk") {
 		t.Errorf("spec = %+v", s)
 	}
 	st, err := b.Status(ctx, "web")
@@ -337,13 +335,6 @@ func TestDesktopCreateRejects(t *testing.T) {
 			}
 		})
 	}
-	t.Run("config refused by the hypervisor", func(t *testing.T) {
-		b, fake := newTestDesktop(t, deadDial)
-		fake.cfgErr = fmt.Errorf("no ports: %w", ErrNotSupported)
-		if _, err := b.Create(ctx, dtSpec(t, "vm")); !errors.Is(err, ErrNotSupported) {
-			t.Errorf("err = %v", err)
-		}
-	})
 	t.Run("socket path too long", func(t *testing.T) {
 		b, _ := newTestDesktop(t, deadDial)
 		b.pipes = false
@@ -475,7 +466,7 @@ func TestDesktopStartProblems(t *testing.T) {
 		fake.mu.Lock()
 		delete(fake.states, "web")
 		fake.mu.Unlock()
-		if err := b.Start(ctx, "web"); err == nil || !strings.Contains(err.Error(), "missing from fakehv") {
+		if err := b.Start(ctx, "web"); err == nil || !strings.Contains(err.Error(), "missing from virtualbox") {
 			t.Errorf("err = %v", err)
 		}
 	})
@@ -599,8 +590,12 @@ func TestDesktopSetupFailure(t *testing.T) {
 	t.Run("copy fails", func(t *testing.T) {
 		b, _ := newTestDesktop(t, agentDial)
 		spec := dtSpec(t, "web")
-		spec.Config.Mounts = []config.Mount{{Source: filepath.Join(t.TempDir(), "gone"), Target: filepath.Join(t.TempDir(), "m"), Mode: config.MountCopy}}
+		src := t.TempDir()
+		spec.Config.Mounts = []config.Mount{{Source: src, Target: filepath.Join(t.TempDir(), "m"), Mode: config.MountCopy}}
 		if _, err := b.Create(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(src); err != nil {
 			t.Fatal(err)
 		}
 		if err := b.Start(ctx, "web"); err == nil || !strings.Contains(err.Error(), "copy ") {
@@ -887,7 +882,7 @@ func TestDesktopSnapshotsAndClone(t *testing.T) {
 	if err != nil || vm.ID != "kid" {
 		t.Fatalf("Clone = %+v, %v", vm, err)
 	}
-	if len(fake.clones) != 1 || len(fake.clones[0].Inherited) != 1 || fake.clones[0].Agent != `\\.\pipe\backroom-fakehv-kid` {
+	if len(fake.clones) != 1 || len(fake.clones[0].Inherited) != 1 || fake.clones[0].Agent != `\\.\pipe\backroom-virtualbox-kid` {
 		t.Errorf("clone spec = %+v", fake.clones)
 	}
 	kid, _, _ := b.load("kid")
