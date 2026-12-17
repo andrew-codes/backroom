@@ -17,7 +17,7 @@
 
 ## Implement a backend method
 
-1. Edit the driver file for the target OS (`vz_darwin.go`, `hyperv_windows.go`, `qemu_linux.go`). Put non-trivial code in a sibling file with the same suffix.
+1. Edit the portable driver file (`vz.go`, `hyperv.go`, `qemu.go`), and use an OS file only for code that cannot build elsewhere (`hyperv_windows.go`, `qemu_linux.go`). Put non-trivial code in a sibling file.
 2. Remove the method from the stub path; keep the rest stubbed.
 3. Test on the target OS. Tests that need a hypervisor must skip when it is unavailable, not fail.
 4. Update `docs/backends/index.md` status table.

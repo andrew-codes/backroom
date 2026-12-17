@@ -137,7 +137,7 @@ For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one comma
 | Symptom | Fix |
 | --- | --- |
 | `image ... not_found` | `backroom image import` the bundle, or fix `image:` in the definition |
-| `the guest agent did not answer in time` | the image does not run `backroom-agent`, or its kernel lacks virtio vsock. The error ends with the guest console. Raise the wait with `BACKROOM_BOOT_TIMEOUT=5m` |
+| `the guest agent did not answer in time` | the image does not run `backroom-agent`, or its kernel lacks virtio vsock. On a Linux guest the error ends with the guest console. `vz` always waits 5 minutes and ignores `BACKROOM_BOOT_TIMEOUT`; on the other drivers, raise the wait with `BACKROOM_BOOT_TIMEOUT=5m` |
 | `exec` or `cp` fails with `guest agent did not answer in 1m0s, so the request was not sent` | the guest is restarting or its agent stopped. The request did not reach the guest, so run the command again once the guest is back |
 | `exec`, `input` or `cp` fails with code `paused` | the VM was paused: `backroom resume <name>` |
 | `exec`, `input` or `cp` fails with code `saved` | the VM was saved to disk with `pause --save`: `backroom resume <name>` |

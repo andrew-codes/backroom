@@ -226,4 +226,3 @@ backroom remote debug: dropped the console banner "starting serial terminal on i
 
 - `cp` is slow on amd64 Linux guests: about 10 KB/s into a guest under KVM.
 - `cp` into a Windows guest over COM1 loses data above about 3 KB.
-- `doctor --config` does not run the console check for a Linux guest, so it can pass a definition that `up` then refuses.
