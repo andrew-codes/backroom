@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -198,6 +200,97 @@ func TestGetReadFailureRemovesStaging(t *testing.T) {
 		t.Errorf("chunk after the staging file is gone: error %q, %d bytes", r.Error, len(r.Data))
 	}
 	noStaging("a get whose staging file was gone")
+}
+
+// stopAtDial makes c cancel the copy's context when it dials its nth
+// connection to the agent, the way an interrupt stops backroom between two
+// chunks. Every connection carries one request.
+func stopAtDial(c *Client, n int, cancel context.CancelFunc) {
+	sock := c.Socket
+	dials := 0
+	c.Dial = func(ctx context.Context) (io.ReadWriteCloser, error) {
+		if dials++; dials == n {
+			cancel()
+		}
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", sock)
+	}
+}
+
+func randomFile(t *testing.T, p string, size int) {
+	t.Helper()
+	data := make([]byte, size)
+	if _, err := rand.Read(data); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, p, data, 0o644)
+}
+
+// A cp into the guest that stops before its last chunk, as when
+// backroom is interrupted, must not leave its staging file in the guest.
+func TestPutStoppedPartWayLeavesNoStaging(t *testing.T) {
+	c := serveOn(t)
+	noStaging := agentTemp(t)
+	work := t.TempDir()
+	src := filepath.Join(work, "big.bin")
+	randomFile(t, src, 3*ChunkSize)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopAtDial(&c, 2, cancel)
+	if err := c.Put(ctx, src, filepath.Join(work, "guest.bin")); err == nil {
+		t.Fatal("a put stopped after its first chunk succeeded")
+	}
+	noStaging("a put stopped after its first chunk")
+}
+
+// A cp out of the guest that stops before its last chunk must not
+// leave the packed copy of the tree in the guest.
+func TestGetStoppedPartWayLeavesNoStaging(t *testing.T) {
+	c := serveOn(t)
+	noStaging := agentTemp(t)
+	work := t.TempDir()
+	src := filepath.Join(work, "big.bin")
+	randomFile(t, src, 3*ChunkSize)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopAtDial(&c, 2, cancel)
+	if err := c.Get(ctx, src, filepath.Join(work, "host.bin")); err == nil {
+		t.Fatal("a get stopped after its first chunk succeeded")
+	}
+	noStaging("a get stopped after its first chunk")
+}
+
+// When the host cannot write what a cp out of the guest sends, it
+// stops asking for chunks, and the guest must not keep the packed copy.
+func TestGetWhoseHostWriteFailsLeavesNoStaging(t *testing.T) {
+	c := serveOn(t)
+	noStaging := agentTemp(t)
+	work := t.TempDir()
+	src := filepath.Join(work, "big.bin")
+	randomFile(t, src, 3*ChunkSize)
+	notADir := filepath.Join(work, "not-a-dir")
+	writeFile(t, notADir, []byte("a file where the destination's folder should be"), 0o644)
+	if err := c.Get(context.Background(), src, filepath.Join(notADir, "host.bin")); err == nil {
+		t.Fatal("a get into a path under a file succeeded")
+	}
+	noStaging("a get whose host side failed")
+}
+
+// A cp out whose tar stream ends exactly at a chunk boundary needs one more,
+// empty chunk to tell the guest it is done. Get must not return before that
+// chunk is answered, or a cp that exits right away leaves the staging file. A
+// file of 765 blocks makes a stream of two chunks: a 512 byte header, the
+// file, and the 1024 byte end of the archive.
+func TestGetEndingAtAChunkBoundaryLeavesNoStaging(t *testing.T) {
+	c := serveOn(t)
+	noStaging := agentTemp(t)
+	work := t.TempDir()
+	src := filepath.Join(work, "boundary.bin")
+	randomFile(t, src, 2*ChunkSize-512-1024)
+	if err := c.Get(context.Background(), src, filepath.Join(work, "host.bin")); err != nil {
+		t.Fatal(err)
+	}
+	noStaging("a get whose stream ends at a chunk boundary")
 }
 
 func TestPackTarRejectsSpecialFiles(t *testing.T) {

@@ -124,9 +124,16 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 						runExecStream(rctx, st, req, write)
 					}()
 				default:
+					// A put or get is in use from when it is read until its
+					// answer is written: a get's answer takes minutes to
+					// cross a COM port, which must not count as idle, and a
+					// chunk read before its transfer's abort keeps the abort
+					// in force until the chunk has been refused.
+					release := transfers.hold(req)
 					wg.Add(1)
 					go func() {
 						defer wg.Done()
+						defer release()
 						start := time.Now()
 						resp := handle(ctx, req)
 						tracef("serve#%d: handled id=%d op=%s in %s", sid, req.ID, req.Op, time.Since(start).Round(time.Millisecond))
@@ -158,9 +165,11 @@ func handle(ctx context.Context, req Request) Response {
 	case OpExec:
 		return runExec(ctx, req)
 	case OpPut:
-		return failed(req.ID, runPut(req))
+		return failed(req.ID, transfers.put(req))
 	case OpGet:
-		return runGet(req)
+		return transfers.get(req)
+	case OpAbort:
+		return failed(req.ID, transfers.abort(req.Xfer))
 	case OpMount:
 		return failed(req.ID, runMount(req))
 	default:

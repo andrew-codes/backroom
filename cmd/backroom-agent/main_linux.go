@@ -25,6 +25,7 @@ func main() {
 		}
 		fmt.Println("backroom guest agent starting")
 	}
+	agent.AdoptStaging()
 	if *port > 0 {
 		serveVsock(uint32(*port), isInit) //nolint:gosec // flag value is a port number
 		return

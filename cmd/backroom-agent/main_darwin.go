@@ -59,6 +59,7 @@ func main() {
 		log.Fatalf("backroom-agent: cannot listen on vsock port %d", vzctl.AgentPort)
 	}
 	fmt.Fprintf(os.Stderr, "backroom-agent: listening on vsock port %d\n", vzctl.AgentPort)
+	agent.AdoptStaging()
 	for {
 		c := C.accept_vsock(fd)
 		if c < 0 {

@@ -9,7 +9,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 )
+
+// abortGrace is how long a client that stopped a transfer early waits for the
+// agent to answer its abort. It is a variable so tests can shorten it.
+var abortGrace = 10 * time.Second
 
 func newXfer() (string, error) {
 	var b [12]byte
@@ -45,6 +50,16 @@ func (c Client) put(ctx context.Context, hostPath, guestPath, name string) error
 	go func() { pw.CloseWithError(packTar(pw, hostPath, name)) }()
 	defer func() { _ = pr.Close() }()
 
+	// staged is set while the agent may hold a staging file of this transfer
+	// that only an abort removes: from the first chunk sent until the agent
+	// ends the transfer itself.
+	staged := false
+	defer func() {
+		if staged {
+			c.abort(ctx, xfer)
+		}
+	}()
+
 	size := c.chunk()
 	br := bufio.NewReaderSize(pr, size)
 	var offset int64
@@ -64,14 +79,17 @@ func (c Client) put(ctx context.Context, hostPath, guestPath, name string) error
 			}
 		}
 		req := Request{Op: OpPut, Path: guestPath, Xfer: xfer, Data: buf[:n], Offset: offset, Last: last}
+		staged = true
 		resp, err := c.do(ctx, req)
 		if err != nil {
 			return err
 		}
 		if resp.Error != "" {
+			staged = false // a failed chunk removes the staging file
 			return fmt.Errorf("guest put: %s", resp.Error)
 		}
 		if last {
+			staged = false
 			return nil
 		}
 		offset += int64(n)
@@ -80,36 +98,74 @@ func (c Client) put(ctx context.Context, hostPath, guestPath, name string) error
 
 // Get copies the guest's file or directory guestPath to hostPath, with the
 // rules of cp: into hostPath when it is an existing directory, else as hostPath.
+//
+// It returns once the agent has ended the transfer, or has been asked to: a
+// stream that ends exactly at a chunk boundary is only done when the agent
+// answers one more, empty chunk, and a cp that exited before that would leave
+// the agent's staging file behind.
 func (c Client) Get(ctx context.Context, guestPath, hostPath string) error {
 	xfer, err := newXfer()
 	if err != nil {
 		return err
 	}
+	fctx, stop := context.WithCancel(ctx)
+	defer stop()
 	pr, pw := io.Pipe()
-	go func() {
-		var offset int64
-		for {
-			resp, err := c.do(ctx, Request{Op: OpGet, Path: guestPath, Xfer: xfer, Offset: offset, Length: ChunkSize})
-			if err == nil && resp.Error != "" {
-				err = fmt.Errorf("guest get: %s", resp.Error)
-			}
-			if err != nil {
-				pw.CloseWithError(err)
-				return
-			}
-			if _, err := pw.Write(resp.Data); err != nil {
-				return // the extractor gave up; its error is the one to report
-			}
-			if resp.Done {
-				_ = pw.Close()
-				return
-			}
-			offset += int64(len(resp.Data))
-		}
-	}()
+	ended := make(chan bool, 1)
+	go func() { ended <- c.fetch(fctx, guestPath, xfer, pw) }()
 	err = extractTar(pr, hostPath)
+	if err != nil {
+		stop() // the chunk in flight would be thrown away
+	}
 	_ = pr.CloseWithError(err)
+	if !<-ended {
+		c.abort(ctx, xfer)
+	}
 	return err
+}
+
+// fetch writes the chunks of transfer xfer to pw until the stream ends or
+// pw's reader stops, and reports whether the agent ended the transfer itself:
+// it sent the last chunk or failed one. Otherwise its staging file is left for
+// an abort.
+func (c Client) fetch(ctx context.Context, guestPath, xfer string, pw *io.PipeWriter) bool {
+	var offset int64
+	for {
+		resp, err := c.do(ctx, Request{Op: OpGet, Path: guestPath, Xfer: xfer, Offset: offset, Length: ChunkSize})
+		if err != nil {
+			pw.CloseWithError(err)
+			return false
+		}
+		if resp.Error != "" {
+			pw.CloseWithError(fmt.Errorf("guest get: %s", resp.Error))
+			return true
+		}
+		if _, err := pw.Write(resp.Data); err != nil {
+			return resp.Done // the extractor gave up; its error is the one to report
+		}
+		if resp.Done {
+			_ = pw.Close()
+			return true
+		}
+		offset += int64(len(resp.Data))
+	}
+}
+
+// abort asks the agent to drop transfer xfer, which the client stopped before
+// the agent ended it. It runs on a context of its own, since ctx ending may be
+// what stopped the transfer. Its failure is not reported: an agent that cannot
+// be reached, or that predates OpAbort, drops the transfer once it has been
+// idle for transferIdle.
+func (c Client) abort(ctx context.Context, xfer string) {
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortGrace)
+	defer cancel()
+	resp, err := c.do(actx, Request{Op: OpAbort, Xfer: xfer})
+	if err == nil && resp.Error != "" {
+		err = errors.New(resp.Error)
+	}
+	if err != nil {
+		Debugf("abort of transfer %s: %v", xfer, err)
+	}
 }
 
 // Mount mounts source on path in the guest.
