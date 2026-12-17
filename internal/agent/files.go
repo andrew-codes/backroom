@@ -79,26 +79,39 @@ func runGet(req Request) Response {
 			return fail(err)
 		}
 	}
-	f, err := os.Open(staging) //nolint:gosec // validated token under the temp dir
-	if err != nil {
-		return fail(err)
-	}
-	defer func() { _ = f.Close() }()
 	n := req.Length
 	if n <= 0 || n > ChunkSize {
 		n = ChunkSize
 	}
-	buf := make([]byte, n)
-	read, err := f.ReadAt(buf, req.Offset)
-	if err != nil && !errors.Is(err, io.EOF) {
+	data, end, err := readStaged(staging, req.Offset, n)
+	if err != nil {
+		_ = os.Remove(staging)
 		return fail(err)
 	}
-	resp.Data = buf[:read]
-	if errors.Is(err, io.EOF) {
+	resp.Data = data
+	if end {
 		resp.Done = true
 		_ = os.Remove(staging)
 	}
 	return resp
+}
+
+// readStaged returns up to n bytes of the staged stream from offset off, and
+// whether they reach its end. It closes the file before it returns because
+// Windows refuses to delete an open file, and the caller removes it after the
+// last chunk.
+func readStaged(staging string, off int64, n int) ([]byte, bool, error) {
+	f, err := os.Open(staging) //nolint:gosec // validated token under the temp dir
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = f.Close() }()
+	buf := make([]byte, n)
+	read, err := f.ReadAt(buf, off)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, err
+	}
+	return buf[:read], errors.Is(err, io.EOF), nil
 }
 
 func packToFile(staging, src string) error {
