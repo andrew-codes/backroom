@@ -138,7 +138,11 @@ func (t *transferTable) sweep(now time.Time) int {
 				continue
 			}
 		}
-		tracef("transfer %s: dropped after %s idle", xfer, now.Sub(tr.last).Round(time.Second))
+		// An ended transfer only leaves its entry behind; the removal above
+		// still runs for it in case its own removal failed.
+		if !tr.ended {
+			tracef("transfer %s: dropped after %s idle", xfer, now.Sub(tr.last).Round(time.Second))
+		}
 		delete(t.m, xfer)
 	}
 	return len(t.m)
