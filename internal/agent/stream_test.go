@@ -191,6 +191,7 @@ func oldAgent(t *testing.T) Client {
 				}
 				resp := Response{ID: req.ID}
 				switch req.Op {
+				case OpPing: // answered with no features
 				case OpExec:
 					resp.Stdout, resp.Stderr, resp.ExitCode = []byte("buffered out"), []byte("buffered err"), 4
 				default:
