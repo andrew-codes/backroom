@@ -26,7 +26,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 view=$(gh release view "$tag" --repo "$repo" --json publishedAt,assets)
 # Both times are UTC in the same format, so jq compares them as text.
-keep=$(printf '%s' "$view" | jq -r '.publishedAt as $p | ([.assets[] | select(.name == "checksums.txt") | .createdAt] | first) as $u | ($p != null and $u != null and $u > $p)' | tr -d "")
+keep=$(printf '%s' "$view" | jq -r '.publishedAt as $p | ([.assets[] | select(.name == "checksums.txt") | .createdAt] | first) as $u | ($p != null and $u != null and $u > $p)')
 if [ "$keep" = true ]; then
 	gh release download "$tag" --repo "$repo" --pattern checksums.txt --dir "$tmp"
 	[ -s "$tmp/checksums.txt" ] || { echo "::error::The published checksums.txt is empty." >&2; exit 1; }
