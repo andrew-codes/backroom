@@ -273,3 +273,4 @@ if ($knownPathLeft) { $results.Add([pscustomobject]@{ Step = 'remove leaves no P
 Write-Host "`nSummary ($Tool, administrator=$isAdmin, $real):"
 $results | Format-Table -AutoSize -Wrap | Out-String | Write-Host
 if ($results | Where-Object { $_.Result -ne 'pass' -and $_.Result -notlike 'KNOWN:*' }) { exit 1 }
+exit 0
