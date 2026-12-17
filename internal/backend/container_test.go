@@ -291,7 +291,7 @@ func TestContainerCreateRejects(t *testing.T) {
 		b, _ := newTestContainer(t)
 		c := testContainerConfig("dev")
 		c.Mounts = []config.Mount{{Source: filepath.Join(t.TempDir(), "nope"), Target: "/w"}}
-		if _, err := b.Create(ctx, CreateSpec{Config: c}); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		if _, err := b.Create(ctx, CreateSpec{Config: c}); err == nil || !strings.Contains(err.Error(), "does not exist on this host") {
 			t.Fatalf("err = %v", err)
 		}
 	})

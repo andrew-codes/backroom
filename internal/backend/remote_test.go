@@ -921,8 +921,12 @@ func TestRemoteSetupCopyAndProvisionOnce(t *testing.T) {
 	}
 	// A failing copy mount fails Start.
 	missing := rSpec(t, "nocopy")
-	missing.Config.Mounts = []config.Mount{{Source: filepath.Join(src, "gone"), Target: filepath.Join(t.TempDir(), "w"), Mode: config.MountCopy}}
+	gone := t.TempDir()
+	missing.Config.Mounts = []config.Mount{{Source: gone, Target: filepath.Join(t.TempDir(), "w"), Mode: config.MountCopy}}
 	if _, err := b.Create(ctx, missing); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(gone); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.Start(ctx, "nocopy"); err == nil || !strings.Contains(err.Error(), "copy") {

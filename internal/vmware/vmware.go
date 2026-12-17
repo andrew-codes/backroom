@@ -103,15 +103,6 @@ func (v *Vmrun) CheckImage(m *image.Manifest) error {
 	return nil
 }
 
-// CheckConfig implements desktop.Control. vmrun has no per-VM port forward:
-// forwards are global NAT settings of the host's vmnet service.
-func (v *Vmrun) CheckConfig(c config.Config) error {
-	if len(c.Ports) > 0 {
-		return fmt.Errorf("ports: vmware has no per-VM port forwarding (vmrun cannot set it); use virtualbox or qemu, or remove ports: %w", desktop.ErrNotSupported)
-	}
-	return nil
-}
-
 // MakeDisk implements desktop.Control with a plain copy of the base disk.
 func (v *Vmrun) MakeDisk(ctx context.Context, base, dest string, _ *image.Manifest) error {
 	return copyFile(ctx, base, dest)

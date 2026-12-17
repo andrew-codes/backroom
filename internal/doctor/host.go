@@ -3,14 +3,17 @@ package doctor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"time"
 
+	"github.com/andrew-codes/backroom/internal/backend"
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/hyperv"
+	"github.com/andrew-codes/backroom/internal/paths"
 	"github.com/andrew-codes/backroom/internal/qemu"
 	"github.com/andrew-codes/backroom/internal/remote"
 	"github.com/andrew-codes/backroom/internal/vzstore"
@@ -38,12 +41,21 @@ type Host interface {
 	FindOVMF(qemuBin string) (code, vars string, err error)
 	// HyperV probes the Hyper-V service and the caller's rights over it.
 	HyperV(ctx context.Context) (hyperv.Preflight, error)
-	// HasMacOSImage reports whether the vz store holds the macOS base image
-	// ref names. It is always false off macOS.
-	HasMacOSImage(ref config.ImageRef) bool
-	// MacOSAgentReady reports whether that macOS base image carries the guest
-	// agent, which provision and copy mounts need. False when unknown.
-	MacOSAgentReady(ref config.ImageRef) bool
+	// MacOSImage is the metadata of the macOS base image ref names, or nil when
+	// the vz store does not hold it, as on every host but a Mac.
+	MacOSImage(ref config.ImageRef) (*vzstore.Image, error)
+	// Home is backroom's state directory. It need not exist yet.
+	Home() (string, error)
+	// DiskSize is the size in bytes a guest sees of an image's disk file.
+	DiskSize(ctx context.Context, path, format string) (uint64, error)
+	// FindVM asks this host's backends what `up` asks them first: whether one of
+	// them already has the VM called name. Every backend with settings must
+	// answer.
+	FindVM(ctx context.Context, name string) (found bool, err error)
+	// PreflightStart asks the definition's backend what `up` asks it before it
+	// creates c. image is the image's directory, or "" for an image a backend
+	// keeps itself or one that is not on this host yet.
+	PreflightStart(ctx context.Context, c config.Config, image string) error
 	// Remote reads the settings of a remote kind and asks its hypervisor; see
 	// RemoteProbe. It never returns a secret.
 	Remote(ctx context.Context, kind string) RemoteProbe
@@ -105,35 +117,69 @@ func (SystemHost) HyperV(ctx context.Context) (hyperv.Preflight, error) {
 	return hyperv.RunPreflight(ctx, hyperv.ExecRunner{})
 }
 
-// HasMacOSImage implements Host.
-func (SystemHost) HasMacOSImage(ref config.ImageRef) bool {
+// MacOSImage implements Host. Like the vz driver, it takes an image without an
+// image.json for one that asks for nothing and has no agent, and refuses one
+// whose image.json is damaged.
+func (SystemHost) MacOSImage(ref config.ImageRef) (*vzstore.Image, error) {
 	if runtime.GOOS != "darwin" {
-		return false
+		return nil, nil
 	}
 	st, err := vzstore.Open()
 	if err != nil {
-		return false
+		return nil, err
 	}
-	_, err = st.Resolve(ref.Name, ref.Tag)
-	return err == nil
-}
-
-// MacOSAgentReady implements Host. An image without readable metadata has no
-// agent, as the vz driver treats it: a missing image.json leaves AgentReady
-// false.
-func (SystemHost) MacOSAgentReady(ref config.ImageRef) bool {
-	if runtime.GOOS != "darwin" {
-		return false
-	}
-	st, err := vzstore.Open()
+	dir, err := st.Resolve(ref.Name, ref.Tag)
 	if err != nil {
-		return false
+		return nil, nil //nolint:nilerr // not in this store; the caller looks in the bundle store
 	}
 	var img vzstore.Image
-	if err := vzstore.ReadJSON(filepath.Join(st.ImageDir(ref.Name, ref.Tag), vzstore.ImageFile), &img); err != nil {
-		return false
+	if err := vzstore.ReadJSON(filepath.Join(dir, vzstore.ImageFile), &img); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read image metadata in %s: %w", dir, err)
 	}
-	return img.AgentReady
+	return &img, nil
+}
+
+// Home implements Host.
+func (SystemHost) Home() (string, error) { return paths.Home() }
+
+// DiskSize implements Host.
+func (SystemHost) DiskSize(ctx context.Context, path, format string) (uint64, error) {
+	if format != "vhdx" {
+		return backend.DiskVirtualSize(path, format)
+	}
+	ctx, cancel := context.WithTimeout(ctx, hypervTimeout)
+	defer cancel()
+	return hyperv.PowerShell{Runner: hyperv.ExecRunner{}}.DiskSize(ctx, path)
+}
+
+// FindVM implements Host.
+func (SystemHost) FindVM(ctx context.Context, name string) (bool, error) {
+	b, err := backend.Routed()
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
+	defer cancel()
+	_, err = b.Status(ctx, name)
+	if errors.Is(err, backend.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// PreflightStart implements Host.
+func (SystemHost) PreflightStart(ctx context.Context, c config.Config, image string) error {
+	b, err := backend.Routed()
+	if err != nil {
+		return err
+	}
+	p, ok := b.(backend.StartPreflighter)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
+	defer cancel()
+	return p.PreflightStart(ctx, backend.CreateSpec{Config: c, ImagePath: image})
 }
 
 // RemoteGuest implements Host.

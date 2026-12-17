@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -260,7 +261,7 @@ func TestConfigRemoteWindowsAndArm64(t *testing.T) {
 	if !r.Ready {
 		t.Fatalf("windows on proxmox: %+v", r.Backends[0].Checks)
 	}
-	if g := find(t, r.Backends[0], "guest-support"); g.Status != StatusOK || !strings.Contains(g.Detail, "TPM") {
+	if g := find(t, r.Backends[0], "guest-support"); g.Status != StatusOK || !strings.Contains(g.Detail, "windows/amd64") {
 		t.Errorf("guest-support = %+v", g)
 	}
 	h.guestErr = map[string]error{config.BackendProxmox: errors.New("node \"pve\" offers no q35 machine type")}
@@ -290,20 +291,29 @@ func TestConfigRemoteWindowsAndArm64(t *testing.T) {
 		t.Errorf("libvirt guest-support = %+v", g)
 	}
 
-	// A Linux amd64 guest needs no extra question; nor does an unreachable host.
-	h.guestErr = nil
+	// A node that gives an API token no serial console refuses every guest, a
+	// Linux amd64 one too, and the fix is on the node.
+	h.guestErr = map[string]error{config.BackendProxmox: fmt.Errorf("node %q: %w", "pve", remote.ErrTokenConsole)}
 	r = RunConfig(ctx, h, cfgFor("proxmox"), bundle("linux", "amd64", "qcow2", false))
-	for _, c := range r.Backends[0].Checks {
-		if c.Name == "guest-support" {
-			t.Errorf("linux/amd64 asked the hypervisor: %+v", c)
-		}
+	if g := find(t, r.Backends[0], "guest-support"); r.Ready || g.Status != StatusFail || !strings.Contains(g.Hint, "pve-xtermjs") {
+		t.Errorf("guest-support = %+v", g)
 	}
+	h.guestErr = nil
+	if r = RunConfig(ctx, h, cfgFor("proxmox"), bundle("linux", "amd64", "qcow2", false)); !r.Ready {
+		t.Errorf("linux/amd64 on a good node: %+v", r.Backends[0].Checks)
+	}
+	// An unreachable host is not asked again, about the guest or by the questions
+	// of up.
+	h.finds, h.preflights = nil, nil
 	h.remotes[config.BackendProxmox] = RemoteProbe{Configured: true, CheckErr: errors.New("connection refused")}
 	r = RunConfig(ctx, h, cfgFor("proxmox"), bundle("windows", "amd64", "qcow2", false))
 	for _, c := range r.Backends[0].Checks {
 		if c.Name == "guest-support" {
 			t.Errorf("asked an unreachable hypervisor: %+v", c)
 		}
+	}
+	if len(h.finds)+len(h.preflights) != 0 {
+		t.Error("asked the backends although the definition's own one does not answer")
 	}
 }
 

@@ -88,6 +88,19 @@ func StartDial(forwards []Forward, dial Dialer) (*Forwarder, error) {
 	return f, nil
 }
 
+// CheckFree says whether Start could bind every forward now: it returns the
+// error Start would, and keeps nothing bound.
+func CheckFree(forwards []Forward) error {
+	f, err := StartDial(forwards, func(context.Context, string, int) (io.ReadWriteCloser, error) {
+		return nil, errors.New("only checking the port")
+	})
+	if err != nil {
+		return err
+	}
+	f.Close()
+	return nil
+}
+
 // Close stops listening and ends every relayed connection.
 func (f *Forwarder) Close() {
 	f.mu.Lock()

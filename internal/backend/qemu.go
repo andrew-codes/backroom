@@ -26,10 +26,6 @@ import (
 	"github.com/andrew-codes/backroom/internal/savedstate"
 )
 
-// maxSocketPath is the shortest sun_path limit among Linux and the BSDs, less
-// the terminating NUL, so a VM directory that fits works everywhere.
-const maxSocketPath = 100
-
 // qemuStopGrace is how long Stop waits for qemu to exit after the QMP quit
 // before it kills the process.
 var qemuStopGrace = 10 * time.Second
@@ -122,6 +118,11 @@ func (b *qemuBackend) save(dir string, rec *vmRecord) error {
 	return os.Rename(tmp, filepath.Join(dir, "vm.json"))
 }
 
+// PreflightStart implements StartPreflighter.
+func (b *qemuBackend) PreflightStart(_ context.Context, spec CreateSpec) error {
+	return checkHostPorts(spec.Config.Ports)
+}
+
 // Create defines the VM and its copy-on-write disk. It does not start it.
 func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	c := spec.Config
@@ -138,13 +139,7 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if manifest.DiskFormat == image.DiskRootFS {
 		return VM{}, errors.New("this image is a WSL 2 root file system archive (disk_format \"rootfs\"); only the wsl2 backend runs it, on a Windows host")
 	}
-	if manifest.GuestOS() == image.OSWindows && c.Resources.Memory < 2*config.GiB {
-		return VM{}, fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", c.Resources.Memory)
-	}
-	if err := checkDisplay("the qemu driver", c.Display, qemuDisplaySizeWhy(manifest), 1); err != nil {
-		return VM{}, err
-	}
-	if err := FirstDefinitionError(config.BackendQEMU, Guest{OS: manifest.GuestOS(), AgentReady: true}, c); err != nil {
+	if err := FirstDefinitionError(config.BackendQEMU, BundleGuest(manifest), c); err != nil {
 		return VM{}, err
 	}
 	mounts, err := resolveMounts(c.Mounts)
@@ -156,10 +151,10 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 		return VM{}, errors.New("qemu-img not found on PATH; install QEMU (for example the qemu-utils package)")
 	}
 
-	dir := b.vmDir(c.Name)
-	if len(filepath.Join(dir, "agent.sock")) > maxSocketPath {
-		return VM{}, fmt.Errorf("state path %q is too long for unix sockets; set BACKROOM_HOME to a shorter directory", dir)
+	if _, err := CheckStatePath(config.BackendQEMU, runtime.GOOS, b.home, c.Name); err != nil {
+		return VM{}, err
 	}
+	dir := b.vmDir(c.Name)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return VM{}, err
 	}
@@ -221,21 +216,6 @@ func needsUEFI(m *image.Manifest) bool {
 		return true
 	}
 	return m.Arch == qemu.ArchARM64 && m.Kernel == ""
-}
-
-// qemuDisplaySizeWhy says why a guest's screen size cannot be set, or "" when
-// it can. A Windows arm64 guest uses ramfb, whose mode the firmware picks. A
-// Windows amd64 guest keeps the mode OVMF picks on the std VGA card, because
-// Windows' basic display driver does not follow a size backroom could ask for.
-// Every other guest has a display device with a size property.
-func qemuDisplaySizeWhy(m *image.Manifest) string {
-	if m.GuestOS() != image.OSWindows {
-		return ""
-	}
-	if m.Arch == qemu.ArchARM64 {
-		return "a Windows arm64 guest uses a ramfb framebuffer whose size the firmware picks"
-	}
-	return "backroom neither sets nor verifies a screen size for a Windows amd64 guest: its basic display driver keeps the mode the firmware picks"
 }
 
 // Start boots the VM and returns once the guest agent answers, so exec works
@@ -350,7 +330,7 @@ func (b *qemuBackend) buildMachine(ctx context.Context, id string, rec *vmRecord
 		Disk:        filepath.Join(dir, "disk.qcow2"),
 		DiskFormat:  "qcow2",
 		QMPSocket:   filepath.Join(dir, "qmp.sock"),
-		AgentSocket: filepath.Join(dir, "agent.sock"),
+		AgentSocket: filepath.Join(dir, agentSocketFile),
 		PIDFile:     filepath.Join(dir, "qemu.pid"),
 		Ports:       rec.Ports,
 		NoNetwork:   rec.Network == config.NetworkNone,
@@ -513,7 +493,7 @@ func usesCOM(m *image.Manifest) bool {
 // agentClient dials the VM's agent socket. A guest on COM1 loses host to guest
 // lines over about 4 KB (decision 0047), so it gets small chunks.
 func (b *qemuBackend) agentClient(dir string, onCOM bool) agent.Client {
-	c := agent.Client{Socket: filepath.Join(dir, "agent.sock")}
+	c := agent.Client{Socket: filepath.Join(dir, agentSocketFile)}
 	if onCOM {
 		c.Chunk = agent.COMChunk
 	}
@@ -640,7 +620,7 @@ func waitGone(pid int, dir string, d time.Duration) bool {
 }
 
 func (b *qemuBackend) cleanRuntimeFiles(dir string) {
-	for _, f := range []string{"qmp.sock", "agent.sock", "qemu.pid", "screen.ppm", "size.ppm", tpmSocket, swtpmPID} {
+	for _, f := range []string{"qmp.sock", agentSocketFile, "qemu.pid", "screen.ppm", "size.ppm", tpmSocket, swtpmPID} {
 		_ = os.Remove(filepath.Join(dir, f))
 	}
 }

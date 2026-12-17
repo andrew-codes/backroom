@@ -190,27 +190,14 @@ type Result struct {
 // Finished chunks are kept in a staging directory, so after an interruption
 // the next Pull of the same image continues with the first missing chunk.
 func (c *Client) Pull(ctx context.Context, store image.Store, ref string) (Result, error) {
-	r, err := name.ParseReference(ref, c.nameOpts()...)
+	r, img, digest, err := c.resolve(ctx, ref)
 	if err != nil {
-		return Result{}, fmt.Errorf("registry reference %q: %w", ref, err)
+		return Result{}, err
 	}
 	repo := strings.ToLower(r.Context().RegistryStr()) + "/" + r.Context().RepositoryStr()
 	tag := ""
 	if t, ok := r.(name.Tag); ok {
 		tag = t.TagStr()
-	}
-
-	img, err := remote.Image(r, c.remoteOpts(ctx)...)
-	if err != nil {
-		return Result{}, fmt.Errorf("pull %s: %w", ref, port5000Hint(err, r.Context().RegistryStr()))
-	}
-	dgst, err := img.Digest()
-	if err != nil {
-		return Result{}, err
-	}
-	digest := dgst.String()
-	if want, ok := r.(name.Digest); ok && want.DigestStr() != digest {
-		return Result{}, fmt.Errorf("pull %s: registry returned manifest %s", ref, digest)
 	}
 	if store.Has(digest) {
 		e, err := tagCached(store, repo, tag, digest)
@@ -221,16 +208,9 @@ func (c *Client) Pull(ctx context.Context, store image.Store, ref string) (Resul
 		return Result{Entry: e, Cached: true}, nil
 	}
 
-	mf, err := img.Manifest()
+	plan, err := planImage(ref, img)
 	if err != nil {
 		return Result{}, err
-	}
-	if string(mf.Config.MediaType) != ConfigMediaType {
-		return Result{}, fmt.Errorf("pull %s: not a backroom image (config media type %q)", ref, mf.Config.MediaType)
-	}
-	plan, err := planFiles(mf.Layers)
-	if err != nil {
-		return Result{}, fmt.Errorf("pull %s: %w", ref, err)
 	}
 
 	stage, err := store.PullDir(digest)
@@ -250,6 +230,98 @@ func (c *Client) Pull(ctx context.Context, store image.Store, ref string) (Resul
 	_ = os.RemoveAll(stage)
 	c.progress("pulled %s", digest)
 	return Result{Entry: e}, nil
+}
+
+// Inspection is what Inspect learned about an image.
+type Inspection struct {
+	Manifest *image.Manifest
+	// DiskFileSize is the size in bytes of the bundle's disk file, 0 without one.
+	DiskFileSize uint64
+}
+
+// Inspect reads the bundle manifest of the image ref names and leaves the rest,
+// which can be a 20 GB disk, in the registry. It writes nothing. It refuses
+// what Pull refuses before the download.
+func (c *Client) Inspect(ctx context.Context, ref string) (Inspection, error) {
+	_, img, _, err := c.resolve(ctx, ref)
+	if err != nil {
+		return Inspection{}, err
+	}
+	plan, err := planImage(ref, img)
+	if err != nil {
+		return Inspection{}, err
+	}
+	byTitle := map[string]plannedFile{}
+	for _, f := range plan {
+		byTitle[f.title] = f
+	}
+	mf := byTitle[image.ManifestFile]
+	data := make(memFile, mf.size)
+	for _, ch := range mf.chunks {
+		if err := c.fetchChunk(ctx, img, data, ch); err != nil {
+			return Inspection{}, fmt.Errorf("pull %s: %s: %w", ref, mf.title, err)
+		}
+	}
+	m, err := image.ParseManifest(data, func(name string) bool {
+		_, has := byTitle[name]
+		return has
+	})
+	if err != nil {
+		return Inspection{}, fmt.Errorf("pull %s: %w", ref, err)
+	}
+	return Inspection{Manifest: m, DiskFileSize: uint64(byTitle[m.Disk].size)}, nil //nolint:gosec // planFiles refuses a negative size
+}
+
+// resolve asks the registry for the image ref names and its digest, which must
+// be the one ref pins, if it pins one.
+func (c *Client) resolve(ctx context.Context, ref string) (name.Reference, v1.Image, string, error) {
+	r, err := name.ParseReference(ref, c.nameOpts()...)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("registry reference %q: %w", ref, err)
+	}
+	img, err := remote.Image(r, c.remoteOpts(ctx)...)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("pull %s: %w", ref, port5000Hint(err, r.Context().RegistryStr()))
+	}
+	digest, err := img.Digest()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if want, ok := r.(name.Digest); ok && want.DigestStr() != digest.String() {
+		return nil, nil, "", fmt.Errorf("pull %s: registry returned manifest %s", ref, digest)
+	}
+	return r, img, digest.String(), nil
+}
+
+// planImage is the files of the bundle in img.
+func planImage(ref string, img v1.Image) ([]plannedFile, error) {
+	mf, err := img.Manifest()
+	if err != nil {
+		return nil, err
+	}
+	if string(mf.Config.MediaType) != ConfigMediaType {
+		return nil, fmt.Errorf("pull %s: not a backroom image (config media type %q)", ref, mf.Config.MediaType)
+	}
+	plan, err := planFiles(mf.Layers)
+	if err != nil {
+		return nil, fmt.Errorf("pull %s: %w", ref, err)
+	}
+	return plan, nil
+}
+
+// memFile holds a small file in memory. Its length is the file's size, so a
+// chunk that would run past the end is an error.
+type memFile []byte
+
+func (m memFile) WriteAt(p []byte, off int64) (int, error) {
+	if off < 0 || off > int64(len(m)) {
+		return 0, io.ErrShortWrite
+	}
+	n := copy(m[off:], p)
+	if n < len(p) {
+		return n, io.ErrShortWrite
+	}
+	return n, nil
 }
 
 func tagCached(store image.Store, repo, tag, digest string) (image.Entry, error) {
@@ -388,7 +460,7 @@ func (c *Client) fetch(ctx context.Context, img v1.Image, plan []plannedFile, st
 	return log.Sync()
 }
 
-func (c *Client) fetchChunk(ctx context.Context, img v1.Image, out *os.File, ch chunk) error {
+func (c *Client) fetchChunk(ctx context.Context, img v1.Image, out io.WriterAt, ch chunk) error {
 	var err error
 	for attempt := 0; attempt < chunkAttempts; attempt++ {
 		if err = ctx.Err(); err != nil {
@@ -401,7 +473,7 @@ func (c *Client) fetchChunk(ctx context.Context, img v1.Image, out *os.File, ch 
 	return err
 }
 
-func (c *Client) copyChunk(img v1.Image, out *os.File, ch chunk) error {
+func (c *Client) copyChunk(img v1.Image, out io.WriterAt, ch chunk) error {
 	layer, err := img.LayerByDigest(ch.desc.Digest)
 	if err != nil {
 		return err

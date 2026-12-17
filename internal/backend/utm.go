@@ -213,8 +213,8 @@ func utmCheckImage(m *image.Manifest) error {
 	return nil
 }
 
-// diskVirtualSize is the size the guest sees for a qcow2 or raw disk file.
-func diskVirtualSize(path, format string) (uint64, error) {
+// DiskVirtualSize is the size the guest sees for a qcow2 or raw disk file.
+func DiskVirtualSize(path, format string) (uint64, error) {
 	f, err := os.Open(path) //nolint:gosec // inside the resolved image bundle
 	if err != nil {
 		return 0, err
@@ -257,44 +257,21 @@ func (b *utmBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if err != nil {
 		return VM{}, err
 	}
-	if c.Network.Mode == config.NetworkNone {
-		return VM{}, fmt.Errorf("%w: UTM cannot create a VM without a network device; use network.mode: nat", ErrNotSupported)
-	}
-	if err := checkDisplay("the utm driver", c.Display, "UTM's scripting has no screen size setting", 1); err != nil {
+	guest := BundleGuest(manifest)
+	diskPath := filepath.Join(spec.ImagePath, manifest.Disk)
+	if guest.DiskBytes, err = DiskVirtualSize(diskPath, manifest.DiskFormat); err != nil {
 		return VM{}, err
 	}
-	for i, m := range c.Mounts {
-		if m.Mode != config.MountCopy {
-			return VM{}, fmt.Errorf("mounts[%d]: %w: UTM scripting cannot attach a share; use mode: copy", i, ErrNotSupported)
-		}
-	}
-	if err := checkMounts(manifest.GuestOS(), c.Mounts, ""); err != nil {
-		return VM{}, err
-	}
-	if err := checkProvision(manifest.GuestOS(), c.Provision); err != nil {
+	if err := FirstDefinitionError(config.BackendUTM, guest, c); err != nil {
 		return VM{}, err
 	}
 	mounts, err := resolveMounts(c.Mounts)
 	if err != nil {
 		return VM{}, err
 	}
-	diskPath := filepath.Join(spec.ImagePath, manifest.Disk)
-	virt, err := diskVirtualSize(diskPath, manifest.DiskFormat)
-	if err != nil {
-		return VM{}, err
-	}
-
-	// UTM grows qcow2 drives only. A raw image is refused a larger disk the
-	// user asked for, but the default disk size is no request: it is applied to
-	// every definition that omits resources.disk, so a raw image keeps its size.
-	growDisk := uint64(c.Resources.Disk) > virt
-	if growDisk && manifest.DiskFormat != "qcow2" {
-		if uint64(c.Resources.Disk) != uint64(config.DefaultDisk) {
-			return VM{}, fmt.Errorf("%w: UTM grows qcow2 drives only; resources.disk (%d MiB) is larger than this image's raw disk (%d MiB)", ErrNotSupported,
-				uint64(c.Resources.Disk)/uint64(config.MiB), virt/uint64(config.MiB))
-		}
-		growDisk = false
-	}
+	// UTM grows qcow2 drives only. checkUTMDisk let a raw disk through only when
+	// nothing asks it to grow.
+	growDisk := uint64(c.Resources.Disk) > guest.DiskBytes && manifest.DiskFormat == "qcow2"
 
 	host := utm.HostName(c.Name)
 	if err := b.requireFreeName(ctx, c.Name); err != nil {

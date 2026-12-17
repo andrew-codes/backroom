@@ -30,6 +30,8 @@ A tag works too (`tag: "1.0"`), but a digest is exact and a tag can move. When b
 
 `up` looks in the local store first. Only when the image is missing and the name has a registry host does it pull, verifying every chunk and the manifest digest, and then boots from the store. An image already in the store is never downloaded again, and nothing is checked against the registry once it is cached, so a pinned config works offline after the first pull.
 
+`backroom doctor --config` looks in the same two places. For an image that is only in the registry it reads the manifest, which is a few small requests, checks it against the definition and the host, and leaves the disk where it is.
+
 ## Push
 
 ```sh
@@ -76,7 +78,7 @@ backroom looks for credentials in this order:
 
 ## Plain HTTP
 
-A registry on loopback, on a private network address or at a `.local` name is reached over plain HTTP when it does not speak TLS. Anything else needs HTTPS. For a lab registry elsewhere, pass `--insecure` to `image push` or `image pull`, or set `BACKROOM_REGISTRY_INSECURE=1` (it also applies to the pull inside `up`).
+A registry on loopback, on a private network address or at a `.local` name is reached over plain HTTP when it does not speak TLS. Anything else needs HTTPS. For a lab registry elsewhere, pass `--insecure` to `image push` or `image pull`, or set `BACKROOM_REGISTRY_INSECURE=1` (it also applies to the pull inside `up` and to `doctor --config`).
 
 ## Try it against a local registry
 

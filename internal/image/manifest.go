@@ -84,17 +84,26 @@ func LoadManifest(dir string) (*Manifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read image manifest: %w", err)
 	}
+	return ParseManifest(data, func(name string) bool {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		return err == nil && fi.Mode().IsRegular()
+	})
+}
+
+// ParseManifest validates a manifest wherever its bundle is. has says whether
+// the bundle holds a regular file of that name; it is asked flat names only.
+func ParseManifest(data []byte, has func(name string) bool) (*Manifest, error) {
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("parse image manifest: %w", err)
 	}
-	if err := m.validate(dir); err != nil {
+	if err := m.validate(has); err != nil {
 		return nil, fmt.Errorf("invalid image manifest: %w", err)
 	}
 	return &m, nil
 }
 
-func (m *Manifest) validate(dir string) error {
+func (m *Manifest) validate(has func(name string) bool) error {
 	if m.Schema != SchemaVersion {
 		return fmt.Errorf("schema must be %d, got %d", SchemaVersion, m.Schema)
 	}
@@ -132,8 +141,7 @@ func (m *Manifest) validate(dir string) error {
 		if !flatName(name) {
 			return fmt.Errorf("%s: %q must be a file name without separators", field, name)
 		}
-		fi, err := os.Stat(filepath.Join(dir, name))
-		if err != nil || !fi.Mode().IsRegular() {
+		if !has(name) {
 			return fmt.Errorf("%s: file %q is missing from the bundle", field, name)
 		}
 	}

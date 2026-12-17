@@ -6,15 +6,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/google/go-containerregistry/pkg/registry"
+
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/doctor"
 	"github.com/andrew-codes/backroom/internal/hyperv"
 	"github.com/andrew-codes/backroom/internal/image"
+	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
 // winHost is a Windows host for CLI tests; Hyper-V decides ready or not.
@@ -98,11 +104,13 @@ func (otherHost) OS() string { return "plan9" }
 // tuxHost is a Linux host whose tools the test chooses.
 type tuxHost struct {
 	doctor.SystemHost
-	have  map[string]bool
-	mac   bool
-	arch  string
-	uefi  bool
-	kvmOK bool
+	have   map[string]bool
+	mac    bool
+	arch   string
+	uefi   bool
+	kvmOK  bool
+	ask    error
+	macErr error
 }
 
 func (tuxHost) OS() string { return "linux" }
@@ -131,8 +139,15 @@ func (h tuxHost) FindUEFI(string) (string, string, error) {
 	}
 	return "", "", errors.New("none")
 }
-func (h tuxHost) HasMacOSImage(config.ImageRef) bool   { return h.mac }
-func (h tuxHost) MacOSAgentReady(config.ImageRef) bool { return h.mac }
+func (h tuxHost) MacOSImage(config.ImageRef) (*vzstore.Image, error) {
+	if h.mac {
+		return &vzstore.Image{AgentReady: true}, nil
+	}
+	return nil, h.macErr
+}
+func (tuxHost) Home() (string, error)                                       { return "/br", nil }
+func (h tuxHost) FindVM(context.Context, string) (bool, error)              { return false, h.ask }
+func (tuxHost) PreflightStart(context.Context, config.Config, string) error { return nil }
 
 // bundleOf builds an image archive from a manifest and the files it names.
 func bundleOf(t *testing.T, manifest string, files ...string) string {
@@ -333,5 +348,85 @@ func TestDoctorConfigDefinitionAccepted(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}
+	}
+}
+
+// up pulls an image that is only in a registry, so doctor must not refuse it,
+// and must not pull it either.
+func TestDoctorConfigRegistryImage(t *testing.T) {
+	srv := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	src := newFake().deps(t, image.Store{Root: t.TempDir()})
+	if code, _, e := execWith(t, src, "image", "import", bundle(t), "base:latest"); code != ExitOK {
+		t.Fatal(e)
+	}
+	if code, _, e := execWith(t, src, "image", "push", "base", host+"/team/base:1.0"); code != ExitOK {
+		t.Fatal(e)
+	}
+
+	h := tuxHost{have: map[string]bool{"qemu-system-x86_64": true, "qemu-img": true}}
+	store := image.Store{Root: filepath.Join(t.TempDir(), "images")}
+	d := newFake().deps(t, store)
+	d.Host = h
+	def := func(tag string) string {
+		return writeConfig(t, "version: 1\nname: demo\nimage: {name: "+host+"/team/base, tag: \""+tag+"\"}\n")
+	}
+	code, out, errOut := execWith(t, d, "doctor", "-c", def("1.0"))
+	if code != ExitOK || !strings.Contains(out, "`up` pulls it from "+host+"/team/base:1.0") || !strings.Contains(out, "linux/amd64 guest") {
+		t.Errorf("code=%d out=%s err=%s", code, out, errOut)
+	}
+	if _, err := os.Stat(store.Root); !os.IsNotExist(err) {
+		t.Errorf("doctor wrote to the image store: %v", err)
+	}
+	if code, out, _ = execWith(t, d, "doctor", "-c", def("9")); code != ExitError || !strings.Contains(out, "FAIL image: pull ") || !strings.Contains(out, "backroom image pull "+host+"/team/base:9") {
+		t.Errorf("missing tag: code=%d out=%s", code, out)
+	}
+	srv.Close()
+	if code, out, _ = execWith(t, d, "doctor", "-c", def("1.0")); code != ExitError || !strings.Contains(out, "FAIL image: pull ") {
+		t.Errorf("registry down: code=%d out=%s", code, out)
+	}
+}
+
+// The container tool pulls its own images, so doctor asks no registry and no
+// image store for them.
+func TestLookupImageLeavesContainersAlone(t *testing.T) {
+	d := Deps{Images: func() (image.Store, error) { return image.Store{}, errors.New("asked the image store") }}
+	c := config.Config{Backend: config.BackendContainer, Image: config.ImageRef{Name: "localhost:1/x", Tag: "1"}}
+	if info := lookupImage(context.Background(), d, tuxHost{mac: true}, c); info.Err != nil || info.Kind != "" {
+		t.Errorf("info = %+v", info)
+	}
+}
+
+// The image is looked up for the backend that will boot it: vz takes a macOS
+// image first, and every other backend only reads bundles.
+func TestLookupImageFollowsTheBackend(t *testing.T) {
+	d := Deps{Images: doctorStore(t, bundle(t))}
+	for _, tc := range []struct {
+		backend, image, want string
+	}{
+		{"", "base", doctor.ImageMacOS},
+		{config.BackendVZ, "base", doctor.ImageMacOS},
+		{config.BackendQEMU, "base", doctor.ImageBundle},
+		{config.BackendQEMU, "other", doctor.ImageMacOS},
+	} {
+		c := config.Config{Backend: tc.backend, Image: config.ImageRef{Name: tc.image, Tag: "latest"}}
+		if info := lookupImage(context.Background(), d, tuxHost{mac: true}, c); info.Kind != tc.want {
+			t.Errorf("%+v: %+v", tc, info)
+		}
+	}
+	damaged := Deps{Images: doctorStore(t, bundle(t))}
+	c := config.Config{Image: config.ImageRef{Name: "base", Tag: "latest"}}
+	if info := lookupImage(context.Background(), damaged, tuxHost{macErr: errors.New("damaged image.json")}, c); info.Err == nil {
+		t.Errorf("a damaged macOS image passed: %+v", info)
+	}
+}
+
+func TestDoctorConfigBackendDoesNotAnswer(t *testing.T) {
+	h := tuxHost{have: map[string]bool{"qemu-system-x86_64": true, "qemu-img": true}, ask: errors.New("proxmox is incomplete")}
+	d := Deps{Host: h, Images: doctorStore(t, bundle(t))}
+	code, out, _ := execWith(t, d, "doctor", "-c", writeConfig(t, validYAML))
+	if code != ExitError || !strings.Contains(out, "FAIL up-preflight: proxmox is incomplete") {
+		t.Errorf("code=%d out=%s", code, out)
 	}
 }

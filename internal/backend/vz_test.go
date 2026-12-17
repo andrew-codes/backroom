@@ -843,13 +843,17 @@ func TestVZExecDefaults(t *testing.T) {
 func TestVZExpandsMountSource(t *testing.T) {
 	ctx := context.Background()
 	v, _ := fixture(t, true)
-	t.Setenv("BR_VZ_SRC", "/srv/x")
+	src := filepath.Join(t.TempDir(), "code")
+	if err := os.Mkdir(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BR_VZ_SRC", filepath.Dir(src))
 	s := spec("exp")
 	s.Config.Mounts = []config.Mount{{Source: "$BR_VZ_SRC/code", Target: "/w"}}
 	if _, err := v.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
-	if sp, _ := v.store.LoadSpec("exp"); len(sp.Mounts) != 1 || sp.Mounts[0].Source != "/srv/x/code" {
+	if sp, _ := v.store.LoadSpec("exp"); len(sp.Mounts) != 1 || sp.Mounts[0].Source != src {
 		t.Errorf("mounts = %+v", sp.Mounts)
 	}
 	s = spec("exp2")

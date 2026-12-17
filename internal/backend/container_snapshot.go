@@ -137,10 +137,8 @@ func (b *containerBackend) Clone(ctx context.Context, id, name string) (VM, erro
 	if err := b.requireStopped(ctx, id); err != nil {
 		return VM{}, err
 	}
-	if _, found, err := b.inspect(ctx, name); err != nil {
+	if err := b.checkNameFree(ctx, name); err != nil {
 		return VM{}, err
-	} else if found {
-		return VM{}, fmt.Errorf("%w: the container tool already has a container named %q that backroom does not manage", ErrExists, name)
 	}
 	base := containerRegistry + "/" + name + ":base"
 	if _, err := b.run(ctx, "commit", id, base); err != nil {

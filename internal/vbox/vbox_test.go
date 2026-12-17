@@ -85,9 +85,6 @@ func TestCheckImageAndDisk(t *testing.T) {
 	if got := m.DiskFile(&image.Manifest{DiskFormat: "vdi"}); got != "disk.vdi" {
 		t.Errorf("DiskFile = %q", got)
 	}
-	if err := m.CheckConfig(config.Config{}); err != nil {
-		t.Errorf("CheckConfig = %v", err)
-	}
 	f := &fakeRunner{}
 	if err := newManage(f).MakeDisk(context.Background(), "/img/base.vmdk", "/vm/disk.vmdk", &image.Manifest{DiskFormat: "vmdk"}); err != nil {
 		t.Fatal(err)

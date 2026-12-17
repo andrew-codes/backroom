@@ -122,6 +122,30 @@ func TestStartFailsOnBusyPortAndBindsNothing(t *testing.T) {
 	}
 }
 
+func TestCheckFreeBindsNothingForGood(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = busy.Close() }()
+	free := freePort(t)
+	both := []Forward{{Host: free, Guest: 80}, {Host: busy.Addr().(*net.TCPAddr).Port, Guest: 81}}
+	if err := CheckFree(both); err == nil || !strings.Contains(err.Error(), "guest port 81") {
+		t.Errorf("a taken port: %v", err)
+	}
+	for _, proto := range []string{"tcp", "udp"} {
+		if err := CheckFree([]Forward{{Host: free, Guest: 80, Protocol: proto}}); err != nil {
+			t.Errorf("%s: %v", proto, err)
+		}
+	}
+	// The same port again, for real: the checks let go of it.
+	f, err := Start(both[:1], fixedIP("127.0.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+}
+
 func TestUDPForwardsPerClient(t *testing.T) {
 	guest, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {

@@ -188,7 +188,7 @@ func (b *remoteBackend) kernelBoot() error {
 func (b *remoteBackend) OwnsImages(config.Config) bool { return false }
 
 // checkRemoteSetup refuses what a remote guest cannot do, so the mistake shows
-// at create. The shared checks cover the guest OS; the rest is remote-only.
+// at create: an image the hypervisor cannot boot, then the definition.
 func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config.Config) error {
 	if m.Disk == "" {
 		// A bare kernel and initramfs: the host uploads both to storage the
@@ -205,21 +205,7 @@ func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config
 	if err := checkRemoteGuest(kind, m); err != nil {
 		return err
 	}
-	if err := checkDisplay("the "+kind+" driver", c.Display, guestPicksSize, 1); err != nil {
-		return err
-	}
-	for i, mt := range c.Mounts {
-		if mt.Mode != config.MountCopy {
-			return fmt.Errorf("%w: mounts[%d]: a share mount cannot cross the network to a %s host; use mode: copy", ErrNotSupported, i, kind)
-		}
-	}
-	if err := checkRemotePorts(kind, c.Ports); err != nil {
-		return err
-	}
-	if err := checkMounts(m.GuestOS(), c.Mounts, ""); err != nil {
-		return err
-	}
-	return checkProvision(m.GuestOS(), c.Provision)
+	return FirstDefinitionError(kind, BundleGuest(m), c)
 }
 
 // checkRemoteGuest says whether a hypervisor kind can run the image's guest.
@@ -258,9 +244,7 @@ func (b *remoteBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	if err != nil {
 		return VM{}, err
 	}
-	if g, err := b.host.Get(ctx, c.Name); err == nil {
-		return VM{}, fmt.Errorf("%w: %q (owner %q) on this %s host", ErrExists, c.Name, g.Labels.Owner, b.kind)
-	} else if !errors.Is(err, remote.ErrNotFound) {
+	if err := b.checkNameFree(ctx, c.Name); err != nil {
 		return VM{}, err
 	}
 	cs := remote.CreateSpec{
@@ -629,9 +613,7 @@ func (b *remoteBackend) Clone(ctx context.Context, id, name string) (VM, error) 
 	if err := b.requireStopped(ctx, id); err != nil {
 		return VM{}, err
 	}
-	if _, err := b.host.Get(ctx, name); err == nil {
-		return VM{}, fmt.Errorf("%w: %q", ErrExists, name)
-	} else if !errors.Is(err, remote.ErrNotFound) {
+	if err := b.checkNameFree(ctx, name); err != nil {
 		return VM{}, err
 	}
 	rec, err := b.load(id)

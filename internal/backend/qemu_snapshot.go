@@ -189,8 +189,8 @@ func (b *qemuBackend) Clone(ctx context.Context, id, name string) (VM, error) {
 		return VM{}, err
 	}
 	childDir := b.vmDir(name)
-	if len(filepath.Join(childDir, "agent.sock")) > maxSocketPath {
-		return VM{}, fmt.Errorf("state path %q is too long for unix sockets; set BACKROOM_HOME to a shorter directory", childDir)
+	if err := checkSocketPath(filepath.Join(childDir, agentSocketFile), maxSocketPath); err != nil {
+		return VM{}, err
 	}
 	if _, _, err := b.load(name); err == nil {
 		return VM{}, fmt.Errorf("%w: %q", ErrExists, name)
