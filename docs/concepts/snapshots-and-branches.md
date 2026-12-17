@@ -21,7 +21,7 @@ backroom up web-tests-b
 
 Disk only. Memory, CPU state and running processes are never saved, so a restored or branched VM boots fresh from the saved disk. Saving a running VM's memory is a separate feature, [`pause --save`](../backends/pause-to-disk.md), and a VM saved that way refuses `snapshot`, `restore` and `branch` until `--stop` discards its memory.
 
-The VM must be stopped. A running VM is refused with an error that names `--stop`; with `--stop`, backroom powers the guest off first. On most backends that is an immediate power-off, like pulling the plug: the guest does not flush, so what the snapshot holds is what had reached the disk. `vz` first asks the guest to shut down, and `container` sends SIGTERM and waits one second. `--stop` does nothing on a paused VM (BACK-70). Stop the guest cleanly yourself first (for example `backroom exec web-tests -- sync`) when that matters.
+The VM must be stopped. A running VM is refused with an error that names `--stop`; with `--stop`, backroom powers the guest off first. On most backends that is an immediate power-off, like pulling the plug: the guest does not flush, so what the snapshot holds is what had reached the disk. `vz` first asks the guest to shut down, and `container` sends SIGTERM and waits one second. Stop the guest cleanly yourself first (for example `backroom exec web-tests -- sync`) when that matters.
 
 After `restore` the VM is left stopped. Run `backroom up` to boot it again; `provision` steps do not run again if they had finished when the snapshot was taken.
 

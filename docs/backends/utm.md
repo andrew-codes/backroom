@@ -60,7 +60,6 @@ Each of these is a typed error (`not_supported` in `--output toon` or `--output 
 | `input move` | UTM can click at a point but not move the pointer without clicking. |
 | Disks other than `qcow2` and `raw` | |
 | `pause`, `resume`, `pause --save`, `down --keep` | The driver does not drive UTM's suspend. Use `down`. |
-| `display` | Ignored without an error; the setting has no effect ([BACK-66](https://github.com/andrew-codes/backroom/issues)). |
 
 ## Verify on a Mac
 

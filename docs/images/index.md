@@ -12,18 +12,19 @@ An image is what a VM boots from. It lives in a local image store on each machin
 | Backend | Host | Boots | Build or get it |
 | --- | --- | --- | --- |
 | `vz` | Apple silicon Mac | a macOS guest, or an arm64 Linux bundle | [macOS guests](../backends/macos.md), [Disk-backed arm64 Linux](linux-arm64-disk.md) |
-| `qemu` | Linux or Windows amd64 | a Linux amd64 bundle, or Windows 11 amd64 | `sh images/minimal/build.sh`, [amd64 Linux disk](linux-amd64-disk.md), [Windows 11 amd64](windows-amd64.md) |
+| `qemu` | Linux (amd64 or arm64 host) | a Linux amd64 bundle, or Windows 11 amd64 | `sh images/minimal/build.sh`, [amd64 Linux disk](linux-amd64-disk.md), [Windows 11 amd64](windows-amd64.md) |
 | `qemu` | Apple silicon Mac | an arm64 Linux bundle, or Windows 11 ARM64 | [Disk-backed arm64 Linux](linux-arm64-disk.md), [Windows 11 ARM64](windows-arm64.md) |
-| `hyperv` | Windows | Windows 11 amd64 (`vhdx`) | [Windows 11 amd64](windows-amd64.md) |
-| `libvirt` | Linux | a kernel bundle, an amd64 Linux disk, or Windows 11 amd64 | [libvirt](../backends/libvirt.md), [amd64 Linux disk](linux-amd64-disk.md) |
+| `hyperv` | Windows | Windows 11 amd64 or Linux amd64 (`vhdx`) | [Windows 11 amd64](windows-amd64.md), [Backends](../backends/index.md#windows-hyper-v) |
+| `libvirt` | Linux or macOS | a kernel bundle, an amd64 or arm64 Linux disk, or Windows 11 amd64 | [libvirt](../backends/libvirt.md), [amd64 Linux disk](linux-amd64-disk.md) |
 | `proxmox` | any, with a Proxmox host | an amd64 Linux disk, or Windows 11 amd64 | [Proxmox](../backends/proxmox.md) |
-| `firecracker` | Linux with KVM | a kernel bundle with an initramfs or a raw disk | `make firecracker-image`, [Firecracker](../backends/firecracker.md) |
+| `firecracker` | Linux with KVM | a kernel bundle built for Firecracker (uncompressed kernel, agent on vsock), or a raw disk | `make firecracker-image`, [Firecracker](../backends/firecracker.md) |
 | `utm` | Apple silicon Mac | a Linux disk (`qcow2` or `raw`) that boots under UEFI | [UTM](../backends/utm.md) |
-| `virtualbox`, `vmware` | any, with the hypervisor installed | a disk in the hypervisor's format (`vdi`, `vmdk` or `vhd`), Linux or Windows | [VirtualBox](../backends/virtualbox.md), [VMware](../backends/vmware.md) |
+| `virtualbox` | any, with the hypervisor installed | a disk in `vdi`, `vmdk` or `vhd`, Linux or Windows |
+| `vmware` | any, with the hypervisor installed | a `vmdk` disk, Linux or Windows | [VirtualBox](../backends/virtualbox.md), [VMware](../backends/vmware.md) |
 | `wsl2` | Windows | a Linux root file system (`rootfs`) | [WSL 2](../backends/wsl2.md) |
 | `container` | macOS | an OCI Linux image | [container](../backends/container.md) |
 
-The minimal bundle has a kernel and an initramfs and no disk, so only the backends that boot a kernel directly take it: `qemu`, `libvirt` and `firecracker`.
+The minimal bundle has a kernel and an initramfs and no disk, so only the backends that boot a kernel directly take it: `qemu` and `libvirt`. `firecracker` needs its own kernel and agent (see [Firecracker](../backends/firecracker.md)).
 
 ## The image bundle
 

@@ -41,7 +41,7 @@ Not supported, each with the error code `not_supported` (exit code 1, never exit
 | `network.mode: none` | every WSL 2 distro shares one virtual machine and one network, so a guest cannot be cut off from it |
 | `ports` with `protocol: udp` | the host side is TCP only |
 | `pause --save`, `down --keep` | a WSL 2 distro has no memory snapshot; use `down` |
-| `display` | ignored without an error (BACK-66) |
+| `display` | not supported: a WSL 2 distro has no display |
 
 `pause` and `resume` are not implemented and exit 2 with `not_implemented`.
 
@@ -156,4 +156,4 @@ go test -count=1 -tags wsl2_integration -run E2EWSL2 -v ./internal/cli
 
 While a guest runs, `wsl --list --running --quiet` shows `backroom-<name>` and no window may be open, not even WSL's welcome window on a host that never ran a distro. After `down`, `wsl --list --quiet` must not list it.
 
-backroom reads a failing `wsl --list` as an empty list only for exit code 1 or 0xFFFFFFFF (-1) with no backroom distro printed and wsl.exe's English sentence ("has no installed distributions" or "There are no running distributions"), and treats every other failure as an error. A non-English `wsl.exe` therefore fails closed. The WSL 2 driver has not been run against a live `wsl.exe`. On a host with no distros, and on a host with nothing running, check the exit codes and the printed sentence of `wsl --list --quiet` and `wsl --list --running --quiet` (`$LASTEXITCODE`).
+backroom reads a failing `wsl --list` as an empty list only for exit code 1 or 0xFFFFFFFF (-1) with no backroom distro printed and wsl.exe's English sentence ("has no installed distributions" or "There are no running distributions"), and treats every other failure as an error. A non-English `wsl.exe` therefore fails closed. These codes were read on a Windows 11 host with WSL 3.0.5, and a first `up` with no distros registered passed end to end there (decision 0050). The exact values were not recorded, so check them on your host: on a host with no distros, and on a host with nothing running, check the exit codes and the printed sentence of `wsl --list --quiet` and `wsl --list --running --quiet` (`$LASTEXITCODE`).
