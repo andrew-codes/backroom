@@ -22,8 +22,36 @@ func writeFile(t *testing.T, p string, data []byte, mode os.FileMode) {
 	}
 }
 
+// agentTemp points the temp folder, where the agent stages each transfer, at an
+// empty folder and returns a check that fails the test when a staging file is
+// left there. On Windows a get once left its packed copy of the tree behind
+// after every copy out of the guest, because it removed the staging file while
+// the file was still open. Call it after serveOn, whose socket path must stay
+// short.
+func agentTemp(t *testing.T) (noStaging func(after string)) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, v := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(v, dir)
+	}
+	if got := os.TempDir(); got != dir {
+		t.Fatalf("temp folder is %s, want %s", got, dir)
+	}
+	return func(after string) {
+		t.Helper()
+		left, err := filepath.Glob(filepath.Join(dir, "backroom-xfer-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(left) > 0 {
+			t.Errorf("%s left %d staging files: %v", after, len(left), left)
+		}
+	}
+}
+
 func TestPutAndGetFileAcrossChunks(t *testing.T) {
 	c := serveOn(t)
+	noStaging := agentTemp(t)
 	ctx := context.Background()
 	work := t.TempDir()
 	// More than two chunks, so the stream is split and reassembled.
@@ -70,16 +98,19 @@ func TestPutAndGetFileAcrossChunks(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(out, "blob.bin")); !bytes.Equal(got, payload) {
 		t.Error("get into dir differs")
 	}
+	noStaging("get into a directory")
 	if err := c.Get(ctx, filepath.Join(guest, "blob.bin"), filepath.Join(work, "copy.bin")); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(work, "copy.bin")); !bytes.Equal(got, payload) {
 		t.Error("get to new name differs")
 	}
+	noStaging("get to a new name")
 }
 
 func TestPutAndGetDirectory(t *testing.T) {
 	c := serveOn(t)
+	noStaging := agentTemp(t)
 	ctx := context.Background()
 	work := t.TempDir()
 	tree := filepath.Join(work, "tree")
@@ -112,10 +143,12 @@ func TestPutAndGetDirectory(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(back, "dst", "sub", "b.txt")); err != nil || string(got) != "b" {
 		t.Errorf("round trip = %q, %v", got, err)
 	}
+	noStaging("get of a directory")
 }
 
 func TestPutGetErrors(t *testing.T) {
 	c := serveOn(t)
+	noStaging := agentTemp(t)
 	ctx := context.Background()
 	work := t.TempDir()
 	if err := c.Put(ctx, filepath.Join(work, "missing"), work); err == nil {
@@ -124,6 +157,7 @@ func TestPutGetErrors(t *testing.T) {
 	if err := c.Get(ctx, filepath.Join(work, "missing"), work); err == nil || !strings.Contains(err.Error(), "guest get") {
 		t.Errorf("get of a missing file: %v", err)
 	}
+	noStaging("a failed get")
 	if r := handle(ctx, Request{ID: 1, Op: OpPut, Xfer: "zz", Path: "/x"}); !strings.Contains(r.Error, "invalid transfer id") {
 		t.Errorf("bad xfer: %+v", r)
 	}
@@ -140,6 +174,7 @@ func TestPutGetErrors(t *testing.T) {
 	if r := handle(ctx, Request{ID: 1, Op: OpPut, Xfer: "0011223344", Path: filepath.Join(work, "x"), Data: []byte("not a tar"), Last: true}); r.Error == "" {
 		t.Errorf("garbage stream accepted: %+v", r)
 	}
+	noStaging("a put of a stream that is not a tar")
 }
 
 func TestPackTarRejectsSpecialFiles(t *testing.T) {
