@@ -17,6 +17,7 @@ This page is a runbook for three checks of the real-hardware matrix: a macOS hos
 | 2b | Windows 11 PC, Hyper-V | Windows 11 amd64 | `windows-amd64-hyperv-image.tar.gz` (VHDX) | `windows-amd64-disk`, then `windows-amd64-hyperv-image` |
 | 3 | Ubuntu 24.04 KVM host, `qemu` driver | Linux amd64 | `e2e-image.tar.gz` (kernel), `linux-amd64-disk-image.tar.gz` (raw disk) | `make e2e-image`, `make linux-amd64-disk-image` |
 | 3 | Ubuntu 24.04 KVM host, `libvirt` driver (`qemu:///session`) | Linux amd64 | the same two images | the same make targets |
+| 3 | Ubuntu 24.04 KVM host, `qemu` driver | Windows 11 amd64 | `windows-amd64-image.tar.gz` (qcow2) | `windows-amd64-disk`, then `windows-amd64-image` |
 | 3 | Ubuntu 24.04 KVM host, `libvirt` driver (`qemu:///session`) | Windows 11 amd64 | `windows-amd64-image.tar.gz` (qcow2) | `windows-amd64-disk`, then `windows-amd64-image` |
 
 The Windows disk is built once and wrapped twice. Proxmox and libvirt upload a qcow2 (wrapped by `make-bundle.sh`); Hyper-V boots a VHDX (wrapped by `make-hyperv-bundle.sh`). Each bundle is a tar.gz of `manifest.json` and one disk, with the backroom guest agent already inside the disk.
@@ -184,6 +185,7 @@ On a host with KVM, `build.sh` picks `kvm` as the accelerator, so the Windows in
 ```sh
 make e2e                                # minimal image, CLI through the qemu driver
 make e2e-amd64-disk                     # disk image, qemu with KVM
+scripts/verify-remote-guest.sh -k qemu -i win11-amd64:1 -g windows -b bin/backroom   # Windows 11 amd64 on qemu; the recorded run did not include this step
 scripts/verify-save-state.sh -b bin/backroom -c backroom.yaml -g linux   # pause to disk, see pause-to-disk.md
 ```
 

@@ -62,7 +62,7 @@ An image is a bundle, distributed as a tar or tar.gz archive with flat files:
 
 The minimal image is a distro Linux kernel plus an initramfs whose `/init` is the guest agent, with busybox for a shell and basic tools. It boots in seconds and has no persistent disk use. Its `/init` loads the network and 9p drivers, brings up the network with DHCP and then becomes the agent.
 
-On a Debian or Ubuntu amd64 machine with Go, `cpio` and `apt-get`:
+On an Ubuntu amd64 machine with Go, `cpio`, `zstd` and `apt-get`:
 
 ```sh
 sh images/minimal/build.sh minimal.tar.gz

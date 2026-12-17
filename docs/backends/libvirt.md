@@ -13,7 +13,7 @@ The `libvirt` backend runs guests on a libvirt host (QEMU/KVM) that you reach ov
 - A libvirt URI you can reach without a prompt: an ssh key for `qemu+ssh://user@host/system`, or client certificates for `qemu+tls://host/system?pkipath=/path`. A URI with a password in it is refused.
 - On the host: a running `libvirtd` with the QEMU driver, a storage pool (default `default`, a directory pool is fine) with room for the image and the guests, and a network (default `default`).
 - A bootable disk image bundle (`disk_format` qcow2 or raw): amd64 Linux whose guest runs the backroom agent on its first serial port (`ttyS0`; `make linux-amd64-disk-image` builds one, see [Bootable amd64 Linux disk image](../images/linux-amd64-disk.md)), [Windows 11 amd64](#windows-guests), or [arm64 Linux](#arm64-guests). A kernel-only bundle such as `minimal` (a kernel and initramfs, no disk) runs too, see [Kernel-only images](#kernel-only-images).
-- A Linux or macOS backroom host. The guest agent channel runs through a helper process and a unix socket, which Windows does not provide, so from Windows use `backend: proxmox` (see [Proxmox VE](proxmox.md)).
+- A Linux or macOS backroom host. The guest agent channel runs through a helper process and a unix socket, which Windows does not provide. On Windows `doctor --config` reports the backend as not ready, and `up` fails when it dials the guest agent; from Windows use `backend: proxmox` (see [Proxmox VE](proxmox.md)).
 - For Windows guests, `swtpm` and `swtpm-tools` and UEFI firmware (`edk2-ovmf`) on the libvirt host; for arm64 guests, `qemu-system-aarch64` and `edk2-aarch64` (Debian: `qemu-efi-aarch64`).
 
 ## Settings

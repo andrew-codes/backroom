@@ -88,7 +88,7 @@ runners-policy: ## Fail if a self-hosted job is reachable from fork PRs (needs p
 	python3 -m unittest discover -s runners/tools
 	python3 runners/tools/check_self_hosted_workflows.py .
 
-e2e-image: ## Build the minimal Linux guest image for the e2e test (Debian or Ubuntu amd64 host)
+e2e-image: ## Build the minimal Linux guest image for the e2e test (Ubuntu amd64 host; on Debian set KERNEL and KMODULES)
 	@mkdir -p $(BIN_DIR)
 	sh images/minimal/build.sh $(E2E_IMAGE)
 

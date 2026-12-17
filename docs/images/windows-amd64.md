@@ -57,7 +57,7 @@ sh images/windows-amd64/build.sh --check         # tools, firmware and inputs, n
 sh images/windows-amd64/build.sh                 # packer init and build
 ```
 
-`windows_image_name` is an image name inside the ISO's `install.wim` (the generic install key is built in for `Windows 11 Home`, `Home N`, `Pro`, `Pro N`, `Enterprise` and `Education`; any other name needs `PKR_VAR_windows_product_key`). The generic keys install but never activate Windows. The result is `images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2`, a sparse 64 GiB disk (`PKR_VAR_vm_disk_size`).
+`windows_image_name` is an image name inside the ISO's `install.wim` (the generic install key is built in for `Windows 11 Home`, `Home N`, `Pro`, `Pro N`, `Enterprise`, `Education` and `Windows 11 Enterprise Evaluation`, which needs no key; any other name needs `PKR_VAR_windows_product_key`). The generic keys install but never activate Windows. The result is `images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2`, a sparse 64 GiB disk (`PKR_VAR_vm_disk_size`).
 
 `build.sh` picks the accelerator: `kvm` on a Linux host with `/dev/kvm`, `hvf` on an Intel Mac, otherwise `tcg`, software emulation. **On an Apple silicon Mac there is no x86 acceleration, so the install runs under emulation and takes hours.** `PKR_VAR_winrm_timeout` (default `8h`) is how long Packer waits for the finished install. On a machine with KVM the same build took 56 minutes on the Ubuntu 24.04 host in [Check 3 of the verification runbook](verification-runbook.md#check-3-ubuntu-2404-amd64-host-with-kvm).
 

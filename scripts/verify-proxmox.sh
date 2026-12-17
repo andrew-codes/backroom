@@ -51,7 +51,7 @@ timeout=10m
 skip_snap=0
 keep=0
 logdir=
-usage() { sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while getopts "b:B:i:m:d:p:t:Skl:h" o; do
 	case $o in
 	b) bk=$OPTARG ;;

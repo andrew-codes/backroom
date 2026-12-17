@@ -10,7 +10,7 @@ This walks through one VM on Linux with KVM: install the released backroom, buil
 ## Requirements
 
 - An x86-64 Linux host with `/dev/kvm`. Check with `ls -l /dev/kvm`; your user needs read and write access to it.
-- QEMU, the image tools and git, on Ubuntu or Debian:
+- QEMU, the image tools and git, on Ubuntu or Debian (step 2 builds the image on Ubuntu, or on Debian with `KERNEL` and `KMODULES` set):
 
   ```sh
   sudo apt-get install qemu-system-x86 qemu-utils cpio zstd git curl
@@ -36,7 +36,7 @@ The [README](../../README.md#install) also lists the Homebrew tap, which install
 
 ## 2. Build the minimal image
 
-The minimal guest is a Linux kernel with an initramfs whose `/init` is the backroom guest agent, plus busybox for a shell. Its build script is in the repository, so clone the same release and run the script from there. The script fetches the kernel, busybox and kernel modules from Ubuntu or Debian packages, so run it on one of those:
+The minimal guest is a Linux kernel with an initramfs whose `/init` is the backroom guest agent, plus busybox for a shell. Its build script is in the repository, so clone the same release and run the script from there. The script fetches the kernel, busybox and kernel modules from Ubuntu packages, so run it on an Ubuntu amd64 machine. On Debian, set `KERNEL` and `KMODULES` yourself as [the image notes](../images/index.md) describe:
 
 ```sh
 mkdir -p ~/backroom-demo/state && cd ~/backroom-demo

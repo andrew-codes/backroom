@@ -61,7 +61,8 @@ These fail with a typed error, never a silent no-op. The first group fails with 
 The second group is refused when the definition is read, with the error code `error`, and `up` reports it:
 
 - A Windows or macOS guest, a Windows path as a mount target, a `provision` shell other than `sh`, `bash` and `powershell`, and environment values with a line break in them (the tool's env file cannot hold one).
-- Amd64 images are not enabled: the tool can run them under Rosetta, and backroom does not turn that on, so the tool reports the failure.
+
+An amd64 image is not refused in advance: backroom does not check the architecture, so `up` starts the container and the tool reports its own error.
 
 Because a container shares a lightweight VM with the tool's runtime, not a full machine, things that need a real boot do not apply: no systemd, no `reboot`, no kernel modules of your own.
 

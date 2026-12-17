@@ -42,7 +42,7 @@ All steps run on the Mac. The base image is built once and reused by every VM.
     Run it from a clone of this repository at the release tag you installed, with `BACKROOM_BIN_DIR` set to the folder that holds `backroom`:
 
     ```sh
-    BACKROOM_BIN_DIR="$PWD/bin" scripts/vz/prepare-image.sh macos:latest
+    BACKROOM_BIN_DIR="$(dirname "$(command -v backroom)")" scripts/vz/prepare-image.sh macos:latest
     ```
 
     A window opens with the guest. Click through Setup Assistant, create a user (the examples use `admin` with password `admin`; pick your own for anything shared), and skip the Apple Account and other optional steps. Then open Terminal in the guest and run:

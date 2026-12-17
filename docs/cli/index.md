@@ -98,7 +98,7 @@ error:
 | `cp <src> <dst>` | works with the `qemu`, `hyperv`, `container`, `firecracker`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` backends; `vz` has no `cp` and exits 2 with `not_implemented` | Copy files between host and VM |
 | `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz`, `firecracker`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Save, list and delete disk snapshots of a VM |
 | `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz`, `firecracker`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Return a VM's disk to a snapshot |
-| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz`, `firecracker`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` (a full copy on `wsl2`) | Create a VM from a copy-on-write copy of another |
+| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz`, `firecracker`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` (a full copy on `wsl2`) | Create a VM from a copy of another, copy-on-write where the backend supports it (see [Snapshots and branches](../concepts/snapshots-and-branches.md)) |
 | `reap` | works with `proxmox` and `libvirt`; removes same-named Proxmox guests by vmid | Delete guests leaked on a remote hypervisor |
 
 Exit code 2 (`not_implemented`) is left for a `vz` `cp`, a plain-name `image pull` off macOS, `reap` with no remote backend, and `pause` on drivers without it.
@@ -290,12 +290,12 @@ backroom restore <snapshot> [vm] [--stop]
 backroom branch <new-vm> [source-vm] [--stop]
 ```
 
-Disk-level, copy-on-write copies; see [Snapshots and branches](../concepts/snapshots-and-branches.md). The VM name defaults to the one in the definition file. The VM must be stopped: without `--stop` a running VM is refused (error code `running`), with it backroom powers the guest off first, like `down` does. A snapshot holds the disk only, never memory.
+Disk-level copies, copy-on-write on most backends; see [Snapshots and branches](../concepts/snapshots-and-branches.md). The VM name defaults to the one in the definition file. The VM must be stopped: without `--stop` a running VM is refused (error code `running`), with it backroom powers the guest off first (`vz` asks the guest to shut down, and `container` sends SIGTERM and waits a second; the other backends cut power at once, like `down`). A snapshot holds the disk only, never memory.
 
 - `snapshot create` fails with code `exists` if the name is taken. Names are letters, digits, `.`, `_` and `-`, up to 63 characters.
 - `snapshot ls` prints name and creation time; `--output toon` and `--output json` print `{"vm", "snapshots": [{"id", "name", "created"}]}`. `snapshot rm` works on a running VM.
 - `restore` discards every write since the snapshot and keeps the snapshot, so it can be restored again. The VM is left stopped.
-- `branch` creates the new VM stopped, with the source's resources, mounts and exec defaults, and none of its snapshots or host port forwards (a branch must not bind the same host ports as its source). Start it with `backroom up <new-vm>`.
+- `branch` creates the new VM stopped, with the source's resources, mounts and exec defaults, and none of its snapshots. Every backend except `vz` also drops the source's host port forwards, so a branch does not bind the same host ports as its source; `vz` keeps them, a known defect. Start it with `backroom up <new-vm>`.
 
 ### input
 

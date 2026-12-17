@@ -24,7 +24,7 @@
 
 ## Run the Linux end-to-end test
 
-1. Needs `qemu-system-x86_64`, `qemu-img`, `cpio` and a Debian or Ubuntu amd64 host for the default image build. Elsewhere set `KERNEL`, `BUSYBOX` and optionally `AGENT` (see `images/minimal/build.sh`).
+1. Needs `qemu-system-x86_64`, `qemu-img`, `cpio`, and `zstd` plus an Ubuntu amd64 host for the default image build. On Debian or elsewhere set `KERNEL`, `KMODULES`, `BUSYBOX` and optionally `AGENT` (see `images/minimal/build.sh`).
 2. `make e2e` builds `bin/e2e-image.tar.gz` and runs `TestE2EGuestLifecycle` (`internal/cli/e2e_linux_test.go`).
 3. The test skips without `BACKROOM_E2E_IMAGE` or QEMU. CI sets `BACKROOM_E2E_REQUIRE=1` so a missing prerequisite fails instead of skipping.
 4. No KVM needed: without `/dev/kvm` it runs under TCG. To test from macOS, cross-compile the test with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c ./internal/cli` and run it in a Linux container with QEMU; an x86 guest runs under TCG there.

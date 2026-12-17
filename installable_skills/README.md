@@ -42,10 +42,10 @@ Each `SKILL.md` has `name` and `description` front matter, so any agent that rea
 | macOS, Apple silicon | Linux guests from an OCI image | Apple's `container` tool (`backend: container`), no `screenshot` or `input`; not run live for this table |
 | Linux with KVM | Linux of the host's architecture | Firecracker (`backend: firecracker`), headless: no `screenshot`, `input` or share mounts; not run live for this table |
 | Any | Guests from a vdi, vmdk or vhd image | VirtualBox (`backend: virtualbox`), not yet run on a live host |
-| Any | Guests from a vdi, vmdk or vhd image | VMware Fusion or Workstation (`backend: vmware`), not yet run on a live host |
+| Any | Guests from a vdi, vmdk or vhd image for VirtualBox, or a single-file vmdk image for VMware Fusion or Workstation (`backend: vmware`) | not yet run on a live host |
 | any | amd64 Linux and Windows 11 disk images (and arm64 on libvirt) on a Proxmox or libvirt host you reach over the network | `proxmox`, `libvirt` (`backend: proxmox` or `libvirt`, settings from the environment) |
 
-Known limits: backroom ships no images (you build or import them); `cp` works on every backend except `vz`, and is slow on `hyperv` (a few hundred bytes per second); at most two macOS guests run at once; Hyper-V pointer input, snapshots and share mounts have not been run against a real Windows host; keyboard input is tested in CI. The disk-backed image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` and `TestE2EArm64DiskImageStateOnQEMU`, which skip without their image variable. The rest comes from `docs/`.
+Known limits: backroom ships no images (you build or import them); `cp` works on every backend except `vz`, and is slow on `hyperv` (a few hundred bytes per second); at most two macOS guests run at once; Hyper-V pointer input and share mounts have not been run against a real Windows host (Hyper-V snapshots passed 20 of 20 steps on one, without reading the data back after a restore); keyboard input is tested in CI. The disk-backed image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` and `TestE2EArm64DiskImageStateOnQEMU`, which skip without their image variable. The rest comes from `docs/`.
 
 ## Verified on
 
