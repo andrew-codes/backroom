@@ -301,14 +301,21 @@ func (b *hypervBackend) Start(ctx context.Context, id string) error {
 			}
 		}
 	}()
-	if err := b.agentClient(id).WaitReady(waitCtx, bootTimeout()); err != nil {
+	// An unreadable manifest leaves the default wait and does not stop the
+	// boot here: a restore does not need it, and setup fails on it on any other boot.
+	manifest, manifestErr := image.LoadManifest(rec.ImagePath)
+	guestOS := ""
+	if manifestErr == nil {
+		guestOS = manifest.GuestOS()
+	}
+	if err := b.agentClient(id).WaitReady(waitCtx, bootTimeoutFor(guestOS)); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
 		return Booted(fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on COM1; see docs/backends", err))
 	}
 
 	if restoring {
-		if manifest, err := image.LoadManifest(rec.ImagePath); err == nil {
-			stepGuestClock(ctx, b.agentClient(id), id, manifest.GuestOS())
+		if manifestErr == nil {
+			stepGuestClock(ctx, b.agentClient(id), id, guestOS)
 		}
 		// The guest's mounts, copies and provisioning are in its memory; only
 		// the host side of the port forwards, removed at save, is made again.

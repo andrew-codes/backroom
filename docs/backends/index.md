@@ -61,7 +61,7 @@ How it works:
 - `input` goes through QMP (`send-key` and `input-send-event`) to a USB keyboard and a USB tablet that every guest has (arm64 guests need the USB keyboard; amd64 guests also have PS/2). The tablet is an absolute pointer, so `click 640 360` lands on that pixel. The guest kernel needs USB HID (`xhci_pci`, `usbhid`) for the keyboard and tablet to do anything. A VM created before this feature has no tablet; run `down` and `up` again.
 - `down` powers the guest off immediately, like pulling the plug. VMs are ephemeral, so the guest does not get to flush.
 - `snapshot`, `restore` and `branch` freeze the qcow2 overlay into a read-only layer under `<state dir>/layers/` and put a new empty overlay on top. They need `qemu-img`.
-- Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 2 minutes, which a Windows guest can overrun on a host with little CPU and memory, such as Hyper-V nested inside another VM. Set it to `10m` there.
+- Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 10 minutes for a Windows guest and 2 minutes for a Linux guest.
 
 ## Linux (Firecracker)
 
@@ -93,7 +93,7 @@ How it works:
 - `mounts` with `mode: share` need a Linux guest and an elevated session (Administrator; the Hyper-V Administrators group is not enough). Hyper-V has no virtio-9p or virtiofs, so `mode: share` is an SMB share of the host directory: on every boot `up` creates a local Windows user (`brm-<id>`, random password, never stored) with access to those directories only, shares each one, opens TCP 445 to the guest's address only, and has the agent mount it with `mount -t cifs` at `target`. `down` removes the shares, firewall rule and user, and the user's access entry on each directory. The guest kernel needs the `cifs` module (and `md4`, `ccm` and `gcm` crypto), and the guest needs an address on the VM's virtual switch from the Hyper-V integration services. A guest writes to the host directory as that throwaway user, not as you; `readonly: true` is enforced by both the share and the guest mount. `mode: copy` works like QEMU: copied into `target` once on the first boot over the agent, independent afterwards. On a Windows guest only `mode: copy` works (as on QEMU); a share is refused.
 - `ports` are TCP only (a `udp` entry is refused). Hyper-V's Default Switch cannot forward, so each forward is a `netsh interface portproxy` rule from `127.0.0.1:<host>` to the guest's address and port, added on every boot and removed by `down`. It needs an elevated session and the IP Helper service (`iphlpsvc`), and works for Windows and Linux guests. Ranges are one rule per port.
 - Share and port forwarding need the guest's IPv4 address, which Hyper-V learns from the guest's integration services (`hv_kvp_daemon` on Linux) after the guest gets a DHCP lease. `up` waits up to a minute for it.
-- Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 2 minutes.
+- Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) to change how long `up` waits for the guest. The default is 10 minutes for a Windows guest and 2 minutes for a Linux guest. A Windows guest can need longer on a host with little CPU and memory, such as Hyper-V nested inside another VM; set `15m` there.
 
 ### Build a Hyper-V image
 
