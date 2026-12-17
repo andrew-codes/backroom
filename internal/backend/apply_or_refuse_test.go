@@ -243,6 +243,11 @@ func TestEveryDriverRefusesWhatCheckDefinitionRefuses(t *testing.T) {
 		"cmd step": func(_ *testing.T, c *config.Config) {
 			c.Provision = []config.Provision{{Name: "p", Run: "ver", Shell: config.ShellCmd}}
 		},
+		"display size": func(_ *testing.T, c *config.Config) { c.Display.Width, c.Display.Height = 1024, 768 },
+		"scale 2":      func(_ *testing.T, c *config.Config) { c.Display.Scale = 2 },
+		"owner of a copy mount": func(t *testing.T, c *config.Config) {
+			c.Mounts = []config.Mount{{Source: t.TempDir(), Target: "/w", Mode: config.MountCopy, Owner: "builder"}}
+		},
 		"one cpu and 1GiB": func(_ *testing.T, c *config.Config) {
 			c.Resources.CPUs, c.Resources.Memory = 1, config.GiB
 		},
@@ -373,6 +378,11 @@ func TestEveryDriverPreflightsPortsAndNames(t *testing.T) {
 			if err := p.PreflightStart(ctx, d.spec); err != nil {
 				t.Errorf("with the port free: %v", err)
 			}
+			again, err := net.Listen("tcp", busy.Addr().String())
+			if err != nil {
+				t.Fatalf("the preflight kept the port: %v", err)
+			}
+			_ = again.Close()
 			if after := tree(t, d.home); !slices.Equal(before, after) {
 				t.Errorf("the preflight changed the state directory:\nbefore %v\nafter  %v", before, after)
 			}

@@ -15,8 +15,8 @@ import (
 // This file holds what each driver refuses in a definition, with no build tag:
 // doctor judges a definition on any host, also for a driver that host lacks.
 // A rule here reads the definition, the guest and the host directories the
-// mounts name. What only the hypervisor can answer (a taken port, a name in
-// use) stays in the driver's Create.
+// mounts name. What other programs and VMs stand in the way of (a taken port,
+// a name in use) is in preflight.go.
 
 // definitionErrs is the refusal of each field, nil when accepted. sources is
 // the mounts field too: its fix is on this host, not in the mount's settings.
