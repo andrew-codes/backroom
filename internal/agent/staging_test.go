@@ -126,8 +126,11 @@ func checkOrder(dir string, fx orderFixture, steps string, dst string) error {
 			}
 			read = nil
 			err := fx.handle(tab, req)
-			if (err != nil) != ended {
-				return fmt.Errorf("step %d: chunk %d of a transfer that ended=%v: error %v", i, next, ended, err)
+			if err != nil && !ended {
+				return fmt.Errorf("step %d: chunk %d of a live transfer failed: %w", i, next, err)
+			}
+			if err == nil && ended {
+				return fmt.Errorf("step %d: chunk %d of an ended transfer succeeded", i, next)
 			}
 			final := ended || req.Last || (fx.kind == "get" && next == 2)
 			if !ended {
@@ -159,7 +162,7 @@ func checkOrder(dir string, fx orderFixture, steps string, dst string) error {
 				read = tab.hold(fx.request(xfer, next, dst))
 			}
 			if err := tab.abort(xfer); err != nil {
-				return fmt.Errorf("step %d: abort: %v", i, err)
+				return fmt.Errorf("step %d: abort: %w", i, err)
 			}
 			aborted, stopped = true, true
 			ended = true
