@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -16,6 +17,17 @@ import (
 // serveOn starts a guest agent behind a unix socket, the way QEMU exposes the
 // guest's serial port, and returns a client for it.
 func serveOn(t *testing.T) Client {
+	t.Helper()
+	c, _ := serveSessions(t)
+	return c
+}
+
+// serveSessions is serveOn plus wait, which stops accepting connections and
+// returns once every Serve session it started has ended. A session reads until
+// its client hangs up, so close the client's connections first. Cleanup closes
+// what is left and waits too, because a session that outlives its test writes
+// to the next test's trace.
+func serveSessions(t *testing.T) (c Client, wait func()) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "bragent")
 	if err != nil {
@@ -27,20 +39,31 @@ func serveOn(t *testing.T) Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	running.Go(func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			go func() {
+			running.Go(func() {
 				defer func() { _ = conn.Close() }()
-				_ = Serve(context.Background(), conn)
-			}()
+				// Cancelling ctx stops Serve's commands but not its read.
+				defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
+				_ = Serve(ctx, conn)
+			})
 		}
-	}()
-	return Client{Socket: sock}
+	})
+	wait = func() {
+		_ = ln.Close()
+		running.Wait()
+	}
+	t.Cleanup(func() {
+		cancel()
+		wait()
+	})
+	return Client{Socket: sock}, wait
 }
 
 func TestPingAndWaitReady(t *testing.T) {

@@ -63,7 +63,7 @@ func (s scriptedRW) Write(b []byte) (int, error) { return s.write(b) }
 
 func TestServeTracesRequestsAndReplies(t *testing.T) {
 	trace := captureTrace(t)
-	c := serveOn(t)
+	c, wait := serveSessions(t)
 	ctx := context.Background()
 	if err := c.Ping(ctx); err != nil {
 		t.Fatal(err)
@@ -75,9 +75,8 @@ func TestServeTracesRequestsAndReplies(t *testing.T) {
 			t.Fatalf("exec = %+v, %v", r, err)
 		}
 	}
-	waitFor(t, func() bool {
-		return trace.count("exit err=<nil>") > 0 && trace.count("enter") == trace.count("exit err=")
-	}, "every Serve to exit")
+	// Serve traces a reply after the client may already have read it.
+	wait()
 
 	text := trace.text()
 	for _, want := range []string{
