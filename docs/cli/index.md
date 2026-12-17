@@ -84,21 +84,21 @@ error:
 | `image pull <registry>/<repo>[:tag\|@digest]` | works | Pull an image from an OCI registry into the local store, resumable and verified. See [Registry images](../images/registry.md) |
 | `image push <name>[:tag] <registry>/<repo>:<tag>` | works | Push a local image to an OCI registry; refuses Windows images for public-looking registries |
 | `image pull <name>[:tag]` | macOS only | A name without a registry host installs macOS from Apple's restore image into a base image (`--source`, `--sha256`). See [macOS guests](../backends/macos.md) |
-| `up [name]` | works on Linux | Create (if needed), start and wait for the VM from the definition |
-| `down [name]` | works on Linux | Stop and delete a VM; `down --keep` saves it to disk and keeps it instead |
-| `status [name]` | works on Linux | Show the state of a VM |
+| `up [name]` | works | Create (if needed), start and wait for the VM from the definition |
+| `down [name]` | works | Stop and delete a VM; `down --keep` saves it to disk and keeps it instead |
+| `status [name]` | works | Show the state of a VM |
 | `pause [name]` | works on `qemu`, `vz`, `firecracker` and `hyperv` | Freeze a running VM, keeping its memory |
 | `pause --save [name]` | works on `qemu`, `vz` and `hyperv` | Save a running VM's memory to disk and stop it, so it survives a restart. See [Pause to disk](../backends/pause-to-disk.md) |
 | `resume [name]` | works on `qemu`, `vz`, `firecracker` and `hyperv` | Continue a paused VM, or start a saved one again from its saved state |
-| `ls`, `list` | works on Linux | List VMs |
-| `exec <name> -- <cmd...>` | works on Linux | Run a command in a VM |
+| `ls`, `list` | works | List VMs |
+| `exec <name> -- <cmd...>` | works | Run a command in a VM |
 | `run -- <cmd...>` | works wherever `up` and `exec` do | Run one command in a throwaway VM and delete it |
 | `screenshot <name>` | works on `qemu`, `vz`, `hyperv`, `virtualbox`, `utm`, `proxmox` and `libvirt`; `container`, `firecracker`, `wsl2` and `vmware` return `not_supported` | Capture the guest display as a PNG |
 | `input key\|type\|click\|move <name> ...` | works on `qemu`, `vz`, `hyperv`, `proxmox` and `libvirt`; keys and text only on `virtualbox`; keys, text and click on `utm` (no move); `container`, `firecracker`, `wsl2` and `vmware` return `not_supported` | Send keyboard and mouse input to the guest display |
 | `cp <src> <dst>` | works with the `qemu`, `hyperv`, `container`, `firecracker`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` backends; `vz` has no `cp` and exits 2 with `not_implemented` | Copy files between host and VM |
 | `snapshot create\|ls\|rm` | works on `qemu`, `hyperv`, `vz`, `firecracker`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Save, list and delete disk snapshots of a VM |
-| `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Return a VM's disk to a snapshot |
-| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` (a full copy on `wsl2`) | Create a VM from a copy-on-write copy of another |
+| `restore <snapshot> [vm]` | works on `qemu`, `hyperv`, `vz`, `firecracker`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` | Return a VM's disk to a snapshot |
+| `branch <new-vm> [source-vm]` | works on `qemu`, `hyperv`, `vz`, `firecracker`, `container`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt` (a full copy on `wsl2`) | Create a VM from a copy-on-write copy of another |
 | `reap` | works with `proxmox` and `libvirt`; removes same-named Proxmox guests by vmid | Delete guests leaked on a remote hypervisor |
 
 Exit code 2 (`not_implemented`) is left for a `vz` `cp`, a plain-name `image pull` off macOS, `reap` with no remote backend, and `pause` on drivers without it.

@@ -63,7 +63,7 @@ Each of these is a typed error (`not_supported` in `--output toon` or `--output 
 
 ## Verify on a Mac
 
-Nothing here has run against a real UTM yet. On a Mac with Apple silicon and a bundle that meets the image requirements above, install UTM, open it once, and run the script from a checkout:
+The driver was run against a real UTM 5.0.9 on Apple silicon on 2026-12-04; growing a qcow2 drive is not yet verified. To check it on your own Mac, use a bundle that meets the image requirements above, install UTM, open it once, and run the script from a checkout:
 
 ```sh
 brew install --cask utm

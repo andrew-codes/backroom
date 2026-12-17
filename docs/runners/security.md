@@ -36,7 +36,7 @@ Backroom is a public repository. GitHub says self-hosted runners should almost n
 3. **Never use `pull_request_target` with a self-hosted runner**, and never check out pull request code in a `pull_request_target` workflow that has secrets or write access.
 4. **Ephemeral runners only.** Every job gets a fresh machine and a single-use JIT runner config. No machine is reused between jobs.
 5. **No secrets on self-hosted runners.** Self-hosted jobs use no repository secrets. Workflows set `permissions: contents: read` by default. The credentials that create runners live only with whatever creates them (you, or the controller in a later phase).
-6. **Isolated network.** Runner VMs sit on a dedicated bridge or VLAN with egress to GitHub and package sources only. No route to the LAN, the NAS, Home Assistant, the Kubernetes API or the Proxmox API.
+6. **Isolated network.** Runner VMs sit on a dedicated bridge or VLAN with egress to GitHub and package sources only. No route to the LAN, network storage, home automation, the Kubernetes API or the Proxmox API.
 7. **Pin Actions to commit SHAs** in every workflow, and keep the runner image minimal.
 
 ## Enforced by CI

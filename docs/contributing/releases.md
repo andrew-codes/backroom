@@ -5,7 +5,7 @@ order: 2
 
 # Releases
 
-backroom uses semantic versioning and publishes from GitHub releases. The first release is `v0.1.0`. A merged pull request keeps a draft release up to date and attaches the latest build to it. A person publishing that draft builds the final binaries and uploads them to the release.
+backroom uses semantic versioning and publishes from GitHub releases. A merged pull request keeps a draft release up to date and attaches the latest build to it. A person publishing that draft builds the final binaries and uploads them to the release.
 
 ## How the pieces fit
 
@@ -58,8 +58,7 @@ The autolabeler gives each pull request a type label from a conventional-commit 
 
 The type label also resolves the version bump, so no separate `minor` or `patch` label is needed. Change the label by hand when the autolabeler gets it wrong.
 
-The version lists live in three places that must stay in step: `version-resolver` in `.github/release-drafter.yml`, the label list in the `ensure-labels` job and the `labels:` input of the required-label check, both in `.github/workflows/ensure-pr-release-label.yml`. The mapping is the one the ps5-mqtt project uses.
-
+The version lists live in three places that must stay in step: `version-resolver` in `.github/release-drafter.yml`, the label list in the `ensure-labels` job and the `labels:` input of the required-label check, both in `.github/workflows/ensure-pr-release-label.yml`.
 ## Release notes sections
 
 The draft release lists merged pull requests under a heading for their type, in this order: Breaking changes (`breaking-change`), New features (`new-feature`, `enhancement`, `performance`), Bug fixes (`bugfix`), Documentation (`documentation`), Maintenance (`refactor`, `chore`, `ci`), Dependency updates (`dependencies`) and Other. Breaking changes come first, so a breaking change is the very first thing in the notes, and they also bump the major version. A pull request that is both a breaking change and a new feature is listed under both headings. Other collects pull requests that carry none of those labels, for example one labeled only `minor`, `patch` or `major`. Empty headings are left out. The sections are the `categories` in `.github/release-drafter.yml`. They only change the notes, not the version.

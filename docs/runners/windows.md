@@ -54,7 +54,7 @@ Run these on the Proxmox host:
 |---|---|---|
 | CPU has AMD-V | `grep -c svm /proc/cpuinfo` | A number above 0. If 0, enable SVM in the BIOS. |
 | Nested virtualization is on | `cat /sys/module/kvm_amd/parameters/nested` | `1` (AMD shows `1`, not `Y`) |
-| Proxmox version | `pveversion` | 9.3.x is what the host runs today |
+| Proxmox version | `pveversion` | the version your host runs |
 
 If nested is off, the standard change from the [Proxmox wiki](https://pve.proxmox.com/wiki/Nested_Virtualization) is `/etc/modprobe.d/kvm-amd.conf` containing `options kvm-amd nested=1`, then reload the module with all VMs stopped, or reboot. Newer kernels may already default it on, so check first.
 

@@ -5,7 +5,7 @@ order: 7
 
 # Images for the Proxmox, Hyper-V and Linux host verifications
 
-This page is a runbook for three checks of the real-hardware matrix: a macOS host that controls amd64 Linux and Windows guests on Proxmox, a Windows 11 PC with Hyper-V that controls Linux and Windows guests, and an Ubuntu 24.04 amd64 host with KVM that runs backroom's own `qemu` and `libvirt` drivers (Check 3). It says which image each check needs, how to build them, how to hand them over, and what counts as a pass. CI covers the unit tests and the Linux `qemu` end-to-end test. The checks on this page, the verify scripts, Proxmox, libvirt and all Windows guests are run by hand. The commands that talk to Proxmox, to the Windows host or to libvirt are yours to run.
+This page is a runbook for three checks of the real-hardware matrix: a macOS host that controls amd64 Linux and Windows guests on Proxmox, a Windows 11 PC with Hyper-V that controls Linux and Windows guests, and an Ubuntu 24.04 amd64 host with KVM that runs backroom's own `qemu` and `libvirt` drivers (Check 3). It says which image each check needs, how to build them, how to hand them over, and what counts as a pass. CI covers the unit tests, the Linux `qemu` end-to-end test and a Linux Hyper-V boot (`.github/workflows/hyperv.yml`). The verify scripts, Proxmox, libvirt and all Windows guests are run by hand. The commands that talk to Proxmox, to the Windows host or to libvirt are yours to run.
 
 ## Which image for which check
 
@@ -75,7 +75,7 @@ Hyper-V's virtual COM port has a second problem. It drops bytes the guest writes
 
 ## Check 1: macOS host, Proxmox guests
 
-Prerequisites are in [Proxmox VE](../backends/proxmox.md): a node whose `pve-xtermjs` accepts an API token on the console relay, an API token with the listed privileges, an import storage and a guest storage. Export the connection settings the page lists (`BACKROOM_PROXMOX_URL`, `BACKROOM_PROXMOX_TOKEN_ID`, `BACKROOM_PROXMOX_TOKEN_SECRET_FILE`, `BACKROOM_PROXMOX_NODE`, `BACKROOM_PROXMOX_STORAGE`, `BACKROOM_PROXMOX_FINGERPRINT`). Keep the token secret in a file, as the page shows. `backroom doctor --config <definition>` tells you whether the node can work before anything is uploaded.
+Prerequisites are in [Proxmox VE](../backends/proxmox.md): a node whose `pve-xtermjs` accepts an API token on the console relay, an API token with the listed privileges, an import storage and a guest storage. Export the connection settings the page lists (`BACKROOM_PROXMOX_URL`, `BACKROOM_PROXMOX_TOKEN_ID`, `BACKROOM_PROXMOX_TOKEN_SECRET_FILE`, `BACKROOM_PROXMOX_NODE`, `BACKROOM_PROXMOX_STORAGE`, `BACKROOM_PROXMOX_FINGERPRINT`). Keep the token secret in a file, as the page shows. `backroom doctor --config <definition>` checks the settings and the control plane before anything is uploaded; for a Linux amd64 guest it does not test the console relay, which `up` does.
 
 ### 1a: Linux amd64
 
@@ -138,7 +138,7 @@ cd C:\backroom-verify
 .\verify-hyperv.ps1 -Backroom .\backroom-windows-amd64.exe -Image .\windows-amd64-hyperv-image.tar.gz -Guest windows -Memory 4GiB -Disk 64GiB -Trace -LogDir C:\backroom-verify\logs-windows
 ```
 
-Add `-Snapshots` to also run `snapshot create`, `branch`, `restore` and `up` of the branch (not yet run against a live Hyper-V host). `-Trace` sets `BACKROOM_DEBUG_AGENT=1` and keeps each call's stderr, which is what a hung `exec` needs (see [Trace a hung `exec`](../backends/index.md#trace-a-hung-exec)). If you have Go on the host, `BACKROOM_E2E_HYPERV_IMAGE=<bundle> BACKROOM_E2E_HYPERV_GUEST=windows|linux go test -count=1 -tags hyperv_integration -run E2EHyperV -v ./internal/cli` runs the repository's own end-to-end test against the same bundles.
+Add `-Snapshots` to also run `snapshot create`, `branch`, `restore` and `up` of the branch (a recorded run on a Windows 11 Hyper-V host on 2026-12-16 passed 20 of 20 steps; the script does not read the data back after a restore). `-Trace` sets `BACKROOM_DEBUG_AGENT=1` and keeps each call's stderr, which is what a hung `exec` needs (see [Trace a hung `exec`](../backends/index.md#trace-a-hung-exec)). If you have Go on the host, run the repository's own end-to-end test against the same bundles. In PowerShell, set `$env:BACKROOM_E2E_HYPERV_IMAGE='<bundle>'` and `$env:BACKROOM_E2E_HYPERV_GUEST='linux'` (or `'windows'`), then run `go test -count=1 -tags hyperv_integration -run '^TestE2EHyperVGuestLifecycle$' -v ./internal/cli`.
 
 Pass: the script prints `all checks passed` and exits 0 for each bundle.
 
@@ -286,7 +286,7 @@ Pass: `verify-remote.sh` prints `all checks passed` for the kernel image.
 
 The disk image run is expected to fail at `FAIL restore did not bring back the snapshot` until the first-`exec` hang below is fixed. In the recorded run the boot, `exec`, stdin, `cp`, console and root-device checks passed before that line. The first `exec` after a boot is the one that hangs. The likelier cause of this line is that the restore check's first `exec` after the snapshot restore's boot returned empty output, so the script read the marker as not restored; the write itself is not what failed. The line stays FAIL until the first-`exec` hang is fixed.
 
-The shipped `scripts/verify-remote-guest.sh` does not finish the Windows check today. With a short guest name it passes `up`, the `exec` checks and `cp` guest to host, then hangs at `cp: host to guest` with its 200,000-byte file (see below). It never reaches snapshot, restore, branch or down, and it has no screenshot, input or guest-state check. Until that is fixed, run the same checks by hand, with a 1,000-byte file (the size that passes). Keep this definition in its own folder as `win-check.yaml`:
+The shipped `scripts/verify-remote-guest.sh` does not finish the Windows check today. With a short guest name it passes `up` and the `exec` checks, then hangs at `cp: host to guest` with its 200,000-byte file (see below). It never reaches snapshot, restore, branch or down, and it has no screenshot, input or guest-state check. Until that is fixed, run the same checks by hand, with a 1,000-byte file (the size that passes). Keep this definition in its own folder as `win-check.yaml`:
 
 ```yaml
 version: 1
@@ -356,6 +356,6 @@ Each time is one run on this host, except the Linux disk build, whose first try 
 These failed in the verified run, so a pass needs them fixed or a different route. Each is an open defect, not part of this check:
 
 - On libvirt, the first `exec` after a Linux disk guest boots can hang with no timeout (4 of 5 boots). The kernel image does not show it.
-- `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out on both drivers. The docs give about 100 KB/s.
+- `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out on both drivers.
 - A Windows guest name over 18 characters cannot start on libvirt (see above).
 - `cp` from the host into a Windows guest over COM1 hangs or arrives short from 64 KB up. `cp` out and 1 KB in pass.

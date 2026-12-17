@@ -152,7 +152,7 @@ backroom exec win-test -- powershell -NoProfile -Command "Get-ComputerInfo | Sel
 backroom down
 ```
 
-- `up` waits for the agent for 10 minutes by default for a Windows guest on `qemu`, `proxmox` and `libvirt`; on `hyperv` the wait is 2 minutes for every guest (BACK-67). Change it with `BACKROOM_BOOT_TIMEOUT=20m`.
+- `up` waits for the agent for 10 minutes by default for a Windows guest on `qemu`, `proxmox` and `libvirt`; on `hyperv` the wait is 2 minutes for every guest, which is a known limit: a slow Windows boot can time out there. Change it with `BACKROOM_BOOT_TIMEOUT=20m`.
 - The guest needs at least 2 GiB of memory, 4 GiB or more in practice.
 - `copy` mounts work, with a drive path as `target` (`C:\work`). `provision` runs `powershell` or `cmd`. `share` mounts are not supported on a remote guest. `ports` work through the agent channel on a Linux or macOS backroom host, see [forwarding ports](../backends/proxmox.md#forwarding-ports).
 

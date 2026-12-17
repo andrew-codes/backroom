@@ -35,7 +35,7 @@ Each `SKILL.md` has `name` and `description` front matter, so any agent that rea
 | --- | --- | --- |
 | macOS, Apple silicon | macOS, arm64 Linux | Apple Virtualization (`vz`, the default) |
 | macOS, Apple silicon | arm64 Linux, Windows 11 ARM64 | QEMU (`backend: qemu`) |
-| macOS, Apple silicon | Linux that boots its disk under UEFI | UTM (`backend: utm`, not yet run against a real UTM) |
+| macOS, Apple silicon | Linux that boots its disk under UEFI | UTM (`backend: utm`, run on UTM 5.0.9 on 2026-12-04; qcow2 drive growth not yet verified) |
 | Linux | amd64 and arm64 Linux, Windows 11 amd64 | QEMU |
 | Windows | Windows and Linux, x86-64 | Hyper-V |
 | Windows | Linux, host architecture | WSL 2 (`backend: wsl2`), headless with no display: no `screenshot` or `input` |

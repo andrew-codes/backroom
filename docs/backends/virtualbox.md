@@ -31,7 +31,6 @@ This backend was written against the `VBoxManage` documentation and a fake comma
 | `provision`, `network.mode`, `stop_timeout` | works |
 | `pause`, `resume` | not available: exits 2 with `not_implemented` |
 | `pause --save`, `down --keep` | not supported: exits 1 with `not_supported` |
-| `display` | not supported: a size or `scale: 2` is refused at `up` with `not_supported` |
 
 ## How it works
 
