@@ -1,0 +1,15 @@
+$ErrorActionPreference = 'Stop'
+$tools = Split-Path -Parent $MyInvocation.MyCommand.Definition
+
+# Chocolatey knows 32-bit and 64-bit only, and it can run emulated on an ARM64
+# PC, so read the machine's own processor type.
+$key  = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+$arch = switch ((Get-ItemProperty $key).PROCESSOR_ARCHITECTURE) {
+  'AMD64' { 'amd64' }
+  'ARM64' { 'arm64' }
+  default { throw "backroom needs 64-bit Windows, not $_." }
+}
+
+# An update must leave one backroom.exe, so one command points to it.
+Get-ChildItem $tools -Directory -Filter 'backroom_*' | Remove-Item -Recurse -Force
+Get-ChocolateyUnzip -FileFullPath "$tools\backroom_@VERSION@_windows_$arch.zip" -Destination $tools

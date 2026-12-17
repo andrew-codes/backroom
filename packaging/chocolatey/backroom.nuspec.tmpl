@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>backroom</id>
+    <version>@VERSION@</version>
+    <title>backroom</title>
+    <authors>Andrew Smith</authors>
+    <projectUrl>https://github.com/andrew-codes/backroom</projectUrl>
+    <projectSourceUrl>https://github.com/andrew-codes/backroom</projectSourceUrl>
+    <packageSourceUrl>https://github.com/andrew-codes/backroom/tree/main/packaging/chocolatey</packageSourceUrl>
+    <docsUrl>https://github.com/andrew-codes/backroom/tree/main/docs</docsUrl>
+    <bugTrackerUrl>https://github.com/andrew-codes/backroom/issues</bugTrackerUrl>
+    <licenseUrl>https://github.com/andrew-codes/backroom/blob/@TAG@/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <copyright>@COPYRIGHT@</copyright>
+    <releaseNotes>https://github.com/andrew-codes/backroom/releases/tag/@TAG@</releaseNotes>
+    <summary>Define, create and run short-lived local virtual machines from the command line.</summary>
+    <description>backroom creates, controls and deletes short-lived virtual machines on your own computer, from one YAML file. On Windows it runs Windows and Linux guests with Hyper-V, and Linux guests with WSL 2. Removing this package keeps your images and virtual machines. Run `backroom down` for each running guest first.</description>
+    <tags>backroom cli vm virtual-machine hyper-v wsl sandbox foss</tags>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

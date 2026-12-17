@@ -7,6 +7,13 @@
 # targets) and, for the darwin/arm64 archive, the signed `make build-vz` helpers
 # backroom-vzhost and backroom-agent. Writes backroom_<version>_<os>_<arch>.tar.gz
 # (linux, darwin) or .zip (windows) and checksums.txt (SHA-256) to <out-dir>.
+#
+# The archives are byte-for-byte reproducible: the same binaries and the same
+# commit give the same SHA-256, whenever and wherever this runs. winget and
+# Chocolatey pin each Windows archive by hash, so a published version must never
+# be re-packed into different bytes. Every file time is the commit time (or
+# SOURCE_DATE_EPOCH when set), entries go in a fixed order, and no extra zip
+# fields or gzip name and time are stored.
 set -eu
 
 if [ $# -ne 3 ]; then
@@ -18,6 +25,11 @@ bin=$2
 out=$3
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+# zip stores local time and touch -t reads it; fix both to UTC.
+TZ=UTC
+export TZ
+epoch=${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct)}
+stamp=$(date -u -d "@$epoch" +%Y%m%d%H%M.%S 2>/dev/null || date -u -r "$epoch" +%Y%m%d%H%M.%S)
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 stage=$(mktemp -d)
@@ -50,10 +62,17 @@ for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 wi
 			chmod 755 "$dir/$helper"
 		done
 	fi
+	find "$dir" -exec touch -t "$stamp" {} +
+	# Sorted names, so the order never depends on the file system.
+	files=$(cd "$stage" && find "$name" -type f | LC_ALL=C sort)
 	if [ "$os" = windows ]; then
-		(cd "$stage" && zip -q -r "$out/$name.zip" "$name")
+		rm -f "$out/$name.zip"
+		# -X drops the extra fields (times, owners); -D drops directory entries.
+		(cd "$stage" && printf '%s\n' "$files" | zip -q -X -D "$out/$name.zip" -@)
 	else
-		tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
+		# gzip -n stores no file name or time. A runner image gives every run the
+		# same owner, so tar's owner fields repeat too.
+		(cd "$stage" && printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 tar -cf - | gzip -n -9 >"$out/$name.tar.gz")
 	fi
 done
 
