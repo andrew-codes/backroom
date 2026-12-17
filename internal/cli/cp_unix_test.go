@@ -31,7 +31,6 @@ func (f *copyFake) Copy(ctx context.Context, _ string, _ backend.CopyRequest) er
 
 // An interrupted cp must end the copy through its context, which is how the
 // driver learns to tell the guest to drop the part it staged, and exit 130.
-// Before, the interrupt killed backroom in the middle of the copy.
 func TestCpInterruptStopsTheCopyAndExits130(t *testing.T) {
 	oldSignals := signals
 	signals = []os.Signal{syscall.SIGUSR1}
