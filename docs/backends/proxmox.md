@@ -80,6 +80,7 @@ The supported route is a disk image: build the [amd64 Linux disk image](../image
 These return a `not_supported` error (exit code 1); nothing is silently ignored. `screenshot` and `input` are supported (see above), except that a guest whose display was changed to `serial0` has none and fails with the Proxmox error:
 
 - `mounts` with `mode: share`: a remote guest has no shared directory with your machine. Use `mode: copy`.
+- `display.width` and `display.height`, and `display.scale: 2`: backroom sets no screen size, so the guest's firmware and display driver pick it.
 - `ports` on a Windows backroom host only; everywhere else it works, see [forwarding ports](#forwarding-ports).
 
 - arm64 guests: Proxmox VE runs amd64 guests. An arm64 image is refused at `up` with `not_supported`; use the [libvirt backend](libvirt.md) on an arm64 host (or with emulation).

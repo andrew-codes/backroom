@@ -56,6 +56,7 @@ Each of these is a typed error (`not_supported` in `--output toon` or `--output 
 | Images that boot a kernel (`kernel` in the manifest), or have no disk | UTM's scripting has no kernel, initramfs or command line setting. |
 | `network.mode: none` | UTM cannot create a guest without a network device. |
 | `mounts` with `mode: share` | UTM's scripting cannot attach a shared directory. `mode: copy` works. |
+| `display.width` and `display.height`, `display.scale: 2` | UTM's scripting has no screen size setting. |
 | `input move` | UTM can click at a point but not move the pointer without clicking. |
 | Disks other than `qcow2` and `raw` | |
 

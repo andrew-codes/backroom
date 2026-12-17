@@ -260,6 +260,9 @@ func (b *utmBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if c.Network.Mode == config.NetworkNone {
 		return VM{}, fmt.Errorf("%w: UTM cannot create a VM without a network device; use network.mode: nat", ErrNotSupported)
 	}
+	if err := checkDisplay("the utm driver", c.Display, "UTM's scripting has no screen size setting", 1); err != nil {
+		return VM{}, err
+	}
 	for i, m := range c.Mounts {
 		if m.Mode != config.MountCopy {
 			return VM{}, fmt.Errorf("mounts[%d]: %w: UTM scripting cannot attach a share; use mode: copy", i, ErrNotSupported)

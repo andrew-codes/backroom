@@ -30,7 +30,7 @@ const guestMacOS = "macos"
 func checkVZDefinition(c config.Config, guestOS string, agentReady bool) (mounts, provision error) {
 	provision = checkProvision(guestOS, c.Provision)
 	if agentReady {
-		return nil, provision
+		return checkVZOwner(c.Mounts), provision
 	}
 	if provision == nil && len(c.Provision) > 0 {
 		provision = fmt.Errorf("provision needs the guest agent, and image %s:%s has none; install it with scripts/vz/guest-install.sh (see docs/backends/macos.md)", c.Image.Name, orDefault(c.Image.Tag))
@@ -41,6 +41,17 @@ func checkVZDefinition(c config.Config, guestOS string, agentReady bool) (mounts
 		}
 	}
 	return nil, provision
+}
+
+// checkVZOwner rejects the owner of a copy mount. The first-boot copy (copyAll)
+// never runs chown, so the files would keep the agent's account (decision 0053).
+func checkVZOwner(mounts []config.Mount) error {
+	for i, m := range mounts {
+		if m.Owner != "" {
+			return fmt.Errorf("mounts[%d]: %w: the vz driver cannot apply owner %q to a copy mount; run chown in a provision step", i, ErrNotSupported, m.Owner)
+		}
+	}
+	return nil
 }
 
 // checkVZDisplay rejects a display section the vz driver cannot apply to this

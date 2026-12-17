@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -59,10 +60,9 @@ func (c *Config) Validate() error {
 		add("name: %q must be lowercase letters, digits and dashes, 1-63 chars, not starting or ending with a dash", c.Name)
 	}
 
-	switch c.Backend {
-	case "", BackendVZ, BackendHyperV, BackendQEMU, BackendContainer, BackendFirecracker, BackendWSL2, BackendVirtualBox, BackendVMware, BackendUTM, BackendProxmox, BackendLibvirt:
-	default:
-		add("backend: %q must be one of vz, hyperv, qemu, container, firecracker, wsl2, virtualbox, vmware, utm, proxmox or libvirt", c.Backend)
+	if c.Backend != "" && !slices.Contains(Backends, c.Backend) {
+		last := len(Backends) - 1
+		add("backend: %q must be one of %s or %s", c.Backend, strings.Join(Backends[:last], ", "), Backends[last])
 	}
 
 	switch c.Network.Mode {

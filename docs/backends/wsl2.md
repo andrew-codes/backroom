@@ -37,6 +37,7 @@ Not supported, each with the error code `not_supported` (exit code 1, never exit
 | --- | --- |
 | `screenshot` | a WSL 2 distro has no display. WSLg draws Linux GUI apps as windows on the host desktop, outside the guest's control, and backroom does not capture them |
 | `input key`, `type`, `click`, `move` | there is no keyboard or pointer device in the guest. Drive it with `exec` |
+| `display.width` and `display.height`, `display.scale: 2` | a WSL 2 distro has no display |
 | `network.mode: none` | every WSL 2 distro shares one virtual machine and one network, so a guest cannot be cut off from it |
 | `ports` with `protocol: udp` | the host side is TCP only |
 

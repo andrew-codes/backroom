@@ -169,6 +169,9 @@ func checkWSL2Setup(c config.Config) error {
 	if c.Network.Mode == config.NetworkNone {
 		return fmt.Errorf("network.mode none: %w: every WSL 2 distro shares one VM and one network, so a guest cannot be cut off from it", ErrNotSupported)
 	}
+	if err := checkDisplay("the wsl2 driver", c.Display, "a WSL 2 distro has no display", 1); err != nil {
+		return err
+	}
 	for _, p := range c.Ports {
 		if p.Protocol != "" && p.Protocol != "tcp" {
 			return fmt.Errorf("port %s: %w: wsl2 forwards tcp only, not %s", p.Host, ErrNotSupported, p.Protocol)

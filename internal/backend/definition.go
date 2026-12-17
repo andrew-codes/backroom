@@ -58,7 +58,7 @@ func CheckDefinition(driver string, g Guest, c config.Config) []DefinitionCheck 
 		portsErr = checkRemotePorts(driver, c.Ports)
 	}
 	return []DefinitionCheck{
-		{Field: FieldMounts, Err: mountsErr, Hint: hintIf(mountsErr, mountsHint(driver))},
+		{Field: FieldMounts, Err: mountsErr, Hint: hintIf(mountsErr, mountsHint(driver, g))},
 		{Field: FieldPorts, Err: portsErr, Hint: hintIf(portsErr, portsHint(driver))},
 		{Field: FieldProvision, Err: provisionErr, Hint: hintIf(provisionErr, provisionHint(driver, g))},
 	}
@@ -82,7 +82,10 @@ func hintIf(err error, hint string) string {
 	return hint
 }
 
-func mountsHint(driver string) string {
+func mountsHint(driver string, g Guest) string {
+	if driver == config.BackendVZ && g.AgentReady {
+		return "remove owner from the mount and run chown in a provision step, or set backend: qemu for a Linux guest"
+	}
 	if driver == config.BackendVZ {
 		return "install the guest agent in the macOS image (scripts/vz/guest-install.sh) or use mode: share"
 	}

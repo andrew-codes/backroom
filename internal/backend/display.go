@@ -10,6 +10,10 @@ import (
 // unit of display.scale: 72 for scale 1, 144 (what it always used) for 2.
 const displayScalePPI = 72
 
+// guestPicksSize is the sizeWhy of the drivers that give the guest a standard
+// display card and have no screen size to pass on.
+const guestPicksSize = "the guest's firmware and display driver pick the size"
+
 // checkDisplay rejects a definition's display section that the driver cannot
 // apply, at create time, so a setting is never silently ignored. sizeWhy is
 // empty when the driver can set the screen size, else why it cannot. maxScale

@@ -205,6 +205,9 @@ func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config
 	if err := checkRemoteGuest(kind, m); err != nil {
 		return err
 	}
+	if err := checkDisplay("the "+kind+" driver", c.Display, guestPicksSize, 1); err != nil {
+		return err
+	}
 	for i, mt := range c.Mounts {
 		if mt.Mode != config.MountCopy {
 			return fmt.Errorf("%w: mounts[%d]: a share mount cannot cross the network to a %s host; use mode: copy", ErrNotSupported, i, kind)
