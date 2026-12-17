@@ -177,6 +177,29 @@ func TestPutGetErrors(t *testing.T) {
 	noStaging("a put of a stream that is not a tar")
 }
 
+// A get that fails part way, after its first chunk staged the packed tree, must
+// still remove the staging file, and a later chunk of the same transfer must
+// fail instead of returning data.
+func TestGetReadFailureRemovesStaging(t *testing.T) {
+	noStaging := agentTemp(t)
+	ctx := context.Background()
+	src := filepath.Join(t.TempDir(), "notes.txt")
+	writeFile(t, src, []byte("staged for a copy out of the guest\n"), 0o644)
+	const xfer = "0123456789abcdef"
+	first := handle(ctx, Request{ID: 1, Op: OpGet, Xfer: xfer, Path: src, Length: 16})
+	if first.Error != "" || first.Done || len(first.Data) != 16 {
+		t.Fatalf("first chunk: error %q, done %v, %d bytes", first.Error, first.Done, len(first.Data))
+	}
+	if r := handle(ctx, Request{ID: 2, Op: OpGet, Xfer: xfer, Path: src, Offset: -1, Length: 16}); !strings.Contains(r.Error, "negative offset") || r.Data != nil {
+		t.Errorf("chunk at a negative offset: error %q, %d bytes", r.Error, len(r.Data))
+	}
+	noStaging("a get whose chunk could not be read")
+	if r := handle(ctx, Request{ID: 3, Op: OpGet, Xfer: xfer, Path: src, Offset: 16, Length: 16}); r.Error == "" || r.Data != nil {
+		t.Errorf("chunk after the staging file is gone: error %q, %d bytes", r.Error, len(r.Data))
+	}
+	noStaging("a get whose staging file was gone")
+}
+
 func TestPackTarRejectsSpecialFiles(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a unix socket file")
