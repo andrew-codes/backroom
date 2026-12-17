@@ -257,7 +257,7 @@ func (b *desktopBackend) Start(ctx context.Context, id string) error {
 		}
 	}()
 	client := b.agentClient(id, dir)
-	if err := client.WaitReady(waitCtx, bootTimeout()); err != nil {
+	if err := client.WaitReady(waitCtx, bootTimeoutFor(rec.GuestOS)); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
 		return Booted(fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on the first serial port (COM1 or ttyS0); see docs/backends", err))
 	}
