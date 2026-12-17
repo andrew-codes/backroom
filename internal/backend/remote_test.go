@@ -58,12 +58,6 @@ func (f *fakeRemoteHost) do(op, name string) error {
 	return f.fail[op]
 }
 
-func (f *fakeRemoteHost) dialCountNow() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.dialCount
-}
-
 func (f *fakeRemoteHost) count(call string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -24,10 +24,7 @@ type remoteChannel interface {
 	Start(ctx context.Context, dir, kind, name string, forwards []config.Forward) (int, error)
 }
 
-type execChannel struct {
-	exe string
-	env []string
-}
+type execChannel struct{}
 
 func (execChannel) Start(context.Context, string, string, string, []config.Forward) (int, error) {
 	return 0, errors.New("port forwarding to remote guests needs a Linux or macOS backroom host")

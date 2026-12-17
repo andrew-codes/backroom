@@ -5,6 +5,12 @@
 1. `make lint vet test docs-lint tidy-check`.
 2. `make codeql` when you changed Go code or `go.mod`. It must print `no alerts` and exit 0. Fix the alert, do not dismiss it. CI runs the same query suite and fails the PR on a new alert.
 
+## Lint per OS
+
+- golangci-lint checks only the files the host's `GOOS` builds. A helper whose callers all sit behind another OS's build tags is `unused` there.
+- CI's `lint` job runs `make lint` as linux, then with `GOOS=darwin` and `GOOS=windows`. Run `GOOS=<os> make lint` to check another OS from your host.
+- Fix such a finding by putting the helper behind the same build constraint as its callers: a `_darwin.go` file name, a `//go:build` line, or the callers' own test file.
+
 ## make codeql
 
 - Runs `scripts/codeql.sh`: `codeql database create --language=go` (autobuild, no custom command), then `codeql database analyze` with `codeql/go-queries:codeql-suites/go-code-scanning.qls`. This is what `.github/workflows/codeql.yml` does with `languages: go`, `build-mode: autobuild` and the default suite. Do not change one without the other.

@@ -22,6 +22,12 @@ import (
 	"github.com/andrew-codes/backroom/internal/remote"
 )
 
+func (f *fakeRemoteHost) dialCountNow() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dialCount
+}
+
 func echoListener(t *testing.T) int {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")

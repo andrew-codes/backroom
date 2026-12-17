@@ -15,6 +15,8 @@ Install the Go version from `go.mod`, [golangci-lint](https://golangci-lint.run/
 make lint vet test docs-lint tidy-check
 ```
 
+`make lint` checks the files your OS builds. CI also lints as macOS and Windows; to check another OS's files from your machine, run `GOOS=windows make lint` (or `darwin`, `linux`).
+
 If you changed Go code, also run `make codeql` to see CodeQL results before CI does. It needs the CodeQL CLI (`brew install --cask codeql` on macOS; on Apple silicon also `softwareupdate --install-rosetta --agree-to-license`), downloads the Go query pack on first use, writes SARIF to `.codeql/results.sarif` and exits non-zero on any alert. It uses the same query suite as the CodeQL workflow but analyzes your host OS, so CI stays the gate.
 
 `make fmt-changed` rewrites only the Go files your branch changed with the configured formatters (gofmt and goimports); `make fmt-check-changed` prints the diff and fails instead. `make lint-changed`, `make vet-changed`, `make test-changed` and `make codeql-changed` run the same checks on only the packages and files your branch changed, and skip when no Go changed. The repo's `.no-mistakes.yaml` uses them for the [no-mistakes](https://github.com/kunchenguid/no-mistakes) pipeline.
@@ -25,7 +27,7 @@ If you changed Go code, also run `make codeql` to see CodeQL results before CI d
 
 ## Pull requests
 
-Open pull requests against `main`. CI runs lint, static analysis, tests on Linux, macOS and Windows, the Linux end-to-end VM test, Markdown lint and cross-compilation. CodeQL for Go runs as its own workflow on pull requests, pushes to `main` and weekly. Coverage is reported to Codecov.
+Open pull requests against `main`. CI runs lint as Linux, macOS and Windows, static analysis, tests on Linux, macOS and Windows, the Linux end-to-end VM test, Markdown lint and cross-compilation. CodeQL for Go runs as its own workflow on pull requests, pushes to `main` and weekly. Coverage is reported to Codecov.
 
 ## Releases
 
