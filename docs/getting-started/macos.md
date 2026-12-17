@@ -47,7 +47,7 @@ backroom doctor
 
 - `vz` is ready. This is the default backend on a Mac. If it is not ready, run `brew reinstall backroom`, which installs the signed `backroom-vzhost` that the Homebrew `backroom` looks for. Only in the clone's own build, `make build` signs `bin/backroom-vzhost` with the virtualization entitlement.
 - `qemu` is not ready yet. It needs `qemu-system-aarch64`, which step 6 installs for the Windows guest. Leave it for now.
-- `utm` is optional. You can ignore it.
+- `utm`, `container`, `virtualbox` and `vmware` are optional. Each may read NOT READY with install suggestions. You can ignore them; this guide uses only `vz` and `qemu`.
 
 ## 3. Build the arm64 Linux image
 
