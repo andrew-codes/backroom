@@ -1,0 +1,79 @@
+name: Chocolatey package
+
+# Reusable workflow: build the Chocolatey package for a published release from
+# its checksums.txt and the two Windows zips, and send it to the Chocolatey
+# community repository. Called by release.yml for a published release, and run
+# by hand from release.yml (store: chocolatey) for one tag without a rebuild.
+#
+# The key is CHOCOLATEY_API_KEY, kept as a secret of the `chocolatey` GitHub
+# environment, which allows only main and v* tags. Without it the job skips
+# with a notice and the release still ships. The key is read through the
+# environment of the push step and never put on a command line.
+#
+# Chocolatey refuses a second version of a package until the first one is
+# approved, so a push can fail while the previous version waits for review.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag, for example v1.3.0. The release must already hold its archives and checksums.txt.
+        type: string
+        required: true
+      use-environment:
+        description: Run in the chocolatey environment, where the key lives. Only a test that must send nothing turns this off.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: package and send to Chocolatey
+    runs-on: windows-2025
+    environment: ${{ inputs.use-environment && 'chocolatey' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look for the key
+        id: key
+        shell: pwsh
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+        run: |
+          if ($env:CHOCOLATEY_API_KEY) {
+            "present=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "present=false" >> $env:GITHUB_OUTPUT
+            Write-Host "::notice::No CHOCOLATEY_API_KEY secret in the chocolatey environment; skipping the Chocolatey package."
+          }
+
+      - name: Download the release archives
+        if: steps.key.outputs.present == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern checksums.txt --pattern 'backroom_*_windows_*.zip' --dir "$env:RUNNER_TEMP/release" --clobber
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Generate and pack
+        if: steps.key.outputs.present == 'true'
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          $dir = "$env:RUNNER_TEMP/release"
+          ./scripts/new-store-packages.ps1 -Store chocolatey -Tag $env:TAG -Checksums "$dir/checksums.txt" -ArchiveDir $dir -OutDir "$env:RUNNER_TEMP/choco"
+          choco pack "$env:RUNNER_TEMP/choco/backroom.nuspec" --outputdirectory "$env:RUNNER_TEMP/nupkg"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Send the package
+        if: steps.key.outputs.present == 'true'
+        shell: pwsh
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+        run: ./scripts/push-chocolatey.ps1 -Package (Get-ChildItem "$env:RUNNER_TEMP/nupkg/backroom.*.nupkg").FullName

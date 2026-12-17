@@ -1,0 +1,74 @@
+name: winget package
+
+# Reusable workflow: write the winget manifests for a published release from its
+# checksums.txt and open the pull request that adds them to microsoft/winget-pkgs.
+# Called by release.yml for a published release, and run by hand from release.yml
+# (store: winget) for one tag without a rebuild.
+#
+# The key is WINGET_CREATE_GITHUB_TOKEN, a classic personal access token with the
+# public_repo scope from a GitHub account used only for this, kept as a secret of
+# the `winget` GitHub environment, which allows only main and v* tags. Without it
+# the job skips with a notice and the release still ships. wingetcreate reads the
+# token from its environment variable, so it never appears on a command line.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag, for example v1.3.0. The release must already hold its archives and checksums.txt.
+        type: string
+        required: true
+      use-environment:
+        description: Run in the winget environment, where the key lives. Only a test that must send nothing turns this off.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    name: manifests and pull request to winget-pkgs
+    runs-on: windows-2025
+    environment: ${{ inputs.use-environment && 'winget' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look for the key
+        id: key
+        shell: pwsh
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
+        run: |
+          if ($env:WINGET_CREATE_GITHUB_TOKEN) {
+            "present=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "present=false" >> $env:GITHUB_OUTPUT
+            Write-Host "::notice::No WINGET_CREATE_GITHUB_TOKEN secret in the winget environment; skipping the winget manifests."
+          }
+
+      - name: Write the manifests
+        if: steps.key.outputs.present == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          $dir = "$env:RUNNER_TEMP/release"
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern checksums.txt --dir $dir --clobber
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $published = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json publishedAt --jq '.publishedAt.Substring(0, 10)'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/new-store-packages.ps1 -Store winget -Tag $env:TAG -Checksums "$dir/checksums.txt" -OutDir "$env:RUNNER_TEMP/winget" -ReleaseDate $published
+          winget validate --manifest "$env:RUNNER_TEMP/winget"
+
+      - name: Open the pull request
+        if: steps.key.outputs.present == 'true'
+        shell: pwsh
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
+        run: |
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile "$env:RUNNER_TEMP/wingetcreate.exe"
+          & "$env:RUNNER_TEMP/wingetcreate.exe" submit "$env:RUNNER_TEMP/winget"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -12,8 +12,9 @@ backroom uses semantic versioning and publishes from GitHub releases. The first 
 1. **Label every pull request.** `.github/workflows/ensure-pr-release-label.yml` runs on each pull request, creates any missing release labels, applies a label from the branch name or title where it can, and fails the check `require a version-resolvable label` until the pull request has one. It never checks out or runs the pull request's code, so it is safe on forks.
 2. **Merge to `main`.** `.github/workflows/draft-release.yml` runs release-drafter, which creates or updates one draft release with the next version, the tag and the notes. It then builds the binaries and replaces the assets on that draft (see [Draft builds](#draft-builds)). Nothing is published at this point.
 3. **Publish the draft.** Edit the draft on the Releases page if you want to, then publish it. `.github/workflows/release.yml` runs on the published release.
-4. **Build and upload.** The workflow takes the version from the release tag, builds the binaries, packages them and uploads the archives and `checksums.txt` to that release, overwriting the draft's assets. It never reads them, so publishing does not depend on the draft build.
+4. **Build and upload.** The workflow takes the version from the release tag, builds the binaries, packages them and uploads the archives and `checksums.txt` to that release, overwriting the draft's assets. It never reads them, so publishing does not depend on the draft build. This happens once: a re-run of the same published release keeps what is already there (see [Published archives never change](#published-archives-never-change)).
 5. **Update the Homebrew tap.** After the upload, the `homebrew` job regenerates `Formula/backroom.rb` in `andrew-codes/homebrew-tap` from the release's `checksums.txt` and pushes it to the tap's default branch. It is skipped when the secret below is not set.
+6. **Send the Windows packages.** Two more jobs, `winget` and `chocolatey`, write each store's package from the same `checksums.txt` and send it (see [Windows stores](#windows-stores-winget-and-chocolatey)). Each is skipped with a notice when its key is not set.
 
 ## Draft builds
 
@@ -30,7 +31,7 @@ Only people with write access to the repository can see or download the assets o
 - the macOS build job could also upload the archives as a workflow run artifact. Downloading one needs a GitHub login, but not write access, and artifacts expire;
 - a rolling pre-release (for example a `nightly` tag moved on each merge) is public and downloadable without a login, at the cost of a second, public release stream next to the drafts.
 
-A published release is unaffected: `release.yml` rebuilds everything and uploads with `--clobber`, so the final assets replace the draft ones.
+A published release is unaffected: its first `release.yml` run rebuilds everything and uploads with `--clobber`, so the final assets replace the draft ones.
 
 ## Labels and version bumps
 
@@ -103,11 +104,50 @@ What is not included: the binaries are not signed with a Developer ID and not no
 
 ### Windows binaries
 
-The Windows binaries are unsigned, so SmartScreen warns on first run. Choose More info, then Run anyway.
+The Windows binaries are unsigned, so SmartScreen can warn on first run of a file downloaded with a browser. Choose More info, then Run anyway. Installing through winget or Chocolatey needs no such step: both tools download and verify the zip themselves, and the install test (see [Windows stores](#windows-stores-winget-and-chocolatey)) saw no SmartScreen or Defender message and no Defender detection for the unsigned `backroom.exe`. That is a result on one PC, not a promise: a PC with Smart App Control on blocks unsigned programs however they arrive.
 
 ### Later: Developer ID and Authenticode
 
 Apple Developer ID signing with notarization, and Windows Authenticode signing, are not set up. Add them when more people install backroom; both need paid certificates and repository secrets.
+
+## Published archives never change
+
+winget and Chocolatey pin each Windows zip by its SHA-256, and Homebrew pins each tarball. Once a version is published, its archives must stay byte for byte the same, or every store's package for that version breaks.
+
+- **Reproducible build.** The build date in `backroom version` is the commit's own time, not the clock. `scripts/package-release.sh` stores every file with the commit time, in sorted order, with no extra zip fields, and gzip with no name or time. The same commit and version give the same checksums on every run. `scripts/package-release.test.sh` packages twice, at different times and in different time zones, and compares.
+- **A re-run never replaces assets.** A re-run of `Release` for a published release (run attempt 2 or later) rebuilds, then runs `scripts/compare-published-archives.sh`. If the release already has `checksums.txt`, nothing is uploaded or attested, and a warning names any archive whose rebuilt hash differs. If the release has no `checksums.txt`, for example because the assets were deleted on purpose, the re-run uploads as for a first publish.
+- **So re-running is safe.** Re-run the failed jobs of a `Release` run to catch up a store or the tap. To replace a bad archive, never overwrite it: publish a new version.
+
+## Windows stores: winget and Chocolatey
+
+Each published release makes a winget manifest set and a Chocolatey package by itself, from the release's `checksums.txt`. Nothing is typed per release.
+
+| | winget | Chocolatey |
+| --- | --- | --- |
+| Name | `andrew-codes.backroom` | `backroom` |
+| Install | `winget install andrew-codes.backroom` | `choco install backroom` |
+| Files | `packaging/winget/*.tmpl` | `packaging/chocolatey/` |
+| What it installs | the two existing zips as a portable app, x64 and ARM64, with the `backroom` command | both zips inside the package; the install script unpacks the one for the PC's real processor |
+| Workflow | `.github/workflows/winget-package.yml` | `.github/workflows/chocolatey-package.yml` |
+| Key | secret `WINGET_CREATE_GITHUB_TOKEN` of the `winget` environment | secret `CHOCOLATEY_API_KEY` of the `chocolatey` environment |
+| What it sends | a pull request to `microsoft/winget-pkgs`, opened with `wingetcreate` | a package to the Chocolatey community repository |
+
+`scripts/new-store-packages.ps1` writes both from `checksums.txt` (`-Store winget` or `-Store chocolatey`). It refuses a zip whose hash is not in `checksums.txt`. Chocolatey's install script reads the processor type from the registry, because Chocolatey can run as an emulated program on an ARM64 PC.
+
+`release.yml` runs one job per store after the build, for a published release. To send one release to one store with no rebuild, run `Release` by hand from the Actions tab with `tag` (for example `v1.3.0`) and `store` (`winget` or `chocolatey`). The release must already hold its archives.
+
+### Keys
+
+Keys live in two GitHub environments, `winget` and `chocolatey`, never in the repository's own secrets and never on a command line. Restrict each environment to the branch `main` and tags `v*` before adding its key, because a job that names a missing environment creates it open to every branch. `scripts/push-chocolatey.ps1` reads the Chocolatey key from the environment and sends it in a request header; `wingetcreate` reads its token from `WINGET_CREATE_GITHUB_TOKEN`. Without its key a job logs a notice and succeeds, so a release still ships.
+
+- winget: the token belongs to a GitHub account used only for this, because it must be a classic personal access token with the `public_repo` scope and can change every public project its account owns. GitHub's narrower tokens cannot open a pull request in a project the owner does not belong to. The account must accept Microsoft's contributor agreement.
+- Chocolatey: the key comes from a free account at the Chocolatey community repository. Chocolatey refuses a second version of a package until the first is approved, so a push can fail while a version waits for review.
+
+### Tests
+
+- `windows-packages.yml` runs when packaging changes. On GitHub's hosted x64 and ARM64 Windows machines it builds the Chocolatey package for v1.2.0 and v1.2.1 from their real checksums, then installs, runs, updates and removes it with the real Chocolatey. It checks that the command is found and that removal leaves no command, PATH entry or app entry. It also runs both store workflows with no key and sends nothing.
+- `scripts/test-windows-packages.ps1` is the same test for a person, for Chocolatey or winget, from local files: `-Tool chocolatey -InstallChocolatey` or `-Tool winget -EnableLocalManifests`, in an administrator terminal. It puts back what it changed: Chocolatey if it added it, winget's `LocalManifestFiles` setting, and the PATH entries winget leaves. `scripts/test-push-chocolatey.ps1` checks the push request against a stand-in server.
+- Chocolatey needs an administrator terminal and stops to ask a question in a normal one. winget installs in either. Where the account cannot make symbolic links (a standard user with Developer Mode off), winget adds the package folder to the user PATH and does not remove it on uninstall. That is winget's own behavior for portable zips, not something the manifest controls.
 
 ## Homebrew
 
@@ -132,7 +172,7 @@ The push needs a token that can write to the tap, which the default `GITHUB_TOKE
 - Repository access: only `andrew-codes/homebrew-tap`.
 - Repository permission: **Contents: Read and write**. Nothing else is needed.
 
-Without the secret the job logs a notice and succeeds, so releases still ship. Add the secret and re-run the `Release` workflow from the release (or edit `Formula/backroom.rb` by hand in the tap) to catch up.
+Without the secret the job logs a notice and succeeds, so releases still ship. Add the secret and re-run the `Release` workflow from the release (or edit `Formula/backroom.rb` by hand in the tap) to catch up. The re-run is safe: it rebuilds and compares, but keeps the published archives (see [Published archives never change](#published-archives-never-change)).
 
 ### Reusing it for another tool
 

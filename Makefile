@@ -40,8 +40,10 @@ vuln: ## Scan dependencies and stdlib for known vulnerabilities
 test: test-release-scripts test-codeql-script ## Run tests with the race detector
 	go test -race ./...
 
-test-release-scripts: ## Test the release version resolution script
+test-release-scripts: ## Test the release scripts: version, reproducible archives, published-archive check
 	sh scripts/release-version.test.sh
+	sh scripts/compare-published-archives.test.sh
+	sh scripts/package-release.test.sh
 
 test-codeql-script: ## Test how scripts/codeql.sh picks its query pack (needs python3)
 	sh scripts/codeql.test.sh

@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+PackageIdentifier: andrew-codes.backroom
+PackageVersion: @VERSION@
+InstallerType: zip
+NestedInstallerType: portable
+Commands:
+- backroom
+@RELEASEDATE@Installers:
+- Architecture: x64
+  InstallerUrl: @BASEURL@/backroom_@VERSION@_windows_amd64.zip
+  InstallerSha256: @SHA_AMD64@
+  NestedInstallerFiles:
+  - RelativeFilePath: backroom_@VERSION@_windows_amd64\backroom.exe
+    PortableCommandAlias: backroom
+- Architecture: arm64
+  InstallerUrl: @BASEURL@/backroom_@VERSION@_windows_arm64.zip
+  InstallerSha256: @SHA_ARM64@
+  NestedInstallerFiles:
+  - RelativeFilePath: backroom_@VERSION@_windows_arm64\backroom.exe
+    PortableCommandAlias: backroom
+ManifestType: installer
+ManifestVersion: 1.28.0

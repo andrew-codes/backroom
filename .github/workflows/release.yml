@@ -11,12 +11,32 @@ name: Release
 # A manual run (workflow_dispatch) does the same build and packaging but never
 # touches a release; it uploads the archives as a workflow artifact instead.
 #
+# A published version's archives never change: winget and Chocolatey pin each
+# Windows zip by hash. The build date is the commit's time and the packaging is
+# reproducible, and a re-run of a published release uploads and attests nothing
+# when the release already holds its checksums.txt.
+#
 # After the assets are uploaded, a published release also updates the Homebrew
-# tap. That job needs the HOMEBREW_TAP_TOKEN secret and is skipped without it.
+# tap, the winget manifests and the Chocolatey package, one job each. Each needs
+# its key and is skipped with a notice without it (see
+# docs/contributing/releases.md).
+#
+# A manual run with a tag and a store runs only that store's job for that
+# release, with no rebuild. A manual run with no store is the dry-run build above.
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag for a store run, for example v1.3.0. The release must already hold its archives.
+        type: string
+        default: ""
+      store:
+        description: Send that release to one store only, without a rebuild. none is the dry-run build.
+        type: choice
+        options: [none, winget, chocolatey]
+        default: none
 
 permissions:
   contents: read
@@ -27,8 +47,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A manual store run needs a real release tag and builds nothing.
+  plan:
+    name: plan the run
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - name: Check the manual inputs
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          STORE: ${{ inputs.store }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ] && [ "${STORE:-none}" != none ]; then
+            if ! grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' <<<"$TAG"; then
+              echo "A store run needs a release tag like v1.3.0, not '$TAG'." >&2
+              exit 1
+            fi
+            echo "build=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "build=true" >>"$GITHUB_OUTPUT"
+          fi
+
   build:
     name: build and package
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     permissions:
       contents: write # upload assets to the published release
       id-token: write # keyless signing identity for the attestation
@@ -37,6 +83,9 @@ jobs:
     with:
       # Empty on a manual run, which makes the build a dry run.
       tag: ${{ github.event.release.tag_name }}
+      # Attempt 1 of a published release is its first publish; later attempts
+      # are re-runs that must leave the published archives alone.
+      rerun: ${{ github.event_name == 'release' && github.run_attempt > 1 }}
 
   # Only a published release updates the tap, never a manual run. The called
   # workflow skips without failing when HOMEBREW_TAP_TOKEN is not set.
@@ -55,3 +104,26 @@ jobs:
       version-command: version
     secrets:
       tap-token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+  # winget and Chocolatey: a published release, or one manual store run for a
+  # tag. The build is skipped for a manual run, so wait for it to be done, not
+  # to have run. Each job skips with a notice without its key.
+  winget:
+    name: winget manifests
+    needs: [plan, build]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.build.result != 'failure'
+      && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.store == 'winget'))
+    uses: ./.github/workflows/winget-package.yml
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
+
+  chocolatey:
+    name: Chocolatey package
+    needs: [plan, build]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.build.result != 'failure'
+      && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.store == 'chocolatey'))
+    uses: ./.github/workflows/chocolatey-package.yml
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}

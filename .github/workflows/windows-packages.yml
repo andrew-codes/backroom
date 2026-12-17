@@ -1,0 +1,87 @@
+name: windows-packages
+
+# Proves the Windows store packages work whenever packaging changes: GitHub's
+# hosted x64 and ARM64 Windows machines build the Chocolatey package for two
+# released versions from their real checksums.txt, then install it, run it,
+# update it and remove it with the real Chocolatey. Nothing is sent to a store.
+# The two store workflows also run here with no key, to prove they skip.
+#
+# Both jobs run on GitHub-hosted machines with a read-only token and no secret,
+# so pull requests, forks included, are safe to run here.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/windows-packages.yml"
+      - ".github/workflows/chocolatey-package.yml"
+      - ".github/workflows/winget-package.yml"
+      - ".github/workflows/release.yml"
+      - "packaging/**"
+      - "scripts/new-store-packages.ps1"
+      - "scripts/push-chocolatey.ps1"
+      - "scripts/test-push-chocolatey.ps1"
+      - "scripts/test-windows-packages.ps1"
+  push:
+    branches: [main]
+    paths:
+      - "packaging/**"
+      - "scripts/new-store-packages.ps1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  chocolatey:
+    name: chocolatey install, run, update, remove (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: windows-2025
+          - arch: arm64
+            os: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Two published releases stand in for an update. Their archives are
+      # public and never change, so the test needs no build.
+      - name: Download two released versions
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          foreach ($tag in 'v1.2.0', 'v1.2.1') {
+            gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern checksums.txt --pattern 'backroom_*_windows_*.zip' --dir "$env:RUNNER_TEMP/releases/$tag"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: Install, run, update and remove
+        shell: pwsh
+        run: ./scripts/test-windows-packages.ps1 -Tool chocolatey -ArchiveRoot "$env:RUNNER_TEMP/releases" -Work "$env:RUNNER_TEMP/work" -InstallChocolatey
+
+      - name: Check the Chocolatey push request
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: ./scripts/test-push-chocolatey.ps1
+
+  chocolatey-skips-without-key:
+    name: Chocolatey job skips without a key
+    uses: ./.github/workflows/chocolatey-package.yml
+    with:
+      tag: v1.2.1
+      use-environment: false
+
+  winget-skips-without-key:
+    name: winget job skips without a key
+    uses: ./.github/workflows/winget-package.yml
+    with:
+      tag: v1.2.1
+      use-environment: false
