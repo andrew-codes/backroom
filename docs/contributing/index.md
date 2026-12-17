@@ -39,7 +39,7 @@ Human docs live in this `docs/` tree. See the [docs layout note](../README.md) f
 
 ## Maintainers: one-time setup
 
-- Add a `CODECOV_TOKEN` repository secret and enable the repository in Codecov. Until then the coverage upload is skipped without failing CI.
+- Add a `CODECOV_TOKEN` repository secret and enable the repository in Codecov. Until then the coverage upload step still runs and does not fail CI (`fail_ci_if_error` is false in `ci.yml`).
 - Recommended required status checks on `main`: `lint`, `static analysis`, `test (ubuntu-latest)`, `test (macos-latest)`, `test (windows-latest)`, `markdown lint`, `cross-compile` and `analyze (go)` and `e2e (linux qemu)`. The list is a recommendation: until these checks are added to the ruleset on `main`, it does not enforce them. The ruleset itself requires signed commits and resolved review threads.
 
 ## License

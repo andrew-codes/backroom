@@ -88,6 +88,8 @@ backroom image push minimal:1.0 localhost:5050/team/minimal:1.0
 backroom image pull localhost:5050/team/minimal:1.0
 ```
 
+The example pushes `minimal:1.0`, so build or import that image first. `backroom image ls` lists the images on your machine.
+
 The example uses port 5050 on purpose. On macOS the AirPlay Receiver listens on port 5000, so a registry there makes push and pull fail with a TLS handshake timeout or a 403. Pick another port, or turn AirPlay Receiver off in System Settings.
 
 ## The artifact format
