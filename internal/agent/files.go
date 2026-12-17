@@ -2,39 +2,49 @@ package agent
 
 import (
 	"errors"
-	"fmt"
 	"io"
+	"io/fs"
 	"os"
-	"path/filepath"
-	"regexp"
 )
 
-var xferPattern = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
-
-// stagingFile is where the stream of transfer xfer is kept while it crosses the
-// channel in chunks.
-func stagingFile(xfer string) (string, error) {
-	if !xferPattern.MatchString(xfer) {
-		return "", fmt.Errorf("invalid transfer id %q", xfer)
-	}
-	return filepath.Join(os.TempDir(), "backroom-xfer-"+xfer), nil
-}
-
-// runPut stores one chunk of a stream and, on the last chunk, unpacks the
-// whole stream to req.Path.
-func runPut(req Request) error {
+// put stores one chunk of a stream and, on the last chunk, unpacks the whole
+// stream to req.Path.
+func (t *transferTable) put(req Request) error {
 	if req.Path == "" {
 		return errors.New("put: no path")
 	}
-	staging, err := stagingFile(req.Xfer)
+	staging, err := t.staging(req.Xfer)
 	if err != nil {
 		return err
 	}
-	flags := os.O_WRONLY | os.O_CREATE
+	tr, done := t.use(req.Xfer)
+	defer done()
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.ended {
+		return errEnded(req.Xfer)
+	}
+	if err := putChunk(staging, req); err != nil || req.Last {
+		tr.ended = true
+		_ = os.Remove(staging)
+		return err
+	}
+	return nil
+}
+
+// putChunk writes req's chunk to the staging file and, after the last chunk,
+// unpacks it. Only the first chunk creates the file: a later one that finds
+// it gone belongs to a transfer the agent dropped, and writing it would stage
+// a stream with a hole at its start.
+func putChunk(staging string, req Request) error {
+	flags := os.O_WRONLY
 	if req.Offset == 0 {
-		flags |= os.O_TRUNC
+		flags |= os.O_CREATE | os.O_TRUNC
 	}
 	f, err := os.OpenFile(staging, flags, 0o600) //nolint:gosec // validated token under the temp dir
+	if errors.Is(err, fs.ErrNotExist) && req.Offset > 0 {
+		return errNotStaged(req.Xfer)
+	}
 	if err != nil {
 		return err
 	}
@@ -42,14 +52,9 @@ func runPut(req Request) error {
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
 	}
-	if werr != nil {
-		_ = os.Remove(staging)
+	if werr != nil || !req.Last {
 		return werr
 	}
-	if !req.Last {
-		return nil
-	}
-	defer func() { _ = os.Remove(staging) }()
 	in, err := os.Open(staging) //nolint:gosec // validated token under the temp dir
 	if err != nil {
 		return err
@@ -58,9 +63,9 @@ func runPut(req Request) error {
 	return extractTar(in, req.Path)
 }
 
-// runGet packs req.Path on the first chunk (offset 0) and returns the stream
+// get packs req.Path on the first chunk (offset 0) and returns the stream
 // from req.Offset on, req.Length bytes at a time.
-func runGet(req Request) Response {
+func (t *transferTable) get(req Request) Response {
 	resp := Response{ID: req.ID}
 	fail := func(err error) Response {
 		resp.Error = err.Error()
@@ -69,14 +74,35 @@ func runGet(req Request) Response {
 	if req.Path == "" {
 		return fail(errors.New("get: no path"))
 	}
-	staging, err := stagingFile(req.Xfer)
+	staging, err := t.staging(req.Xfer)
 	if err != nil {
 		return fail(err)
 	}
+	tr, done := t.use(req.Xfer)
+	defer done()
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.ended {
+		return fail(errEnded(req.Xfer))
+	}
+	data, end, err := getChunk(staging, req)
+	if err != nil || end {
+		tr.ended = true
+		_ = os.Remove(staging)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	resp.Data, resp.Done = data, end
+	return resp
+}
+
+// getChunk packs the tree into the staging file on the first chunk and reads
+// the chunk req asks for.
+func getChunk(staging string, req Request) ([]byte, bool, error) {
 	if req.Offset == 0 {
 		if err := packToFile(staging, req.Path); err != nil {
-			_ = os.Remove(staging)
-			return fail(err)
+			return nil, false, err
 		}
 	}
 	n := req.Length
@@ -84,16 +110,10 @@ func runGet(req Request) Response {
 		n = ChunkSize
 	}
 	data, end, err := readStaged(staging, req.Offset, n)
-	if err != nil {
-		_ = os.Remove(staging)
-		return fail(err)
+	if errors.Is(err, fs.ErrNotExist) && req.Offset > 0 {
+		return nil, false, errNotStaged(req.Xfer)
 	}
-	resp.Data = data
-	if end {
-		resp.Done = true
-		_ = os.Remove(staging)
-	}
-	return resp
+	return data, end, err
 }
 
 // readStaged returns up to n bytes of the staged stream from offset off, and

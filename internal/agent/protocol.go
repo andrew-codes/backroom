@@ -20,6 +20,13 @@ const (
 	OpPut   = "put"   // receive one chunk of a tar stream to unpack at Path
 	OpGet   = "get"   // send one chunk of a tar stream packed from Path
 	OpMount = "mount" // mount Source on Path (Linux guests only)
+	// OpAbort ends the put or get Xfer before its last chunk: the agent removes
+	// its staging file, and a chunk of it that arrives later fails. The host
+	// sends it when it stops a transfer the agent has not ended, such as on an
+	// interrupt or a failure on the host's side. Agents built before it answer
+	// "unknown op"; they keep the file, as an agent that never hears the abort
+	// does until the transfer has been idle for transferIdle.
+	OpAbort = "abort"
 	// OpExecStream runs a command like OpExec but sends its output as it is
 	// produced. Guest agents built before it existed answer "unknown op", which
 	// Client.ExecStream turns into a buffered OpExec.

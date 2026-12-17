@@ -521,7 +521,8 @@ func newCpCmd(d Deps, opts *options) *cobra.Command {
 		Long: "Copy a file or directory between the host and a running VM. Exactly one of <src> and <dst> is " +
 			"<name>:<path>, a path inside the named VM; the other is a host path. Like cp -r, the copy goes into <dst> " +
 			"when that is an existing directory, else it becomes <dst>. Only regular files and directories " +
-			"are copied. A host path that contains a colon can be written with a leading ./ .",
+			"are copied. A host path that contains a colon can be written with a leading ./ . Ctrl-C stops the " +
+			"copy and exits 130; the guest deletes what it staged of it.",
 		Example: "  backroom cp ./build.sh demo:/tmp/build.sh\n  backroom cp demo:/var/log ./logs",
 		Args:    cobra.ExactArgs(2),
 		RunE: withBackend(d, func(ctx context.Context, b backend.Backend, args []string) error {
@@ -529,7 +530,19 @@ func newCpCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := b.Copy(ctx, name, req); err != nil {
+			// An interrupt ends the copy through its context, so the driver
+			// can tell the guest to drop the part it staged.
+			ictx, stop := signal.NotifyContext(ctx, signals...)
+			defer stop()
+			go func() { // a second interrupt gets the default behaviour: quit now
+				<-ictx.Done()
+				stop()
+			}()
+			if err := b.Copy(ictx, name, req); err != nil {
+				if ictx.Err() != nil && ctx.Err() == nil {
+					_, _ = fmt.Fprintln(d.Err, "interrupted")
+					return &exitError{code: exitInterrupted}
+				}
 				return err
 			}
 			if opts.structured() {

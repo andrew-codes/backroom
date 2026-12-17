@@ -38,6 +38,7 @@ func main() {
 		}
 	}
 	logf("starting, serving %s (%s)", *dev, buildInfo())
+	agent.AdoptStaging()
 	for {
 		f, err := agent.OpenSerial(*dev)
 		if err == nil {
