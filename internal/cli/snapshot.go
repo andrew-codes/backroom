@@ -12,24 +12,29 @@ import (
 	"github.com/andrew-codes/backroom/internal/backend"
 )
 
-// stopFirst stops the VM when --stop was given and it is running or saved to
-// disk (stopping a saved VM discards its saved memory). Without the flag the VM
-// is left alone and the driver refuses with ErrRunning or ErrSaved.
-func stopFirst(ctx context.Context, b backend.Backend, name string, stop bool) error {
-	if !stop {
-		return nil
-	}
-	st, err := b.Status(ctx, name)
-	if err != nil {
+// whenStopped runs op, which needs VM name stopped. If the driver refuses
+// because it is not, --stop stops the VM and runs op again; without the flag
+// the error says what --stop would do.
+//
+// The driver's refusal decides, not the state from Status: a list of states here
+// has to match what every driver refuses (a paused VM, or one utm reports as
+// unknown), and a state it misses gets an error asking for a flag that does
+// nothing.
+func whenStopped(ctx context.Context, b backend.Backend, name string, stop bool, op func() error) error {
+	err := op()
+	if !errors.Is(err, backend.ErrRunning) && !errors.Is(err, backend.ErrSaved) {
 		return err
 	}
-	if st.State != backend.StateRunning && st.State != backend.StateSaved {
-		return nil
+	if !stop {
+		return hintStop(err)
 	}
-	return b.Stop(ctx, name)
+	if err := b.Stop(ctx, name); err != nil {
+		return err
+	}
+	return op()
 }
 
-// hintStop tells the user how to get past a running or saved VM.
+// hintStop tells the user how to get past a VM that is not stopped.
 func hintStop(err error) error {
 	switch {
 	case errors.Is(err, backend.ErrRunning):
@@ -40,7 +45,7 @@ func hintStop(err error) error {
 	return err
 }
 
-const stopFlagHelp = "stop the VM first if it is running, or discard its saved memory if it is saved to disk"
+const stopFlagHelp = "stop the VM first if it is running or paused, or discard its saved memory if it is saved to disk"
 
 func newSnapshotCmd(d Deps, opts *options) *cobra.Command {
 	cmd := &cobra.Command{
@@ -61,12 +66,12 @@ func newSnapshotCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := stopFirst(ctx, b, name, stop); err != nil {
+			var snap backend.Snapshot
+			if err := whenStopped(ctx, b, name, stop, func() (err error) {
+				snap, err = b.Snapshot(ctx, name, args[0])
 				return err
-			}
-			snap, err := b.Snapshot(ctx, name, args[0])
-			if err != nil {
-				return hintStop(err)
+			}); err != nil {
+				return err
 			}
 			if opts.structured() {
 				return writeOut(d.Out, opts.output, map[string]any{"vm": name, "snapshot": snap})
@@ -139,11 +144,10 @@ func newRestoreCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := stopFirst(ctx, b, name, stop); err != nil {
+			if err := whenStopped(ctx, b, name, stop, func() error {
+				return b.Restore(ctx, name, args[0])
+			}); err != nil {
 				return err
-			}
-			if err := b.Restore(ctx, name, args[0]); err != nil {
-				return hintStop(err)
 			}
 			if opts.structured() {
 				return writeOut(d.Out, opts.output, map[string]any{"vm": name, "snapshot": args[0], "restored": true})
@@ -170,12 +174,12 @@ func newBranchCmd(d Deps, opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := stopFirst(ctx, b, src, stop); err != nil {
+			var vm backend.VM
+			if err := whenStopped(ctx, b, src, stop, func() (err error) {
+				vm, err = b.Clone(ctx, src, args[0])
 				return err
-			}
-			vm, err := b.Clone(ctx, src, args[0])
-			if err != nil {
-				return keptNameHint(ctx, b, args[0], hintStop(err))
+			}); err != nil {
+				return keptNameHint(ctx, b, args[0], err)
 			}
 			if opts.structured() {
 				return writeOut(d.Out, opts.output, map[string]any{"vm": vm, "source": src})

@@ -42,7 +42,7 @@ func (f *snapFake) stoppedOrErr(id string) error {
 	if !ok {
 		return fmt.Errorf("%w: %q", backend.ErrNotFound, id)
 	}
-	if st == backend.StateRunning {
+	if st != backend.StateStopped && st != backend.StateCreated {
 		return fmt.Errorf("%w: %q must be stopped first", backend.ErrRunning, id)
 	}
 	return nil
@@ -175,27 +175,35 @@ func TestSnapshotDuplicateAndUnknown(t *testing.T) {
 	}
 }
 
-func TestRunningVMNeedsStop(t *testing.T) {
-	for _, args := range [][]string{
-		{"snapshot", "create", "fresh", "web"},
-		{"restore", "s", "web"},
-		{"branch", "kid", "web"},
-	} {
-		f := newSnapFake()
-		f.vms["web"] = backend.StateRunning
-		f.snaps["web"] = []backend.Snapshot{{Name: "s"}}
-		d := f.deps(t)
+// Intent: the error that asks for --stop names a step that works, on a paused
+// VM too. Drivers refuse a paused VM like a running one (decision 0029), and utm
+// reports a guest paused in UTM's own window as unknown.
+func TestUnstoppedVMNeedsStop(t *testing.T) {
+	for _, state := range []backend.State{backend.StateRunning, backend.StatePaused, backend.StateUnknown} {
+		for _, tc := range []struct {
+			args []string
+			out  string
+		}{
+			{[]string{"snapshot", "create", "fresh", "web"}, "web: snapshot fresh created\n"},
+			{[]string{"restore", "s", "web"}, "web: restored to snapshot s\n"},
+			{[]string{"branch", "kid", "web"}, "kid: branched from web\n"},
+		} {
+			f := newSnapFake()
+			f.vms["web"] = state
+			f.snaps["web"] = []backend.Snapshot{{Name: "s"}}
+			d := f.deps(t)
 
-		code, _, errText := execWith(t, d, append([]string{"-o", "json"}, args...)...)
-		var body errorBody
-		if code != ExitError || json.Unmarshal([]byte(errText), &body) != nil || body.Error.Code != codeRunning ||
-			!strings.Contains(body.Error.Message, "--stop") || len(f.stopped) != 0 {
-			t.Errorf("%v without --stop: %d %q (stopped %v)", args, code, errText, f.stopped)
-		}
+			code, _, errText := execWith(t, d, append([]string{"-o", "json"}, tc.args...)...)
+			var body errorBody
+			if code != ExitError || json.Unmarshal([]byte(errText), &body) != nil || body.Error.Code != codeRunning ||
+				!strings.Contains(body.Error.Message, "--stop") || len(f.stopped) != 0 {
+				t.Errorf("%s: %v without --stop: %d %q (stopped %v)", state, tc.args, code, errText, f.stopped)
+			}
 
-		code, _, errText = execWith(t, d, append(append([]string{}, args...), "--stop")...)
-		if code != ExitOK || len(f.stopped) != 1 || f.stopped[0] != "web" {
-			t.Errorf("%v --stop: %d %q (stopped %v)", args, code, errText, f.stopped)
+			code, out, errText := execWith(t, d, append(append([]string{}, tc.args...), "--stop")...)
+			if code != ExitOK || out != tc.out || len(f.stopped) != 1 || f.stopped[0] != "web" {
+				t.Errorf("%s: %v --stop: %d %q %q (stopped %v)", state, tc.args, code, out, errText, f.stopped)
+			}
 		}
 	}
 }
