@@ -37,6 +37,7 @@ jobs:
       - name: make lint (GOOS=windows)
         run: GOOS=windows make lint
       - run: make test-release-scripts
+      - run: make test-codeql-script
 
   static-analysis:
     name: static analysis
