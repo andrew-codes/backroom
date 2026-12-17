@@ -12,6 +12,7 @@ import (
 	"math"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,6 +20,20 @@ import (
 // the output the guest produced and the stopped command's exit code. It is a
 // variable so tests can shorten it.
 var cancelGrace = 5 * time.Second
+
+// readerWait is how long a new connection may carry nothing back before the
+// client gives up on it without sending its request, and pingResend how long
+// it waits between pings meanwhile (see connect). A Windows guest on Hyper-V
+// came back 46 seconds after a restart began. They are variables so tests can
+// shorten them.
+var (
+	readerWait = time.Minute
+	pingResend = 2 * time.Second
+)
+
+// ErrUnanswered is the error of a request that was not sent because no guest
+// agent answered on the channel (see connect).
+var ErrUnanswered = errors.New("guest agent did not answer")
 
 // Client is the host side of the channel. Socket is the unix socket QEMU
 // exposes for the guest's serial port. Dial, when set, replaces the unix
@@ -288,17 +303,18 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 	if err := c.checkLine(req); err != nil {
 		return 0, err
 	}
-	conn, err := c.dial(ctx)
+	conn, br, pong, err := c.connect(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("connect to guest agent: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	var idb [8]byte
-	if _, err := rand.Read(idb[:]); err != nil {
 		return 0, err
 	}
-	req.ID = binary.BigEndian.Uint64(idb[:])
+	defer func() { _ = conn.Close() }()
+	if pong.Error != "" { // a broker that could not reach the guest says so
+		return 0, fmt.Errorf("guest exec: %s", pong.Error)
+	}
+
+	if req.ID, err = newID(); err != nil {
+		return 0, err
+	}
 	data, err := json.Marshal(req)
 	if err != nil {
 		return 0, err
@@ -361,7 +377,6 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 		}()
 	}
 
-	br := bufio.NewReader(conn)
 	for {
 		line, err := br.ReadBytes('\n')
 		if err != nil {
@@ -420,15 +435,160 @@ func pumpStdin(r io.Reader, size int, window *credit, send func(Request)) {
 	}
 }
 
+// connect dials the agent and returns once an agent has answered a ping on the
+// new connection, with that answer and a reader holding whatever followed it.
+// A serial line takes bytes whether or not anything in the guest reads them,
+// so a request written while the guest restarts is lost and its answer never
+// comes; holding the request until an agent answers keeps it from being sent
+// into nothing.
+//
+// While the channel carries nothing back the ping is sent again every
+// pingResend, so an agent that starts reading meanwhile answers one. Each ping
+// has a new id because a broker refuses an id it still waits on. Once nothing
+// has come back for readerWait the connection is closed, which frees a channel
+// that takes one client at a time, and connect fails with ErrUnanswered. Bytes
+// of any kind count as an answer for the wait: an agent still writing an
+// abandoned request's answer, which takes minutes over a COM port, answers the
+// ping after it.
+func (c Client) connect(ctx context.Context) (io.ReadWriteCloser, *bufio.Reader, Response, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return nil, nil, Response{}, fmt.Errorf("connect to guest agent: %w", err)
+	}
+	heard := &lastRead{r: conn, start: time.Now()}
+	br := bufio.NewReader(heard)
+	closeConn := sync.OnceFunc(func() { _ = conn.Close() })
+
+	var mu sync.Mutex
+	pings := map[uint64]bool{}
+	ping := func() error {
+		id, err := newID()
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(Request{ID: id, Op: OpPing})
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		pings[id] = true
+		mu.Unlock()
+		connDebugf(conn, "request id=%d op=%s bytes=%d", id, OpPing, len(data)+2)
+		_, err = conn.Write(append(append([]byte{'\n'}, data...), '\n'))
+		return err
+	}
+	if err := ping(); err != nil {
+		closeConn()
+		return nil, nil, Response{}, ctxOr(ctx, err)
+	}
+
+	var gaveUp atomic.Bool
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		tick := time.NewTicker(pingResend)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ctx.Done():
+				connDebugf(conn, "context ended (%v): closing the connection", ctx.Err())
+				closeConn()
+				return
+			case <-tick.C:
+			}
+			switch quiet := heard.since(); {
+			case quiet >= readerWait:
+				connDebugf(conn, "nothing came back in %s: closing the connection", quiet.Round(time.Millisecond))
+				gaveUp.Store(true)
+				closeConn()
+				return
+			case quiet >= pingResend:
+				_ = ping() // a failed write shows as the read failing
+			}
+		}
+	}()
+
+	pong, err := func() (Response, error) {
+		for {
+			line, err := br.ReadBytes('\n')
+			if err != nil {
+				return Response{}, err
+			}
+			var resp Response
+			if json.Unmarshal(line, &resp) == nil {
+				mu.Lock()
+				ours := pings[resp.ID]
+				mu.Unlock()
+				if ours {
+					connDebugf(conn, "response id=%d to op=%s", resp.ID, OpPing)
+					return resp, nil
+				}
+			}
+			connDebugf(conn, "ignored a line of %dB (noise or another request's answer)", len(line))
+		}
+	}()
+	// The request goes out only after the pinger has stopped, so the two
+	// never write at once.
+	close(stop)
+	<-stopped
+	// gaveUp comes first: a pong read just as the pinger gave up arrived on a
+	// connection that is already closed.
+	if gaveUp.Load() {
+		return nil, nil, Response{}, fmt.Errorf("%w in %s, so the request was not sent; the guest may be restarting, or its agent may have stopped", ErrUnanswered, readerWait)
+	}
+	if err != nil {
+		closeConn()
+		return nil, nil, Response{}, ctxOr(ctx, err)
+	}
+	return conn, br, pong, nil
+}
+
+// lastRead is a reader that remembers when it last returned bytes. Times are
+// offsets from start, so they follow the monotonic clock.
+type lastRead struct {
+	r     io.Reader
+	start time.Time
+	last  atomic.Int64 // nanoseconds after start
+}
+
+func (l *lastRead) Read(p []byte) (int, error) {
+	n, err := l.r.Read(p)
+	if n > 0 {
+		l.last.Store(int64(time.Since(l.start)))
+	}
+	return n, err
+}
+
+// since is how long ago the reader last returned bytes, or was made.
+func (l *lastRead) since() time.Duration {
+	return time.Since(l.start) - time.Duration(l.last.Load())
+}
+
+// newID is a random request id.
+func newID() (uint64, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return 0, err
+	}
+	return binary.BigEndian.Uint64(b[:]), nil
+}
+
 func (c Client) do(ctx context.Context, req Request) (Response, error) {
 	if err := c.checkLine(req); err != nil {
 		return Response{}, err
 	}
-	conn, err := c.dial(ctx)
+	conn, br, pong, err := c.connect(ctx)
 	if err != nil {
-		return Response{}, fmt.Errorf("connect to guest agent: %w", err)
+		return Response{}, err
 	}
 	defer func() { _ = conn.Close() }()
+	if req.Op == OpPing || pong.Error != "" {
+		// connect's ping answers a ping. An error is a broker's that could not
+		// reach the guest, and the caller words it like the agent's own.
+		return pong, nil
+	}
 	// Closing the connection is how a cancelled context unblocks the read.
 	done := make(chan struct{})
 	defer close(done)
@@ -441,11 +601,9 @@ func (c Client) do(ctx context.Context, req Request) (Response, error) {
 		}
 	}()
 
-	var idb [8]byte
-	if _, err := rand.Read(idb[:]); err != nil {
+	if req.ID, err = newID(); err != nil {
 		return Response{}, err
 	}
-	req.ID = binary.BigEndian.Uint64(idb[:])
 	data, err := json.Marshal(req)
 	if err != nil {
 		return Response{}, err
@@ -456,7 +614,6 @@ func (c Client) do(ctx context.Context, req Request) (Response, error) {
 		return Response{}, ctxOr(ctx, err)
 	}
 
-	br := bufio.NewReader(conn)
 	for {
 		line, err := br.ReadBytes('\n')
 		if err != nil {

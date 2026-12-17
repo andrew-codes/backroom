@@ -1,6 +1,7 @@
 package agentmux
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -382,5 +383,39 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("condition not reached")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A console whose guest restarts loses what the broker writes until the agent
+// reads again. The client pings again while nothing comes back; the broker
+// still waits on the lost ping's id, so the next one must carry a new id to get
+// through instead of being refused as a duplicate.
+func TestBrokerCarriesAPingSentAgainAfterOneWasLost(t *testing.T) {
+	b := New(func(context.Context) (io.ReadWriteCloser, error) {
+		host, guest := net.Pipe()
+		go func() {
+			defer func() { _ = guest.Close() }()
+			br := bufio.NewReader(guest)
+			for lost := 0; lost < 1; {
+				line, err := br.ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				if len(bytes.TrimSpace(line)) > 0 {
+					lost++
+				}
+			}
+			_ = agent.Serve(context.Background(), struct {
+				io.Reader
+				io.Writer
+			}{br, guest})
+		}()
+		return host, nil
+	}, -1)
+	t.Cleanup(b.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := (agent.Client{Dial: b.Dial}).Ping(ctx); err != nil {
+		t.Fatalf("ping once the agent reads again: %v", err)
 	}
 }
