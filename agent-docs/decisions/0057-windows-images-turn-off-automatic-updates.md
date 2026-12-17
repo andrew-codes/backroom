@@ -13,7 +13,7 @@ Status: accepted. Applies to both scripted Windows builds (`images/windows-amd64
   - As built: about 1 GB downloaded and a restart pending by minute 17. During the install `exec` answers took up to 173 s, against 8 to 17 s before it.
   - `NoAutoUpdate` alone: no cumulative update and nothing pending in 63 minutes. The guest still installed a Microsoft audio processing driver within two minutes, and the Store started about 250 app downloads.
   - With the driver and Store policies too: download events fell from 260 to 11. The audio driver still installed, from an update service other than Windows Update's own.
-  - With `SearchOrderConfig` too: no driver installed. Only Defender signatures did.
+  - With `SearchOrderConfig` too: in 54 minutes only Defender's signatures and platform installed, with no driver and nothing pending. `Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0` then installed on request in 821 s and asked for no restart.
 - Why policies and nothing more: they are the documented switches and leave the Windows Update service running, so an update asked for still works: Check for updates in Settings, and `Add-WindowsCapability`, which downloads features on demand from Windows Update.
 - Rejected:
   - Disabling the `wuauserv`, `UsoSvc` and `WaaSMedicSvc` services. It also blocks every update asked for, including `Add-WindowsCapability`, a common provision step, and the medic service exists to turn the other two back on.

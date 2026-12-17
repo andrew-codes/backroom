@@ -169,7 +169,7 @@ A guest from the scripted image never downloads, installs or restarts for an upd
 | Specify search order for device driver source locations: Do not search Windows Update | `SearchOrderConfig` = 0 under `HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching` | Drivers that Windows looks up for a device on its own |
 | Turn off Automatic Download and Install of updates | `AutoDownload` = 2 under `HKLM\SOFTWARE\Policies\Microsoft\WindowsStore` | Microsoft Store app updates |
 
-The Windows Update service stays on, so an update you ask for still installs: Check for updates in Settings, or `Add-WindowsCapability`, which downloads from Windows Update. An update you install yourself can still restart the guest. Microsoft Defender keeps its signatures current, and those updates never restart the guest.
+The Windows Update service stays on, so an update you ask for still installs: Check for updates in Settings, or `Add-WindowsCapability`, which downloads from Windows Update. On a guest a month behind, `Add-WindowsCapability` for OpenSSH Server downloaded more than 2 GB and took over ten minutes. An update you install yourself can still restart the guest. Microsoft Defender keeps its signatures current, and those updates never restart the guest.
 
 To keep guests current, build the image again from a newer ISO. To let one guest update on its own, remove the first policy in a `provision` step: `Remove-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU -Name NoAutoUpdate`.
 
