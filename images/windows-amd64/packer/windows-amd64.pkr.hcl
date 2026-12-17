@@ -70,8 +70,8 @@ source "qemu" "windows_amd64" {
   efi_firmware_code = var.efi_firmware_code
   efi_firmware_vars = var.efi_firmware_vars
 
-  disk_size      = var.vm_disk_size
-  format         = "qcow2"
+  disk_size = var.vm_disk_size
+  format    = "qcow2"
   // "ide" on a q35 machine is its AHCI controller, that is, a SATA disk:
   // QEMU has no "sata" interface for -drive.
   disk_interface = "ide"
@@ -159,6 +159,15 @@ build {
   provisioner "file" {
     source      = "${path.root}/../scripts/"
     destination = "C:/Windows/Temp/backroom/"
+  }
+
+  // A guest must never update or restart on its own: a restart closes the
+  // agent channel in the middle of exec or cp. It runs first, so the rest of
+  // the build runs with automatic updates off too.
+  provisioner "powershell" {
+    inline = [
+      "& 'C:/Windows/Temp/backroom/Disable-AutomaticUpdates.ps1'",
+    ]
   }
 
   provisioner "powershell" {

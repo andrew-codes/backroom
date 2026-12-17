@@ -61,7 +61,7 @@ sh images/windows-amd64/build.sh                 # packer init and build
 
 `build.sh --debug` keeps the VM when the build fails and serves its screen on `vnc://127.0.0.1:5999` (macOS: Finder, Go, Connect to Server); it waits 25 minutes for WinRM unless `PKR_VAR_winrm_timeout` is set. Stop a kept VM with `pkill -f windows-amd64.qcow2`. Set `PACKER_LOG=1` to print the exact QEMU command line.
 
-Like the arm64 image, this one is not sysprepped, and the build account is randomized and disabled before the VM powers off, with WinRM closed again. The build fails if the image lacks the agent or its scheduled task.
+Like the arm64 image, this one is not sysprepped, and the build account is randomized and disabled before the VM powers off, with WinRM closed again. Automatic updates are off, see [Windows Update](#windows-update). The build fails if the image lacks the agent or its scheduled task, or if automatic updates are still on.
 
 ## Prepare the disk from a Windows 11 guest you already have
 
@@ -80,6 +80,12 @@ If you cannot run the scripted build, you need a Windows 11 amd64 VM that boots 
    ```
 
    It copies the agent to `C:\backroom` and registers a scheduled task `BackroomAgent` that starts at boot as SYSTEM and restarts on failure.
+
+   Then turn off automatic updates, so the guest never restarts for an update while backroom drives it (see [Windows Update](#windows-update)). Copy `images/windows-arm64/scripts/Disable-AutomaticUpdates.ps1` into the guest too and run:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\Disable-AutomaticUpdates.ps1
+   ```
 
 3. The guest needs a COM1 for the agent to open. Give the VM a serial port: in Proxmox `qm set <vmid> --serial0 socket`, in libvirt a `<serial type='pty'>`, in Hyper-V `Set-VMComPort`. backroom adds it itself when it creates a guest from the finished image.
 4. Shut the guest down cleanly and take its disk: a Proxmox disk exported with `qemu-img convert -O qcow2 /dev/pve/vm-<id>-disk-0 windows.qcow2`, the libvirt volume file, or a Hyper-V `.vhdx`.
@@ -149,6 +155,23 @@ backroom down
 - `copy` mounts work, with a drive path as `target` (`C:\work`). `provision` runs `powershell` or `cmd`. `share` mounts are not supported on a remote guest. `ports` work through the agent channel on a Linux or macOS backroom host, see [forwarding ports](../backends/proxmox.md#forwarding-ports).
 
 To check a real host end to end, run `scripts/verify-remote-guest.sh`, see [Proxmox VE](../backends/proxmox.md#verify-on-your-cluster).
+
+## Windows Update
+
+A guest from the scripted image never downloads, installs or restarts for an update on its own. With automatic updates on, a fresh guest starts on the month's cumulative update within minutes of boot. While the update installs, an `exec` that took 10 s takes up to three minutes. To finish, the guest restarts at a time Windows picks, sometimes twice. A restart closes COM1, so an `exec` or `cp` that is running fails (on Hyper-V with `guest agent: No process is on the other end of the pipe.`), and the guest does not answer for the minutes the update takes to shut down and boot.
+
+`Disable-AutomaticUpdates.ps1` sets four group policies. Each one closes a path that the others leave open on Windows 11:
+
+| Policy | Value | What it stops |
+|---|---|---|
+| Configure Automatic Updates: Disabled | `NoAutoUpdate` = 1 under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU` | Windows updates, the cumulative update and its restart among them |
+| Do not include drivers with Windows Updates | `ExcludeWUDriversInQualityUpdate` = 1 under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate` | Driver updates offered with Windows Update |
+| Specify search order for device driver source locations: Do not search Windows Update | `SearchOrderConfig` = 0 under `HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching` | Drivers that Windows looks up for a device on its own |
+| Turn off Automatic Download and Install of updates | `AutoDownload` = 2 under `HKLM\SOFTWARE\Policies\Microsoft\WindowsStore` | Microsoft Store app updates |
+
+The Windows Update service stays on, so an update you ask for still installs: Check for updates in Settings, or `Add-WindowsCapability`, which downloads from Windows Update. An update you install yourself can still restart the guest. Microsoft Defender keeps its signatures current, and those updates never restart the guest.
+
+To keep guests current, build the image again from a newer ISO. To let one guest update on its own, remove the first policy in a `provision` step: `Remove-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU -Name NoAutoUpdate`.
 
 ## Run it with the qemu driver
 
