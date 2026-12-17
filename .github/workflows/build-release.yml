@@ -26,15 +26,6 @@ on:
           uploaded to the release named by tag, overwriting same-named assets.
         type: string
         default: ""
-      rerun:
-        description: >-
-          True when this is a re-run of a release that was already published.
-          A published version's archives never change, because winget and
-          Chocolatey pin each Windows zip by hash. When the release already
-          holds checksums.txt, nothing is uploaded or attested and the rebuilt
-          archives are only compared with the published ones.
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -94,11 +85,12 @@ jobs:
         working-directory: dist
         run: shasum -a 256 -c checksums.txt
 
-      # A re-run keeps what is published. Without a checksums.txt on the release
-      # there is nothing to keep, so the upload below runs as for a first publish.
+      # Archives published for this version stay as they are. A checksums.txt that
+      # was uploaded after publication marks them; without one (a first publish, or
+      # a draft build's leftover) the upload below runs.
       - name: Look for published archives
         id: published
-        if: inputs.rerun && steps.version.outputs.should_publish == 'true' && inputs.draft-release-id == ''
+        if: steps.version.outputs.should_publish == 'true' && inputs.draft-release-id == ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}

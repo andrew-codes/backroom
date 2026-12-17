@@ -6,6 +6,11 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 if ! command -v zip >/dev/null 2>&1; then
+	# A CI runner always has zip, so a missing one there is a broken runner, not a reason to pass.
+	if [ -n "${CI:-}" ]; then
+		echo "FAIL package-release: zip is not installed" >&2
+		exit 1
+	fi
 	echo "skip package-release: zip is not installed" >&2
 	exit 0
 fi

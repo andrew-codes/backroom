@@ -8,7 +8,8 @@ name: winget package
 # The key is WINGET_CREATE_GITHUB_TOKEN, a classic personal access token with the
 # public_repo scope from a GitHub account used only for this, kept as a secret of
 # the `winget` GitHub environment, which allows only main and v* tags. Without it
-# the job skips with a notice and the release still ships. wingetcreate reads the
+# the job still writes and validates the manifests, skips the pull request with a
+# notice, and the release still ships. wingetcreate reads the
 # token from its environment variable, so it never appears on a command line.
 on:
   workflow_call:
@@ -45,11 +46,10 @@ jobs:
             "present=true" >> $env:GITHUB_OUTPUT
           } else {
             "present=false" >> $env:GITHUB_OUTPUT
-            Write-Host "::notice::No WINGET_CREATE_GITHUB_TOKEN secret in the winget environment; skipping the winget manifests."
+            Write-Host "::notice::No WINGET_CREATE_GITHUB_TOKEN secret in the winget environment; not opening the winget-pkgs pull request."
           }
 
       - name: Write the manifests
-        if: steps.key.outputs.present == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,7 +58,7 @@ jobs:
           $dir = "$env:RUNNER_TEMP/release"
           gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern checksums.txt --dir $dir --clobber
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $published = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json publishedAt --jq '.publishedAt.Substring(0, 10)'
+          $published = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json publishedAt --jq '.publishedAt[0:10]'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/new-store-packages.ps1 -Store winget -Tag $env:TAG -Checksums "$dir/checksums.txt" -OutDir "$env:RUNNER_TEMP/winget" -ReleaseDate $published
           winget validate --manifest "$env:RUNNER_TEMP/winget"

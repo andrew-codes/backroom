@@ -6,8 +6,9 @@ name: Chocolatey package
 # by hand from release.yml (store: chocolatey) for one tag without a rebuild.
 #
 # The key is CHOCOLATEY_API_KEY, kept as a secret of the `chocolatey` GitHub
-# environment, which allows only main and v* tags. Without it the job skips
-# with a notice and the release still ships. The key is read through the
+# environment, which allows only main and v* tags. Without it the job still
+# builds and packs the package, skips the send with a notice, and the release still
+# ships. The key is read through the
 # environment of the push step and never put on a command line.
 #
 # Chocolatey refuses a second version of a package until the first one is
@@ -47,11 +48,10 @@ jobs:
             "present=true" >> $env:GITHUB_OUTPUT
           } else {
             "present=false" >> $env:GITHUB_OUTPUT
-            Write-Host "::notice::No CHOCOLATEY_API_KEY secret in the chocolatey environment; skipping the Chocolatey package."
+            Write-Host "::notice::No CHOCOLATEY_API_KEY secret in the chocolatey environment; not sending the Chocolatey package."
           }
 
       - name: Download the release archives
-        if: steps.key.outputs.present == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,7 +61,6 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Generate and pack
-        if: steps.key.outputs.present == 'true'
         shell: pwsh
         env:
           TAG: ${{ inputs.tag }}

@@ -83,9 +83,6 @@ jobs:
     with:
       # Empty on a manual run, which makes the build a dry run.
       tag: ${{ github.event.release.tag_name }}
-      # Attempt 1 of a published release is its first publish; later attempts
-      # are re-runs that must leave the published archives alone.
-      rerun: ${{ github.event_name == 'release' && github.run_attempt > 1 }}
 
   # Only a published release updates the tap, never a manual run. The called
   # workflow skips without failing when HOMEBREW_TAP_TOKEN is not set.

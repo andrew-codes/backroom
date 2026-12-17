@@ -11,9 +11,7 @@
     3. update to the new version; one copy must remain and the command must find it
     4. remove it; no command, PATH entry or app entry may remain, and %AppData%\backroom is kept
 
-  Chocolatey: an administrator terminal installs it for the machine. In a normal terminal,
-  -PortableChocolatey installs a private copy of Chocolatey into a folder of your choice
-  (no administrator rights) and the package is tested with that.
+  Chocolatey: needs an administrator terminal; a normal terminal cannot install a package.
   winget: needs the LocalManifestFiles setting. -EnableLocalManifests switches it on
   (administrator) and the script switches it off again at the end.
 
@@ -33,8 +31,6 @@ param(
   [string]$New = 'v1.2.1',
   # Chocolatey for the whole machine, installed by this script if missing and removed again at the end.
   [switch]$InstallChocolatey,
-  # Chocolatey for this test only, in this folder; needs no administrator rights.
-  [string]$PortableChocolatey,
   # Switch winget's LocalManifestFiles on for the run and off again afterwards (administrator).
   [switch]$EnableLocalManifests
 )
@@ -54,7 +50,7 @@ $results = New-Object System.Collections.Generic.List[object]
 $appData = Join-Path $env:APPDATA 'backroom'
 $restore = New-Object System.Collections.Generic.List[scriptblock]
 $knownPathLeft = $null
-$hasSymlinkRight = [bool](whoami /priv | Select-String 'SeCreateSymbolicLinkPrivilege')
+$hasSymlinkRight = [bool](& "$env:SystemRoot\System32\whoami.exe" /priv | Select-String 'SeCreateSymbolicLinkPrivilege')
 
 function Step([string]$Name, [scriptblock]$Body) {
   Write-Host "`n== $Name"
@@ -142,19 +138,7 @@ try {
     $chocoRoot = 'C:\ProgramData\chocolatey'
     $saved = @{ User = [Environment]::GetEnvironmentVariable('ChocolateyInstall', 'User'); Path = [Environment]::GetEnvironmentVariable('Path', 'User'); Process = $env:Path }
     if (-not (Get-Command choco -ErrorAction SilentlyContinue)) {
-      if ($PortableChocolatey) {
-        $chocoRoot = $PortableChocolatey
-        $env:ChocolateyInstall = $chocoRoot
-        Set-ExecutionPolicy Bypass -Scope Process -Force
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-Expression ((New-Object Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1')) | Out-Null
-        $restore.Add({
-          Remove-Item $chocoRoot -Recurse -Force -ErrorAction SilentlyContinue
-          [Environment]::SetEnvironmentVariable('ChocolateyInstall', $saved.User, 'User')
-          [Environment]::SetEnvironmentVariable('Path', $saved.Path, 'User')
-          $env:Path = $saved.Process; Remove-Item Env:\ChocolateyInstall -ErrorAction SilentlyContinue
-        })
-      } elseif ($InstallChocolatey) {
+      if ($InstallChocolatey) {
         Assert $isAdmin 'installing Chocolatey for the machine needs an administrator terminal'
         $savedMachine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
         Set-ExecutionPolicy Bypass -Scope Process -Force
@@ -169,7 +153,7 @@ try {
           $env:Path = $saved.Process; Remove-Item Env:\ChocolateyInstall -ErrorAction SilentlyContinue
         })
       } else {
-        throw 'choco is not installed; pass -InstallChocolatey (administrator) or -PortableChocolatey <folder>'
+        throw 'choco is not installed; pass -InstallChocolatey (administrator)'
       }
     } else {
       $chocoRoot = Split-Path (Split-Path (Get-Command choco).Source)
