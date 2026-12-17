@@ -142,9 +142,13 @@ func (b *hypervBackend) save(dir string, rec *hypervRecord) error {
 	return os.Rename(tmp, filepath.Join(dir, "vm.json"))
 }
 
-// agentClient reaches the guest agent over the VM's COM1 pipe.
+// agentClient reaches the guest agent over the VM's COM1 pipe. COM1 loses host
+// to guest lines over about 4 KB on a Windows guest (decisions 0046 and 0047).
+// A Linux guest got no answer to a 256 KB put line in 30 minutes, 2.5 times
+// what its measured 370 B/s needs, while 2 KB chunks arrived (decision 0049),
+// so every guest gets small chunks for put, copy mounts and stdin.
 func (b *hypervBackend) agentClient(id string) agent.Client {
-	return agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
+	return agent.Client{Chunk: agent.COMChunk, Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
 		return b.dial(ctx, hyperv.PipePath(id))
 	}}
 }
@@ -491,6 +495,18 @@ func (b *hypervBackend) ExecStream(ctx context.Context, id string, req ExecReque
 		return 0, err
 	}
 	return execStreamIO(ctx, b.agentClient(id), req, stdout, stderr)
+}
+
+// Copy copies a file or directory between the host and a running guest through
+// the agent, with the rules of cp.
+func (b *hypervBackend) Copy(ctx context.Context, id string, req CopyRequest) error {
+	if err := b.requireRunning(ctx, id); err != nil {
+		return err
+	}
+	if req.ToGuest {
+		return b.agentClient(id).Put(ctx, req.HostPath, req.GuestPath)
+	}
+	return b.agentClient(id).Get(ctx, req.GuestPath, req.HostPath)
 }
 
 // Status reports the VM's state, checking that a "running" VM still is.

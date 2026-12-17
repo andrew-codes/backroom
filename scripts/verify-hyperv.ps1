@@ -6,7 +6,7 @@ Drives a real Hyper-V guest through backroom on a Windows host and reports PASS 
 Run it from an elevated Windows PowerShell on a machine with the Hyper-V role, with a
 backroom.exe and an image bundle that has a VHDX disk (docs/images/hyperv-verification.md).
 It imports the bundle into a throwaway BACKROOM_HOME, defines one guest, and runs up, status,
-ls, exec (output, exit code, a second command), screenshot, and down, then checks that no
+ls, exec (output, exit code, a second command), cp both ways (a 1 KB and a 200 KB file, compared byte for byte), screenshot, and down, then checks that no
 backroom-* VM or file is left. -Snapshots adds snapshot, restore and branch. Every backroom
 call has a timeout, so a hung exec fails the step instead of hanging the script.
 
@@ -38,6 +38,9 @@ How long `up` waits for the agent, as a Go duration (BACKROOM_BOOT_TIMEOUT). Def
 .PARAMETER StepTimeoutSeconds
 How long any other backroom call may take before the step fails. Default 120.
 
+.PARAMETER CpTimeoutSeconds
+How long each cp may take. COM1 carries well under 1 KB/s here, so the 200 KB file needs minutes in each direction. Default 1800.
+
 .PARAMETER Snapshots
 Also run snapshot create, branch, restore and teardown of the branch (not run against a live host before).
 
@@ -60,6 +63,7 @@ param(
     [int]$Cpus = 2,
     [string]$BootTimeout = '15m',
     [int]$StepTimeoutSeconds = 120,
+    [int]$CpTimeoutSeconds = 1800,
     [switch]$Snapshots,
     [switch]$Trace,
     [string]$LogDir = '',
@@ -210,6 +214,34 @@ try {
             $null = Test-Step 'exec prints output' @('exec', $name, '--', 'sh', '-c', 'echo hello-hyperv') 0 { param($o) $o -match 'hello-hyperv' }
             $null = Test-Step 'exec returns the exit code' @('exec', $name, '--', 'sh', '-c', 'exit 7') 7
             $null = Test-Step 'exec reports the kernel' @('exec', $name, '--', 'uname', '-sm') 0 { param($o) $o -match 'Linux x86_64' }
+        }
+
+        # cp both ways: a 1 KB and a 200 KB file go to the guest and come back, and the
+        # bytes that return must equal the bytes that left. The 200 KB file spans many put
+        # chunks (every Hyper-V guest takes small ones, decision 0049).
+        $guestDir = if ($Guest -eq 'windows') { 'C:\Windows\Temp\' } else { '/tmp/' }
+        foreach ($size in @(1KB, 200KB)) {
+            $label = "$($size / 1KB)kb"
+            $src = Join-Path $work "cp-$label.bin"
+            $back = Join-Path $work "cp-$label.back"
+            $guestFile = "${guestDir}cp-$label.bin"
+            $bytes = New-Object byte[] $size
+            (New-Object Random 42).NextBytes($bytes)
+            [IO.File]::WriteAllBytes($src, $bytes)
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $put = Test-Step "cp $label to the guest" @('cp', $src, "${name}:$guestFile") 0 $null $CpTimeoutSeconds
+            $putSeconds = $sw.Elapsed.TotalSeconds
+            $sw.Restart()
+            $get = Test-Step "cp $label from the guest" @('cp', "${name}:$guestFile", $back) 0 $null $CpTimeoutSeconds
+            $getSeconds = $sw.Elapsed.TotalSeconds
+            if ($put.ExitCode -eq 0 -and $get.ExitCode -eq 0) {
+                $same = (Test-Path -LiteralPath $back) -and ((Get-FileHash -Algorithm SHA256 -LiteralPath $src).Hash -eq (Get-FileHash -Algorithm SHA256 -LiteralPath $back).Hash)
+                if ($same) {
+                    Write-Pass ('cp {0} comes back byte for byte (to guest {1:N1} s, from guest {2:N1} s, {3:N1} KB/s up)' -f $label, $putSeconds, $getSeconds, ($size / 1KB / [Math]::Max($putSeconds, 0.001)))
+                } else {
+                    Write-Fail "cp $label comes back byte for byte" "$back is missing or differs from $src"
+                }
+            }
         }
 
         $png = Join-Path $LogDir 'screenshot.png'

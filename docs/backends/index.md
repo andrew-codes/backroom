@@ -14,7 +14,7 @@ backroom talks directly to the hypervisor built into each operating system. Each
 | macOS | Apple's `container` tool (a lightweight VM per OCI image), Linux guests | `container` | works: up, down, status, list, exec with stdin and terminal, cp, snapshot, restore, branch, mounts, provision, ports; no screenshot or input (no display); see [Apple's container tool](container.md) |
 | macOS | QEMU with Hypervisor.framework, for Windows 11 ARM64 and arm64 Linux guests | `qemu` | works: up, down, status, list, exec, cp, screenshot, input; mounts and provision on Linux guests, copy mounts on Windows guests |
 | macOS | UTM (QEMU backend), for Linux guests that boot their disk under UEFI, including emulated x86-64 | `utm` | up, down, status, list, exec, cp, screenshot, input, snapshot, restore, branch, copy mounts, provision, ports; unit-tested only, not yet run against a real UTM; see [UTM guests on a Mac](utm.md) |
-| Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, screenshot, input; mounts, provision and ports (see below) |
+| Windows | Hyper-V, controlled through its PowerShell cmdlets | `hyperv` | works: up, down, status, list, exec, cp, screenshot, input; mounts, provision and ports (see below) |
 | Windows | WSL 2 distros as Linux guests, controlled through `wsl.exe` | `wsl2` | works: up, down, status, list, exec, cp, snapshot, restore, branch, mounts, provision, ports. No screenshot or input (a distro has no display); see [Linux guests on Windows](wsl2.md) |
 | Linux | QEMU/KVM, controlled over QMP | `qemu` | works: up, down, status, list, exec, cp, screenshot, input, mounts, provision, ports; amd64 and arm64 Linux guests and Windows 11 amd64 guests (needs OVMF and swtpm, see [Windows 11 amd64](../images/windows-amd64.md#run-it-with-the-qemu-driver)) |
 | Linux | Firecracker microVMs, controlled over its API | `firecracker` | works: up, down, status, list, exec, cp, provision, copy mounts, ports, snapshot, restore, branch. No screenshot, input or share mounts (`not_supported`); needs KVM and a matching-architecture image. See [Firecracker microVMs](firecracker.md) |
@@ -69,7 +69,7 @@ For fast headless Linux guests on a KVM host, `backend: firecracker` boots a mic
 
 ## Windows (Hyper-V)
 
-Implemented today: create, start, stop, delete, exec, status, list, screenshot, input, snapshot, restore and branch, and the `mounts`, `ports` and `provision` parts of the config. `cp` still returns "not implemented".
+Implemented today: create, start, stop, delete, exec, cp, status, list, screenshot, input, snapshot, restore and branch, and the `mounts`, `ports` and `provision` parts of the config.
 
 Requirements:
 
@@ -86,6 +86,7 @@ How it works:
 - `exec` talks to the backroom guest agent over the guest's COM1, which Hyper-V exposes to the host as the named pipe `\\.\pipe\backroom-<name>`. No guest network is needed, and it works for Windows and Linux guests alike. `up` returns once the agent answers.
 - `screenshot` asks Hyper-V for a frame of the guest's video console (`GetVirtualSystemThumbnailImage`), so it captures the guest display only and never opens `vmconnect`.
 - `input` uses the hypervisor's virtual keyboard and mouse (`Msvm_Keyboard` and `Msvm_SyntheticMouse`), not a console window, so no `vmconnect` opens and the host cursor stays put. It has been unit-tested against a fake host; it has not yet been run against a real Hyper-V guest.
+- `cp` copies files and directories both ways on a running guest, Linux or Windows, through the agent. COM1 is slow: measured on a Hyper-V host nested in a VM, a Windows guest took 3.5 s up and 7.5 s back for 1 KB and 203 s up and 269 s back for 200 KB (about 1 KB/s up and 0.75 KB/s back), and a Linux guest took about 12 s each way for 1 KB and 13.5 min up and 11.7 min back for 200 KB (about 0.25 KB/s). Use it for scripts, configs and small files; for anything large, put it in the image, or use a `mode: share` mount on a Linux guest. `mode: copy` mounts use the same channel at the same speed. COM1 loses long host to guest lines (a Windows guest over about 4 KB; a Linux guest never answered a 256 KB put line), so `cp`, copy mounts and stdin go in 2 KB pieces on every Hyper-V guest, and an `exec` or `provision` request over about 3.8 KB (command, arguments and environment together) is refused with an error before it is sent, as on `qemu` (decisions 0046, 0047 and 0049).
 - `down` turns the VM off immediately, like pulling the plug, then removes it from Hyper-V and deletes its files.
 - `snapshot`, `restore` and `branch` freeze the differencing VHDX into a read-only layer under `<state dir>/layers/` and create a new differencing disk at the same path; a branch is a new VM over the same layer. The VM must be `Off`. This path has unit tests but has not been run against a live Hyper-V host yet.
 - `provision` works as on QEMU (see above): once, on the first boot, through the agent, with `shell` and `user`. A Windows guest runs `powershell` (the default) or `cmd`; `user` is refused on a Windows guest. A Linux guest runs `sh`, `bash` or `powershell` (`pwsh`).
