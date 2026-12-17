@@ -26,8 +26,10 @@ func TestE2EHyperVLinuxMountsProvisionPorts(t *testing.T) {
 	if img == "" || os.Getenv(envHyperVGuest) == "windows" {
 		t.Skipf("needs %s and a Linux guest", envHyperVImage)
 	}
+	// IsInRole with a string looks up a group of that name, and there is no
+	// group called Administrator, so the check must use the built-in role.
 	if out, err := osexec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-		"if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrator')) { throw 'not elevated' }").CombinedOutput(); err != nil {
+		"if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'not elevated' }").CombinedOutput(); err != nil {
 		t.Skipf("mounts and ports need an elevated session: %v: %s", err, out)
 	}
 

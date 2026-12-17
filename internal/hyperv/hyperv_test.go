@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"image/png"
+	"math/rand/v2"
 	"os/exec"
 	"strings"
 	"testing"
@@ -81,6 +83,33 @@ func TestScriptErrorHintsAtPermissions(t *testing.T) {
 	other := (&ScriptError{Message: "disk is full"}).Error()
 	if strings.Contains(other, "Administrators") || !strings.Contains(other, "disk is full") {
 		t.Errorf("unexpected: %s", other)
+	}
+}
+
+// TestScriptErrorNamesRefusedFolder covers New-VM run by an elevated
+// Administrator with BACKROOM_HOME in a folder whose ACL grants only that user,
+// not SYSTEM. The message is the one Hyper-V printed, with the path shortened.
+// The hint must name that folder's permissions, not tell an Administrator to
+// become one.
+func TestScriptErrorNamesRefusedFolder(t *testing.T) {
+	const vmDir = `C:\Users\dev\brhome\vms\web\hv\backroom-web`
+	got := (&ScriptError{Message: "Failed to create a new virtual machine.\n\n'backroom-web' failed to realize.\n\n" +
+		"Failed to change Smart Paging location to '" + vmDir + "'.\n\nFailed to create a new virtual machine.\n\n" +
+		"'backroom-web' failed to realize. (Virtual machine ID 5B7C5A03-C154-4F4B-B4F7-C11B32B7399D)\n\n" +
+		"Failed to change Smart Paging store for virtual machine 'backroom-web' to '" + vmDir + "':Access is denied. (0x80070005). " +
+		"(Virtual machine ID 5B7C5A03-C154-4F4B-B4F7-C11B32B7399D)"}).Error()
+	hint := got[strings.LastIndex(got, "\n")+1:]
+	for _, want := range []string{"SYSTEM", "could not use " + vmDir + ",", "permissions", "BACKROOM_HOME", `/grant "*S-1-5-18:(OI)(CI)F"`} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("hint lacks %q: %s", want, hint)
+		}
+	}
+	if strings.Contains(got, "Hyper-V Administrators") || strings.Contains(got, "run backroom as Administrator") {
+		t.Errorf("hint tells an Administrator to become one: %s", hint)
+	}
+	// Access denied with no path, as a share or a port proxy reports it, keeps the rights hint.
+	if bare := (&ScriptError{Message: "Access is denied."}).Error(); !strings.Contains(bare, "Hyper-V Administrators") {
+		t.Errorf("no rights hint: %s", bare)
 	}
 }
 
@@ -379,6 +408,59 @@ func TestExecRunner(t *testing.T) {
 	cancel()
 	if _, err := (ExecRunner{Exe: exe}).Run(cctx, "Start-Sleep 5"); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled err = %v", err)
+	}
+}
+
+// TestExecRunnerRunsScriptsWhole checks the rule that PowerShell runs exactly
+// the script backroom built, whatever its length and characters. A script
+// longer than the Windows command line once failed before PowerShell started
+// ("The filename or extension is too long"), which broke `input type` past
+// about 28 characters. Each run quotes several generated values into one
+// script, which prints each back as base64 of its UTF-8 bytes; every value must
+// come back unchanged. Values mix the shapes scripts carry (names, Windows
+// paths, passwords with quotes, key codes) with non-ASCII text, PowerShell's
+// own quote and escape characters and line breaks, and run from empty to
+// 100,000 characters, so some runs are far past the old limit.
+func TestExecRunnerRunsScriptsWhole(t *testing.T) {
+	exe := powershell(t)
+	const runs = 8
+	rng := rand.New(rand.NewPCG(20261216, 1))
+	pieces := []string{
+		"backroom-web", `C:\Users\Zoë\AppData\Roaming\backroom\vms\web`, `\\.\pipe\backroom-web`, "p'w", "it’s", "‘x’",
+		"$(calc)", "`n", "@'", "'@", `"`, "#", ";", "{", "}", "\r\n", "\n", "\t", " ",
+		"é", "ß", "Ж", "中文", "😀", "@{ keyCode = [uint32]160 }", "0x80070005", "Access is denied.",
+	}
+	lengths := []int{0, 1, 40, 2_000, 15_000, 100_000}
+	for run := range runs {
+		var want []string
+		var script strings.Builder
+		for range 1 + rng.IntN(4) {
+			n := lengths[rng.IntN(len(lengths))]
+			var v strings.Builder
+			for v.Len() < n {
+				if rng.IntN(3) == 0 {
+					v.WriteString(pieces[rng.IntN(len(pieces))])
+				} else {
+					v.WriteByte(byte(' ' + rng.IntN('~'-' '+1)))
+				}
+			}
+			want = append(want, v.String())
+			fmt.Fprintf(&script, "'v:' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(%s))\n", quote(v.String()))
+		}
+		out, err := ExecRunner{Exe: exe}.Run(context.Background(), script.String())
+		if err != nil {
+			t.Fatalf("run %d (%d characters): %v", run, script.Len(), err)
+		}
+		lines := strings.Fields(string(out))
+		if len(lines) != len(want) {
+			t.Fatalf("run %d printed %d values, want %d", run, len(lines), len(want))
+		}
+		for i, line := range lines {
+			got, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(line, "v:"))
+			if err != nil || string(got) != want[i] {
+				t.Errorf("run %d value %d (%d characters) came back changed: %v", run, i, len(want[i]), err)
+			}
+		}
 	}
 }
 

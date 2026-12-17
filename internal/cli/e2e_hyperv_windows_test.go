@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andrew-codes/backroom/internal/backend"
 )
@@ -101,6 +102,9 @@ func TestE2EHyperVGuestLifecycle(t *testing.T) {
 	if code, _, errOut := run(append([]string{"exec", name, "--"}, fail...)...); code != 3 || !strings.Contains(errOut, "oops") {
 		t.Fatalf("exec exit code: code=%d err=%q", code, errOut)
 	}
+	if os.Getenv(envHyperVGuest) != "windows" {
+		typeLongCommandAtConsole(t, run, name)
+	}
 
 	shot := filepath.Join(home, "screen.png")
 	if code, _, _ := run("screenshot", name, "--file", shot); code != ExitOK {
@@ -125,4 +129,48 @@ func TestE2EHyperVGuestLifecycle(t *testing.T) {
 		"(Get-VM -Name 'backroom-"+name+"' -ErrorAction SilentlyContinue | Measure-Object).Count").Output(); err != nil || strings.TrimSpace(string(out)) != "0" {
 		t.Errorf("vm still defined in Hyper-V after down: %q, %v", out, err)
 	}
+}
+
+// typeLongCommandAtConsole signs in as root at a Linux guest's text console
+// with input, types a 373-character command full of capitals and symbols, and
+// reads back what it wrote. input type once failed on Hyper-V past about 28
+// lowercase letters, because the whole PowerShell script went on one command
+// line. The image's root has no password (images/linux-amd64-disk/inside.sh).
+func typeLongCommandAtConsole(t *testing.T, run func(...string) (int, string, string), name string) {
+	t.Helper()
+	const line = `Backroom Typed This: ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 ~!@#$%^&*()_+{}|:<>? -=[]\;,./` + "`"
+	want := line + " " + line + " " + line
+	if code, _, _ := run("input", "type", name, "root"); code != ExitOK {
+		t.Fatal("input type root failed")
+	}
+	if code, _, _ := run("input", "key", name, "enter"); code != ExitOK {
+		t.Fatal("input key enter failed")
+	}
+	// Keys typed before the shell starts reach login instead, so wait for bash on tty1.
+	poll(t, "root shell on tty1", func() bool {
+		_, out, _ := run("exec", name, "--", "ps", "-t", "tty1", "-o", "comm=")
+		return strings.Contains(out, "bash")
+	})
+	if code, _, _ := run("input", "type", name, "echo '"+want+"' > /tmp/typed"); code != ExitOK {
+		t.Fatal("input type of a 373-character command failed")
+	}
+	if code, _, _ := run("input", "key", name, "enter"); code != ExitOK {
+		t.Fatal("input key enter failed")
+	}
+	poll(t, "the typed command's output", func() bool {
+		_, out, _ := run("exec", name, "--", "cat", "/tmp/typed")
+		return strings.TrimRight(out, "\r\n") == want
+	})
+}
+
+// poll calls ok once a second until it returns true, for up to a minute.
+func poll(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for range 60 {
+		if ok() {
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	t.Fatalf("no %s after a minute", what)
 }
