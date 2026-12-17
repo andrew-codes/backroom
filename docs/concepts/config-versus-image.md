@@ -116,7 +116,8 @@ A driver that cannot apply a setting rejects the definition when the VM is creat
 | `qemu`, Windows 11 ARM64 guest | not supported (the firmware picks the size of its fixed framebuffer) | `1` only |
 | `vz`, macOS guest | yes | `1` or `2` |
 | `vz`, Linux guest | yes | `1` only |
-| `container`, `firecracker` | not supported (no display) | `1` only |
+| `container`, `firecracker`, `wsl2` | not supported (no display) | `1` only |
 | `hyperv` | yes (fixed video resolution) | `1` only |
+| `virtualbox`, `vmware`, `utm`, `proxmox`, `libvirt` | not supported (the guest picks the size) | `1` only |
 
 `scale: 1` is the natural density on every driver, so it is accepted everywhere. The size is fixed at `up`: changing `display` for an existing VM needs `down` and `up`. A guest still needs a display driver that reads the size: the Linux kernel's virtio-gpu driver does, and a guest without one keeps its own mode. A branch keeps the size of its source on `hyperv`.

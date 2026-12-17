@@ -91,7 +91,7 @@ mounts:
   - {source: ., target: /work, readonly: true}      # mode: share is the default
 ```
 
-- `mode: copy` copies the host directory into `target` once on first boot over the guest agent. It then diverges. Verified live on `vz` (`/seed/f.txt` was readable). `readonly` is not allowed with copy. A symlink in the tree fails `up`. `owner: <user>` hands the copy to a guest account (Linux guests, copy only).
+- `mode: copy` copies the host directory into `target` once on first boot over the guest agent. It then diverges. Verified live on `vz` (`/seed/f.txt` was readable). `readonly` is not allowed with copy. A symlink in the tree fails `up`. `owner: <user>` hands the copy to a guest account (Linux guests, copy only). `vz` refuses `owner`: run `chown` in a `provision` step there.
 - `mode: share` shows the host directory live. `qemu` mounts it at `target` over 9p (guest kernel needs `9p`, `9pnet_virtio`). Hyper-V needs a Linux guest, an elevated session and the `cifs` kernel module. On `vz` it is attached as virtio-fs tag `backroom` and not mounted for you: run `mount -t virtiofs backroom /mnt` in the guest. Windows guests allow only `copy`.
 - `source` may use `$VAR` or `${VAR}` from the host environment (`$$` is a literal `$`). An unset variable fails with its name. Never use a variable a `secrets` entry uses.
 - A relative `source` resolves against the directory you run `backroom` from.
@@ -118,7 +118,7 @@ display: {width: 1280, height: 720}
 
 `width` and `height` set the guest screen in pixels, so `screenshot` and `input click` use them. Verified live: a Linux guest on `qemu` and one on `vz` each returned a 1024x600 screenshot for `{width: 1024, height: 600}`, against 1280x800 without it. Not run: macOS guests, Windows guests and Hyper-V.
 
-A driver that cannot apply a field fails `up` before it creates anything: exit 1, code `not_supported`, for example `the qemu driver cannot apply display.scale 2, only up to 1`. `scale: 2` works only on `vz` with a macOS guest; `qemu` with a Windows 11 ARM64 guest cannot set a size. The size is fixed when the VM is created; change it with `down` then `up`.
+A driver that cannot apply a field fails `up` before it creates anything: exit 1, code `not_supported`, for example `the qemu driver cannot apply display.scale 2, only up to 1`. `scale: 2` works only on `vz` with a macOS guest. `width` and `height` work on `qemu` with a Linux guest, on `vz` and on `hyperv`; every other driver and guest refuses them. The size is fixed when the VM is created; change it with `down` then `up`.
 
 ### provision
 

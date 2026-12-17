@@ -27,6 +27,7 @@ This backend was written against the `VBoxManage` documentation and a fake comma
 | `snapshot`, `restore`, `branch` | works; a branch is a full copy, see below |
 | `ports` | works, TCP and UDP, NAT port forwards bound to `127.0.0.1` |
 | `mounts` | `mode: copy` only; a `mode: share` mount is refused at `up` with `not_supported` |
+| `display` | not supported: a size or `scale: 2` is refused at `up` with `not_supported` |
 | `provision`, `network.mode`, `stop_timeout` | works |
 
 ## How it works

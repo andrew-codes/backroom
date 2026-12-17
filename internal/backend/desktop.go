@@ -165,6 +165,9 @@ func (b *desktopBackend) Create(ctx context.Context, spec CreateSpec) (VM, error
 	if err := b.ctl.CheckConfig(c); err != nil {
 		return VM{}, err
 	}
+	if err := checkDisplay("the "+b.ctl.Name()+" driver", c.Display, guestPicksSize, 1); err != nil {
+		return VM{}, err
+	}
 	if err := checkDesktopMounts(manifest.GuestOS(), c.Mounts, b.ctl.Name()); err != nil {
 		return VM{}, err
 	}

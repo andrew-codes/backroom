@@ -41,6 +41,9 @@ The `display` section is applied when the VM is created, so it is fixed for that
 | `container` | not supported: a container has no display | `1` only |
 | `firecracker` | not supported: a microVM has no display | `1` only |
 | `hyperv` | `Set-VMVideo -ResolutionType Single` | `1` only |
+| `wsl2` | not supported: a WSL 2 distro has no display | `1` only |
+| `virtualbox`, `vmware`, `proxmox`, `libvirt` | not supported: backroom sets no size, and the guest's firmware and display driver pick it | `1` only |
+| `utm` | not supported: UTM's scripting has no screen size setting | `1` only |
 
 A setting a driver cannot apply fails `up` before anything is created, with the `not_supported` error:
 
@@ -51,6 +54,6 @@ error: the qemu driver cannot apply display.scale 2, only up to 1: not supported
 Cases that fail this way, which are every case in the tables marked not supported or `1` only:
 
 - `display.scale: 2` on any driver except `vz` with a macOS guest. A HiDPI screen is a guest setting those drivers have no way to request.
-- `display.width` and `display.height` on `qemu` with a Windows 11 guest (arm64 or amd64), and on `container` and `firecracker`, which have no display.
+- `display.width` and `display.height` on `qemu` with a Windows 11 guest (arm64 or amd64), on `virtualbox`, `vmware`, `utm`, `proxmox` and `libvirt`, and on `container`, `firecracker` and `wsl2`, which have no display.
 
 The guest has to read the size. A Linux guest with the kernel's virtio-gpu driver does (the console and `screenshot` show the new size); one without keeps its own mode. A `screenshot` and the pointer coordinates of `input click` and `input move` are in the same pixels as `width` and `height`.

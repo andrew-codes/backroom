@@ -57,7 +57,7 @@ The [Proxmox backend](proxmox.md#kernel-only-images) cannot do this, and says wh
 
 ## What is not supported
 
-`mounts` with `mode: share` returns a `not_supported` error at `up` (exit code 1): a remote guest has no shared directory with your machine. Use `mode: copy`. `ports` returns the same error on a Windows backroom host only; see [forwarding ports](#forwarding-ports).
+`mounts` with `mode: share` returns a `not_supported` error at `up` (exit code 1): a remote guest has no shared directory with your machine. Use `mode: copy`. `display.width` and `display.height`, and `display.scale: 2`, return the same error: backroom sets no screen size, so the guest's firmware and display driver pick it. `ports` returns it on a Windows backroom host only; see [forwarding ports](#forwarding-ports).
 
 ## Windows guests
 

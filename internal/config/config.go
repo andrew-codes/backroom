@@ -75,6 +75,14 @@ const (
 	BackendLibvirt = "libvirt"
 )
 
+// Backends lists every name Config.Backend accepts, in the order messages name
+// them. A new driver goes here, so validation knows it and the tests that cover
+// every driver fail until they cover it too.
+var Backends = []string{
+	BackendVZ, BackendHyperV, BackendQEMU, BackendContainer, BackendFirecracker, BackendWSL2,
+	BackendVirtualBox, BackendVMware, BackendUTM, BackendProxmox, BackendLibvirt,
+}
+
 // Network modes accepted by Network.Mode.
 const (
 	// NetworkNAT gives the guest a NAT network: it reaches the outside world
@@ -139,7 +147,8 @@ type Mount struct {
 	ReadOnly bool   `yaml:"readonly,omitempty" json:"readonly,omitempty"`
 	// Owner makes the copied tree belong to this guest account, as `chown -R`
 	// reads it: a name, a numeric id, or user:group. Only for mode copy on a
-	// Linux guest; without it the copy belongs to the agent's account (root).
+	// Linux guest, and not on vz, which refuses it; without it the copy belongs
+	// to the agent's account (root).
 	Owner string `yaml:"owner,omitempty" json:"owner,omitempty"`
 }
 

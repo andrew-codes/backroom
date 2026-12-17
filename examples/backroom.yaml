@@ -21,6 +21,7 @@ mounts:
     target: /seed
     mode: copy
     # owner hands the copy to a guest account (Linux guests, copy mounts only).
+    # The vz backend refuses it: run chown in a provision step there.
     owner: builder
 ports:
   - host: 8080

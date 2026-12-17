@@ -27,6 +27,7 @@ func refusedFields(driver string, g Guest, c config.Config) map[string]bool {
 func TestCheckDefinition(t *testing.T) {
 	share := []config.Mount{{Source: "/a", Target: "/b", Mode: config.MountShare}}
 	cp := []config.Mount{{Source: "/a", Target: "/b", Mode: config.MountCopy}}
+	owned := []config.Mount{{Source: "/a", Target: "/b", Mode: config.MountCopy, Owner: "builder"}}
 	udp := []config.Port{{Protocol: "udp"}}
 	prov := []config.Provision{{Name: "p", Run: "true"}}
 	badShell := []config.Provision{{Name: "p", Run: "true", Shell: config.ShellCmd}}
@@ -52,6 +53,8 @@ func TestCheckDefinition(t *testing.T) {
 		{"vz mac share no agent", config.BackendVZ, mac, config.Config{Mounts: share}, nil},
 		{"vz mac provision no agent", config.BackendVZ, mac, config.Config{Provision: prov}, []string{FieldProvision}},
 		{"vz mac all with agent", config.BackendVZ, macAgent, config.Config{Mounts: cp, Provision: prov, Ports: udp}, nil},
+		{"vz mac owner", config.BackendVZ, macAgent, config.Config{Mounts: owned}, []string{FieldMounts}},
+		{"vz linux owner", config.BackendVZ, linux, config.Config{Mounts: owned}, []string{FieldMounts}},
 		{"vz mac bad shell with agent", config.BackendVZ, macAgent, config.Config{Provision: badShell}, []string{FieldProvision}},
 		{"unknown driver", "other", win, config.Config{Mounts: share, Ports: udp}, nil},
 	}
@@ -76,13 +79,30 @@ func TestCheckDefinition(t *testing.T) {
 	}
 }
 
+// A failing check carries a fix for its own cause. On vz the cause is the
+// missing agent or, where the image has one, the owner of a copy mount. See
+// agent-docs/decisions/0022-doctor-config-checks-the-definition.md.
 func TestCheckDefinitionHints(t *testing.T) {
-	mac := Guest{OS: GuestMacOS}
-	c := config.Config{Provision: []config.Provision{{Name: "p", Run: "true"}}}
-	for _, ch := range CheckDefinition(config.BackendVZ, mac, c) {
-		if ch.Field == FieldProvision && !strings.Contains(ch.Hint, "guest-install.sh") {
-			t.Errorf("hint = %q", ch.Hint)
-		}
+	owned := []config.Mount{{Source: "/a", Target: "/b", Mode: config.MountCopy, Owner: "builder"}}
+	for _, tc := range []struct {
+		name, field string
+		g           Guest
+		c           config.Config
+		want        string
+	}{
+		{"provision without the agent", FieldProvision, Guest{OS: GuestMacOS}, config.Config{Provision: []config.Provision{{Name: "p", Run: "true"}}}, "guest-install.sh"},
+		{"copy mount without the agent", FieldMounts, Guest{OS: GuestMacOS}, config.Config{Mounts: owned}, "guest-install.sh"},
+		{"owner with the agent", FieldMounts, Guest{OS: GuestMacOS, AgentReady: true}, config.Config{Mounts: owned}, "run chown in a provision step"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hints := map[string]string{}
+			for _, ch := range CheckDefinition(config.BackendVZ, tc.g, tc.c) {
+				hints[ch.Field] = ch.Hint
+			}
+			if !strings.Contains(hints[tc.field], tc.want) {
+				t.Errorf("hints = %q, want %s to say %q", hints, tc.field, tc.want)
+			}
+		})
 	}
 }
 

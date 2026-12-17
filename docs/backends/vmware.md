@@ -28,6 +28,7 @@ This backend was written against the `vmrun` documentation and a fake command ru
 | `screenshot` | not supported: exits 1 with `not_supported` |
 | `input` | not supported: exits 1 with `not_supported` |
 | `ports` | not supported: a definition with `ports` is refused at `up` with `not_supported` |
+| `display` | not supported: a size or `scale: 2` is refused at `up` with `not_supported` |
 
 ## How it works
 
@@ -45,6 +46,7 @@ These are the reasons the unsupported operations fail:
 - `screenshot`: `vmrun captureScreen` needs VMware Tools and a guest user's password, which backroom never holds.
 - `input`: `vmrun` has no keyboard or pointer command.
 - `ports`: forwards are global settings of the host's NAT service, not per VM, and `vmrun` cannot set them.
+- `display`: backroom sets no screen size, so the guest's firmware and display driver pick it.
 - `mode: share` mounts need VMware Tools (`vmhgfs-fuse`) in the image.
 
 A VNC based screenshot and input path is a follow-up issue. Use `virtualbox` or `qemu` when you need those.
