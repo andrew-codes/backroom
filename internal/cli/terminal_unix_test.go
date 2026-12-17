@@ -4,6 +4,8 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -124,4 +126,19 @@ func TestWatchResizeIgnoresUnreadableSizes(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Error("no resize")
 	}
+}
+
+// hookFake runs a callback while ExecStream is in progress.
+type hookFake struct {
+	*reqFake
+	during func(backend.ExecRequest)
+}
+
+func (h *hookFake) ExecStream(ctx context.Context, id string, req backend.ExecRequest, stdout, stderr io.Writer) (int, error) {
+	h.during(req)
+	return h.reqFake.ExecStream(ctx, id, req, stdout, stderr)
+}
+
+func contextWithCancel() (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.Background())
 }

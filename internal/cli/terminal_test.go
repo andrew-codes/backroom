@@ -42,10 +42,13 @@ func (r *reqFake) deps(t *testing.T, out, errb io.Writer, in io.Reader) Deps {
 	return d
 }
 
+// TestExecForwardsStdinFromAPipeOrFile runs exec with an OS pipe and a file as
+// stdin. On Windows os.SameFile reported every pipe as the null device, so
+// `echo hi | backroom exec vm -- cat` forwarded nothing.
 func TestExecForwardsStdinFromAPipeOrFile(t *testing.T) {
 	f := newReqFake(t)
 	var out, errb bytes.Buffer
-	if code := run([]string{"exec", "demo", "--", "cat"}, f.deps(t, &out, &errb, strings.NewReader("piped\n"))); code != 0 {
+	if code := run([]string{"exec", "demo", "--", "cat"}, f.deps(t, &out, &errb, pipeIn(t, "piped\n"))); code != 0 {
 		t.Fatalf("code %d: %s", code, errb.String())
 	}
 	if f.stdin != "piped\n" || f.req.TTY {
@@ -105,6 +108,22 @@ func TestTTYRefusesJSONOutput(t *testing.T) {
 	}
 }
 
+// pipeIn returns the read end of an OS pipe that carries content and then
+// ends, as a shell pipeline hands a command its stdin.
+func pipeIn(t *testing.T, content string) *os.File {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	go func() {
+		_, _ = w.Write([]byte(content))
+		_ = w.Close()
+	}()
+	return r
+}
+
 func filepathIn(t *testing.T, name, content string) *os.File {
 	t.Helper()
 	p := t.TempDir() + string(os.PathSeparator) + name
@@ -117,19 +136,4 @@ func filepathIn(t *testing.T, name, content string) *os.File {
 	}
 	t.Cleanup(func() { _ = f.Close() })
 	return f
-}
-
-// hookFake runs a callback while ExecStream is in progress.
-type hookFake struct {
-	*reqFake
-	during func(backend.ExecRequest)
-}
-
-func (h *hookFake) ExecStream(ctx context.Context, id string, req backend.ExecRequest, stdout, stderr io.Writer) (int, error) {
-	h.during(req)
-	return h.reqFake.ExecStream(ctx, id, req, stdout, stderr)
-}
-
-func contextWithCancel() (context.Context, context.CancelFunc) {
-	return context.WithCancel(context.Background())
 }

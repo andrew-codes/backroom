@@ -49,7 +49,7 @@ func (c Client) Tunnel(ctx context.Context, port int, proto string) (*Tunnel, er
 		_ = conn.Close()
 		return nil, err
 	}
-	t := &Tunnel{conn: conn, id: binary.BigEndian.Uint64(idb[:]), udp: proto == "udp", window: newCredit()}
+	t := &Tunnel{conn: conn, id: binary.BigEndian.Uint64(idb[:]), udp: proto == "udp", window: newCredit(StdinWindow)}
 	t.rcond = sync.NewCond(&t.rmu)
 
 	data, err := json.Marshal(Request{ID: t.id, Op: OpTunnel, Port: port, Proto: proto})
