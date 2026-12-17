@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -291,6 +292,168 @@ func TestGetEndingAtAChunkBoundaryLeavesNoStaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	noStaging("a get whose stream ends at a chunk boundary")
+}
+
+// cutConn is a connection to the agent that ends part way through the
+// agent's answer when left is set: its reads return io.EOF once left bytes have
+// come through, the way a Hyper-V COM pipe ended a get answer the guest was
+// still writing. A left of -1 passes everything. read counts the bytes it
+// passed.
+type cutConn struct {
+	net.Conn
+	left int
+	read int
+}
+
+func (d *cutConn) Read(p []byte) (int, error) {
+	if d.left == 0 {
+		return 0, io.EOF
+	}
+	if d.left > 0 && len(p) > d.left {
+		p = p[:d.left]
+	}
+	n, err := d.Conn.Read(p)
+	d.read += n
+	if d.left > 0 {
+		d.left -= n
+	}
+	return n, err
+}
+
+// dialCutting makes c's nth connection to the agent end after keep bytes of
+// the answer, and returns every connection c opens, in order. With n of 0 no
+// connection ends early. Every connection carries one request.
+func dialCutting(c *Client, n, keep int) *[]*cutConn {
+	sock := c.Socket
+	var conns []*cutConn
+	c.Dial = func(ctx context.Context) (io.ReadWriteCloser, error) {
+		var d net.Dialer
+		conn, err := d.DialContext(ctx, "unix", sock)
+		if err != nil {
+			return nil, err
+		}
+		cc := &cutConn{Conn: conn, left: -1}
+		conns = append(conns, cc)
+		if len(conns) == n {
+			cc.left = keep
+		}
+		return cc, nil
+	}
+	return &conns
+}
+
+// treeDiff says how dst differs from src, a file or a folder, or returns ""
+// when dst holds exactly the files and folders of src with the same bytes.
+func treeDiff(src, dst string) string {
+	read := func(root string) (map[string]string, error) {
+		got := map[string]string{}
+		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				got[rel] = "folder"
+				return nil
+			}
+			data, err := os.ReadFile(p)
+			got[rel] = string(data)
+			return err
+		})
+		return got, err
+	}
+	want, err := read(src)
+	if err != nil {
+		return err.Error()
+	}
+	got, err := read(dst)
+	if err != nil {
+		return err.Error()
+	}
+	for rel, data := range want {
+		if g, ok := got[rel]; !ok {
+			return rel + " is missing"
+		} else if g != data {
+			return rel + " differs"
+		}
+	}
+	for rel := range got {
+		if _, ok := want[rel]; !ok {
+			return rel + " was not in the source"
+		}
+	}
+	return ""
+}
+
+// Wherever a dropped connection cuts a cp out of the guest, the copy either
+// has every file of the source whole or fails with an error that names the
+// lost connection. On a Windows Hyper-V guest a drop during the first chunk was
+// reported as "empty archive", and a drop between two files of a folder ended
+// as a success with only the files before it.
+//
+// The check is bounded: for each source below it cuts every get answer of the
+// copy, the closing empty one included, after 0 bytes, 1 byte, half of it and
+// all but its last 32 bytes.
+func TestGetEitherCopiesWholeOrNamesTheLostConnection(t *testing.T) {
+	work := t.TempDir()
+	big := filepath.Join(work, "big.bin")
+	randomFile(t, big, 2*ChunkSize+12345)
+	// A 512 byte header, the file and the 1024 byte end of the archive make
+	// exactly two chunks, so the copy asks for a third, empty one.
+	edge := filepath.Join(work, "edge.bin")
+	randomFile(t, edge, 2*ChunkSize-512-1024)
+	empty := filepath.Join(work, "empty.bin")
+	writeFile(t, empty, nil, 0o644)
+	small := filepath.Join(work, "small")
+	writeFile(t, filepath.Join(small, "x.txt"), []byte("x"), 0o644)
+	writeFile(t, filepath.Join(small, "sub", "y.txt"), []byte("y"), 0o644)
+	if err := os.MkdirAll(filepath.Join(small, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The tar of tree is a header for tree/, then a header and 382 blocks for
+	// a.bin: exactly one chunk, so b.bin's header opens the second chunk.
+	tree := filepath.Join(work, "tree")
+	randomFile(t, filepath.Join(tree, "a.bin"), ChunkSize-2*512)
+	randomFile(t, filepath.Join(tree, "b.bin"), 40000)
+	var packed bytes.Buffer
+	if err := packTar(&packed, tree, ""); err != nil {
+		t.Fatal(err)
+	}
+	second, err := tar.NewReader(bytes.NewReader(packed.Bytes()[ChunkSize:])).Next()
+	if err != nil || second.Name != "tree/b.bin" {
+		t.Fatalf("the second chunk of tree does not open with b.bin's header: %v, %v", second, err)
+	}
+
+	ctx := context.Background()
+	for _, src := range []string{big, edge, empty, small, tree} {
+		t.Run(filepath.Base(src), func(t *testing.T) {
+			c := serveOn(t)
+			whole := c
+			answers := dialCutting(&whole, 0, 0)
+			if err := whole.Get(ctx, src, filepath.Join(t.TempDir(), "copy")); err != nil {
+				t.Fatalf("Get with no drop: %v", err)
+			}
+			for i, answer := range *answers {
+				for _, keep := range []int{0, 1, answer.read / 2, answer.read - 32} {
+					cut := c
+					dialCutting(&cut, i+1, keep)
+					dst := filepath.Join(t.TempDir(), "copy")
+					err := cut.Get(ctx, src, dst)
+					switch {
+					case err == nil:
+						if diff := treeDiff(src, dst); diff != "" {
+							t.Errorf("get %d of %d cut after %d bytes: Get succeeded, but %s", i+1, len(*answers), keep, diff)
+						}
+					case !strings.Contains(err.Error(), "lost the connection to the guest agent"):
+						t.Errorf("get %d of %d cut after %d bytes: Get failed with %q, which does not name the lost connection", i+1, len(*answers), keep, err)
+					}
+				}
+			}
+		})
+	}
 }
 
 func TestPackTarRejectsSpecialFiles(t *testing.T) {

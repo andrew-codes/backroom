@@ -133,7 +133,7 @@ func (c Client) fetch(ctx context.Context, guestPath, xfer string, pw *io.PipeWr
 	for {
 		resp, err := c.do(ctx, Request{Op: OpGet, Path: guestPath, Xfer: xfer, Offset: offset, Length: ChunkSize})
 		if err != nil {
-			pw.CloseWithError(err)
+			pw.CloseWithError(cutShort(err))
 			return false
 		}
 		if resp.Error != "" {
@@ -149,6 +149,18 @@ func (c Client) fetch(ctx context.Context, guestPath, xfer string, pw *io.PipeWr
 		}
 		offset += int64(len(resp.Data))
 	}
+}
+
+// cutShort is the error the tar reader of a get receives when a chunk could not
+// be fetched. The reader takes io.EOF for the end of the archive, and a
+// connection the guest dropped reads as io.EOF, so passing that on would end
+// the copy as if it were complete: as "empty archive" on the first chunk, or as
+// a success with part of a folder when the drop falls between two files.
+func cutShort(err error) error {
+	if errors.Is(err, io.EOF) {
+		return fmt.Errorf("guest get: lost the connection to the guest agent before the copy finished (%v)", err) //nolint:errorlint // wrapping would let the reader match io.EOF again
+	}
+	return err
 }
 
 // abort asks the agent to drop transfer xfer, which the client stopped before
