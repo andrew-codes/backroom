@@ -17,7 +17,7 @@ make lint vet test docs-lint tidy-check
 
 `make lint` checks the files your OS builds. CI also lints as macOS and Windows; to check another OS's files from your machine, run `GOOS=windows make lint` (or `darwin`, `linux`).
 
-If you changed Go code, also run `make codeql` to see CodeQL results before CI does. It needs the CodeQL CLI (`brew install --cask codeql` on macOS; on Apple silicon also `softwareupdate --install-rosetta --agree-to-license`), downloads the Go query pack on first use, writes SARIF to `.codeql/results.sarif` and exits non-zero on any alert. It uses the same query suite as the CodeQL workflow but analyzes your host OS, so CI stays the gate.
+If you changed Go code, also run `make codeql` to see CodeQL results before CI does. It needs the CodeQL CLI (`brew install --cask codeql` on macOS; on Apple silicon also `softwareupdate --install-rosetta --agree-to-license`), downloads the Go query pack released with your CLI version on first use, writes SARIF to `.codeql/results.sarif` and exits non-zero on any alert. It uses the same query suite as the CodeQL workflow but analyzes your host OS, so CI stays the gate.
 
 `make fmt-changed` rewrites only the Go files your branch changed with the configured formatters (gofmt and goimports); `make fmt-check-changed` prints the diff and fails instead. `make lint-changed`, `make vet-changed`, `make test-changed` and `make codeql-changed` run the same checks on only the packages and files your branch changed, and skip when no Go changed. The repo's `.no-mistakes.yaml` uses them for the [no-mistakes](https://github.com/kunchenguid/no-mistakes) pipeline.
 

@@ -35,10 +35,27 @@ cd "$root"
 out=.codeql
 db=$out/db
 sarif=$out/results.sarif
-suite=codeql/go-queries:codeql-suites/go-code-scanning.qls
 
 mkdir -p "$out"
 rm -f "$sarif"
+
+# Use the pack released with the installed CLI, because an older CLI cannot
+# always read the newest pack. Every later use must name the version: a failed
+# download leaves an empty version folder in the cache, and a lookup without a
+# version fails while one is there.
+cli=$(codeql version --format=terse | tr -d '\r') # Windows prints CRLF
+manifest=https://raw.githubusercontent.com/github/codeql/codeql-cli/v$cli/go/ql/src/qlpack.yml
+version_file=$out/go-queries-version-for-cli-$cli
+if [ ! -s "$version_file" ]; then
+	curl -fsS -m 60 "$manifest" 2>"$out/pack.log" | sed -n 's/^version: //p' >"$version_file"
+	if [ ! -s "$version_file" ]; then
+		cat "$out/pack.log" >&2
+		echo "codeql: could not look up which codeql/go-queries version was released with CodeQL CLI $cli: $manifest" >&2
+		exit 1
+	fi
+fi
+pack=codeql/go-queries@$(cat "$version_file")
+suite=$pack:codeql-suites/go-code-scanning.qls
 
 echo "codeql: building database ($db)"
 codeql database create "$db" --language=go --source-root="$root" --overwrite --threads=0 >"$out/create.log" 2>&1 || {
@@ -53,10 +70,10 @@ codeql database create "$db" --language=go --source-root="$root" --overwrite --t
 # The Homebrew cask ships the CLI without query packs (the workflow's action
 # bundles them). Fetch the Go pack once; it is cached under ~/.codeql/packages.
 if ! codeql resolve queries "$suite" >/dev/null 2>&1; then
-	echo "codeql: downloading codeql/go-queries"
-	codeql pack download codeql/go-queries >"$out/pack.log" 2>&1 || {
+	echo "codeql: downloading $pack"
+	codeql pack download "$pack" >"$out/pack.log" 2>&1 || {
 		cat "$out/pack.log" >&2
-		echo "codeql: could not download codeql/go-queries (offline?)" >&2
+		echo "codeql: could not download $pack, the pack released with CodeQL CLI $cli" >&2
 		exit 1
 	}
 fi
