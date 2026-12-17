@@ -16,6 +16,7 @@ The tool and the way you customize a VM are separate from the VM image. Your rep
 ## Contents
 
 - [Getting started](getting-started/index.md)
+- [Getting started on a Mac](getting-started/macos.md): Homebrew install, the Linux, macOS and Windows images, and running guests
 - [Concepts](concepts/index.md), including [config versus image](concepts/config-versus-image.md)
 - [CLI reference](cli/index.md)
 - [Images](images/index.md)

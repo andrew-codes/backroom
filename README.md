@@ -21,6 +21,7 @@ Early. On Linux, backroom runs real VMs: `up`, `status`, `ls`, `exec`, `run`, `s
 ## Documentation
 
 - [Documentation index](docs/index.md): getting started, concepts, CLI reference, backends and contributing.
+- [Getting started on a Mac](docs/getting-started/macos.md): install, build the images and run your first guests on Apple silicon.
 - [Config versus image](docs/concepts/config-versus-image.md): why the definition and the image are kept apart.
 - [AGENTS.md](AGENTS.md): instructions for coding agents working on this repo.
 
@@ -35,6 +36,8 @@ brew install backroom
 ```
 
 Newer Homebrew asks you to trust a third-party tap once before it loads formulas from it. `brew trust andrew-codes/tap` does that for every tool in the tap.
+
+For a step-by-step setup on an Apple silicon Mac, including the Linux, macOS and Windows 11 ARM images that backroom needs, see [Getting started on a Mac](docs/getting-started/macos.md).
 
 ## Quick start
 
