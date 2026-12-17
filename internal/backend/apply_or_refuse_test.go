@@ -215,7 +215,7 @@ func TestEveryDriverAppliesOrRefusesDisplayAndOwner(t *testing.T) {
 
 // Doctor answers with CheckDefinition what the drivers refuse at create, so for
 // every driver and guest the two must give the same verdict in the same words.
-// See agent-docs/decisions/0054-doctor-asks-what-up-asks.md.
+// See agent-docs/decisions/0055-doctor-asks-what-up-asks.md.
 func TestEveryDriverRefusesWhatCheckDefinitionRefuses(t *testing.T) {
 	port := func(proto string) config.Port {
 		return config.Port{Host: config.Single(18080), Guest: config.Single(80), Protocol: proto}
