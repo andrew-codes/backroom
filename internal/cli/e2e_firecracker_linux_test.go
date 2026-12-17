@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/andrew-codes/backroom/internal/portfwd"
 )
 
 // Environment for the Firecracker end-to-end test.
@@ -21,6 +23,16 @@ const (
 	// envE2EFirecrackerMaxBoot is the longest accepted boot_ms; default 1000.
 	envE2EFirecrackerMaxBoot = "BACKROOM_E2E_FIRECRACKER_MAX_BOOT_MS"
 )
+
+// The firecracker driver serves port forwards from its own executable, re-run
+// as the hidden helper command. Under go test that executable is this test
+// binary, which would otherwise read the helper's arguments as its own and run
+// the tests instead, so up fails when the helper never binds.
+func init() {
+	if len(os.Args) > 1 && os.Args[1] == portfwd.HelperCommand {
+		os.Exit(Execute(os.Args[1:], os.Stdout, os.Stderr))
+	}
+}
 
 // TestE2EFirecrackerGuest drives the real CLI against a real Firecracker
 // microVM: image import, up, the boot time, exec, cp, a forwarded port, a

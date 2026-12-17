@@ -64,7 +64,14 @@ mkdir -p "$work/bb/x"
 curl -fsSL -o "$work/bb/pkg.deb" "$mirror/$file"
 [ "$(sha256 "$work/bb/pkg.deb")" = "$want" ] || { echo "checksum mismatch for busybox-static" >&2; exit 1; }
 (cd "$work/bb" && ar x pkg.deb && tar -xf data.tar.* -C x)
-BUSYBOX=$(find "$work/bb/x" -name busybox -type f | head -n 1)
+# By path, because the package also ships an initramfs-tools setting, a text file
+# named busybox. The guest's /init runs under this binary: without it the kernel
+# panics. Debian 13 and later keep it in usr/bin, older suites in bin.
+BUSYBOX=
+for f in "$work/bb/x/usr/bin/busybox" "$work/bb/x/bin/busybox"; do
+	if [ "$(od -An -tx1 -N4 "$f" 2>/dev/null | tr -d ' \n')" = 7f454c46 ]; then BUSYBOX=$f; break; fi
+done
+[ -n "$BUSYBOX" ] || { echo "busybox-static has no ELF binary at usr/bin/busybox or bin/busybox" >&2; exit 1; }
 
 # 3. The guest agent, statically linked.
 if [ -z "${AGENT:-}" ]; then
