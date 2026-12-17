@@ -221,6 +221,16 @@ func TestDocCommandCheckRejectsWrongCommands(t *testing.T) {
 	}
 }
 
+// TestDocCommandCheckAcceptsGroupHelp checks that a group's help line, which
+// a page may show, is not taken for a misspelled subcommand.
+func TestDocCommandCheckAcceptsGroupHelp(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"snapshot", "--help"}, {"image", "--help"}} {
+		if err := cli.CheckArgs(args); err != nil {
+			t.Errorf("backroom %s was rejected: %v", strings.Join(args, " "), err)
+		}
+	}
+}
+
 // TestBackroomCommandsReadsPowerShell checks the PowerShell reader on the
 // shapes the docs use: a backtick continuation, a .\ path to the binary and a
 // quoted value with spaces.

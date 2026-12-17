@@ -21,19 +21,26 @@ func CheckArgs(args []string) error {
 	if err != nil {
 		return err
 	}
-	// Find stops at the last command it matches, so "snapshot creat x" resolves
-	// to the group "snapshot". A group with no action of its own cannot take
-	// leftover words: they are a misspelled subcommand.
-	if len(rest) > 0 && cmd.HasSubCommands() && !cmd.Runnable() {
-		return fmt.Errorf("unknown command %q for %q", rest[0], cmd.CommandPath())
-	}
+	// --help asks for the command's text and runs nothing, so it is a valid line.
+	cmd.InitDefaultHelpFlag()
 	if err := cmd.ParseFlags(rest); err != nil {
 		return err
 	}
+	if help, _ := cmd.Flags().GetBool("help"); help {
+		return nil
+	}
+	// Find stops at the last command it matches, so "snapshot creat x" resolves
+	// to the group "snapshot". Once flags are parsed, the words left over are the
+	// positional arguments; a group with no action of its own cannot take them,
+	// so they are a misspelled subcommand. Flags such as --help are not left over.
+	words := cmd.Flags().Args()
+	if len(words) > 0 && cmd.HasSubCommands() && !cmd.Runnable() {
+		return fmt.Errorf("unknown command %q for %q", words[0], cmd.CommandPath())
+	}
 	// The root's pre-run hook checks the --output value, which a parse alone
 	// accepts: "-o shot.png" is a valid flag with a bad value.
-	if err := root.PersistentPreRunE(cmd, cmd.Flags().Args()); err != nil {
+	if err := root.PersistentPreRunE(cmd, words); err != nil {
 		return err
 	}
-	return cmd.ValidateArgs(cmd.Flags().Args())
+	return cmd.ValidateArgs(words)
 }

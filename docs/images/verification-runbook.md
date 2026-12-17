@@ -357,7 +357,7 @@ Each time is one run on this host, except the Linux disk build, whose first try 
 
 These failed in the verified run, so a pass needs them fixed or a different route. Each is an open defect, not part of this check:
 
-- On libvirt, the first `exec` after a Linux disk guest boots can hang with no timeout (4 of 5 boots). The kernel image does not show it.
+- On libvirt, the first `exec` after a Linux disk guest boots hung with no timeout (4 of 5 boots) in a run made before decision 0054, which makes a request the agent never reads fail after one minute. The kernel image does not show it.
 - `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out on both drivers.
 - A Windows guest name over 18 characters cannot start on libvirt (see above).
 - `cp` from the host into a Windows guest over COM1 hangs or arrives short from 64 KB up. `cp` out and 1 KB in pass.

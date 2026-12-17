@@ -52,7 +52,7 @@ Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9
    backroom doctor --config backroom.yaml
    ```
 
-   Exit 0 means the host, the image, and the mounts, ports and provision rules that doctor knows are fine. `up` can still refuse a field such as `display`, which doctor does not check (a known limit). Exit 1 prints which check failed (image missing, backend cannot boot the image, missing `qemu-system`, `swtpm` or firmware).
+   Exit 0 means the host, the image, and the definition's resources, network-mode, display, mounts, ports and provision rules that doctor checks are fine. Exit 1 prints which check failed (image missing, backend cannot boot the image, missing `qemu-system`, `swtpm` or firmware).
 
 ## Steps
 
