@@ -26,7 +26,7 @@ TARGETS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windo
 .PHONY: help test-release-scripts test-codeql-script agent-windows-arm64 agent-windows-amd64 lint vet vuln test cover build build-all docs-lint tidy-check runners-policy e2e-image e2e build-vz test-vz-integration linux-arm64-image e2e-arm64 firecracker-image e2e-firecracker test-vz-linux-integration linux-arm64-disk-image e2e-arm64-disk test-vz-linux-disk-integration codeql codeql-changed vet-changed lint-changed test-changed fmt-changed fmt-check-changed
 
 help: ## List targets
-	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
 
 lint: ## Run golangci-lint (includes staticcheck, gofmt, goimports)
 	golangci-lint run ./...
