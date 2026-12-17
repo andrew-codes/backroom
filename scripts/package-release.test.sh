@@ -45,10 +45,14 @@ else
 	fail=1
 fi
 
-# The commit time is part of the archive: another commit gives another hash,
-# which shows the test could tell runs apart.
+# The commit time is part of the archive: another commit gives another hash. This only
+# tells runs apart when the same commit reproduces itself, so it needs the first check
+# to have passed; archives that change on every run would differ here for the wrong reason.
 SOURCE_DATE_EPOCH=1797621272 sh "$here/package-release.sh" 1.2.3 "$bin" "$work/third" >/dev/null
-if cmp -s "$work/first/checksums.txt" "$work/third/checksums.txt"; then
+if ! cmp -s "$work/first/checksums.txt" "$work/second/checksums.txt"; then
+	echo "FAIL a different commit time cannot be told apart from run-to-run change" >&2
+	fail=1
+elif cmp -s "$work/first/checksums.txt" "$work/third/checksums.txt"; then
 	echo "FAIL a different commit time gave the same checksums" >&2
 	fail=1
 else
