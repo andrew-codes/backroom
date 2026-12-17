@@ -44,7 +44,13 @@ fi
 if [ -z "${BUSYBOX:-}" ]; then
 	[ "$(uname -m)" = x86_64 ] || { echo "set BUSYBOX to a static x86-64 busybox" >&2; exit 1; }
 	fetch_deb busybox-static "$work/bb"
-	BUSYBOX=$(find "$work/bb/x" -name busybox -type f | head -n 1)
+	# By path, because Debian's package also ships an initramfs-tools setting, a
+	# text file named busybox. The guest's /init runs under this binary: without
+	# it the kernel panics. Newer releases keep it in usr/bin, older ones in bin.
+	for f in "$work/bb/x/usr/bin/busybox" "$work/bb/x/bin/busybox"; do
+		if [ "$(od -An -tx1 -N4 "$f" 2>/dev/null | tr -d ' \n')" = 7f454c46 ]; then BUSYBOX=$f; break; fi
+	done
+	[ -n "${BUSYBOX:-}" ] || { echo "busybox-static has no ELF binary at usr/bin/busybox or bin/busybox" >&2; exit 1; }
 fi
 
 # 3. The kernel: the distro's generic kernel, which has the serial driver built
