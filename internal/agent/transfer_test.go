@@ -293,6 +293,88 @@ func TestGetEndingAtAChunkBoundaryLeavesNoStaging(t *testing.T) {
 	noStaging("a get whose stream ends at a chunk boundary")
 }
 
+// dropAtDial makes c's nth connection to the agent end part way through the
+// agent's answer: its reads return io.EOF once keep bytes have come through.
+// That is how a Hyper-V COM pipe ended a get answer that the guest was still
+// writing. Every connection carries one request.
+func dropAtDial(c *Client, n, keep int) {
+	sock := c.Socket
+	dials := 0
+	c.Dial = func(ctx context.Context) (io.ReadWriteCloser, error) {
+		var d net.Dialer
+		conn, err := d.DialContext(ctx, "unix", sock)
+		if err != nil {
+			return nil, err
+		}
+		if dials++; dials != n {
+			return conn, nil
+		}
+		return &droppedConn{Conn: conn, left: keep}, nil
+	}
+}
+
+type droppedConn struct {
+	net.Conn
+	left int
+}
+
+func (d *droppedConn) Read(p []byte) (int, error) {
+	if d.left <= 0 {
+		return 0, io.EOF
+	}
+	if len(p) > d.left {
+		p = p[:d.left]
+	}
+	n, err := d.Conn.Read(p)
+	d.left -= n
+	return n, err
+}
+
+// A cp out of the guest whose connection drops must fail and say the
+// connection was lost (BACK-61). A drop during the first chunk was reported as
+// "empty archive", and one between two files of a folder as a success with
+// only the files before it.
+func TestGetLosingTheConnectionFails(t *testing.T) {
+	work := t.TempDir()
+	file := filepath.Join(work, "big.bin")
+	randomFile(t, file, 2*ChunkSize+12345)
+	// The tar of tree is a header for tree/, then a header and 382 blocks for
+	// a.bin: exactly one chunk, so b.bin's header opens the second chunk.
+	tree := filepath.Join(work, "tree")
+	randomFile(t, filepath.Join(tree, "a.bin"), ChunkSize-2*512)
+	randomFile(t, filepath.Join(tree, "b.bin"), 40000)
+	var packed bytes.Buffer
+	if err := packTar(&packed, tree, ""); err != nil {
+		t.Fatal(err)
+	}
+	second, err := tar.NewReader(bytes.NewReader(packed.Bytes()[ChunkSize:])).Next()
+	if err != nil || second.Name != "tree/b.bin" {
+		t.Fatalf("the second chunk of tree does not open with b.bin's header: %v, %v", second, err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		src  string
+		drop int // the get request whose answer is cut off
+	}{
+		{"during the first chunk", file, 1},
+		{"inside a file", file, 2},
+		{"between two files of a folder", tree, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := serveOn(t)
+			dropAtDial(&c, tc.drop, 4096)
+			err := c.Get(context.Background(), tc.src, filepath.Join(t.TempDir(), "copy"))
+			if err == nil {
+				t.Fatalf("Get succeeded with the connection dropped during get request %d", tc.drop)
+			}
+			if !strings.Contains(err.Error(), "lost the connection to the guest agent") {
+				t.Errorf("Get failed with %q, which does not name the lost connection", err)
+			}
+		})
+	}
+}
+
 func TestPackTarRejectsSpecialFiles(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a unix socket file")
