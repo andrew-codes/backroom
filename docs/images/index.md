@@ -12,7 +12,7 @@ An image is what a VM boots from. It lives in a local image store on each machin
 | Backend | Host | Boots | Build or get it |
 | --- | --- | --- | --- |
 | `vz` | Apple silicon Mac | a macOS guest, or an arm64 Linux bundle with a kernel or a raw disk | [macOS guests](../backends/macos.md), [Disk-backed arm64 Linux](linux-arm64-disk.md) |
-| `qemu` | Linux, or Apple silicon Mac | a bundle with a kernel, or a `qcow2` or `raw` disk: Linux guests, and Windows 11 amd64 or ARM64 | `sh images/minimal/build.sh` (kernel bundle), [amd64 Linux disk](linux-amd64-disk.md), [Windows 11 amd64](windows-amd64.md), [Windows 11 ARM64](windows-arm64.md) |
+| `qemu` | Linux, or macOS | a bundle with a kernel, or a `qcow2` or `raw` disk: Linux guests, and Windows 11 amd64 or ARM64 | `sh images/minimal/build.sh` (kernel bundle), [amd64 Linux disk](linux-amd64-disk.md), [Windows 11 amd64](windows-amd64.md), [Windows 11 ARM64](windows-arm64.md) |
 | `hyperv` | Windows | a `vhdx` disk: Windows 11 amd64 or Linux amd64 (a kernel in the bundle is ignored) | [Windows 11 amd64](windows-amd64.md), [Backends](../backends/index.md#windows-hyper-v) |
 | `libvirt` | Linux or macOS | a kernel bundle, a `qcow2` or `raw` disk of Linux amd64 or arm64, or Windows 11 amd64 (not arm64) | [libvirt](../backends/libvirt.md), [amd64 Linux disk](linux-amd64-disk.md) |
 | `proxmox` | any, with a Proxmox host | a `qcow2` or `raw` disk of amd64: Linux, or Windows 11 amd64 (no kernel-only bundles) | [Proxmox](../backends/proxmox.md) |

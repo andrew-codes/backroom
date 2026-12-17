@@ -66,8 +66,9 @@ func fences(s string) []fence {
 // shellSegments splits one shell line into simple commands, each a list of
 // words. It cuts at unquoted separators (| ; & < >) and stops at a comment.
 // Quotes and backslashes are removed the way a shell would, so a placeholder
-// such as "<hex>" stays one word.
-func shellSegments(line string) [][]string {
+// such as "<hex>" stays one word. In PowerShell a backslash is a path
+// separator, not an escape, so it is kept.
+func shellSegments(line string, powershell bool) [][]string {
 	var segs [][]string
 	var words []string
 	var cur strings.Builder
@@ -100,7 +101,7 @@ func shellSegments(line string) [][]string {
 		case r == '\'' || r == '"':
 			quote = r
 			inWord = true
-		case r == '\\' && i+1 < len(runes):
+		case r == '\\' && i+1 < len(runes) && !powershell:
 			i++
 			cur.WriteRune(runes[i])
 			inWord = true
@@ -139,13 +140,17 @@ func indexRune(runes []rune, r rune) int {
 var envAssign = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // backroomCommands returns each backroom invocation in a shell fence as its
-// argument list, without the program name.
-func backroomCommands(body string) [][]string {
+// argument list, without the program name. A line ends in a continuation
+// backslash in shell and in a backtick in PowerShell.
+func backroomCommands(body string, powershell bool) [][]string {
+	continued := func(line string) bool {
+		return strings.HasSuffix(line, "\\") || (powershell && strings.HasSuffix(line, "`"))
+	}
 	var lines []string
 	var joined string
 	for _, line := range strings.Split(body, "\n") {
-		if strings.HasSuffix(line, "\\") {
-			joined += strings.TrimSuffix(line, "\\") + " "
+		if continued(line) {
+			joined += line[:len(line)-1] + " "
 			continue
 		}
 		lines = append(lines, joined+line)
@@ -157,14 +162,14 @@ func backroomCommands(body string) [][]string {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		for _, seg := range shellSegments(line) {
+		for _, seg := range shellSegments(line, powershell) {
 			for len(seg) > 0 && envAssign.MatchString(seg[0]) {
 				seg = seg[1:]
 			}
 			if len(seg) == 0 {
 				continue
 			}
-			base := filepath.Base(seg[0])
+			base := filepath.Base(strings.ReplaceAll(seg[0], `\`, "/"))
 			if base != "backroom" && base != "backroom.exe" {
 				continue
 			}
@@ -174,23 +179,60 @@ func backroomCommands(body string) [][]string {
 	return out
 }
 
-var shellLangs = map[string]bool{"sh": true, "shell": true, "bash": true, "zsh": true, "console": true}
+var (
+	shellLangs      = map[string]bool{"sh": true, "shell": true, "bash": true, "zsh": true, "console": true}
+	powershellLangs = map[string]bool{"powershell": true, "pwsh": true, "ps1": true, "ps": true}
+)
 
-// TestProjectDocCommandsParse resolves every backroom command in a shell fence
-// against the real command tree and parses its flags, so a wrong command name
-// or flag fails here. Nothing runs.
+// TestProjectDocCommandsParse resolves every backroom command in a shell or
+// PowerShell fence against the real command tree and parses its flags, so a
+// wrong command name or flag fails here. Nothing runs.
 func TestProjectDocCommandsParse(t *testing.T) {
 	for _, f := range projectDocs(t) {
 		for _, block := range fences(read(t, f)) {
-			if !shellLangs[block.lang] {
+			ps := powershellLangs[block.lang]
+			if !ps && !shellLangs[block.lang] {
 				continue
 			}
-			for _, args := range backroomCommands(block.body) {
+			for _, args := range backroomCommands(block.body, ps) {
 				if err := cli.CheckArgs(args); err != nil {
 					t.Errorf("%s:%d: backroom %s does not parse: %v", f, block.line, strings.Join(args, " "), err)
 				}
 			}
 		}
+	}
+}
+
+// TestDocCommandCheckRejectsWrongCommands runs CheckArgs on command lines the
+// docs must never show. A check that accepts one of them passes broken docs.
+func TestDocCommandCheckRejectsWrongCommands(t *testing.T) {
+	wrong := [][]string{
+		// -o is --output, which takes text, toon or json; a file name is not one.
+		{"screenshot", "demo", "-o", "shot.png"},
+		{"up", "--no-such-flag"},
+	}
+	for _, args := range wrong {
+		if err := cli.CheckArgs(args); err == nil {
+			t.Errorf("backroom %s was accepted; the docs check must reject it", strings.Join(args, " "))
+		}
+	}
+}
+
+// TestBackroomCommandsReadsPowerShell checks the PowerShell reader on the
+// shapes the docs use: a backtick continuation, a .\ path to the binary and a
+// quoted value with spaces.
+func TestBackroomCommandsReadsPowerShell(t *testing.T) {
+	body := "$env:BACKROOM_HOME = \"C:\\backroom home\"\n" +
+		".\\backroom.exe up `\n" +
+		"  --name dev\n" +
+		"backroom.exe exec dev -- \"echo hi\"\n"
+	got := backroomCommands(body, true)
+	want := [][]string{
+		{"up", "--name", "dev"},
+		{"exec", "dev", "--", "echo hi"},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("PowerShell commands = %v, want %v", got, want)
 	}
 }
 

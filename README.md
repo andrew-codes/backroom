@@ -43,15 +43,13 @@ For a step-by-step setup on an Apple silicon Mac, including the Linux, macOS and
 
 ## Quick start
 
-From a clone of this repository, build the binary and check the example definition:
+After installing, check that the binary runs:
 
 ```sh
-make build
-bin/backroom config validate examples/backroom.yaml
-bin/backroom --output toon version
+backroom --output toon version
 ```
 
-To boot your first VM, follow [Getting started](docs/getting-started/index.md).
+To boot your first VM, follow [Getting started](docs/getting-started/index.md). To check the example definition, validate it from a clone of this repository with `backroom config validate examples/backroom.yaml`.
 
 ## License
 

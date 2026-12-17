@@ -27,7 +27,7 @@ If you changed Go code, also run `make codeql` to see CodeQL results before CI d
 
 ## Pull requests
 
-Open pull requests against `main`. CI runs lint as Linux, macOS and Windows, static analysis, tests on Linux, macOS and Windows, the Linux end-to-end VM test, Markdown lint and cross-compilation. CodeQL for Go runs as its own workflow on pull requests, pushes to `main` and weekly. Coverage is reported to Codecov. Two more workflows run only when matching paths change: `hyperv` boots a real Hyper-V guest, and `runners` checks the self-hosted runner policy. Commits must be signed and review threads resolved before merge.
+Open pull requests against `main`. The ruleset on `main` requires signed commits and resolved review threads, so sign your commits and resolve every thread before you ask for a merge. CI runs lint as Linux, macOS and Windows, static analysis, tests on Linux, macOS and Windows, the Linux end-to-end VM test, Markdown lint and cross-compilation. CodeQL for Go runs as its own workflow on pull requests, pushes to `main` and weekly. Coverage is reported to Codecov. Two more workflows run only when matching paths change: `hyperv` boots a real Hyper-V guest, and `runners` checks the self-hosted runner policy. Commits must be signed and review threads resolved before merge.
 
 ## Releases
 
@@ -40,7 +40,7 @@ Human docs live in this `docs/` tree. See the [docs layout note](../README.md) f
 ## Maintainers: one-time setup
 
 - Add a `CODECOV_TOKEN` repository secret and enable the repository in Codecov. Until then the coverage upload is skipped without failing CI.
-- Recommended required status checks on `main`: `lint`, `static analysis`, `test (ubuntu-latest)`, `test (macos-latest)`, `test (windows-latest)`, `markdown lint`, `cross-compile` and `analyze (go)` and `e2e (linux qemu)`. The list is a recommendation; the ruleset on `main` itself requires signed commits and resolved review threads.
+- Recommended required status checks on `main`: `lint`, `static analysis`, `test (ubuntu-latest)`, `test (macos-latest)`, `test (windows-latest)`, `markdown lint`, `cross-compile` and `analyze (go)` and `e2e (linux qemu)`. The list is a recommendation: until these checks are added to the ruleset on `main`, it does not enforce them. The ruleset itself requires signed commits and resolved review threads.
 
 ## License
 

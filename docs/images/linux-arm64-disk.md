@@ -53,6 +53,6 @@ Use `backroom input move` before `backroom input click` when you drive a program
 ## Limits
 
 - arm64 only. The amd64 disk image (linux-amd64-disk.md) has no desktop.
-- The display is 1280 by 800 under `vz`. There is no window manager, so windows have no title bars and cannot be moved with the pointer.
+- The display is 1280 by 800 under `vz` by default; `display.width` and `display.height` set another size. There is no window manager, so windows have no title bars and cannot be moved with the pointer.
 - `snapshot create --stop` powers the guest off without a clean shutdown, like pulling the plug. `sync` first when what you wrote must reach the disk.
 - The root account has an empty password and `builder` can `sudo` without one. The image is for throwaway guests on your own machine, not for a network.

@@ -33,7 +33,7 @@
 #
 # Everything it creates is deleted at the end, and when it is interrupted or a
 # step fails. The guests carry the owner label ver-<pid>, so
-# `backroom reap --dry-run --owner ver-<pid>` lists anything a killed run left.
+# `backroom reap --dry-run --owner ver-<pid> --all` lists anything a killed run left.
 # With -B it imports the bundle into a throwaway BACKROOM_HOME, so your own images
 # are not touched. With -i it uses your own image store, where the image must
 # already be; it still deletes only the guests and files this run made. Exit 0:

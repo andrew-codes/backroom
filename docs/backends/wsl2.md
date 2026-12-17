@@ -41,7 +41,6 @@ Not supported, each with the error code `not_supported` (exit code 1, never exit
 | `network.mode: none` | every WSL 2 distro shares one virtual machine and one network, so a guest cannot be cut off from it |
 | `ports` with `protocol: udp` | the host side is TCP only |
 | `pause --save`, `down --keep` | a WSL 2 distro has no memory snapshot; use `down` |
-| `display` | not supported: a WSL 2 distro has no display |
 
 `pause` and `resume` are not implemented and exit 2 with `not_implemented`.
 
