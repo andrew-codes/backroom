@@ -488,6 +488,40 @@ func TestHyperVLifecycle(t *testing.T) {
 	}
 }
 
+// The error of a guest that never answers names the wait it was given, so a
+// short deadline on the context shows the default without waiting it out.
+func TestHyperVStartWaitsLongerForAWindowsGuest(t *testing.T) {
+	t.Setenv(EnvBootTimeout, "")
+	for name, tc := range map[string]struct {
+		manifest, want string
+	}{
+		"windows": {`{"schema":1,"arch":"amd64","os":"windows","disk":"base.vhdx","disk_format":"vhdx"}`, "not ready after 10m0s"},
+		"linux":   {vhdxManifest, "not ready after 2m0s"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, _ := newTestHyperV(t, deadDial)
+			spec := hvSpec(t, "web")
+			spec.ImagePath = vhdxImage(t, tc.manifest)
+			hvCreate(t, b, spec)
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			if err := b.Start(ctx, "web"); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	t.Run("override", func(t *testing.T) {
+		t.Setenv(EnvBootTimeout, "300ms")
+		b, _ := newTestHyperV(t, deadDial)
+		spec := hvSpec(t, "web")
+		spec.ImagePath = vhdxImage(t, `{"schema":1,"arch":"amd64","os":"windows","disk":"base.vhdx","disk_format":"vhdx"}`)
+		hvCreate(t, b, spec)
+		if err := b.Start(context.Background(), "web"); err == nil || !strings.Contains(err.Error(), "not ready after 300ms") {
+			t.Errorf("err = %v", err)
+		}
+	})
+}
+
 func TestHyperVStartFailures(t *testing.T) {
 	ctx := context.Background()
 	t.Run("unknown", func(t *testing.T) {
