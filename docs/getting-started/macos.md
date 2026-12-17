@@ -7,7 +7,7 @@ order: 2
 
 This guide takes you from a new Apple silicon Mac to running guests, and back to a clean machine. It covers the macOS and Linux guests that the Apple Virtualization backend (`vz`) runs, and the Windows 11 ARM guest that the QEMU backend runs. Intel Macs are not covered.
 
-> **Steps nobody has followed on a new Mac yet.** Steps 5 to 8 have not been followed on any Mac. Steps 1 to 4 have not yet been followed on a new Mac either: they are being checked on a GitHub-hosted Apple silicon Mac, which is not a new Mac. GitHub's hosted Macs cannot start a guest, so the guest steps need a person on a real Mac. If a step fails for you, the [troubleshooting](#troubleshooting) section and the [macOS backend page](../backends/macos.md) describe what backroom expects.
+> **Steps nobody has followed on a new Mac yet.** Steps 1 to 4 ran only on a GitHub-hosted Apple silicon Mac, which is not a new Mac. Steps 5 to 8 have not been followed on any Mac: GitHub's hosted Macs cannot start a guest, so those steps need a person on a real Mac. If a step fails for you, the [troubleshooting](#troubleshooting) section and the [macOS backend page](../backends/macos.md) describe what backroom expects.
 
 You need:
 
@@ -45,7 +45,7 @@ backroom doctor
 
 `doctor` only reads the Mac and changes nothing. Look for these lines:
 
-- `vz` is ready. This is the default backend on a Mac. If it is not ready, the line gives the fix, usually `make build` in the clone, which signs `backroom-vzhost` with the virtualization entitlement.
+- `vz` is ready. This is the default backend on a Mac. If it is not ready, run `brew reinstall backroom`, which installs the signed `backroom-vzhost` that the Homebrew `backroom` looks for. Only in the clone's own build, `make build` signs `bin/backroom-vzhost` with the virtualization entitlement.
 - `qemu` is not ready yet. It needs `qemu-system-aarch64`, which step 6 installs for the Windows guest. Leave it for now.
 - `utm` is optional. You can ignore it.
 
@@ -187,6 +187,12 @@ Once `qemu-system-aarch64` is installed, `backroom doctor` reports `qemu` as rea
 
 Run these from `~/backroom-guests`. A guest runs headless: it never takes focus or moves the pointer on your Mac. The first start of each guest uses `-c` with its definition file. Later starts use the guest's name, such as `backroom up lx1`.
 
+The macOS and Windows definitions share a sample folder, `guest-sample`, next to them. Create it, with one small file in it, so the mounts have something to show:
+
+```sh
+mkdir -p ~/backroom-guests/guest-sample && echo hello > ~/backroom-guests/guest-sample/hello.txt
+```
+
 ### A Linux guest
 
 ```sh
@@ -211,12 +217,6 @@ mounts:
   - source: ./guest-sample
     target: /work
     readonly: true
-```
-
-Create the folder the mount shares, with one small file in it, so the share has something to show:
-
-```sh
-mkdir -p ~/backroom-guests/guest-sample && echo hello > ~/backroom-guests/guest-sample/hello.txt
 ```
 
 Start the guest, then try each part. The first start boots the image headless and waits for the agent. `exec` prints the guest's `sw_vers` output, and the `ls` lists the share. `input type` sends one key press per character, and `input click` moves the pointer and clicks:
@@ -305,7 +305,7 @@ What takes the space:
 | --- | --- | --- |
 | macOS restore image download | `vz/ipsw/` | about 25 GB, kept as a cache |
 | macOS base image | `vz/images/macos/latest/` | a sparse disk of up to 64 GiB; the space used is what macOS writes |
-| Each macOS guest | `vz/vms/<name>/` | a copy-on-write clone; it grows only as the guest writes |
+| Each macOS or Linux guest on `vz` | `vz/vms/<name>/` | a copy-on-write clone; it grows only as the guest writes |
 | Each Linux or Windows guest on `qemu` | `vms/<name>/` | the guest's disk; a copy-on-write layer over the image |
 | Snapshots of a `qemu` guest | `layers/` | a copy-on-write layer for each snapshot |
 | Windows 11 ARM image | `images/` (the imported bundle) and the bundle file in `~/backroom-guests` | the size of the disk the build wrote |
@@ -328,14 +328,15 @@ Stop and delete every guest first (`backroom ls`, then `backroom down` for each)
 - **The macOS restore image and base image** are under `vz/ipsw/` and `vz/images/macos/`. The restore image cache is safe to delete: `backroom image pull` downloads it again.
 - **Files this guide made in your folders.** `~/backroom-guests`, which holds the definition files, the sample folder and the Windows bundle, and `~/backroom-src`, the clone with its `bin/` and the Windows build output. Delete them once you no longer need them.
 - **Downloads.** The two ISOs in `~/isos`, and the folder itself. Delete them only if nothing else uses them.
-- **Go's module cache.** `make build` in the clone downloads Go modules into `~/go/pkg/mod`. `go clean -modcache` removes them. Run it only if you do not use Go for anything else.
+- **Go's caches.** `make build` in the clone downloads Go modules into `~/go/pkg/mod` and fills Go's build cache. Run `go clean -cache` and `go clean -modcache` to remove them, both before you uninstall Go below. Run `go clean -modcache` only if you do not use Go for anything else.
+- **Packer's plugins.** `packer init` in the Windows build installs its plugins under `~/.config/packer`. Delete that folder once you no longer build Windows images.
 - **Homebrew packages this guide installed.** `brew uninstall backroom` and `brew untap andrew-codes/tap` remove backroom. `brew uninstall go xz qemu swtpm` and `brew uninstall hashicorp/tap/packer` remove the build tools, and `brew untap hashicorp/tap` removes its tap. Some of these may be used by other software on your Mac. Check with `brew uses --installed <formula>` before you remove one.
 - **What stays.** Homebrew and the Xcode command line tools are prerequisites this guide starts from, so it does not remove them.
 
 ## Troubleshooting
 
-- **`backroom-vzhost not found`.** Run `make build` in the clone and keep the binary next to `backroom`, or set `BACKROOM_VZHOST`.
-- **`The process doesn't have the com.apple.security.virtualization entitlement`.** The helper lost its signature. Run `make build-vz` in the clone.
+- **`backroom-vzhost not found`.** Run `brew reinstall backroom`. If you run the clone's own build, run `make build` in the clone and keep the binary next to `backroom`, or set `BACKROOM_VZHOST`.
+- **`The process doesn't have the com.apple.security.virtualization entitlement`.** The helper lost its signature. Run `brew reinstall backroom`. If you run the clone's own build, run `make build-vz` in the clone.
 - **`guest agent did not answer`.** The image has no agent. For macOS, run step 5's `prepare-image.sh` again and do the agent install in the guest.
 - **`not_found` on `up`.** The image was never imported under the name the file uses. Check `backroom image ls`.
 - **A black screenshot.** The guest is still booting, or its display went to sleep. Send a key or move the pointer with `backroom input` to wake it, then take the screenshot again. Waiting alone may not help.
