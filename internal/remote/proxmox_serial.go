@@ -147,9 +147,9 @@ const tokenConsoleReason = "this Proxmox VE node's termproxy rejected the API to
 	"Only a node whose pve-xtermjs has the /access/vncticket endpoint (pve-xtermjs of November 2025 or later) lets an API token open a guest's serial console, and the serial console is the only way backroom reaches the guest agent. " +
 	"Update the node's pve-xtermjs and pve-manager packages; there is no setting in backroom that works around it, and backroom never takes a password or ticket login"
 
-// errTokenConsole is returned before a guest is made on a node whose termproxy
+// ErrTokenConsole is returned before a guest is made on a node whose termproxy
 // cannot serve an API token.
-var errTokenConsole = errors.New(tokenConsoleReason)
+var ErrTokenConsole = errors.New(tokenConsoleReason)
 
 // checkTokenConsole asks whether the node knows the /access/vncticket endpoint
 // that termproxy needs to accept an API token. It sends an empty form, which a
@@ -160,7 +160,7 @@ func (c *Proxmox) checkTokenConsole(ctx context.Context) error {
 	_, err := c.raw(ctx, http.MethodPost, "/access/vncticket", url.Values{"probe": {"1"}})
 	var ae *apiError
 	if errors.As(err, &ae) && (ae.Status == http.StatusNotImplemented || strings.Contains(ae.Msg, "not implemented")) {
-		return fmt.Errorf("node %q: %w", c.node, errTokenConsole)
+		return fmt.Errorf("node %q: %w", c.node, ErrTokenConsole)
 	}
 	return nil
 }

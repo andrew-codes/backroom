@@ -359,4 +359,3 @@ These failed in the verified run, so a pass needs them fixed or a different rout
 - `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out on both drivers. The docs give about 100 KB/s.
 - A Windows guest name over 18 characters cannot start on libvirt (see above).
 - `cp` from the host into a Windows guest over COM1 hangs or arrives short from 64 KB up. `cp` out and 1 KB in pass.
-- `doctor --config` reports that a Windows amd64 definition on the qemu driver can run, but `up` refuses it with `not_supported`, by design.

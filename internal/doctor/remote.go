@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -186,31 +187,28 @@ func kernelBootCheck(kind string) Check {
 	return optional(missing("kernel-boot", "a kernel-only bundle (images/minimal) cannot run on proxmox: "+remote.ProxmoxKernelBootReason, "build a disk image: make linux-amd64-disk-image, then backroom image import"), "kernel-only images")
 }
 
+// answers reports whether the hypervisor was reached and took the credentials.
+func (p RemoteProbe) answers() bool {
+	return p.Configured && p.Err == nil && p.CheckErr == nil
+}
+
 // remoteGuestCheck asks the hypervisor whether it can run the image's guest.
 // It runs only when the control plane answered, since the probe would fail
 // for the same reason.
 func remoteGuestCheck(ctx context.Context, h Host, kind string, probe RemoteProbe, guestOS, arch string) []Check {
-	if !probe.Configured || probe.Err != nil || probe.CheckErr != nil {
+	if !probe.answers() {
 		return nil
 	}
-	if guestOS == "linux" && arch == "amd64" {
-		return nil
-	}
-	label := guestOS + "/" + arch
 	if err := h.RemoteGuest(ctx, kind, guestOS, arch); err != nil {
-		return []Check{missing("guest-support", err.Error(), guestHint(kind, guestOS))}
+		return []Check{missing("guest-support", err.Error(), guestHint(kind, guestOS, err))}
 	}
-	return []Check{ok("guest-support", kind+" can run "+label+" guests (firmware"+tpmNote(guestOS)+" and machine type present)")}
+	return []Check{ok("guest-support", fmt.Sprintf("the %s host can run %s/%s guests", kind, guestOS, arch))}
 }
 
-func tpmNote(guestOS string) string {
-	if guestOS == "windows" {
-		return ", TPM"
+func guestHint(kind, guestOS string, err error) string {
+	if errors.Is(err, remote.ErrTokenConsole) {
+		return "update the node's packages: apt update && apt install pve-xtermjs pve-manager"
 	}
-	return ""
-}
-
-func guestHint(kind, guestOS string) string {
 	if kind == config.BackendLibvirt {
 		return "on the libvirt host install qemu-system for the guest architecture, UEFI firmware (edk2-ovmf, edk2-aarch64) and, for Windows, swtpm and swtpm-tools"
 	}

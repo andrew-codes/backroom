@@ -100,24 +100,40 @@ func pushCmd(d Deps, opts *options) *cobra.Command {
 // from a clean machine: the digest is verified before the VM first boots and
 // an image already in the store is never downloaded again.
 func ensureImage(ctx context.Context, d Deps, store image.Store, ref config.ImageRef) (string, error) {
-	path, err := store.Resolve(ref)
-	if err == nil || !errors.Is(err, image.ErrNotFound) || !registry.LooksLikeRegistryRef(ref.Name) {
+	path, ref, err := findImage(store, ref)
+	if err != nil || path != "" {
 		return path, err
 	}
-	stored, err := registry.RepoName(ref.Name)
-	if err != nil {
-		return "", err
-	}
-	ref.Name = stored
-	if path, err := store.Resolve(ref); err == nil {
-		return path, nil
-	}
-	target := ref.Name + ":" + ref.Tag
-	if ref.Digest != "" {
-		target = ref.Name + "@" + ref.Digest
-	}
-	if _, err := d.Registry(registryOptions(d, false, 0)).Pull(ctx, store, target); err != nil {
-		return "", fmt.Errorf("%w (if %s is a local image rather than a registry, run backroom image import)", err, ref.Name)
+	if _, err := d.Registry(registryOptions(d, false, 0)).Pull(ctx, store, pullTarget(ref)); err != nil {
+		return "", registryErr(ref, err)
 	}
 	return store.Resolve(ref)
+}
+
+// findImage looks for ref in the local store. With no path and no error the
+// image is not there and its name starts with a registry host: it is the one
+// pullTarget(stored) names, and the store files it under stored.
+func findImage(store image.Store, ref config.ImageRef) (path string, stored config.ImageRef, err error) {
+	path, err = store.Resolve(ref)
+	if err == nil || !errors.Is(err, image.ErrNotFound) || !registry.LooksLikeRegistryRef(ref.Name) {
+		return path, ref, err
+	}
+	if ref.Name, err = registry.RepoName(ref.Name); err != nil {
+		return "", ref, err
+	}
+	if path, err = store.Resolve(ref); err != nil {
+		return "", ref, nil
+	}
+	return path, ref, nil
+}
+
+func pullTarget(ref config.ImageRef) string {
+	if ref.Digest != "" {
+		return ref.Name + "@" + ref.Digest
+	}
+	return ref.Name + ":" + ref.Tag
+}
+
+func registryErr(ref config.ImageRef, err error) error {
+	return fmt.Errorf("%w (if %s is a local image rather than a registry, run backroom image import)", err, ref.Name)
 }

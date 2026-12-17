@@ -2,7 +2,9 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -10,6 +12,8 @@ import (
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/qemu"
+	"github.com/andrew-codes/backroom/internal/remote"
+	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
 // Kinds of image ImageInfo can describe.
@@ -28,9 +32,17 @@ type ImageInfo struct {
 	Kind string
 	// Manifest is the bundle's manifest; nil unless Kind is ImageBundle.
 	Manifest *image.Manifest
-	// AgentReady says the macOS base image carries the guest agent; set only
-	// when Kind is ImageMacOS.
-	AgentReady bool
+	// MacOS is the macOS base image's metadata; set only when Kind is
+	// ImageMacOS.
+	MacOS vzstore.Image
+	// Dir is the bundle's directory on this host; empty when the bundle is not
+	// in the local store.
+	Dir string
+	// Registry is the reference `up` pulls the bundle by when it is not in the
+	// local store; empty otherwise. DiskFileBytes is the size of the disk file
+	// in that registry, which for a raw disk is also the size the guest sees.
+	Registry      string
+	DiskFileBytes uint64
 	// Err says why the image could not be used; set when Kind is empty.
 	Err error
 }
@@ -66,7 +78,9 @@ func backendsOf(osName string) []string {
 // report holds that one backend; Ready says whether the definition can run
 // here. Optional extras of the host-wide report (packer, Rosetta, the other
 // qemu architecture) are left out, and a part the image needs, such as swtpm
-// for a Windows guest, is required.
+// for a Windows guest, is required. Scripts run `up` on this answer, so it must
+// not be yes for a definition `up` refuses; what it leaves out is listed in
+// agent-docs/decisions/0055-doctor-asks-what-up-asks.md.
 func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Report {
 	r := Report{OS: h.OS(), Arch: h.Arch()}
 	offered := backendsOf(h.OS())
@@ -96,6 +110,8 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 		r.Backends = []Backend{finish(name, from == "default", checks)}
 		return r
 	}
+	// A remote backend that does not answer fails every later question too.
+	answers := true
 	switch name {
 	case config.BackendQEMU:
 		checks = checkQEMUFor(ctx, h, img.Manifest)
@@ -112,12 +128,12 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 	case config.BackendWSL2:
 		checks = checkWSL2(ctx, h)
 	case config.BackendVirtualBox:
-		checks = append(checkVirtualBox(ctx, h, img.Manifest), desktopConfigChecks(name, c)...)
+		checks = checkVirtualBox(ctx, h, img.Manifest)
 	case config.BackendVMware:
-		checks = append(checkVMware(h, img.Manifest), desktopConfigChecks(name, c)...)
+		checks = checkVMware(h, img.Manifest)
 	case config.BackendProxmox, config.BackendLibvirt:
 		probe := h.Remote(ctx, name)
-		checks = checkRemote(h, name, probe)
+		checks, answers = checkRemote(h, name, probe), probe.answers()
 		if img.Manifest != nil {
 			checks = append(checks, remoteGuestCheck(ctx, h, name, probe, img.Manifest.GuestOS(), img.Manifest.Arch)...)
 		}
@@ -126,51 +142,142 @@ func RunConfig(ctx context.Context, h Host, c config.Config, img ImageInfo) Repo
 		// The image is an OCI reference the container tool pulls on first use,
 		// so there is no store to look in.
 		checks = append(checks, ok("image", ref+" is pulled by the container tool on first use"))
-		if c.Network.EffectiveMode() == config.NetworkNone {
-			checks = append(checks, missing("network-mode", "network.mode none is not supported by the container backend", "use mode nat, or the vz or qemu backend"))
-		}
 	} else {
 		checks = append(checks, imageChecks(h, name, c.Image, ref, img)...)
 	}
-	checks = append(checks, definitionChecks(name, c, img)...)
+	checks = append(checks, definitionChecks(ctx, h, name, c, img)...)
+	checks = append(checks, statePathCheck(h, name, c.Name)...)
+	if answers {
+		checks = append(checks, upChecks(ctx, h, c, img)...)
+	}
 	b := finish(name, len(offered) > 0 && name == offered[0], checks)
 	r.Backends = []Backend{b}
 	r.Ready = b.Ready
 	return r
 }
 
-// definitionChecks judges the rest of the definition (mounts, ports and
-// provision) the way the selected driver will at create. The verdicts come
-// from backend.CheckDefinition, the function each driver's Create calls, so
-// doctor cannot drift from what `up` refuses. Without a readable image there
-// is no guest to judge against, and the image check has already failed.
-func definitionChecks(driver string, c config.Config, img ImageInfo) []Check {
-	var g backend.Guest
+// guestOf is the guest the driver would boot, or false when no image it can
+// boot was read: the image checks have failed then, and there is nothing to
+// judge the definition against.
+func guestOf(driver string, img ImageInfo) (backend.Guest, bool) {
 	switch {
+	case driver == config.BackendContainer:
+		return backend.ContainerGuest(), true
 	case img.Kind == ImageMacOS && driver == config.BackendVZ:
-		g = backend.Guest{OS: backend.GuestMacOS, AgentReady: img.AgentReady}
+		return backend.MacOSGuest(img.MacOS), true
 	case img.Manifest != nil:
-		g = backend.Guest{OS: img.Manifest.GuestOS(), AgentReady: true}
-	default:
+		return backend.BundleGuest(img.Manifest), true
+	}
+	return backend.Guest{}, false
+}
+
+// definitionChecks judges the rest of the definition (resources, network,
+// display, mounts, ports and provision) the way the selected driver will at
+// create. The verdicts come from backend.CheckDefinition, the function each
+// driver's Create calls, so doctor cannot drift from what `up` refuses.
+func definitionChecks(ctx context.Context, h Host, driver string, c config.Config, img ImageInfo) []Check {
+	g, known := guestOf(driver, img)
+	if !known {
 		return nil
 	}
-	counts := map[string]int{
-		backend.FieldMounts:    len(c.Mounts),
-		backend.FieldPorts:     len(c.Ports),
-		backend.FieldProvision: len(c.Provision),
+	var sizeErr error
+	diskUnknown := driver == config.BackendHyperV && img.Registry != "" && g.DiskFormat == "vhdx"
+	if needsDiskSize(driver) && bundleProblem(h, driver, img.Manifest) == "" {
+		g.DiskBytes, sizeErr = diskBytes(ctx, h, img)
 	}
 	var out []Check
 	for _, d := range backend.CheckDefinition(driver, g, c) {
 		switch {
 		case d.Err != nil:
 			out = append(out, missing(d.Field, d.Err.Error(), d.Hint))
-		case counts[d.Field] == 0:
-			out = append(out, ok(d.Field, "the definition has no "+d.Field))
+		case d.Field == backend.FieldResources && sizeErr != nil:
+			out = append(out, missing(d.Field, "cannot read the size of the image's disk: "+sizeErr.Error(), "import or pull the image again"))
 		default:
-			out = append(out, ok(d.Field, fmt.Sprintf("the %s backend accepts the %s (%d)", driver, d.Field, counts[d.Field])))
+			out = append(out, ok(d.Field, accepted(driver, d.Field, c, diskUnknown)))
 		}
 	}
 	return out
+}
+
+// needsDiskSize says whether the driver's answer on resources.disk depends on
+// the size of the image's disk.
+func needsDiskSize(driver string) bool {
+	return driver == config.BackendHyperV || driver == config.BackendUTM
+}
+
+// diskBytes is the size the guest sees of the bundle's disk. It is 0 for a disk
+// that is still in a registry and whose format keeps the size inside the file:
+// reading that would mean downloading the disk. Only Hyper-V's vhdx rule needs
+// it there, since UTM grows any qcow2.
+func diskBytes(ctx context.Context, h Host, img ImageInfo) (uint64, error) {
+	switch {
+	case img.Dir != "":
+		return h.DiskSize(ctx, filepath.Join(img.Dir, img.Manifest.Disk), img.Manifest.DiskFormat)
+	case img.Manifest.DiskFormat == "raw":
+		return img.DiskFileBytes, nil
+	}
+	return 0, nil
+}
+
+// accepted says what the driver takes in one field of the definition.
+func accepted(driver, field string, c config.Config, diskUnknown bool) string {
+	list := func(n int) string {
+		if n == 0 {
+			return "the definition has no " + field
+		}
+		return fmt.Sprintf("the %s backend accepts the %s (%d)", driver, field, n)
+	}
+	switch field {
+	case backend.FieldResources:
+		s := fmt.Sprintf("the %s backend accepts %d CPU(s), %s of memory and a %s disk", driver, c.Resources.CPUs, c.Resources.Memory, c.Resources.Disk)
+		if diskUnknown {
+			s += "; the image's own disk size is known only once `up` has pulled it"
+		}
+		return s
+	case backend.FieldNetwork:
+		return fmt.Sprintf("the %s backend accepts network mode %s", driver, c.Network.EffectiveMode())
+	case backend.FieldDisplay:
+		if c.Display == (config.Display{}) {
+			return "the definition has no display settings"
+		}
+		return "the " + driver + " backend accepts the display settings"
+	case backend.FieldMounts:
+		return list(len(c.Mounts))
+	case backend.FieldPorts:
+		return list(len(c.Ports))
+	}
+	return list(len(c.Provision))
+}
+
+// statePathCheck says whether the VM's unix socket fits the host's limit. Only
+// some drivers have one.
+func statePathCheck(h Host, driver, vm string) []Check {
+	home, err := h.Home()
+	if err != nil {
+		return []Check{missing("state-path", err.Error(), "set BACKROOM_HOME to a directory you own")}
+	}
+	path, err := backend.CheckStatePath(driver, h.OS(), home, vm)
+	switch {
+	case err != nil:
+		return []Check{missing("state-path", err.Error(), "export BACKROOM_HOME=<a shorter directory>, or shorten name in backroom.yaml")}
+	case path == "":
+		return nil
+	}
+	return []Check{ok("state-path", path+" fits a unix socket path")}
+}
+
+// upChecks asks the backends what `up` asks them before it creates the VM.
+func upChecks(ctx context.Context, h Host, c config.Config, img ImageInfo) []Check {
+	err := h.AskBackends(ctx, c, img.Dir)
+	switch {
+	case errors.Is(err, vzstore.ErrGuestLimit):
+		return []Check{missing("up-preflight", err.Error(), "backroom down <name>, for one of the macOS VMs that run now")}
+	case err != nil:
+		return []Check{missing("up-preflight", err.Error(),
+			"`up` first asks every backend with settings whether it has this VM: fix the one the detail names, or unset its settings ("+
+				"BACKROOM_PROXMOX_*, BACKROOM_LIBVIRT_*, "+remote.EnvCredentials+")")}
+	}
+	return []Check{ok("up-preflight", "every backend `up` asks about this VM answered")}
 }
 
 func orLatest(tag string) string {
@@ -230,8 +337,12 @@ func qemuNeedsTPM(h Host, m *image.Manifest) bool {
 	if m.TPM != nil && !*m.TPM {
 		return false
 	}
-	return h.OS() != "darwin" || h.Arch() != m.Arch
+	return !qemuUsesHVF(h, m)
 }
+
+// qemuUsesHVF says whether the qemu driver runs the guest under hvf, as it does
+// a guest of a Mac's own architecture.
+func qemuUsesHVF(h Host, m *image.Manifest) bool { return h.OS() == "darwin" && h.Arch() == m.Arch }
 
 // imageChecks says whether the image exists and whether the selected backend
 // can boot it.
@@ -248,10 +359,18 @@ func imageChecks(h Host, backend string, ref config.ImageRef, label string, img 
 		if img.Err != nil {
 			detail = img.Err.Error()
 		}
-		return []Check{missing("image", detail, importHint(backend, ref))}
+		hint := importHint(backend, ref)
+		if img.Registry != "" {
+			hint = "check the reference and the registry's credentials, then try: backroom image pull " + img.Registry
+		}
+		return []Check{missing("image", detail, hint)}
 	}
 	m := img.Manifest
-	c := []Check{ok("image", fmt.Sprintf("%s is a %s/%s bundle", label, m.GuestOS(), m.Arch))}
+	detail := fmt.Sprintf("%s is a %s/%s bundle", label, m.GuestOS(), m.Arch)
+	if img.Registry != "" {
+		detail += "; it is not on this host yet, `up` pulls it from " + img.Registry
+	}
+	c := []Check{ok("image", detail)}
 	if p := bundleProblem(h, backend, m); p != "" {
 		c = append(c, missing("image-backend", p, bundleHint(backend, m)))
 	} else {
@@ -312,6 +431,9 @@ func bundleProblem(h Host, backend string, m *image.Manifest) string {
 		if m.DiskFormat == image.DiskRootFS {
 			return "this image is a root file system archive, which only the wsl2 backend runs"
 		}
+		if m.TPM != nil && *m.TPM && qemuUsesHVF(h, m) {
+			return "the image asks for a TPM (tpm: true), which QEMU cannot attach to a guest of this Mac's own architecture"
+		}
 	case config.BackendWSL2:
 		switch {
 		case m.GuestOS() != image.OSLinux:
@@ -361,6 +483,9 @@ func bundleHint(backend string, m *image.Manifest) string {
 			return "use an amd64 bundle (Linux or Windows) with a qcow2 or raw disk: make linux-amd64-disk-image builds a Linux one; a kernel-only bundle cannot run on proxmox"
 		}
 		return "use an amd64 bundle (Linux or Windows) or an arm64 Linux one with a qcow2 or raw disk, or a kernel and initramfs"
+	}
+	if m.TPM != nil && *m.TPM && (m.DiskFormat == "qcow2" || m.DiskFormat == "raw") {
+		return "remove tpm from the image's manifest.json, rebuild the bundle and import it again"
 	}
 	return "use a bundle with disk_format qcow2 or raw, or set backend: hyperv or wsl2 on a Windows host"
 }

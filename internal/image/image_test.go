@@ -351,16 +351,18 @@ func TestCommitTagAndHas(t *testing.T) {
 	}
 }
 
+func anyFile(string) bool { return true }
+
 func TestManifestTPMOnlyForWindows(t *testing.T) {
 	no := false
 	for arch, wantOK := range map[string]bool{"amd64": true, "arm64": true} {
 		m := &Manifest{Schema: 1, Arch: arch, OS: OSWindows, Disk: "d", DiskFormat: "qcow2", TPM: &no}
-		if err := m.validate(t.TempDir()); wantOK && err != nil && strings.Contains(err.Error(), "tpm") {
+		if err := m.validate(anyFile); wantOK && err != nil && strings.Contains(err.Error(), "tpm") {
 			t.Errorf("%s Windows tpm err = %v", arch, err)
 		}
 	}
 	linux := &Manifest{Schema: 1, Arch: "amd64", Disk: "d", DiskFormat: "qcow2", TPM: &no}
-	if err := linux.validate(t.TempDir()); err == nil || !strings.Contains(err.Error(), "tpm") {
+	if err := linux.validate(anyFile); err == nil || !strings.Contains(err.Error(), "tpm") {
 		t.Errorf("Linux tpm err = %v", err)
 	}
 }

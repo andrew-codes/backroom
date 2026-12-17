@@ -21,9 +21,12 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
@@ -615,5 +618,115 @@ func TestPort5000HintOnForbidden(t *testing.T) {
 	}
 	if got := port5000Hint(errors.New("boom"), "localhost:5000"); strings.Contains(got.Error(), "5000") {
 		t.Errorf("non-transport error got a hint: %v", got)
+	}
+}
+
+// Inspect answers what is in an image from its manifest alone: a Windows disk
+// is 20 GB, and doctor asks this of every definition.
+func TestInspectReadsOnlyTheManifest(t *testing.T) {
+	reg := newFakeRegistry(t)
+	dir, disk := writeBundle(t, "linux", 5000)
+	ref := reg.host() + "/team/img:1.0"
+	// Chunks smaller than the manifest, so it is read in pieces.
+	digest, err := New(Options{ChunkSize: 32}).Push(context.Background(), dir, ref, PushOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(dir, image.ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := image.LoadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []string{ref, reg.host() + "/team/img@" + digest} {
+		before := reg.gets()
+		got, err := New(Options{}).Inspect(context.Background(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if *got.Manifest != *want || got.DiskFileSize != uint64(len(disk)) {
+			t.Errorf("%s: %+v, manifest %+v", r, got, got.Manifest)
+		}
+		if n, chunks := reg.gets()-before, int((fi.Size()+31)/32); n != chunks {
+			t.Errorf("%s: %d blob reads, want the manifest's %d", r, n, chunks)
+		}
+	}
+}
+
+func TestInspectRefusesWhatPullRefuses(t *testing.T) {
+	reg := newFakeRegistry(t)
+	ctx := context.Background()
+	c := New(Options{})
+	img, err := random.Image(64, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := reg.host() + "/plain:1"
+	r, _ := name.ParseReference(plain)
+	if err := remote.Write(r, img); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct{ ref, want string }{
+		{"NOT A REF", "registry reference"},
+		{reg.host() + "/missing:1", "missing"},
+		{plain, "not a backroom image"},
+		{reg.host() + "/plain@sha256:" + strings.Repeat("0", 64), "pull"},
+		{namesMissingFile(t, reg), "is missing from the bundle"},
+	} {
+		if _, err := c.Inspect(ctx, tc.ref); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("Inspect(%s) = %v, want %q", tc.ref, err, tc.want)
+		}
+		if _, err := c.Pull(ctx, image.Store{Root: t.TempDir()}, tc.ref); err == nil {
+			t.Errorf("Pull accepts %s, which Inspect refuses", tc.ref)
+		}
+	}
+
+	dir, _ := writeBundle(t, "linux", 100)
+	ref := reg.host() + "/corrupt:1"
+	if _, err := c.Push(ctx, dir, ref, PushOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	reg.corrupt = true
+	if _, err := c.Inspect(ctx, ref); err == nil {
+		t.Error("accepted a manifest that does not match its digest")
+	}
+}
+
+// namesMissingFile pushes an image whose manifest.json names a file that the
+// image does not hold. Push refuses to make one, so it is built by hand.
+func namesMissingFile(t *testing.T, reg *fakeRegistry) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), image.ManifestFile)
+	if err := os.WriteFile(p, []byte(`{"schema":1,"arch":"amd64","disk":"disk.raw","disk_format":"raw"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	layers, err := chunkLayers(p, image.ManifestFile, DefaultChunkSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := mutate.ConfigMediaType(mutate.MediaType(empty.Image, types.OCIManifestSchema1), ConfigMediaType)
+	if img, err = mutate.Append(img, mutate.Addendum{Layer: layers[0].layer, Annotations: layers[0].annotations}); err != nil {
+		t.Fatal(err)
+	}
+	ref := reg.host() + "/holes:1"
+	r, _ := name.ParseReference(ref)
+	if err := remote.Write(r, img); err != nil {
+		t.Fatal(err)
+	}
+	return ref
+}
+
+func TestMemFileRefusesMoreThanItsSize(t *testing.T) {
+	m := make(memFile, 4)
+	if n, err := m.WriteAt([]byte("abcd"), 0); n != 4 || err != nil {
+		t.Errorf("fits: %d, %v", n, err)
+	}
+	for _, off := range []int64{-1, 2, 5} {
+		if _, err := m.WriteAt([]byte("xyz"), off); err == nil {
+			t.Errorf("wrote 3 bytes at %d of a 4 byte file", off)
+		}
 	}
 }

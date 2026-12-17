@@ -17,7 +17,7 @@ Pick it per guest with `backend: utm`. It is not the default on any host. Use `v
 - `osascript`, which ships with macOS. The first call asks for permission to control UTM (System Settings, Privacy and Security, Automation).
 - An [image](../images/index.md) that the driver can boot (see below).
 
-`backroom doctor` and `backroom doctor --config` check UTM and `osascript`, and for a definition also that its image suits the backend.
+`backroom doctor` and `backroom doctor --config` check UTM and `osascript`, and for a definition also that its image suits the backend and that UTM can apply its settings (see [Not supported](#not-supported)).
 
 ## The image
 

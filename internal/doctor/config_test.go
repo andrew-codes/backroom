@@ -15,7 +15,8 @@ import (
 )
 
 func cfgFor(backend string) config.Config {
-	return config.Config{Name: "box", Backend: backend, Image: config.ImageRef{Name: "win", Tag: "11"}}
+	return config.Config{Name: "box", Backend: backend, Image: config.ImageRef{Name: "win", Tag: "11"},
+		Resources: config.Resources{CPUs: 2, Memory: 4 * config.GiB, Disk: config.DefaultDisk}}
 }
 
 func bundle(os, arch, format string, kernel bool) ImageInfo {
@@ -265,20 +266,13 @@ func TestConfigQEMUWithoutManifest(t *testing.T) {
 
 func TestSystemHostMacOSImage(t *testing.T) {
 	t.Setenv("BACKROOM_HOME", t.TempDir())
-	if (SystemHost{}).HasMacOSImage(config.ImageRef{Name: "nope", Tag: "x"}) {
-		t.Error("empty store reports an image")
-	}
-}
-
-func TestSystemHostMacOSAgentReady(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS base images exist on macOS only")
-	}
-	t.Setenv("BACKROOM_HOME", t.TempDir())
 	ref := config.ImageRef{Name: "mac", Tag: "1"}
 	h := SystemHost{}
-	if h.MacOSAgentReady(ref) {
-		t.Error("missing image.json must not count as agent ready, as in the vz driver")
+	if img, err := h.MacOSImage(ref); img != nil || err != nil {
+		t.Errorf("empty store: %+v, %v", img, err)
+	}
+	if runtime.GOOS != "darwin" {
+		return
 	}
 	st, err := vzstore.Open()
 	if err != nil {
@@ -288,17 +282,26 @@ func TestSystemHostMacOSAgentReady(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := vzstore.WriteJSON(filepath.Join(dir, vzstore.ImageFile), vzstore.Image{AgentReady: false}); err != nil {
+	for _, f := range []string{vzstore.DiskFile, vzstore.AuxFile, vzstore.HWModelFile, vzstore.MachineIDFile} {
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if img, err := h.MacOSImage(ref); err != nil || img == nil || img.AgentReady {
+		t.Errorf("an image without image.json has no agent, as in the vz driver: %+v, %v", img, err)
+	}
+	meta := filepath.Join(dir, vzstore.ImageFile)
+	if err := vzstore.WriteJSON(meta, vzstore.Image{AgentReady: true, MinCPUs: 4}); err != nil {
 		t.Fatal(err)
 	}
-	if h.MacOSAgentReady(ref) {
-		t.Error("record says no agent")
+	if img, err := h.MacOSImage(ref); err != nil || img == nil || !img.AgentReady || img.MinCPUs != 4 {
+		t.Errorf("recorded image: %+v, %v", img, err)
 	}
-	if err := vzstore.WriteJSON(filepath.Join(dir, vzstore.ImageFile), vzstore.Image{AgentReady: true}); err != nil {
+	if err := os.WriteFile(meta, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !h.MacOSAgentReady(ref) {
-		t.Error("record says agent")
+	if _, err := h.MacOSImage(ref); err == nil {
+		t.Error("the vz driver refuses a damaged image.json, so doctor must too")
 	}
 }
 

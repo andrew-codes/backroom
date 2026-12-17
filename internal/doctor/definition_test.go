@@ -2,10 +2,13 @@ package doctor
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
 func hypervHost() *fakeHost {
@@ -21,7 +24,7 @@ func withDef(c config.Config, mounts []config.Mount, ports []config.Port, prov [
 
 func TestDefinitionChecksPassAndCount(t *testing.T) {
 	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
-	c := withDef(cfgFor(""), []config.Mount{{Source: "/a", Target: "/b"}}, nil, nil)
+	c := withDef(cfgFor(""), []config.Mount{{Source: t.TempDir(), Target: "/b"}}, nil, nil)
 	r := RunConfig(context.Background(), h, c, bundle("", "amd64", "qcow2", true))
 	b := r.Backends[0]
 	if !r.Ready {
@@ -38,7 +41,7 @@ func TestDefinitionChecksPassAndCount(t *testing.T) {
 
 func TestDefinitionChecksQEMUWindowsShare(t *testing.T) {
 	h := darwinHost()
-	c := withDef(cfgFor("qemu"), []config.Mount{{Source: "/a", Target: "C:/w", Mode: config.MountShare}}, nil, nil)
+	c := withDef(cfgFor("qemu"), []config.Mount{{Source: t.TempDir(), Target: "C:/w", Mode: config.MountShare}}, nil, nil)
 	r := RunConfig(context.Background(), h, c, bundle("windows", "arm64", "qcow2", false))
 	d := find(t, r.Backends[0], "mounts")
 	if d.Status != StatusFail || !strings.Contains(d.Detail, "share mount needs a Linux guest") || d.Hint == "" {
@@ -76,7 +79,7 @@ func TestDefinitionChecksHyperVPorts(t *testing.T) {
 
 func TestDefinitionChecksHyperVWindowsShare(t *testing.T) {
 	h := hypervHost()
-	c := withDef(cfgFor(""), []config.Mount{{Source: "/a", Target: "/b"}}, nil, nil)
+	c := withDef(cfgFor(""), []config.Mount{{Source: t.TempDir(), Target: "/b"}}, nil, nil)
 	r := RunConfig(context.Background(), h, c, bundle("windows", "arm64", "vhdx", false))
 	if d := find(t, r.Backends[0], "mounts"); r.Ready || !strings.Contains(d.Detail, "cifs") {
 		t.Fatalf("%+v", d)
@@ -85,7 +88,7 @@ func TestDefinitionChecksHyperVWindowsShare(t *testing.T) {
 
 func TestDefinitionChecksVZMacOSAgent(t *testing.T) {
 	h := darwinHost()
-	c := withDef(cfgFor(""), []config.Mount{{Source: "/a", Target: "/b", Mode: config.MountCopy}}, nil,
+	c := withDef(cfgFor(""), []config.Mount{{Source: t.TempDir(), Target: "/b", Mode: config.MountCopy}}, nil,
 		[]config.Provision{{Name: "x", Run: "y"}})
 	r := RunConfig(context.Background(), h, c, ImageInfo{Kind: ImageMacOS})
 	b := r.Backends[0]
@@ -95,12 +98,12 @@ func TestDefinitionChecksVZMacOSAgent(t *testing.T) {
 	if h := find(t, b, "mounts").Hint; !strings.Contains(h, "guest-install.sh") {
 		t.Errorf("hint = %q", h)
 	}
-	r = RunConfig(context.Background(), h, c, ImageInfo{Kind: ImageMacOS, AgentReady: true})
+	r = RunConfig(context.Background(), h, c, ImageInfo{Kind: ImageMacOS, MacOS: vzstore.Image{AgentReady: true}})
 	if !r.Ready {
 		t.Fatalf("agent present: %+v", r.Backends[0].Checks)
 	}
 	// A share mount needs no agent.
-	c = withDef(cfgFor(""), []config.Mount{{Source: "/a", Target: "/b"}}, nil, nil)
+	c = withDef(cfgFor(""), []config.Mount{{Source: t.TempDir(), Target: "/b"}}, nil, nil)
 	if r := RunConfig(context.Background(), h, c, ImageInfo{Kind: ImageMacOS}); !r.Ready {
 		t.Fatalf("share without agent: %+v", r.Backends[0].Checks)
 	}
@@ -108,7 +111,7 @@ func TestDefinitionChecksVZMacOSAgent(t *testing.T) {
 
 func TestDefinitionChecksVZLinuxBundleHasAgent(t *testing.T) {
 	h := darwinHost()
-	c := withDef(cfgFor(""), []config.Mount{{Source: "/a", Target: "/b", Mode: config.MountCopy}}, nil,
+	c := withDef(cfgFor(""), []config.Mount{{Source: t.TempDir(), Target: "/b", Mode: config.MountCopy}}, nil,
 		[]config.Provision{{Name: "x", Run: "y"}})
 	if r := RunConfig(context.Background(), h, c, bundle("", "arm64", "raw", false)); !r.Ready {
 		t.Fatalf("%+v", r.Backends[0].Checks)
@@ -117,7 +120,7 @@ func TestDefinitionChecksVZLinuxBundleHasAgent(t *testing.T) {
 
 func TestDefinitionChecksSkippedWithoutGuest(t *testing.T) {
 	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
-	r := RunConfig(context.Background(), h, withDef(cfgFor(""), []config.Mount{{Source: "/a", Target: "/b"}}, nil, nil), ImageInfo{})
+	r := RunConfig(context.Background(), h, withDef(cfgFor(""), []config.Mount{{Source: t.TempDir(), Target: "/b"}}, nil, nil), ImageInfo{})
 	for _, c := range r.Backends[0].Checks {
 		if c.Name == "mounts" {
 			t.Errorf("no guest, no mounts check: %+v", c)
@@ -129,5 +132,155 @@ func TestDefinitionChecksSkippedWithoutGuest(t *testing.T) {
 		if c.Name == "mounts" {
 			t.Errorf("macOS image on qemu: %+v", c)
 		}
+	}
+}
+
+// checkNamed is the check of that name, or false when the report has none.
+func checkNamed(r Report, name string) (Check, bool) {
+	for _, c := range r.Backends[0].Checks {
+		if c.Name == name {
+			return c, true
+		}
+	}
+	return Check{}, false
+}
+
+// Every refusal of `up` that doctor can read before a VM exists makes the
+// definition not ready, whichever backend it is for.
+func TestDefinitionRefusedByUp(t *testing.T) {
+	linux := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	tpm := true
+	withTPM := bundle("windows", "arm64", "qcow2", false)
+	withTPM.Manifest.TPM = &tpm
+	inRegistry := func(img ImageInfo, size uint64) ImageInfo {
+		img.Registry, img.DiskFileBytes = "reg.example/team/img:1", size
+		return img
+	}
+	onHost := func(img ImageInfo) ImageInfo { img.Dir = "/images/x"; return img }
+	sized := func(h *fakeHost, n uint64, err error) *fakeHost { h.diskSize, h.diskErr = n, err; return h }
+	for _, tc := range []struct {
+		name    string
+		h       *fakeHost
+		backend string
+		img     ImageInfo
+		change  func(c *config.Config)
+		check   string
+		detail  string
+	}{
+		{"display scale on qemu", linux, "", bundle("", "amd64", "qcow2", false),
+			func(c *config.Config) { c.Display.Scale = 2 }, "display", "scale"},
+		{"windows memory on qemu", darwinHost(), "qemu", bundle("windows", "arm64", "qcow2", false),
+			func(c *config.Config) { c.Resources.Memory = config.GiB }, "resources", "2GiB"},
+		{"no network on utm", utmHost(), "utm", bundle("", "arm64", "qcow2", false),
+			func(c *config.Config) { c.Network.Mode = config.NetworkNone }, "network-mode", "network device"},
+		{"share mount on utm", utmHost(), "utm", bundle("", "arm64", "qcow2", false),
+			func(c *config.Config) { c.Mounts = []config.Mount{{Source: t.TempDir(), Target: "/w"}} }, "mounts", "share"},
+		{"bigger raw disk on utm", sized(utmHost(), 10<<30, nil), "utm", onHost(bundle("", "arm64", "raw", false)),
+			func(c *config.Config) { c.Resources.Disk = 30 * config.GiB }, "resources", "qcow2 drives only"},
+		{"bigger raw disk on utm, image in a registry", utmHost(), "utm", inRegistry(bundle("", "arm64", "raw", false), 10<<30),
+			func(c *config.Config) { c.Resources.Disk = 30 * config.GiB }, "resources", "qcow2 drives only"},
+		{"bigger disk on hyperv", sized(hypervHost(), 10<<30, nil), "", onHost(bundle("", "amd64", "vhdx", false)),
+			nil, "resources", "larger than the image's base disk"},
+		{"unreadable disk on hyperv", sized(hypervHost(), 0, errors.New("Get-VHD failed")), "", onHost(bundle("", "amd64", "vhdx", false)),
+			nil, "resources", "Get-VHD failed"},
+		{"missing mount source", linux, "", bundle("", "amd64", "qcow2", false),
+			func(c *config.Config) {
+				c.Mounts = []config.Mount{{Source: "/no/such/dir", Target: "/w", Mode: config.MountCopy}}
+			}, "mounts", "does not exist on this host"},
+		{"tpm under hvf", darwinHost(), "qemu", withTPM, nil, "image-backend", "TPM"},
+		{"container without a network", containerHost(), "container", ImageInfo{},
+			func(c *config.Config) { c.Network.Mode = config.NetworkNone }, "network-mode", "always attaches a network"},
+		{"container display", containerHost(), "container", ImageInfo{},
+			func(c *config.Config) { c.Display.Scale = 2 }, "display", "display.scale 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := cfgFor(tc.backend)
+			if r := RunConfig(context.Background(), tc.h, c, tc.img); tc.change != nil && !r.Ready {
+				t.Fatalf("not ready before the change: %+v", r.Backends[0])
+			}
+			if tc.change != nil {
+				tc.change(&c)
+			}
+			r := RunConfig(context.Background(), tc.h, c, tc.img)
+			got := find(t, r.Backends[0], tc.check)
+			if r.Ready || got.Status != StatusFail || got.Hint == "" || !strings.Contains(got.Detail, tc.detail) {
+				t.Errorf("ready=%v, %s = %+v, want a failure that says %q", r.Ready, tc.check, got, tc.detail)
+			}
+		})
+	}
+}
+
+// A vhdx keeps its size inside the file, so for one that is still in a registry
+// doctor says what it could not judge.
+func TestDiskSizeUnknownUntilPulled(t *testing.T) {
+	img := bundle("", "amd64", "vhdx", false)
+	img.Registry, img.DiskFileBytes = "reg.example/team/img:1", 5<<30
+	r := RunConfig(context.Background(), hypervHost(), cfgFor(""), img)
+	if c := find(t, r.Backends[0], "resources"); !r.Ready || !strings.Contains(c.Detail, "known only once `up` has pulled it") {
+		t.Errorf("ready=%v resources = %+v", r.Ready, c)
+	}
+	if c := find(t, r.Backends[0], "image"); !strings.Contains(c.Detail, "`up` pulls it from reg.example/team/img:1") {
+		t.Errorf("image = %+v", c)
+	}
+	// No driver compares a qcow2 disk with resources.disk, so its size is no gap.
+	img = bundle("", "arm64", "qcow2", false)
+	img.Registry = "reg.example/team/img:1"
+	for _, driver := range []string{config.BackendUTM, config.BackendQEMU} {
+		r = RunConfig(context.Background(), &fakeHost{os: "darwin", arch: "arm64"}, cfgFor(driver), img)
+		if c := find(t, r.Backends[0], "resources"); strings.Contains(c.Detail, "known only") {
+			t.Errorf("%s resources = %+v", driver, c)
+		}
+	}
+}
+
+func TestStatePathCheck(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	img := bundle("", "amd64", "qcow2", false)
+	if r := RunConfig(context.Background(), h, cfgFor(""), img); !r.Ready || find(t, r.Backends[0], "state-path").Status != StatusOK {
+		t.Errorf("short home: %+v", r.Backends[0])
+	}
+	h.home = "/" + strings.Repeat("d", 100)
+	r := RunConfig(context.Background(), h, cfgFor(""), img)
+	if c := find(t, r.Backends[0], "state-path"); r.Ready || c.Status != StatusFail || !strings.Contains(c.Hint, "BACKROOM_HOME") {
+		t.Errorf("long home: %+v", c)
+	}
+	h.home, h.homeErr = "", errors.New("no home directory")
+	if r := RunConfig(context.Background(), h, cfgFor(""), img); r.Ready {
+		t.Errorf("no home: %+v", r.Backends[0])
+	}
+	// The Hyper-V driver keeps no socket.
+	if c, has := checkNamed(RunConfig(context.Background(), hypervHost(), cfgFor(""), bundle("", "amd64", "vhdx", false)), "state-path"); has {
+		t.Errorf("hyperv: %+v", c)
+	}
+}
+
+func TestUpPreflight(t *testing.T) {
+	img := bundle("", "amd64", "qcow2", false)
+	img.Dir = "/images/abc"
+	for _, tc := range []struct {
+		err  error
+		hint string
+	}{
+		{nil, ""},
+		{errors.New("proxmox: proxmox is incomplete: set BACKROOM_PROXMOX_NODE"), "unset its settings"},
+		{fmt.Errorf("%w (running: a, b)", vzstore.ErrGuestLimit), "backroom down"},
+	} {
+		h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img"), askErr: tc.err}
+		r := RunConfig(context.Background(), h, cfgFor(""), img)
+		c := find(t, r.Backends[0], "up-preflight")
+		if r.Ready != (tc.err == nil) || !strings.Contains(c.Hint, tc.hint) || (c.Hint == "") != (tc.err == nil) {
+			t.Errorf("%v: ready=%v check=%+v", tc.err, r.Ready, c)
+		}
+		if len(h.asked) != 1 || h.asked[0] != img.Dir {
+			t.Errorf("asked about images %q, want %q", h.asked, img.Dir)
+		}
+	}
+}
+
+func TestRegistryImageThatCannotBeRead(t *testing.T) {
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	r := RunConfig(context.Background(), h, cfgFor(""), ImageInfo{Registry: "reg.example/team/img:1", Err: errors.New("MANIFEST_UNKNOWN")})
+	if c := find(t, r.Backends[0], "image"); r.Ready || !strings.Contains(c.Hint, "backroom image pull reg.example/team/img:1") {
+		t.Errorf("image = %+v", c)
 	}
 }

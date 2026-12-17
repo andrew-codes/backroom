@@ -52,13 +52,13 @@ Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9
 
    Valid: exit 0, `{"config": {...}, "file": "backroom.yaml", "valid": true}`. Invalid: exit 1 and `{"error": {"code": "invalid_config", "message": ..., "details": [...]}}` on stderr, for example `field bogus not found in type config.Config`.
 
-3. Check it can run on this host (image present, backend can boot it, tools installed):
+3. Check that `up` would take it on this host (image found here or in its registry, backend can boot it and apply every field, tools installed):
 
    ```sh
    backroom doctor --config backroom.yaml
    ```
 
-   Exit 0: `this definition can run on this host`. Exit 1 lists `FAIL` checks each with a `fix:`; for a missing image the fix is the exact `backroom image import` command.
+   Exit 0: `this definition can run on this host`. Exit 1 lists `FAIL` checks each with a `fix:`; for a missing image the fix is the exact `backroom image import` command, or `backroom image pull` when the registry cannot be read. An image that is only in a registry passes, and `up` pulls it. It cannot see a taken host port, a full disk or a guest that does not boot.
 
 4. Boot it only after both pass: `backroom --output toon up --wait`.
 
@@ -174,6 +174,9 @@ stop_timeout: 30s
 | --- | --- |
 | `invalid_config ... field X not found` | a typo or unsupported field; fix the name |
 | `doctor --config` says `image: image not found` | run the `fix:` line, `backroom image import ...` |
+| `mounts` fails with `does not exist on this host` | create the source directory, or fix `source`; a relative one starts at the directory backroom runs in |
+| `up-preflight` fails | `up` first looks for the VM on every backend with settings; fix the `BACKROOM_PROXMOX_*` or `BACKROOM_LIBVIRT_*` settings it names, or unset them |
+| `state-path` fails | set `BACKROOM_HOME` to a shorter directory or shorten `name` |
 | `image-backend` fails | the backend cannot boot that image: `hyperv` needs `vhdx`, `qemu` refuses `vhdx` and `rootfs`, `wsl2` needs a `rootfs` archive of the host architecture, `vz` needs an arm64 Linux bundle with a raw disk or a macOS base image, `firecracker` needs a bundle with a kernel, a raw disk or none, and the host's architecture, `utm` needs a Linux bundle with a qcow2 or raw disk and no kernel |
 | `ports ... need a network` | remove `ports` or set `network.mode: nat` |
 | `not_supported ... display` | the driver cannot apply that `display` field; drop it or pick a driver that can (see `display` above) |

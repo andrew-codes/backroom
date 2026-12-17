@@ -29,7 +29,7 @@ A WSL 2 distro is not a separate machine. Read [what is different](#what-is-diff
 | `ports` | TCP only. See [ports](#ports) |
 | `provision` | works as on every Linux guest: once, on the first boot, `sh`, `bash` or `powershell` (`pwsh`), with `user` and `timeout` |
 | `ready`, `stop_timeout` | work. `stop_timeout` asks the guest to shut down (`systemctl poweroff` on a systemd distro, else SIGTERM to every process) and waits that long before it terminates the distro |
-| `doctor`, `doctor --config` | check `wsl.exe`, WSL itself, and that the image is a Linux rootfs of the host's architecture |
+| `doctor`, `doctor --config` | check `wsl.exe`, WSL itself, and that the image is a Linux rootfs of the host's architecture; `--config` also judges the fields this table and the next one list |
 
 Not supported, each with the error code `not_supported` (exit code 1, never exit code 2, because it is not planned work):
 

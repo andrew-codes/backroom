@@ -13,6 +13,8 @@ import (
 
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/hyperv"
+	"github.com/andrew-codes/backroom/internal/remote"
+	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
 // fakeHost describes a machine: which tools exist, which paths exist and what
@@ -29,11 +31,16 @@ type fakeHost struct {
 	uefi     bool
 	hv       hyperv.Preflight
 	hvErr    error
-	macImage bool
-	macAgent bool
 	remotes  map[string]RemoteProbe
 	// guestErr is what RemoteGuest answers, by kind.
 	guestErr map[string]error
+	home     string // default /br
+	homeErr  error
+	diskSize uint64
+	diskErr  error
+	// askErr is what AskBackends answers; asked is the images it was given.
+	askErr error
+	asked  []string
 }
 
 func (f *fakeHost) Remote(_ context.Context, kind string) RemoteProbe { return f.remotes[kind] }
@@ -67,8 +74,20 @@ func (f *fakeHost) FindOVMF(string) (string, string, error) {
 	}
 	return "", "", errors.New("none")
 }
-func (f *fakeHost) HasMacOSImage(config.ImageRef) bool               { return f.macImage }
-func (f *fakeHost) MacOSAgentReady(config.ImageRef) bool             { return f.macAgent }
+func (f *fakeHost) MacOSImage(config.ImageRef) (*vzstore.Image, error) { return nil, nil }
+func (f *fakeHost) Home() (string, error) {
+	if f.home == "" {
+		return "/br", f.homeErr
+	}
+	return f.home, f.homeErr
+}
+func (f *fakeHost) DiskSize(context.Context, string, string) (uint64, error) {
+	return f.diskSize, f.diskErr
+}
+func (f *fakeHost) AskBackends(_ context.Context, _ config.Config, image string) error {
+	f.asked = append(f.asked, image)
+	return f.askErr
+}
 func (f *fakeHost) HyperV(context.Context) (hyperv.Preflight, error) { return f.hv, f.hvErr }
 
 func tools(names ...string) map[string]string {
@@ -420,12 +439,38 @@ func TestSystemHost(t *testing.T) {
 	}
 }
 
-func TestSystemHostMacOSAgentReadyOffMac(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("reads the real vz store")
+// A backend whose settings are half done makes `up` refuse every definition,
+// because it might hold the VM; one with no settings is not asked.
+func TestSystemHostAskBackends(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("BACKROOM_HOME", home)
+	for _, k := range []string{"BACKROOM_PROXMOX_URL", "BACKROOM_LIBVIRT_URI", remote.EnvCredentials} {
+		t.Setenv(k, "")
 	}
-	if (SystemHost{}).MacOSAgentReady(config.ImageRef{Name: "x"}) {
-		t.Error("only macOS has base images")
+	h := SystemHost{}
+	if got, err := h.Home(); err != nil || got != home {
+		t.Errorf("Home = %q, %v", got, err)
+	}
+	c := config.Config{Name: "box", Image: config.ImageRef{Name: "base", Tag: "latest"}}
+	if err := h.AskBackends(context.Background(), c, ""); err != nil {
+		t.Errorf("no VM and no remote settings: %v", err)
+	}
+	t.Setenv("BACKROOM_PROXMOX_URL", "https://127.0.0.1:1")
+	if err := h.AskBackends(context.Background(), c, ""); err == nil || !strings.Contains(err.Error(), "BACKROOM_PROXMOX_TOKEN_ID") {
+		t.Errorf("half of the Proxmox settings: %v", err)
+	}
+}
+
+func TestSystemHostDiskSize(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "disk.raw")
+	if err := os.WriteFile(p, make([]byte, 4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := (SystemHost{}).DiskSize(context.Background(), p, "raw"); err != nil || n != 4096 {
+		t.Errorf("raw size = %d, %v", n, err)
+	}
+	if _, err := (SystemHost{}).DiskSize(context.Background(), p, "qcow2"); err == nil {
+		t.Error("read a size from a file that is no qcow2 image")
 	}
 }
 

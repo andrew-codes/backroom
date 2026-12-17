@@ -108,7 +108,7 @@ display:
 
 `width` and `height` are pixels and are set together. `scale` is the pixel density: `1` for a standard screen, `2` for a HiDPI one. Left out, each driver keeps its own default (1280x800 for Linux guests on `qemu` and `vz`, 1920x1080 at scale 2 for macOS guests).
 
-A driver that cannot apply a setting rejects the definition when the VM is created, with the `not_supported` error. It never ignores one it knows it cannot apply; whether the guest reads the size is covered below. `screenshot` and the `input` pointer coordinates use the screen's pixels, so they follow `width` and `height`.
+A driver that cannot apply a setting rejects the definition when the VM is created, with the `not_supported` error, and `backroom doctor --config` reports it before that. It never ignores one it knows it cannot apply; whether the guest reads the size is covered below. `screenshot` and the `input` pointer coordinates use the screen's pixels, so they follow `width` and `height`.
 
 | Driver and guest | `width` and `height` | `scale` |
 | --- | --- | --- |

@@ -74,24 +74,6 @@ func checkVMware(h Host, m *image.Manifest) []Check {
 	return append(checks, guestArchCheck(h, m)...)
 }
 
-// desktopConfigChecks are what a definition needs that these drivers cannot
-// give, mirroring the refusals at create time.
-func desktopConfigChecks(backend string, c config.Config) []Check {
-	var checks []Check
-	for i, mt := range c.Mounts {
-		if mt.Mode != config.MountCopy {
-			checks = append(checks, missing("mounts", fmt.Sprintf("mounts[%d] is a share; %s has no share mounts (they need its guest tools in the image)", i, backend),
-				"set mode: copy on the mount"))
-			break
-		}
-	}
-	if backend == config.BackendVMware && len(c.Ports) > 0 {
-		checks = append(checks, missing("ports", "vmware has no per-VM port forwarding (vmrun cannot set it)",
-			"remove ports from backroom.yaml, or set backend: virtualbox or qemu"))
-	}
-	return checks
-}
-
 // desktopBundleProblem mirrors what the desktop drivers refuse in an image.
 func desktopBundleProblem(backend string, m *image.Manifest) string {
 	if m.Disk == "" {
