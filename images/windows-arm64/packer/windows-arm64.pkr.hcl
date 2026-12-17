@@ -178,6 +178,15 @@ build {
     destination = "C:/Windows/Temp/backroom/"
   }
 
+  // A guest must never update or restart on its own: a restart closes the
+  // agent channel in the middle of exec or cp. It runs first, so the rest of
+  // the build runs with automatic updates off too.
+  provisioner "powershell" {
+    inline = [
+      "& 'C:/Windows/Temp/backroom/Disable-AutomaticUpdates.ps1'",
+    ]
+  }
+
   provisioner "powershell" {
     inline = [
       "& 'C:/Windows/Temp/backroom/Install-Agent.ps1' -AgentPath 'C:/Windows/Temp/backroom-agent.exe'",

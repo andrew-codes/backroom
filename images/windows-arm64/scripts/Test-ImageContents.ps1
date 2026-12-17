@@ -8,6 +8,16 @@ if (-not (Get-ScheduledTask -TaskName 'BackroomAgent' -ErrorAction SilentlyConti
 foreach ($script in 'Shutdown-Image.ps1', 'Lock-BuildAccess.ps1') {
     if (-not (Test-Path "C:\backroom\$script")) { $failures += "$script is not installed" }
 }
+# The values Disable-AutomaticUpdates.ps1 sets.
+foreach ($policy in @(
+        @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU', 'NoAutoUpdate', 1),
+        @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate', 'ExcludeWUDriversInQualityUpdate', 1),
+        @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching', 'SearchOrderConfig', 0),
+        @('HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore', 'AutoDownload', 2))) {
+    $key, $name, $want = $policy
+    $value = (Get-ItemProperty -Path $key -Name $name -ErrorAction SilentlyContinue).$name
+    if ($value -ne $want) { $failures += "automatic updates are on: $name under $key is not $want" }
+}
 foreach ($name in 'viostor', 'netkvm') {
     if (-not (Get-Service -Name $name -ErrorAction SilentlyContinue)) { $failures += "driver service $name is missing" }
 }

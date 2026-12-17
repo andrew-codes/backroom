@@ -15,6 +15,16 @@ if (-not $task) {
 foreach ($script in 'Shutdown-Image.ps1', 'Lock-BuildAccess.ps1', 'Complete-Image.ps1') {
     if (-not (Test-Path "C:\backroom\$script")) { $failures += "$script is not installed" }
 }
+# The values Disable-AutomaticUpdates.ps1 sets.
+foreach ($policy in @(
+        @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU', 'NoAutoUpdate', 1),
+        @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate', 'ExcludeWUDriversInQualityUpdate', 1),
+        @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching', 'SearchOrderConfig', 0),
+        @('HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore', 'AutoDownload', 2))) {
+    $key, $name, $want = $policy
+    $value = (Get-ItemProperty -Path $key -Name $name -ErrorAction SilentlyContinue).$name
+    if ($value -ne $want) { $failures += "automatic updates are on: $name under $key is not $want" }
+}
 
 if ($failures.Count -gt 0) {
     $failures | ForEach-Object { Write-Error $_ -ErrorAction Continue }

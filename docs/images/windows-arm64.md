@@ -16,6 +16,7 @@ backroom boots a ready-to-boot disk, in `qcow2` (or a VHDX that you convert). It
 - Windows 11 ARM64, installed, with a UEFI (GPT) layout.
 - The virtio-win drivers `viostor`, `NetKVM` and `vioserial` (the disk, network and the guest channel).
 - The backroom guest agent (`backroom-agent.exe`, built for `windows/arm64`), started at every boot as SYSTEM.
+- Automatic updates turned off, so the guest never restarts for an update while backroom drives it: a restart cuts off a running `exec` or `cp`. `images/windows-arm64/scripts/Disable-AutomaticUpdates.ps1` does it, see [Windows Update](windows-amd64.md#windows-update).
 
 You can build such a disk from your own ISO with the scripted flow below, or bring your own.
 
@@ -56,7 +57,7 @@ export PKR_VAR_build_password="$(openssl rand -base64 24)"
 sh images/windows-arm64/build.sh              # checks the tools, then packer init and build
 ```
 
-Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an answer file rendered in memory (never written to the repository), installs the virtio drivers and the agent, and shuts down. The shutdown closes the build-only WinRM access and randomizes and disables the build account first, and only then powers the VM off. The result is `output/windows-arm64/windows-arm64.qcow2`.
+Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an answer file rendered in memory (never written to the repository), installs the virtio drivers and the agent, turns off automatic updates, and shuts down. The shutdown closes the build-only WinRM access and randomizes and disables the build account first, and only then powers the VM off. The result is `output/windows-arm64/windows-arm64.qcow2`.
 
 The image is not sysprepped. backroom VMs are ephemeral copy-on-write copies that are never joined to a domain, so skipping generalize keeps boot fast and avoids first-boot setup screens. Every VM from one image therefore shares the same machine SID and computer name.
 
