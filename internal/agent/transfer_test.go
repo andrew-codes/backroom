@@ -391,8 +391,8 @@ func treeDiff(src, dst string) string {
 // Wherever a dropped connection cuts a cp out of the guest, the copy either
 // has every file of the source whole or fails with an error that names the
 // lost connection. On a Windows Hyper-V guest a drop during the first chunk was
-// reported as "empty archive", and from the code a drop between two files of a
-// folder ended as a success with only the files before it.
+// reported as "empty archive", and a drop between two files of a folder ended
+// as a success with only the files before it.
 //
 // The check is bounded: for each source below it cuts every get answer of the
 // copy, the closing empty one included, after 0 bytes, 1 byte, half of it and
