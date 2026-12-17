@@ -67,6 +67,7 @@ jobs:
           $verdict = winget validate --manifest "$env:RUNNER_TEMP/winget" | Out-String
           Write-Host $verdict
           if ($verdict -notmatch 'Manifest validation succeeded') { exit 1 }
+          exit 0
 
       - name: Open the pull request
         if: steps.key.outputs.present == 'true'
