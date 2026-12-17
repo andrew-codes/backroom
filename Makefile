@@ -94,7 +94,7 @@ e2e: e2e-image ## Boot a real guest and drive it through the CLI (needs QEMU; us
 	BACKROOM_E2E_IMAGE=$(abspath $(E2E_IMAGE)) go test -count=1 -run E2E -v -covermode=atomic -coverpkg=./internal/... -coverprofile=$(E2E_COVER) ./internal/cli
 
 test-vz-integration: build ## Boot a real macOS guest (darwin/arm64 only; see docs/backends/macos.md)
-	BACKROOM_VZ_INTEGRATION=1 BACKROOM_VZHOST=$(CURDIR)/$(BIN_DIR)/backroom-vzhost go test -count=1 -timeout 30m -run TestVZIntegration -v ./internal/backend
+	BACKROOM_VZ_INTEGRATION=1 BACKROOM_VZHOST="$(CURDIR)/$(BIN_DIR)/backroom-vzhost" go test -count=1 -timeout 30m -run TestVZIntegration -v ./internal/backend
 
 linux-arm64-image: ## Build the minimal arm64 Linux guest image for the vz driver (needs curl, ar, xz, cpio, Go)
 	@mkdir -p $(BIN_DIR)
@@ -111,7 +111,7 @@ e2e-arm64: linux-arm64-image ## Boot an arm64 Linux guest on qemu and drive it t
 	BACKROOM_E2E_ARM64_IMAGE=$(abspath $(LINUX_ARM64_IMAGE)) go test -count=1 -timeout 20m -run E2EArm64 -v ./internal/cli
 
 test-vz-linux-integration: build linux-arm64-image ## Boot real arm64 Linux guests on vz (darwin/arm64 only; see docs/backends/linux-on-macos.md)
-	BACKROOM_VZ_LINUX_IMAGE=$(abspath $(LINUX_ARM64_IMAGE)) BACKROOM_VZHOST=$(CURDIR)/$(BIN_DIR)/backroom-vzhost go test -count=1 -timeout 20m -run TestVZLinuxIntegration -v ./internal/backend
+	BACKROOM_VZ_LINUX_IMAGE="$(abspath $(LINUX_ARM64_IMAGE))" BACKROOM_VZHOST="$(CURDIR)/$(BIN_DIR)/backroom-vzhost" go test -count=1 -timeout 20m -run TestVZLinuxIntegration -v ./internal/backend
 
 linux-arm64-disk-image: ## Build the disk-backed arm64 Linux guest image with a display stack (needs Docker running linux/arm64 containers, Go)
 	@mkdir -p $(BIN_DIR)
@@ -144,7 +144,7 @@ windows-amd64-hyperv-image: ## Wrap the built Windows 11 amd64 disk as a VHDX bu
 	sh images/windows-amd64/make-hyperv-bundle.sh $(WINDOWS_AMD64_DISK) $(WINDOWS_AMD64_HYPERV_IMAGE)
 
 test-vz-linux-disk-integration: build linux-arm64-disk-image ## Boot the disk-backed arm64 Linux image on vz: state across snapshot, restore and branch, and a screenshot of the X display (darwin/arm64 only)
-	BACKROOM_VZ_LINUX_DISK_IMAGE=$(abspath $(LINUX_ARM64_DISK_IMAGE)) BACKROOM_VZHOST=$(CURDIR)/$(BIN_DIR)/backroom-vzhost go test -count=1 -timeout 20m -run TestVZLinuxDiskIntegration -v ./internal/backend
+	BACKROOM_VZ_LINUX_DISK_IMAGE="$(abspath $(LINUX_ARM64_DISK_IMAGE))" BACKROOM_VZHOST="$(CURDIR)/$(BIN_DIR)/backroom-vzhost" go test -count=1 -timeout 20m -run TestVZLinuxDiskIntegration -v ./internal/backend
 
 codeql: ## Run CodeQL on the whole repo like the CodeQL workflow (needs the codeql CLI; fails on any alert)
 	sh scripts/codeql.sh
