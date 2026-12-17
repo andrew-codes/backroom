@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"io"
 	"os"
 
@@ -19,6 +20,12 @@ func CheckArgs(args []string) error {
 	cmd, rest, err := root.Find(args)
 	if err != nil {
 		return err
+	}
+	// Find stops at the last command it matches, so "snapshot creat x" resolves
+	// to the group "snapshot". A group with no action of its own cannot take
+	// leftover words: they are a misspelled subcommand.
+	if len(rest) > 0 && cmd.HasSubCommands() && !cmd.Runnable() {
+		return fmt.Errorf("unknown command %q for %q", rest[0], cmd.CommandPath())
 	}
 	if err := cmd.ParseFlags(rest); err != nil {
 		return err

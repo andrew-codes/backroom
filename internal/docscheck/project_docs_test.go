@@ -14,8 +14,8 @@ import (
 )
 
 // projectDocs are the Markdown files a reader or a coding agent follows: the
-// README, AGENTS.md and everything under docs/. agent-docs/ and the skills are
-// checked by the tests above.
+// README, AGENTS.md and everything under docs/. The installable skills are
+// checked in docscheck_test.go; agent-docs/ is not checked by this package.
 func projectDocs(t *testing.T) []string {
 	t.Helper()
 	files := []string{filepath.Join(repoRoot, "README.md"), filepath.Join(repoRoot, "AGENTS.md")}
@@ -210,6 +210,9 @@ func TestDocCommandCheckRejectsWrongCommands(t *testing.T) {
 		// -o is --output, which takes text, toon or json; a file name is not one.
 		{"screenshot", "demo", "-o", "shot.png"},
 		{"up", "--no-such-flag"},
+		// A misspelled subcommand resolves to its group, which cannot take the word.
+		{"snapshot", "creat", "web"},
+		{"image", "imprt", "bundle.tar.gz"},
 	}
 	for _, args := range wrong {
 		if err := cli.CheckArgs(args); err == nil {
