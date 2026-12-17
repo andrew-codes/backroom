@@ -59,7 +59,13 @@ echo "fetching $kpkg and busybox-static" >&2
 fetch_deb "$kpkg" "$work/k"
 fetch_deb busybox-static "$work/bb"
 KERNEL=$(ls "$work"/k/x/boot/vmlinuz-* | head -n 1)
-BUSYBOX=$(find "$work/bb/x" -name busybox -type f | head -n 1)
+# By path, because the package also ships an initramfs-tools setting, a text file
+# named busybox. The guest's /init runs under this binary: without it the kernel panics.
+BUSYBOX=$work/bb/x/usr/bin/busybox
+case $(od -An -tx1 -N4 "$BUSYBOX" | tr -d ' \n') in
+7f454c46) ;;
+*) echo "busybox-static has no ELF binary at usr/bin/busybox" >&2; exit 1 ;;
+esac
 kdir=$(ls -d "$work"/k/x/usr/lib/modules/*)
 
 # 2. The guest agent, statically linked.

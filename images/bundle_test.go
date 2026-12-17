@@ -1,5 +1,5 @@
-// Package images tests the shell scripts that wrap a disk into an image bundle.
-// The scripts need qemu-img; the tests skip without it.
+// Package images tests the shell scripts that build image bundles.
+// The tests skip without the tools their script needs.
 package images
 
 import (
