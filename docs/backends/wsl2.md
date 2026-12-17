@@ -96,6 +96,7 @@ backroom down
 ## How it works
 
 - `up` imports the image's root file system with `wsl --import <distro> <dir> <rootfs> --version 2`. The distro's disk (`ext4.vhdx`) lives in `<state dir>/wsl2/<name>/distro/`. The state directory is `$BACKROOM_HOME`, else `%AppData%\backroom`. The record of the guest is `<state dir>/wsl2/<name>/vm.json`.
+- WSL opens its "Welcome to Windows Subsystem for Linux" window on the desktop when a user registers their first distro and has never run one. So before every import (`up`, `restore`, `branch`) backroom sets the flag WSL keeps for that window, the DWORD `OOBEComplete` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`, to 1, and the window does not open. WSL sets the same flag itself after an import, so nothing else changes. If backroom cannot set it, it prints a warning and the import goes on.
 - WSL stops a distro as soon as its last process ends, so `up` starts one detached, hidden `wsl.exe` that runs `tail -f /dev/null` in it. That keeper holds the distro open until `down` or `wsl --terminate`. If you terminate the distro yourself, `status` reports it stopped.
 - `up` waits until the distro runs a command, then does the mounts, ports, copy mounts and provision steps. `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `5m`) bounds the wait; the default is 2 minutes.
 - If the distro is already running because something else started it (`wsl -d backroom-<name>`) and backroom has not set it up yet, `up` still starts the keeper and does that same setup.
@@ -118,7 +119,7 @@ WSL 2 already forwards a port a guest listens on to `localhost` on the host, whe
 
 ## Verify on a Windows host
 
-backroom's own tests run the driver against a fake `wsl.exe`, and the guest side of every operation against a Linux container (`BACKROOM_E2E_WSL2_DOCKER=1 go test -run WSL2Docker ./internal/backend`). Nothing in this project has run `wsl.exe` itself yet. From a PowerShell on a Windows host with WSL 2, Docker (or a bundle built elsewhere) and Go:
+backroom's own tests run the driver against a fake `wsl.exe`, and the guest side of every operation against a Linux container (`BACKROOM_E2E_WSL2_DOCKER=1 go test -run WSL2Docker ./internal/backend`). Only the steps below run `wsl.exe` itself. From a PowerShell on a Windows host with WSL 2, Docker (or a bundle built elsewhere) and Go:
 
 ```powershell
 # 1. WSL works, and backroom agrees.
@@ -130,7 +131,7 @@ go build -o backroom.exe ./cmd/backroom
 sh images/wsl2/build.sh wsl2.tar.gz
 .\backroom.exe image import .\wsl2.tar.gz debian:wsl2
 
-# 3. Drive a guest by hand.
+# 3. Drive a guest by hand, with the definition from "Use it" saved as backroom.yaml (its mount source must exist).
 .\backroom.exe doctor --config backroom.yaml
 .\backroom.exe -c backroom.yaml up
 .\backroom.exe -c backroom.yaml exec dev -- sh -c "echo hello; id; uname -r"
@@ -139,7 +140,7 @@ sh images/wsl2/build.sh wsl2.tar.gz
 .\backroom.exe -c backroom.yaml cp .\README.md dev:/tmp/README.md
 .\backroom.exe -c backroom.yaml snapshot create s1 --stop
 .\backroom.exe -c backroom.yaml branch dev-b --stop
-.\backroom.exe -c backroom.yaml -o toon screenshot dev   # must fail with code not_supported
+.\backroom.exe -c backroom.yaml -o toon screenshot dev --file shot.png   # must fail with code not_supported
 .\backroom.exe down dev-b
 .\backroom.exe -c backroom.yaml down
 
@@ -148,6 +149,6 @@ $env:BACKROOM_E2E_WSL2_IMAGE = "$PWD\wsl2.tar.gz"
 go test -count=1 -tags wsl2_integration -run E2EWSL2 -v ./internal/cli
 ```
 
-While a guest runs, `wsl --list --running --quiet` shows `backroom-<name>` and no window may be open. After `down`, `wsl --list --quiet` must not list it.
+While a guest runs, `wsl --list --running --quiet` shows `backroom-<name>` and no window may be open, not even WSL's welcome window on a host that never ran a distro. After `down`, `wsl --list --quiet` must not list it.
 
 backroom reads a failing `wsl --list` as an empty list only for exit code 1 or 0xFFFFFFFF (-1) with no backroom distro printed and wsl.exe's English sentence ("has no installed distributions" or "There are no running distributions"), and treats every other failure as an error. A non-English `wsl.exe` therefore fails closed. Those codes and sentences are not verified against a real `wsl.exe`. On a host with no distros, and on a host with nothing running, check the exit codes and the printed sentence of `wsl --list --quiet` and `wsl --list --running --quiet` (`$LASTEXITCODE`).

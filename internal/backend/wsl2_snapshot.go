@@ -126,7 +126,7 @@ func (b *wsl2Backend) Restore(ctx context.Context, id, name string) error {
 			return err
 		}
 	}
-	if err := b.ctl.Import(ctx, distro, filepath.Join(dir, "distro"), b.snapshotFile(dir, name)); err != nil {
+	if err := b.importDistro(ctx, distro, filepath.Join(dir, "distro"), b.snapshotFile(dir, name)); err != nil {
 		return fmt.Errorf("%w; the distro is gone, run restore again to import it", err)
 	}
 	rec.Provisioned, rec.Copied = snap.Provisioned, snap.Copied
@@ -191,7 +191,7 @@ func (b *wsl2Backend) Clone(ctx context.Context, id, name string) (VM, error) {
 	if err := b.exportTo(ctx, id, tmp); err != nil {
 		return VM{}, err
 	}
-	err = b.ctl.Import(ctx, distro, filepath.Join(childDir, "distro"), tmp)
+	err = b.importDistro(ctx, distro, filepath.Join(childDir, "distro"), tmp)
 	_ = os.Remove(tmp)
 	if err != nil {
 		return VM{}, err

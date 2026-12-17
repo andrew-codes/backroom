@@ -65,10 +65,18 @@ type wsl2Backend struct {
 	ports    wslPorts
 	// statePoll is how often Start and StopGraceful look at the distro.
 	statePoll time.Duration
+	// markWelcomeSeen runs before every import so WSL does not open its
+	// welcome window on the host (decision 0050); nil skips it.
+	markWelcomeSeen func() error
+	// warn reports a problem that does not stop the operation.
+	warn func(string)
 }
 
 func newWSL2(home string, ctl wslControl, ports wslPorts) *wsl2Backend {
-	return &wsl2Backend{stub: stub{name: "wsl2"}, home: home, hostArch: runtime.GOARCH, ctl: ctl, ports: ports, statePoll: time.Second}
+	return &wsl2Backend{
+		stub: stub{name: "wsl2"}, home: home, hostArch: runtime.GOARCH, ctl: ctl, ports: ports, statePoll: time.Second,
+		warn: func(msg string) { fmt.Fprintln(os.Stderr, "warning: "+msg) },
+	}
 }
 
 // newWSL2Default returns the driver over the real wsl.exe, with state under
@@ -79,7 +87,22 @@ func newWSL2Default() (Backend, error) {
 		return nil, err
 	}
 	ctl := wsl.Client{Runner: wsl.ExecRunner{}, Getenv: os.Getenv}
-	return newWSL2(home, ctl, hyperv.PowerShell{Runner: hyperv.ExecRunner{}}), nil
+	b := newWSL2(home, ctl, hyperv.PowerShell{Runner: hyperv.ExecRunner{}})
+	b.markWelcomeSeen = wsl.MarkWelcomeSeen
+	return b, nil
+}
+
+// Every import goes through importDistro, because WSL opens its welcome window
+// after any import while its first-use flag is unset and the new distro is the
+// user's only one. A flag that cannot be set costs only that window, so the
+// import goes on.
+func (b *wsl2Backend) importDistro(ctx context.Context, distro, dir, rootfs string) error {
+	if b.markWelcomeSeen != nil {
+		if err := b.markWelcomeSeen(); err != nil {
+			b.warn(fmt.Sprintf("could not set WSL's first-use flag, so WSL may open its welcome window on this desktop: %v", err))
+		}
+	}
+	return b.ctl.Import(ctx, distro, dir, rootfs)
 }
 
 type wsl2Snapshot struct {
@@ -206,7 +229,7 @@ func (b *wsl2Backend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 			_ = os.RemoveAll(dir)
 		}
 	}()
-	if err := b.ctl.Import(ctx, distro, filepath.Join(dir, "distro"), filepath.Join(spec.ImagePath, manifest.Disk)); err != nil {
+	if err := b.importDistro(ctx, distro, filepath.Join(dir, "distro"), filepath.Join(spec.ImagePath, manifest.Disk)); err != nil {
 		return VM{}, err
 	}
 	defer func() {
