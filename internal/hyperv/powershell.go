@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
 	"unicode/utf16"
 )
@@ -29,10 +30,14 @@ type Runner interface {
 	Run(ctx context.Context, script string) ([]byte, error)
 }
 
-// ExecRunner runs scripts with the PowerShell found on PATH. Scripts are sent
-// as -EncodedCommand, so no quoting survives the command line and no script
-// file is written; the execution policy never applies, and Bypass is passed
-// anyway so a locked-down host cannot block it.
+// ExecRunner runs scripts with the PowerShell found on PATH. The command line
+// carries only a fixed bootstrap, as -EncodedCommand, and the script follows on
+// standard input. Windows caps a command line at 32,767 characters and
+// -EncodedCommand is about 2.7 times the script, so the command line cannot
+// carry a script past about 12,000 characters, which `input type` reaches at
+// 29 letters. No quoting survives the command line and no script file is
+// written; the execution policy never applies, and Bypass is passed anyway so
+// a locked-down host cannot block it.
 type ExecRunner struct {
 	// Exe overrides the PowerShell binary. The default is powershell.exe
 	// (Windows PowerShell 5.1, where the Hyper-V module lives), else pwsh.
@@ -49,9 +54,9 @@ func (r ExecRunner) Run(ctx context.Context, script string) ([]byte, error) {
 		}
 	}
 	cmd := exec.CommandContext(ctx, exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", //nolint:gosec // fixed binary, script is built by this package
-		"-EncodedCommand", encodeCommand(wrap(script)))
+		"-EncodedCommand", encodedBootstrap)
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(script), &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		if cerr := ctx.Err(); cerr != nil {
 			return nil, cerr
@@ -79,10 +84,37 @@ type ScriptError struct{ Message string }
 
 func (e *ScriptError) Error() string {
 	msg := "hyper-v: " + e.Message
-	if isPermission(e.Message) {
+	if dir := refusedFolder(e.Message); dir != "" {
+		msg += "\nHyper-V runs as SYSTEM and could not use " + dir + ", so that folder's permissions are the likely cause, not your rights:" +
+			" give SYSTEM full control of backroom's state folder (BACKROOM_HOME, else %AppData%\\backroom)," +
+			` for example with icacls "<folder>" /grant "*S-1-5-18:(OI)(CI)F", or set BACKROOM_HOME to a folder that grants it`
+	} else if isPermission(e.Message) {
 		msg += "\nrun backroom as Administrator or add your user to the Hyper-V Administrators group (then sign out and in)"
 	}
 	return msg
+}
+
+// quotedPath matches a Windows path in single quotes, as Hyper-V names a file
+// or folder in its messages.
+var quotedPath = regexp.MustCompile(`'([A-Za-z]:\\[^']*|\\\\[^']+)'`)
+
+// refusedFolder returns the path Hyper-V names before "Access is denied", or ""
+// when the message names none. Hyper-V checks the caller's rights before it
+// touches a file, so a refused path means its service, which runs as SYSTEM,
+// could not use that folder: telling an Administrator to become one would be
+// wrong. Seen when BACKROOM_HOME was in a folder that granted only the user:
+// "Failed to change Smart Paging store for virtual machine 'backroom-x' to
+// 'C:\...\hv\backroom-x':Access is denied. (0x80070005)".
+func refusedFolder(msg string) string {
+	i := strings.Index(strings.ToLower(msg), "access is denied")
+	if i < 0 {
+		return ""
+	}
+	m := quotedPath.FindAllStringSubmatch(msg[:i], -1)
+	if len(m) == 0 {
+		return ""
+	}
+	return m[len(m)-1][1]
 }
 
 func isPermission(msg string) bool {
@@ -98,6 +130,13 @@ func wrap(script string) string {
 		"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\n" +
 		"try {\n" + script + "\n} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }\n"
 }
+
+// encodedBootstrap is the -EncodedCommand of every run. It reads the script
+// from standard input as UTF-8, bypassing the console's code page, and
+// dot-sources it, so the script runs in wrap's scope and under its catch, which
+// also reports a script that does not parse. It sets no variable a script could
+// collide with.
+var encodedBootstrap = encodeCommand(wrap(". ([scriptblock]::Create((New-Object IO.StreamReader([Console]::OpenStandardInput(), (New-Object Text.UTF8Encoding $false))).ReadToEnd()))"))
 
 // encodeCommand is the base64 of the script as UTF-16LE, which is what
 // powershell -EncodedCommand expects.

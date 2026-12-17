@@ -34,9 +34,10 @@
 
 1. Needs a Windows host with Hyper-V, an elevated shell (or Hyper-V Administrators), and a bundle with a `vhdx` disk and the agent on COM1 (see `docs/backends/index.md`).
 2. `$env:BACKROOM_E2E_HYPERV_IMAGE="<bundle.tar.gz>"; go test -count=1 -tags hyperv_integration -run E2EHyperV -v ./internal/cli`. Set `BACKROOM_E2E_HYPERV_GUEST=windows` for a Windows guest.
-3. The build tag keeps it out of every other run, and it skips without the image. `BACKROOM_E2E_REQUIRE=1` turns skips into failures.
-4. CI runs it from `.github/workflows/hyperv.yml` on GitHub-hosted machines: a Linux job builds the Linux test image with `make linux-amd64-hyperv-image` and uploads it as an artifact, then a `windows-2025` job downloads it and runs the test with `BACKROOM_E2E_REQUIRE=1`. It runs on pull requests that touch Hyper-V code, on push to main and by hand. Only a Linux test image may become an artifact; Windows guests stay off CI (decision 0048).
-5. Off Windows, check compilation with `GOOS=windows go vet -tags hyperv_integration ./...`.
+3. The build tag keeps it out of every other run, and it skips without the image. `BACKROOM_E2E_REQUIRE=1` turns skips into failures. `TestE2EHyperVLinuxMountsProvisionPorts` also skips outside an elevated session (Hyper-V Administrators is not enough) and needs an image with `hv_kvp_daemon`. On a Linux guest `TestE2EHyperVGuestLifecycle` signs in as root at the text console with `input`, so the image's root must have no password, as `make linux-amd64-hyperv-image` builds it.
+4. The tests keep VM files under `%TEMP%`, and Hyper-V's service runs as SYSTEM. Point `TEMP` and `TMP` at a folder that grants SYSTEM access, or `up` fails with `Access is denied`.
+5. CI runs it from `.github/workflows/hyperv.yml` on GitHub-hosted machines: a Linux job builds the Linux test image with `make linux-amd64-hyperv-image` and uploads it as an artifact, then a `windows-2025` job downloads it and runs the test with `BACKROOM_E2E_REQUIRE=1`. It runs on pull requests that touch Hyper-V code, on push to main and by hand. Only a Linux test image may become an artifact; Windows guests stay off CI (decision 0048).
+6. Off Windows, check compilation with `GOOS=windows go vet -tags hyperv_integration ./...`.
 
 ## Run the Windows-on-Mac end-to-end test
 
