@@ -68,7 +68,7 @@ A bundle with `"os": "windows"` and `"arch": "amd64"` boots as a Windows 11 gues
 - A SATA boot disk and an e1000e network card by default, or virtio with `BACKROOM_LIBVIRT_WINDOWS_DISK=virtio` and `BACKROOM_LIBVIRT_WINDOWS_NIC=virtio`. A local clock (`offset='localtime'`, as Windows expects) and, under KVM, the Hyper-V enlightenments.
 - The first serial port, which Windows sees as COM1. The agent listens there and backroom reaches it with `virsh console`, as for a Linux guest's `ttyS0`.
 
-Known limits: a Windows guest's name can be at most 18 characters, and `cp` into the guest loses data above about 3 KB, so copy only small files in.
+Known limits: a Windows guest's name can be at most 18 characters, and `cp` into the guest loses data above about 3 KB, so copy only small files in. The by-hand Windows check is in the [verification runbook](../images/verification-runbook.md#libvirt-commands).
 
 - `down` also deletes the guest's TPM state (`virsh undefine --tpm`; on a libvirt too old to know that flag, backroom retries without it and the TPM state is left to libvirt). A `branch` is a new domain with a new, empty TPM: it does not inherit the source's TPM keys, which backroom guests do not rely on.
 - `up` waits 10 minutes by default for a Windows guest to boot; change it with `BACKROOM_BOOT_TIMEOUT`.
