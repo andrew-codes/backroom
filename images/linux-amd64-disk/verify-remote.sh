@@ -54,7 +54,7 @@ cleanup() {
 	status=$?
 	for n in "$name-branch" "$name"; do b down "$n" >/dev/null 2>&1 || true; done
 	rm -rf "$BACKROOM_HOME"
-	[ "$status" -eq 0 ] && echo "all checks passed" || echo "FAILED (exit $status); owner $BACKROOM_REMOTE_OWNER: backroom reap --dry-run --owner $BACKROOM_REMOTE_OWNER lists anything left" >&2
+	[ "$status" -eq 0 ] && echo "all checks passed" || echo "FAILED (exit $status); owner $BACKROOM_REMOTE_OWNER: backroom reap --dry-run --owner $BACKROOM_REMOTE_OWNER --all lists anything left; the same command without --dry-run removes it" >&2
 }
 trap cleanup EXIT
 
