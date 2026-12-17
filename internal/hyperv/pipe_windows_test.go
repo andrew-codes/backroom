@@ -1,21 +1,14 @@
 package hyperv
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
 	"unsafe"
-
-	"golang.org/x/sys/windows"
-
-	"github.com/andrew-codes/backroom/internal/agent"
 )
 
 var createNamedPipe = syscall.NewLazyDLL("kernel32.dll").NewProc("CreateNamedPipeW")
@@ -119,81 +112,6 @@ func TestDialPipeWritesWhileAReadIsPending(t *testing.T) {
 	case <-readDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Read did not return the server's byte")
-	}
-}
-
-// guestPort creates the named pipe a guest's COM1 is to the host and returns
-// its other end, opened overlapped as the guest agent opens its port, so the
-// agent can serve on it.
-func guestPort(t *testing.T, name string) *os.File {
-	t.Helper()
-	p, err := windows.UTF16PtrFromString(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h, err := windows.CreateNamedPipe(p, windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_OVERLAPPED,
-		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT, 1, 4096, 4096, 0, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := os.NewFile(uintptr(h), name)
-	t.Cleanup(func() { _ = f.Close() })
-	return f
-}
-
-// oneStream hands the client the same connection for every request. The
-// guest's COM1 is one byte stream however often the host reconnects, but this
-// pipe has one instance, so the test keeps the first connection open.
-type oneStream struct{ io.ReadWriter }
-
-func (oneStream) Close() error { return nil }
-
-// TestExecStdinFromAFileEndsOverThePipe runs `backroom exec vm -- sort < file`
-// as the Hyper-V driver does: the agent client over a pipe from DialPipe, with
-// COM chunks, to the guest agent. sort prints nothing until its input ends, so
-// it only answers if the data and the end of input both reach the guest.
-func TestExecStdinFromAFileEndsOverThePipe(t *testing.T) {
-	name := fmt.Sprintf(`\\.\pipe\backroom-test-%d`, time.Now().UnixNano())
-	port := guestPort(t, name)
-	conn, err := DialPipe(t.Context(), name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	go func() { _ = agent.Serve(t.Context(), port) }()
-
-	in := filepath.Join(t.TempDir(), "in.txt")
-	if err := os.WriteFile(in, []byte("charlie\nalpha\nbravo\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	stdin, err := os.Open(in) //nolint:gosec // the test's own file
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = stdin.Close() }()
-
-	c := agent.Client{Chunk: agent.COMChunk, Dial: func(context.Context) (io.ReadWriteCloser, error) { return oneStream{conn}, nil }}
-	sortExe := filepath.Join(os.Getenv("SystemRoot"), "System32", "sort.exe")
-	var out bytes.Buffer
-	type result struct {
-		code int
-		err  error
-	}
-	done := make(chan result, 1)
-	go func() {
-		code, err := c.ExecStreamIO(t.Context(), []string{sortExe}, nil, "", "", agent.StreamIO{Stdin: stdin, Stdout: &out})
-		done <- result{code, err}
-	}()
-	select {
-	case r := <-done:
-		if r.err != nil || r.code != 0 {
-			t.Fatalf("exec: code %d, %v", r.code, r.err)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("exec with stdin from a file never ended")
-	}
-	if got := strings.ReplaceAll(out.String(), "\r", ""); got != "alpha\nbravo\ncharlie\n" {
-		t.Errorf("stdout = %q", got)
 	}
 }
 

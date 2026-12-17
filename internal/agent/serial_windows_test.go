@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -355,5 +356,82 @@ func TestSetupCommSetTimeoutsFails(t *testing.T) {
 	comm, err := setupComm(f.calls())
 	if !comm || err == nil || !strings.Contains(err.Error(), "SetCommTimeouts") {
 		t.Fatalf("setupComm = %v, %v", comm, err)
+	}
+}
+
+// guestEnd creates the named pipe that stands for a guest's COM1 and returns
+// its server end as the agent's port, since the agent reads and writes it at
+// the same time, as it does COM1.
+func guestEnd(t *testing.T, name string) *port {
+	t.Helper()
+	p16, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateNamedPipe(p16, windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_OVERLAPPED,
+		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT, 1, 4096, 4096, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &port{h: h, name: name, done: make(chan struct{})}
+	t.Cleanup(func() { _ = p.Close() })
+	return p
+}
+
+// keepOpen hands the client the same connection for every request. A guest's
+// COM1 is one byte stream however often the host reconnects, but this pipe has
+// one instance, so the test keeps the first connection open.
+type keepOpen struct{ io.ReadWriter }
+
+func (keepOpen) Close() error { return nil }
+
+// TestExecStdinFromAFileEndsOverAPipe runs `backroom exec vm -- sort < file` as
+// the Hyper-V driver does on a Windows host: the client with COM chunks over a
+// pipe opened by OpenSerial (hyperv.DialPipe), to the agent on the other end.
+// sort prints nothing until its input ends, so it only answers if the data and
+// the end of input both reach the guest. On a host pipe opened synchronously
+// it never answers.
+func TestExecStdinFromAFileEndsOverAPipe(t *testing.T) {
+	name := `\\.\pipe\backroom-agent-test-` + t.Name()
+	guest := guestEnd(t, name)
+	host, err := OpenSerial(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = host.Close() })
+	go func() { _ = Serve(t.Context(), guest) }()
+
+	in := filepath.Join(t.TempDir(), "in.txt")
+	if err := os.WriteFile(in, []byte("charlie\nalpha\nbravo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := os.Open(in) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stdin.Close() }()
+
+	c := Client{Chunk: COMChunk, Dial: func(context.Context) (io.ReadWriteCloser, error) { return keepOpen{host}, nil }}
+	sortExe := filepath.Join(os.Getenv("SystemRoot"), "System32", "sort.exe")
+	var out syncBuf
+	type result struct {
+		code int
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, err := c.ExecStreamIO(t.Context(), []string{sortExe}, nil, "", "", StreamIO{Stdin: stdin, Stdout: &out})
+		done <- result{code, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil || r.code != 0 {
+			t.Fatalf("exec: code %d, %v", r.code, r.err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("exec with stdin from a file never ended")
+	}
+	if got := strings.ReplaceAll(out.String(), "\r", ""); got != "alpha\nbravo\ncharlie\n" {
+		t.Errorf("stdout = %q", got)
 	}
 }
