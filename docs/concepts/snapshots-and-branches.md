@@ -46,7 +46,7 @@ Regenerate whatever must be unique inside the guest before running several branc
 | `vz` | APFS clones of the disk, auxiliary storage and UEFI variables. Needs an APFS volume to be copy-on-write; elsewhere it falls back to a full copy. |
 | `firecracker` | A copy of the raw disk: a reflink (copy-on-write) on btrfs or XFS with reflinks, otherwise a sparse copy. Snapshots live inside the VM's directory and go away with it. |
 
-On `qemu` and `hyperv`, layers live in `<state dir>/layers/` and are shared: deleting a VM or a snapshot never breaks another VM or branch. A layer is deleted once no VM, snapshot or branch reaches it. Layers left by an interrupted command are removed by the next snapshot, restore, delete or `down`, once they are 10 minutes old. On `vz`, snapshots live inside the VM's directory and go away with it; a half-made one is removed by the next snapshot command.
+On `qemu` and `hyperv`, layers live in `<state dir>/layers/` and are shared: deleting a VM or a snapshot never breaks another VM or branch. A layer that no VM, snapshot or branch reaches is removed by the next snapshot, restore, delete or `down` once it is 10 minutes old, so a layer made in the last 10 minutes stays on disk until a later command. On `vz`, snapshots live inside the VM's directory and go away with it; a half-made one is removed by the next snapshot command.
 
 Deep chains cost a little read speed on `qemu` and `hyperv`, since a read may walk the layers. Delete snapshots you no longer need.
 
