@@ -100,9 +100,9 @@ function Get-Problem {
 
     Test-Case 'missing arguments are each named' {
         $p = Get-Problem @{ IsoPath = ''; AgentPath = ''; OutputDirectory = '' }
-        Assert-LineHas $p 'missing -IsoPath'
-        Assert-LineHas $p 'missing -AgentPath'
-        Assert-LineHas $p 'missing -OutputDirectory'
+        Assert-LineHas $p '-IsoPath is required'
+        Assert-LineHas $p '-AgentPath is required'
+        Assert-LineHas $p '-OutputDirectory is required'
     }
 
     Test-Case 'an ISO that is not there, or not an .iso, is refused' {
@@ -142,6 +142,35 @@ function Get-Problem {
         Assert-LineHas (Get-Problem) 'not elevated'
     }
 
+    # Rule (the task's safety rule): the build writes to a disk only when it is
+    # the file-backed virtual disk of the VHDX this run made, of that size and,
+    # for the first write, still blank. Bounded check: every combination of the
+    # four facts the gate reads, on the real Assert-OwnDisk, with a stand-in
+    # Get-Disk that only supplies those facts.
+    Test-Case 'the disk gate accepts exactly the disk this run made, in every combination of its four facts' {
+        $mine = Join-Path $script:Work 'mine.vhdx'
+        $fakeDisk = $null
+        function Get-Disk { return $fakeDisk }
+        $cases = 0
+        foreach ($bus in 'File Backed Virtual', 'SATA', 'NVMe', 'SAS', 'USB') {
+            foreach ($location in $mine, (Join-Path $script:Work 'other.vhdx'), '') {
+                foreach ($size in $script:DiskSizeBytes, ([uint64]512GB)) {
+                    foreach ($style in 'RAW', 'GPT') {
+                        foreach ($blank in $true, $false) {
+                            $fakeDisk = [pscustomobject]@{ BusType = $bus; Location = $location; Size = $size; PartitionStyle = $style }
+                            $accepted = $true
+                            try { $null = Assert-OwnDisk -Number 7 -VhdPath $mine -Blank:$blank } catch { $accepted = $false }
+                            $expected = ($bus -eq 'File Backed Virtual') -and ($location -eq $mine) -and ($size -eq $script:DiskSizeBytes) -and ((-not $blank) -or ($style -eq 'RAW'))
+                            Assert-True ($accepted -eq $expected) "bus=$bus location=$location size=$size style=$style blank=${blank}: accepted=$accepted, expected $expected"
+                            $cases++
+                        }
+                    }
+                }
+            }
+        }
+        Assert-True ($cases -eq 120) "ran $cases cases, expected 120"
+    }
+
     Test-Case 'the answer file is valid XML, runs the finish script and escapes its inputs' {
         $xml = [xml](Get-AnswerFileText -Password 'p4ss+/=' -Locale 'en-US' -TimeZone 'A & B')
         $ns = New-Object Xml.XmlNamespaceManager($xml.NameTable)
@@ -174,8 +203,8 @@ Test-Case '-Check names what is missing, exits 1 and creates nothing' {
     $out = Join-Path $script:Work 'check-out'
     $r = Invoke-Cli @('-Check', '-OutputDirectory', "`"$out`"")
     Assert-True ($r.Code -eq 1) "exit code $($r.Code)"
-    Assert-LineHas $r.Out 'missing: missing -IsoPath'
-    Assert-LineHas $r.Out 'missing: missing -AgentPath'
+    Assert-LineHas $r.Out 'missing: -IsoPath is required'
+    Assert-LineHas $r.Out 'missing: -AgentPath is required'
     Assert-True (-not (Test-Path $out)) '-Check must not create the output folder'
 }
 

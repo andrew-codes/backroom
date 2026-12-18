@@ -72,7 +72,6 @@ $ErrorActionPreference = 'Stop'
 # so a guest's resources.disk may not exceed it (docs/images/windows-amd64.md).
 $script:DiskSizeBytes = [uint64]64GB
 $script:EspTypeGuid = '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
-$script:MsrTypeGuid = '{e3c9e316-0b5c-4db8-817d-f92df00215ae}'
 $script:DataTypeGuid = '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}'
 $script:ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $script:ArmScripts = Join-Path (Split-Path -Parent $script:ScriptRoot) 'windows-arm64\scripts'
@@ -147,12 +146,12 @@ function Get-BuildProblem {
     if (-not (Test-Path (Join-Path $env:SystemRoot 'System32\tar.exe'))) { $problems.Add('missing tar.exe in System32 (Windows 10 build 17063 or later has it)') }
     if ($Edition -eq '') { $problems.Add('-Edition is empty') }
 
-    if (-not $IsoPath) { $problems.Add('missing -IsoPath: the Windows 11 x64 ISO you downloaded') }
+    if (-not $IsoPath) { $problems.Add('-IsoPath is required: the Windows 11 x64 ISO you downloaded') }
     elseif (-not (Test-Path -LiteralPath $IsoPath -PathType Leaf)) { $problems.Add("-IsoPath is not a file: $IsoPath") }
     elseif ($IsoPath -notlike '*.iso') { $problems.Add("-IsoPath is not an .iso file: $IsoPath") }
     elseif (([IO.Path]::GetFullPath($IsoPath)).StartsWith('\\')) { $problems.Add("-IsoPath is on a network share; copy the ISO to a local disk: $IsoPath") }
 
-    if (-not $AgentPath) { $problems.Add('missing -AgentPath: bin/backroom-agent-amd64.exe from make agent-windows-amd64') }
+    if (-not $AgentPath) { $problems.Add('-AgentPath is required: bin/backroom-agent-amd64.exe from make agent-windows-amd64') }
     elseif (-not (Test-Path -LiteralPath $AgentPath -PathType Leaf)) { $problems.Add("-AgentPath is not a file: $AgentPath") }
     else {
         $machine = Get-PeMachine -Path $AgentPath
@@ -168,7 +167,7 @@ function Get-BuildProblem {
     if ($ArchiveName -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*\.(tar\.gz|tgz)$') {
         $problems.Add("-ArchiveName must be a plain file name ending in .tar.gz or .tgz: $ArchiveName")
     }
-    if (-not $OutputDirectory) { $problems.Add('missing -OutputDirectory: the folder that receives the archive') }
+    if (-not $OutputDirectory) { $problems.Add('-OutputDirectory is required: the folder that receives the archive') }
     else {
         $unsafe = Test-UnsafeOutputDirectory -Path $OutputDirectory
         if ($unsafe) { $problems.Add("-OutputDirectory $unsafe") }
@@ -323,13 +322,12 @@ function Find-Edition {
 }
 
 function Initialize-BuildDisk {
-    # Partitions the blank VHDX: EFI 260 MB (FAT32), MSR 16 MB, Windows (NTFS) for the rest.
+    # Partitions the blank VHDX: Initialize-Disk adds the 16 MB MSR itself, then EFI 260 MB (FAT32) and Windows (NTFS) for the rest.
     param([int]$Number, [string]$VhdPath)
     $null = Assert-OwnDisk -Number $Number -VhdPath $VhdPath -Blank
     Initialize-Disk -Number $Number -PartitionStyle GPT
     $null = Assert-OwnDisk -Number $Number -VhdPath $VhdPath
     $esp = New-Partition -DiskNumber $Number -Size 260MB -GptType $script:EspTypeGuid -AssignDriveLetter
-    $null = New-Partition -DiskNumber $Number -Size 16MB -GptType $script:MsrTypeGuid
     $win = New-Partition -DiskNumber $Number -UseMaximumSize -GptType $script:DataTypeGuid -AssignDriveLetter
     $null = Format-Volume -Partition $esp -FileSystem FAT32 -NewFileSystemLabel 'System' -Confirm:$false
     $null = Format-Volume -Partition $win -FileSystem NTFS -NewFileSystemLabel 'Windows' -Confirm:$false
@@ -418,7 +416,8 @@ function Invoke-BuildImage {
         $iso = $null
 
         Write-Step "booting it once in the temporary VM $vmName (no network); finishing takes several minutes"
-        $vm = New-VM -Name $vmName -Generation 2 -MemoryStartupBytes 4GB -VHDPath $vhd -Path (Join-Path $work 'vm')
+        $vmDir = Join-Path $work 'vm'
+        $vm = New-VM -Name $vmName -Generation 2 -MemoryStartupBytes 4GB -VHDPath $vhd -Path $vmDir
         Set-VM -VM $vm -ProcessorCount 2 -StaticMemory -CheckpointType Disabled -AutomaticStopAction TurnOff
         Get-VMNetworkAdapter -VM $vm | Remove-VMNetworkAdapter
         # Secure Boot off, as backroom's own guests (internal/hyperv/powershell.go).

@@ -97,6 +97,8 @@ How it works:
 
 ### Build a Hyper-V image
 
+For a Windows 11 guest, the quickest way is one command on the Windows PC itself: `images/windows-amd64/Build-HyperVImage.ps1` turns your Windows 11 x64 ISO into the archive, see [Build the image on a Windows PC with Hyper-V](../images/windows-amd64.md#build-the-image-on-a-windows-pc-with-hyper-v). The steps below are the same work by hand, and the way for a Linux guest.
+
 An image is a tar.gz with a `manifest.json` and a VHDX. Whatever the guest OS, it must start `backroom-agent` at boot on COM1.
 
 ```json

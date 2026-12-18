@@ -1,0 +1,50 @@
+name: windows-image-script
+
+# Checks the Windows image build script (images/windows-amd64/Build-HyperVImage.ps1)
+# on a GitHub-hosted Windows runner: PSScriptAnalyzer and its tests. The tests that
+# need an elevated Hyper-V host run here too, because the hosted image has Hyper-V
+# (see hyperv.yml). The build itself needs a Windows ISO and a boot of the guest;
+# it is proven by hand, see agent-docs/decisions/0058-hyperv-image-from-an-iso-in-one-command.md.
+# No secret and a read-only token: safe for fork pull requests.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - ".github/workflows/windows-image-script.yml"
+      - "images/windows-amd64/*.ps1"
+      - "images/windows-amd64/scripts/**"
+      - "images/windows-arm64/scripts/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-image-script-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: PSScriptAnalyzer and tests
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force
+          $findings = @(
+              Invoke-ScriptAnalyzer -Path images/windows-amd64/Build-HyperVImage.ps1 -Severity Warning, Error
+              Invoke-ScriptAnalyzer -Path images/windows-amd64/Test-BuildHyperVImage.ps1 -Severity Warning, Error
+              Invoke-ScriptAnalyzer -Path images/windows-amd64/scripts/Finish-Image.ps1 -Severity Warning, Error
+          )
+          $findings | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize | Out-String -Width 200
+          if ($findings) { exit 1 }
+      - name: Tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\images\windows-amd64\Test-BuildHyperVImage.ps1
