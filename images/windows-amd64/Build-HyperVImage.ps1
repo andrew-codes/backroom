@@ -104,11 +104,24 @@ function Get-PeMachine {
     finally { $fs.Dispose() }
 }
 
-function Test-UnsafeOutputDirectory {
-    # A drive root, or a folder Windows owns, is never a place to write a build.
+function Resolve-LocalPath {
+    # The one absolute path the checks and every write use. PowerShell's current
+    # folder and .NET's can differ, so a path is never resolved by both.
     param([string]$Path)
-    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+}
+
+function Test-UnsafeOutputDirectory {
+    # A drive root, a network or removable drive, a link, or a folder Windows owns, is never a place to write a build.
+    param([string]$Path)
+    $full = (Resolve-LocalPath -Path $Path).TrimEnd('\')
     if ($full -match '^[A-Za-z]:$' -or $full.StartsWith('\\')) { return "is a drive root or a network share: $Path" }
+    if ($full -notmatch '^[A-Za-z]:\\') { return "is not a path on a local drive: $Path" }
+    $driveType = [string][IO.DriveInfo]::new($full.Substring(0, 2)).DriveType
+    if ($driveType -ne 'Fixed') { return "is on a $driveType drive; use a local fixed disk: $Path" }
+    for ($p = $full; $p; $p = Split-Path -Parent $p) {
+        if ((Test-Path -LiteralPath $p) -and (Get-Item -LiteralPath $p -Force).LinkType) { return "goes through the link ${p}: $Path" }
+    }
     foreach ($var in 'SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData') {
         $dir = [Environment]::GetEnvironmentVariable($var)
         if ($dir -and ($full -ieq $dir.TrimEnd('\') -or $full.StartsWith($dir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase))) {
@@ -116,6 +129,14 @@ function Test-UnsafeOutputDirectory {
         }
     }
     return $null
+}
+
+function Get-DismBuild {
+    # Microsoft supports applying an image only with a DISM at least as new as the
+    # image's Windows, and this script uses the one Windows ships; it selects no newer one.
+    $dism = Join-Path $env:SystemRoot 'System32\dism.exe'
+    if (-not (Test-Path -LiteralPath $dism)) { return $null }
+    return [int](Get-Item -LiteralPath $dism).VersionInfo.FileBuildPart
 }
 
 function Get-BuildProblem {
@@ -144,12 +165,16 @@ function Get-BuildProblem {
     if (-not $vmms) { $problems.Add('the Hyper-V Virtual Machine Management service (vmms) is not installed: enable the Hyper-V role') }
     elseif ($vmms.Status -ne 'Running') { $problems.Add('the Hyper-V Virtual Machine Management service (vmms) is not running') }
     if (-not (Test-Path (Join-Path $env:SystemRoot 'System32\tar.exe'))) { $problems.Add('missing tar.exe in System32 (Windows 10 build 17063 or later has it)') }
+    $dismBuild = Get-DismBuild
+    if ($dismBuild -and $dismBuild -lt 22000) {
+        $problems.Add("the DISM on this PC is build $dismBuild; applying a Windows 11 image needs the DISM of Windows 11 (build 22000) or later: update Windows, or install the Deployment Tools of the Windows ADK")
+    }
     if ($Edition -eq '') { $problems.Add('-Edition is empty') }
 
     if (-not $IsoPath) { $problems.Add('-IsoPath is required: the Windows 11 x64 ISO you downloaded') }
     elseif (-not (Test-Path -LiteralPath $IsoPath -PathType Leaf)) { $problems.Add("-IsoPath is not a file: $IsoPath") }
     elseif ($IsoPath -notlike '*.iso') { $problems.Add("-IsoPath is not an .iso file: $IsoPath") }
-    elseif (([IO.Path]::GetFullPath($IsoPath)).StartsWith('\\')) { $problems.Add("-IsoPath is on a network share; copy the ISO to a local disk: $IsoPath") }
+    elseif ((Resolve-LocalPath -Path $IsoPath).StartsWith('\\')) { $problems.Add("-IsoPath is on a network share; copy the ISO to a local disk: $IsoPath") }
 
     if (-not $AgentPath) { $problems.Add('-AgentPath is required: bin/backroom-agent-amd64.exe from make agent-windows-amd64') }
     elseif (-not (Test-Path -LiteralPath $AgentPath -PathType Leaf)) { $problems.Add("-AgentPath is not a file: $AgentPath") }
@@ -173,7 +198,7 @@ function Get-BuildProblem {
         if ($unsafe) { $problems.Add("-OutputDirectory $unsafe") }
         elseif (Test-Path -LiteralPath $OutputDirectory -PathType Leaf) { $problems.Add("-OutputDirectory is a file: $OutputDirectory") }
         else {
-            $full = [IO.Path]::GetFullPath($OutputDirectory)
+            $full = Resolve-LocalPath -Path $OutputDirectory
             $archive = Join-Path $full $ArchiveName
             if (Test-Path -LiteralPath $archive) { $problems.Add("$archive already exists; it is never overwritten, remove it or pick another -ArchiveName") }
             $probe = $full
@@ -195,8 +220,9 @@ function Get-BuildProblem {
 function Get-AnswerFileText {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', '', Justification='The answer file holds this throwaway value in clear text by design; the guest deletes the file and the account is locked afterwards.')]
     # Answers the two passes an applied (already generalized) image runs on
-    # first boot: specialize and oobeSystem. A throwaway password for the
-    # built-in Administrator lets Windows log it on once, to run Finish-Image.ps1.
+    # first boot: specialize and oobeSystem. It names no account: the built-in
+    # administrator's name depends on the ISO's language, so Finish-Image.ps1
+    # (started by SetupComplete.cmd as SYSTEM) finds it by its well-known SID.
     param([string]$Password, [string]$Locale, [string]$TimeZone)
     $ns = 'processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"'
     $xml = @"
@@ -239,22 +265,6 @@ function Get-AnswerFileText {
           <PlainText>true</PlainText>
         </AdministratorPassword>
       </UserAccounts>
-      <AutoLogon>
-        <Enabled>true</Enabled>
-        <LogonCount>1</LogonCount>
-        <Username>Administrator</Username>
-        <Password>
-          <Value>$Password</Value>
-          <PlainText>true</PlainText>
-        </Password>
-      </AutoLogon>
-      <FirstLogonCommands>
-        <SynchronousCommand wcm:action="add">
-          <Order>1</Order>
-          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\backroom-setup\Finish-Image.ps1</CommandLine>
-          <Description>Install the backroom agent and finish the image</Description>
-        </SynchronousCommand>
-      </FirstLogonCommands>
     </component>
   </settings>
 </unattend>
@@ -278,9 +288,13 @@ function Assert-OwnDisk {
     # The one gate before any write to a disk: it must be the file-backed
     # virtual disk of the VHDX this run made, of the size it made, and (for a
     # build) still blank. Any other disk number is refused.
-    param([int]$Number, [string]$VhdPath, [switch]$Blank)
+    # -UniqueId is the identity the first call returned: later calls pass it so a
+    # disk number that moved to another disk is refused, and the caller writes
+    # through the returned disk object, never through the number alone.
+    param([int]$Number, [string]$VhdPath, [string]$UniqueId, [switch]$Blank)
     $disk = Get-Disk -Number $Number -ErrorAction Stop
     $want = [IO.Path]::GetFullPath($VhdPath)
+    if ($UniqueId -and $disk.UniqueId -ne $UniqueId) { throw "refusing disk ${Number}: it is no longer the disk this build made (its identity changed)" }
     if ($disk.BusType -ne 'File Backed Virtual') { throw "refusing disk ${Number}: its bus is $($disk.BusType), not a file-backed virtual disk" }
     if ($disk.Location -ine $want) { throw "refusing disk ${Number}: it is backed by '$($disk.Location)', not by $want" }
     if ($disk.Size -ne $script:DiskSizeBytes) { throw "refusing disk ${Number}: its size is $($disk.Size) bytes, not the $($script:DiskSizeBytes) of the VHDX made for this build" }
@@ -296,42 +310,73 @@ function Invoke-Native {
 }
 
 function Mount-IsoReadOnly {
+    # An ISO that was already mounted is used as it is and left mounted; one this
+    # run mounts is detached again here when its volume cannot be read, since the
+    # caller has no handle to it yet.
     param([string]$Path)
-    $before = Get-DiskImage -ImagePath $Path -ErrorAction Stop
-    $image = Mount-DiskImage -ImagePath $Path -Access ReadOnly -PassThru
-    $letter = ($image | Get-Volume).DriveLetter
-    if (-not $letter) { throw "the ISO mounted without a drive letter: $Path" }
-    return [pscustomobject]@{ Path = $Path; Root = "${letter}:\"; WasMounted = [bool]$before.Attached }
+    $image = Get-DiskImage -ImagePath $Path -ErrorAction Stop
+    $wasMounted = [bool]$image.Attached
+    if (-not $wasMounted) { $image = Mount-DiskImage -ImagePath $Path -Access ReadOnly -PassThru }
+    try {
+        $letter = ($image | Get-Volume).DriveLetter
+        if (-not $letter) { throw "the ISO mounted without a drive letter: $Path" }
+    }
+    catch {
+        if (-not $wasMounted) { Dismount-DiskImage -ImagePath $Path | Out-Null }
+        throw
+    }
+    return [pscustomobject]@{ Path = $Path; Root = "${letter}:\"; WasMounted = $wasMounted }
 }
 
 function Find-Edition {
     # Returns the install.wim (or install.esd) path and the index of the edition.
-    param([string]$IsoRoot, [string]$Edition)
+    # DISM's log and scratch space stay in -WorkDirectory, as for Expand-WindowsImage.
+    param([string]$IsoRoot, [string]$Edition, [string]$WorkDirectory)
+    $dismArguments = @{ ScratchDirectory = (Join-Path $WorkDirectory 'dism-scratch'); LogPath = (Join-Path $WorkDirectory 'dism.log') }
     $wim = Join-Path $IsoRoot 'sources\install.wim'
     if (-not (Test-Path -LiteralPath $wim)) { $wim = Join-Path $IsoRoot 'sources\install.esd' }
     if (-not (Test-Path -LiteralPath $wim)) { throw 'the ISO has no sources\install.wim or install.esd: it is not a Windows installation ISO' }
-    $images = @(Get-WindowsImage -ImagePath $wim)
+    $null = New-Item -ItemType Directory -Force -Path $dismArguments.ScratchDirectory
+    $images = @(Get-WindowsImage -ImagePath $wim @dismArguments)
     $match = $images | Where-Object { $_.ImageName -ieq $Edition } | Select-Object -First 1
     if (-not $match) {
         throw ("the ISO has no edition named '$Edition'. It has: " + (($images | ForEach-Object { "'$($_.ImageName)'" }) -join ', '))
     }
-    $detail = Get-WindowsImage -ImagePath $wim -Index $match.ImageIndex
+    $detail = Get-WindowsImage -ImagePath $wim -Index $match.ImageIndex @dismArguments
     if ($detail.Architecture -ne 9) { throw "the ISO's '$Edition' is not x64 (architecture code $($detail.Architecture)); this build makes the Windows 11 x64 image" }
     if ($detail.Version -and ([version]$detail.Version).Build -lt 22000) { throw "the ISO's '$Edition' is Windows build $($detail.Version), older than Windows 11 (22000)" }
+    $dismBuild = Get-DismBuild
+    if ($detail.Version -and $dismBuild -and ([version]$detail.Version).Build -gt $dismBuild) {
+        Write-Warning "this ISO's Windows is build $(([version]$detail.Version).Build) but this PC's DISM is build ${dismBuild}; Microsoft supports only a DISM at least as new as the image. Update Windows if applying it fails."
+    }
     return [pscustomobject]@{ Wim = $wim; Index = $match.ImageIndex; Version = [string]$detail.Version }
 }
 
 function Initialize-BuildDisk {
     # Partitions the blank VHDX: Initialize-Disk adds the 16 MB MSR itself, then EFI 260 MB (FAT32) and Windows (NTFS) for the rest.
     param([int]$Number, [string]$VhdPath)
-    $null = Assert-OwnDisk -Number $Number -VhdPath $VhdPath -Blank
-    Initialize-Disk -Number $Number -PartitionStyle GPT
-    $null = Assert-OwnDisk -Number $Number -VhdPath $VhdPath
-    $esp = New-Partition -DiskNumber $Number -Size 260MB -GptType $script:EspTypeGuid -AssignDriveLetter
-    $win = New-Partition -DiskNumber $Number -UseMaximumSize -GptType $script:DataTypeGuid -AssignDriveLetter
+    # Every write goes through the disk object the gate returned, and the gate
+    # runs again with that disk's identity before each one, so a disk number
+    # that now means another disk is never written to.
+    $disk = Assert-OwnDisk -Number $Number -VhdPath $VhdPath -Blank
+    $id = $disk.UniqueId
+    $disk | Initialize-Disk -PartitionStyle GPT
+    $disk = Assert-OwnDisk -Number $Number -VhdPath $VhdPath -UniqueId $id
+    $esp = $disk | New-Partition -Size 260MB -GptType $script:EspTypeGuid -AssignDriveLetter
+    $disk = Assert-OwnDisk -Number $Number -VhdPath $VhdPath -UniqueId $id
+    $win = $disk | New-Partition -UseMaximumSize -GptType $script:DataTypeGuid -AssignDriveLetter
+    $disk = Assert-OwnDisk -Number $Number -VhdPath $VhdPath -UniqueId $id
+    foreach ($part in $esp, $win) { Assert-PartitionOnDisk -Disk $disk -Partition $part }
     $null = Format-Volume -Partition $esp -FileSystem FAT32 -NewFileSystemLabel 'System' -Confirm:$false
     $null = Format-Volume -Partition $win -FileSystem NTFS -NewFileSystemLabel 'Windows' -Confirm:$false
-    return [pscustomobject]@{ Esp = "$($esp.DriveLetter):\"; Windows = "$($win.DriveLetter):\" }
+    return [pscustomobject]@{ Esp = "$($esp.DriveLetter):\"; Windows = "$($win.DriveLetter):\"; UniqueId = $id }
+}
+
+function Assert-PartitionOnDisk {
+    # A drive letter or a format is only applied to a partition that is on the disk the gate passed.
+    param($Disk, $Partition)
+    $found = @($Disk | Get-Partition | Where-Object { $_.UniqueId -eq $Partition.UniqueId })
+    if ($found.Count -ne 1) { throw "refusing partition $($Partition.PartitionNumber): it is not on the disk this build made" }
 }
 
 function Dismount-VhdQuietly {
@@ -348,11 +393,14 @@ function Get-WindowsPartitionRoot {
     param([string]$VhdPath)
     $vhd = Mount-VHD -Path $VhdPath -ReadOnly -NoDriveLetter -PassThru
     $number = (Get-VHD -Path $VhdPath).DiskNumber
-    $null = Assert-OwnDisk -Number $number -VhdPath $VhdPath
-    $part = Get-Partition -DiskNumber $number | Where-Object { $_.Type -eq 'Basic' } | Sort-Object Size -Descending | Select-Object -First 1
+    $disk = Assert-OwnDisk -Number $number -VhdPath $VhdPath
+    $id = $disk.UniqueId
+    $part = $disk | Get-Partition | Where-Object { $_.Type -eq 'Basic' } | Sort-Object Size -Descending | Select-Object -First 1
     if (-not $part) { throw 'the finished disk has no Windows partition' }
-    Add-PartitionAccessPath -DiskNumber $number -PartitionNumber $part.PartitionNumber -AssignDriveLetter
-    $letter = (Get-Partition -DiskNumber $number -PartitionNumber $part.PartitionNumber).DriveLetter
+    $disk = Assert-OwnDisk -Number $number -VhdPath $VhdPath -UniqueId $id
+    Assert-PartitionOnDisk -Disk $disk -Partition $part
+    $part | Add-PartitionAccessPath -AssignDriveLetter
+    $letter = ($disk | Get-Partition | Where-Object { $_.UniqueId -eq $part.UniqueId }).DriveLetter
     if (-not $letter) { throw 'the finished disk mounted without a drive letter' }
     return [pscustomobject]@{ Root = "${letter}:\"; Vhd = $vhd }
 }
@@ -362,7 +410,7 @@ function Invoke-BuildImage {
         [string]$IsoPath, [string]$AgentPath, [string]$OutputDirectory, [string]$ArchiveName,
         [string]$Edition, [string]$Locale, [string]$TimeZone, [int]$FinishTimeoutMinutes, [switch]$KeepOnFailure
     )
-    $out = [IO.Path]::GetFullPath($OutputDirectory)
+    $out = Resolve-LocalPath -Path $OutputDirectory
     $archive = Join-Path $out $ArchiveName
     $id = [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $work = Join-Path $out "build-$id"
@@ -371,12 +419,13 @@ function Invoke-BuildImage {
     $iso = $null
     $vm = $null
     $succeeded = $false
+    $failure = $null
 
     $null = New-Item -ItemType Directory -Force -Path $work
     try {
         Write-Step "mounting the ISO read-only: $IsoPath"
         $iso = Mount-IsoReadOnly -Path $IsoPath
-        $src = Find-Edition -IsoRoot $iso.Root -Edition $Edition
+        $src = Find-Edition -IsoRoot $iso.Root -Edition $Edition -WorkDirectory $work
         Write-Step "edition '$Edition' is index $($src.Index) of $($src.Wim), Windows $($src.Version)"
 
         Write-Step "making the 64 GiB dynamic VHDX: $vhd"
@@ -400,19 +449,27 @@ function Invoke-BuildImage {
         Copy-Item -LiteralPath (Join-Path $letters.Esp 'EFI\Microsoft\Boot\bootmgfw.efi') -Destination (Join-Path $fallback 'BOOTX64.EFI') -Force
 
         Write-Step 'staging the agent, the scripts and the answer file'
+        # Install-Agent.ps1 copies every *.ps1 beside it into C:\backroom, so the
+        # build-only finisher lives in a folder of its own and never ships.
         $stage = Join-Path $letters.Windows 'backroom-setup'
         $null = New-Item -ItemType Directory -Force -Path $stage
         Copy-Item -LiteralPath $AgentPath -Destination (Join-Path $stage 'backroom-agent-amd64.exe')
         Copy-Item -LiteralPath (Join-Path $script:ArmScripts 'Install-Agent.ps1') -Destination $stage
         Copy-Item -LiteralPath (Join-Path $script:ArmScripts 'Disable-AutomaticUpdates.ps1') -Destination $stage
-        Copy-Item -LiteralPath (Join-Path $script:ScriptRoot 'scripts\Finish-Image.ps1') -Destination $stage
+        $finish = Join-Path $letters.Windows 'backroom-finish'
+        $null = New-Item -ItemType Directory -Force -Path $finish
+        Copy-Item -LiteralPath (Join-Path $script:ScriptRoot 'scripts\Finish-Image.ps1') -Destination $finish
+        # Windows runs SetupComplete.cmd as SYSTEM when first-boot setup ends, before any logon.
+        $setupScripts = Join-Path $letters.Windows 'Windows\Setup\Scripts'
+        $null = New-Item -ItemType Directory -Force -Path $setupScripts
+        [IO.File]::WriteAllText((Join-Path $setupScripts 'SetupComplete.cmd'), "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\backroom-finish\Finish-Image.ps1`r`n", (New-Object Text.ASCIIEncoding))
         $panther = Join-Path $letters.Windows 'Windows\Panther'
         $null = New-Item -ItemType Directory -Force -Path $panther
         [IO.File]::WriteAllText((Join-Path $panther 'unattend.xml'), (Get-AnswerFileText -Password (Get-RandomPassword) -Locale $Locale -TimeZone $TimeZone), (New-Object Text.UTF8Encoding($false)))
 
         Write-Step 'detaching the VHDX and the ISO'
         Dismount-VHD -Path $vhd
-        Dismount-DiskImage -ImagePath $IsoPath | Out-Null
+        if (-not $iso.WasMounted) { Dismount-DiskImage -ImagePath $iso.Path | Out-Null }
         $iso = $null
 
         Write-Step "booting it once in the temporary VM $vmName (no network); finishing takes several minutes"
@@ -450,7 +507,7 @@ function Invoke-BuildImage {
             foreach ($must in 'backroom\finish.ok', 'backroom\backroom-agent.exe') {
                 if (-not (Test-Path -LiteralPath (Join-Path $root $must))) { throw "the finished disk lacks $must; read backroom-finish.log in the work folder with -KeepOnFailure" }
             }
-            foreach ($mustNot in 'backroom-setup', 'Windows\Panther\unattend.xml', 'Windows\Panther\Unattend') {
+            foreach ($mustNot in 'backroom-setup', 'backroom-finish', 'backroom\Finish-Image.ps1', 'Windows\Setup\Scripts\SetupComplete.cmd', 'Windows\Panther\unattend.xml', 'Windows\Panther\Unattend') {
                 if (Test-Path -LiteralPath (Join-Path $root $mustNot)) { throw "the finished disk still has $mustNot" }
             }
             Write-Step 'compacting the disk'
@@ -460,27 +517,43 @@ function Invoke-BuildImage {
 
         Write-Step "writing the archive: $archive"
         [IO.File]::WriteAllText((Join-Path $work 'manifest.json'), (Get-ManifestText), (New-Object Text.UTF8Encoding($false)))
-        $null = Invoke-Native -File (Join-Path $env:SystemRoot 'System32\tar.exe') -Arguments @('-C', $work, '-czf', $archive, 'manifest.json', 'windows.vhdx')
-        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
-        $size = (Get-Item -LiteralPath $archive).Length
+        # Written beside its final name and moved with no replacement: a failure
+        # leaves no partial archive, and one that appeared meanwhile is never overwritten.
+        $partial = Join-Path $work 'archive.partial'
+        $null = Invoke-Native -File (Join-Path $env:SystemRoot 'System32\tar.exe') -Arguments @('-C', $work, '-czf', $partial, 'manifest.json', 'windows.vhdx')
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $partial).Hash.ToLowerInvariant()
+        $size = (Get-Item -LiteralPath $partial).Length
+        [IO.File]::Move($partial, $archive)
         Write-Step ('done: {0} ({1:N2} GiB), {2:mm\:ss} in all' -f $archive, ($size / 1GB), $script:Clock.Elapsed)
         $succeeded = $true
         return "sha256:$hash"
     }
+    catch {
+        $failure = $_
+        throw
+    }
     finally {
-        # Detach everything this run attached, whatever happened above.
+        # Detach everything this run attached, whatever happened above, then
+        # check it is gone: a leftover VM or attached disk is reported, with the
+        # work folder kept because the VM's files live in it.
+        $leftovers = New-Object Collections.Generic.List[string]
         if ($vm) {
             try {
-                if ((Get-VM -Id $vm.Id -ErrorAction SilentlyContinue).State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force -ErrorAction SilentlyContinue }
-                Remove-VM -VM $vm -Force -ErrorAction SilentlyContinue
+                if ((Get-VM -Id $vm.Id -ErrorAction SilentlyContinue).State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
+                Remove-VM -VM $vm -Force
             }
-            catch { Write-Warning "could not remove the temporary VM ${vmName}: $_" }
+            catch { $leftovers.Add("the temporary VM ${vmName} could not be removed: $_") }
+            if (Get-VM -Id $vm.Id -ErrorAction SilentlyContinue) { $leftovers.Add("the temporary VM ${vmName} still exists") }
         }
         Dismount-VhdQuietly -Path $vhd
+        if ((Test-Path -LiteralPath $vhd) -and (Get-VHD -Path $vhd -ErrorAction SilentlyContinue).Attached) { $leftovers.Add("the VHDX is still attached: $vhd") }
         if ($iso -and -not $iso.WasMounted) {
-            try { Dismount-DiskImage -ImagePath $iso.Path | Out-Null } catch { Write-Warning "could not detach the ISO: $_" }
+            try { Dismount-DiskImage -ImagePath $iso.Path | Out-Null } catch { $leftovers.Add("the ISO could not be detached: $_") }
         }
-        if ($succeeded -or -not $KeepOnFailure) {
+        if ($leftovers.Count -gt 0) {
+            Write-Warning "the work folder is kept, with the temporary VM's files: $work"
+        }
+        elseif ($succeeded -or -not $KeepOnFailure) {
             if (-not $succeeded) {
                 # Keep what the guest logged: the work folder goes, the log is the reason.
                 foreach ($log in 'backroom-finish.log', 'backroom-finish.failed', 'dism.log') {
@@ -490,9 +563,12 @@ function Invoke-BuildImage {
             Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
         }
         else { Write-Warning "the work folder is kept for debugging: $work" }
+        if ($leftovers.Count -gt 0) {
+            $first = if ($failure) { "$($failure.Exception.Message); " } else { '' }
+            throw ("${first}cleanup is incomplete: " + ($leftovers -join '; '))
+        }
     }
 }
-
 function Invoke-Main {
     param(
         [string]$IsoPath, [string]$AgentPath, [string]$OutputDirectory, [string]$ArchiveName, [string]$Edition,
@@ -503,7 +579,7 @@ function Invoke-Main {
     if ($Check) {
         if ($problems.Count -eq 0) {
             Write-Output 'ok: the host and the inputs are ready; nothing was created or changed'
-            Write-Output "the build would write: $(Join-Path ([IO.Path]::GetFullPath($OutputDirectory)) $ArchiveName)"
+            Write-Output "the build would write: $(Join-Path (Resolve-LocalPath -Path $OutputDirectory) $ArchiveName)"
             return
         }
         foreach ($p in $problems) { Write-Output "missing: $p" }
@@ -515,8 +591,9 @@ function Invoke-Main {
         $script:ExitCode = 1
         return
     }
-    $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
-    Write-Output (Invoke-BuildImage -IsoPath $IsoPath -AgentPath $AgentPath -OutputDirectory $OutputDirectory `
+    $resolvedOutput = Resolve-LocalPath -Path $OutputDirectory
+    $null = New-Item -ItemType Directory -Force -Path $resolvedOutput
+    Write-Output (Invoke-BuildImage -IsoPath (Resolve-LocalPath -Path $IsoPath) -AgentPath $AgentPath -OutputDirectory $resolvedOutput `
             -ArchiveName $ArchiveName -Edition $Edition -Locale $Locale -TimeZone $TimeZone `
             -FinishTimeoutMinutes $FinishTimeoutMinutes -KeepOnFailure:$KeepOnFailure)
 }

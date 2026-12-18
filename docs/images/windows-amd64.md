@@ -11,7 +11,7 @@ backroom does not ship or download Windows. You supply a Windows 11 disk that yo
 
 ## What the disk must contain
 
-backroom boots a ready-to-boot disk, in `qcow2` or `raw`. It does not boot an install ISO. The disk must contain:
+backroom boots a ready-to-boot disk. It does not boot an install ISO. The disk format depends on the backend: `qcow2` or `raw` for QEMU, Proxmox and libvirt (the Packer build below makes a qcow2), `vhdx` for Hyper-V (the one-command build on a Windows PC makes a VHDX bundle, and `make-hyperv-bundle.sh` converts the Packer disk). The disk must contain:
 
 - Windows 11 amd64, installed, with a UEFI (GPT) layout. Proxmox and libvirt boot it with OVMF and a TPM 2.0, which is also what Windows 11 setup asks for, so a guest installed on either one already has the layout.
 - The backroom guest agent, started at every boot as SYSTEM and listening on `\\.\COM1`.
@@ -27,7 +27,7 @@ On a Windows PC with Hyper-V, one command in an elevated Windows PowerShell turn
 
 You need:
 
-- Windows 11 (or Windows 10 version 1809 or later) on an x64 PC with the Hyper-V role on, an administrator PowerShell (Run as administrator), and about 40 GiB free on the drive that receives the archive.
+- An x64 PC running Windows 11 (or a Windows with the same DISM: the script refuses a DISM older than build 22000, because Microsoft supports applying an image only with a DISM at least as new as the image; update Windows or install the Deployment Tools of the Windows ADK). It needs the Hyper-V role on, Windows PowerShell 5.1 started with Run as administrator, and about 40 GiB free on a local fixed drive that receives the archive. A network share, a removable drive and a folder reached through a link are refused.
 - The Windows 11 x64 ISO you are licensed to use, on a local disk. Microsoft's [Download Windows 11](https://www.microsoft.com/software-download/windows11) page has it.
 - The guest agent, `backroom-agent-amd64.exe`. From a clone of this repository with Go, `make agent-windows-amd64` writes `bin/backroom-agent-amd64.exe`. Without `make`: `$env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'; go build -trimpath -o bin\backroom-agent-amd64.exe .\cmd\backroom-agent`.
 
@@ -54,13 +54,13 @@ What it does, in order:
 1. Checks the host and every input, and refuses with a named reason before it makes anything.
 2. Makes a new 64 GiB dynamic VHDX, mounts it, and checks that the disk it got is that file, of that size and still blank, before it partitions it (GPT: the MSR that Windows adds to a new GPT disk, the EFI system partition, Windows).
 3. Applies the edition with `Expand-WindowsImage` and writes the boot files with `bcdboot`, with the UEFI fallback loader so a fresh VM finds it.
-4. Stages the agent and the scripts in the guest and writes an answer file that skips first-run setup.
-5. Boots the disk once in a temporary Hyper-V VM with no network. Inside it, [`Disable-AutomaticUpdates.ps1`](#windows-update) runs first, then `Install-Agent.ps1 -Channel com1`, then the build account is locked and the VM shuts down.
-6. Mounts the disk read-only to confirm the guest finished, compacts it, and writes `manifest.json` and the `tar.gz`.
+4. Stages the agent and the scripts in the guest and writes an answer file that skips first-run setup. A `SetupComplete.cmd` starts the finishing script as SYSTEM when setup ends, so no account has to log on.
+5. Boots the disk once in a temporary Hyper-V VM with no network. Inside it, [`Disable-AutomaticUpdates.ps1`](#windows-update) runs first, then `Install-Agent.ps1 -Channel com1`, then the built-in administrator (found by its well-known ID, so a non-English ISO works) is locked, the finishing script and answer file are deleted, and the VM shuts down.
+6. Mounts the disk read-only to confirm the guest finished, compacts it, and writes `manifest.json` and the `tar.gz` beside its final name, then moves it into place only if no file of that name exists.
 
-It changes no disk except the VHDX it made, refuses any other, detaches the VHDX and the ISO and removes the temporary VM on every failure (including Ctrl+C), and writes only inside the `-OutputDirectory` you gave: its work folder is a subfolder that it deletes at the end, and DISM's scratch space and log are kept there too. A failure leaves one log file named after the run in that folder. It never overwrites an existing archive, and it refuses a drive root or a folder under Windows or Program Files as the output folder.
+It changes no disk except the VHDX it made, refuses any other, detaches the VHDX and the ISO and removes the temporary VM on every failure (including Ctrl+C), and writes only inside the `-OutputDirectory` you gave: its work folder is a subfolder that it deletes at the end, and DISM's scratch space and log are kept there too. A failure leaves one log file named after the run in that folder. It never overwrites an existing archive, and it refuses a drive root, a network or removable drive, a folder reached through a link, and a folder under Windows or Program Files as the output folder. The disk number is never trusted alone: each write goes through the disk object it checked, and the check runs again before the next one.
 
-The image is the one the [Packer build](#build-the-disk-from-your-iso) makes, apart from three differences: it keeps no WinRM or virtio drivers, it is built from `install.wim` rather than by Windows Setup, and the build account is locked the same way but by `Finish-Image.ps1`. Like it, the image is not sysprepped for reuse beyond backroom.
+This archive is a Hyper-V bundle (`manifest.json` with `os` `windows` and a `windows.vhdx`). It is not the Packer bundle: the [Packer build](#build-the-disk-from-your-iso) makes a qcow2 that `make-bundle.sh` wraps for QEMU, Proxmox and libvirt, and `make-hyperv-bundle.sh` converts that to a VHDX for Hyper-V. The two Windows images differ in three ways: this one keeps no WinRM or virtio drivers, it is built from `install.wim` rather than by Windows Setup, and the build account is locked the same way but by `Finish-Image.ps1`. Like the other, it is not sysprepped for reuse beyond backroom.
 
 ### Measured
 

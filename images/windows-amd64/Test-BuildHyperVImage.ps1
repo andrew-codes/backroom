@@ -154,13 +154,14 @@ function Get-Problem {
         $cases = 0
         foreach ($bus in 'File Backed Virtual', 'SATA', 'NVMe', 'SAS', 'USB') {
             foreach ($location in $mine, (Join-Path $script:Work 'other.vhdx'), '') {
-                foreach ($size in $script:DiskSizeBytes, ([uint64]512GB)) {
+                # The size is typed here, not read from the script: 64 GiB is the contract with the guide.
+                foreach ($size in ([uint64]68719476736), ([uint64]549755813888)) {
                     foreach ($style in 'RAW', 'GPT') {
                         foreach ($blank in $true, $false) {
                             $fakeDisk = [pscustomobject]@{ BusType = $bus; Location = $location; Size = $size; PartitionStyle = $style }
                             $accepted = $true
                             try { $null = Assert-OwnDisk -Number 7 -VhdPath $mine -Blank:$blank } catch { $accepted = $false }
-                            $expected = ($bus -eq 'File Backed Virtual') -and ($location -eq $mine) -and ($size -eq $script:DiskSizeBytes) -and ((-not $blank) -or ($style -eq 'RAW'))
+                            $expected = ($bus -eq 'File Backed Virtual') -and ($location -eq $mine) -and ($size -eq 68719476736) -and ((-not $blank) -or ($style -eq 'RAW'))
                             Assert-True ($accepted -eq $expected) "bus=$bus location=$location size=$size style=$style blank=${blank}: accepted=$accepted, expected $expected"
                             $cases++
                         }
@@ -171,14 +172,40 @@ function Get-Problem {
         Assert-True ($cases -eq 120) "ran $cases cases, expected 120"
     }
 
-    Test-Case 'the answer file is valid XML, runs the finish script and escapes its inputs' {
+    Test-Case 'the answer file is valid XML, escapes its inputs and names no account' {
         $xml = [xml](Get-AnswerFileText -Password 'p4ss+/=' -Locale 'en-US' -TimeZone 'A & B')
         $ns = New-Object Xml.XmlNamespaceManager($xml.NameTable)
         $ns.AddNamespace('u', 'urn:schemas-microsoft-com:unattend')
         Assert-True ($xml.SelectSingleNode('//u:TimeZone', $ns).InnerText -eq 'A & B') 'the time zone should round-trip through XML escaping'
-        Assert-True ($xml.SelectSingleNode('//u:AutoLogon/u:LogonCount', $ns).InnerText -eq '1') 'autologon should be once only'
-        Assert-True ($xml.SelectSingleNode('//u:FirstLogonCommands//u:CommandLine', $ns).InnerText -like '*C:\backroom-setup\Finish-Image.ps1') 'the first logon command should run the staged finish script'
-        Assert-True ($xml.SelectSingleNode('//u:UserAccounts/u:AdministratorPassword/u:Value', $ns).InnerText -eq 'p4ss+/=') 'the password should be set once for Administrator'
+        Assert-True ($xml.SelectSingleNode('//u:UserAccounts/u:AdministratorPassword/u:Value', $ns).InnerText -eq 'p4ss+/=') 'the password should be set once for the built-in administrator'
+        # The built-in account's name is localized; the finisher finds it by SID.
+        Assert-True ($null -eq $xml.SelectSingleNode('//u:Username', $ns)) 'the answer file must not name an account'
+        Assert-True ($null -eq $xml.SelectSingleNode('//u:AutoLogon', $ns)) 'no autologon: SetupComplete.cmd runs the finisher'
+    }
+
+    Test-Case 'a DISM older than Windows 11 is refused with its build' {
+        function Get-DismBuild { return 19041 }
+        Assert-LineHas (Get-Problem) 'the DISM on this PC is build 19041'
+    }
+
+    Test-Case 'one path decides the check and the write: a relative output folder resolves against the PowerShell folder' {
+        $parent = Join-Path $script:Work 'rel'
+        $null = New-Item -ItemType Directory -Path $parent
+        Push-Location $parent
+        try {
+            $resolved = Resolve-LocalPath -Path '.\img'
+            Assert-True ($resolved -eq (Join-Path $parent 'img')) "resolved to $resolved"
+            Assert-True ([IO.Directory]::GetCurrentDirectory() -ne $parent) 'the .NET folder must differ from the PowerShell folder for this test to mean anything'
+        }
+        finally { Pop-Location }
+    }
+
+    Test-Case 'an output folder behind a link is refused' {
+        $real = Join-Path $script:Work 'real-out'
+        $link = Join-Path $script:Work 'link-out'
+        $null = New-Item -ItemType Directory -Path $real
+        $null = New-Item -ItemType Junction -Path $link -Target $real
+        Assert-LineHas (Get-Problem @{ OutputDirectory = (Join-Path $link 'sub') }) 'goes through the link'
     }
 
     Test-Case 'the manifest is what backroom image import reads for a Hyper-V Windows image' {
@@ -265,6 +292,122 @@ else {
             finally {
                 Dismount-VhdQuietly -Path $vhd
                 Remove-Item -LiteralPath $vhd -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    Test-Case 'partitioning writes only to the disk it made and refuses a disk whose identity changed' {
+        & {
+            . $script:Build
+            $vhd = Join-Path $script:Work 'caller.vhdx'
+            $null = New-VHD -Path $vhd -SizeBytes $script:DiskSizeBytes -Dynamic
+            try {
+                $null = Mount-VHD -Path $vhd -NoDriveLetter -PassThru
+                $number = (Get-VHD -Path $vhd).DiskNumber
+                $systemDisk = Get-Disk | Where-Object { $_.IsSystem } | Select-Object -First 1
+                $others = ((Get-Disk | Where-Object { $_.Number -ne $number } | ForEach-Object { "$($_.Number):$($_.PartitionStyle):$((@($_ | Get-Partition -ErrorAction SilentlyContinue)).Count)" }) -join ';')
+                $disk = Assert-OwnDisk -Number $number -VhdPath $vhd -Blank
+                $threw = $false
+                try { $null = Assert-OwnDisk -Number $number -VhdPath $vhd -UniqueId 'not-this-disk' } catch { $threw = $_.Exception.Message -like '*identity changed*' }
+                Assert-True $threw 'a disk whose identity differs from the one the gate returned must be refused'
+                $letters = Initialize-BuildDisk -Number $number -VhdPath $vhd
+                Assert-True ($letters.UniqueId -eq $disk.UniqueId) 'the partitioned disk is the disk the gate returned'
+                $parts = @(Get-Disk -Number $number | Get-Partition)
+                Assert-True ((@($parts | Where-Object { $_.Type -eq 'System' }).Count -eq 1) -and (@($parts | Where-Object { $_.Type -eq 'Basic' }).Count -eq 1)) "expected an EFI and a Windows partition on the VHDX's disk, got: $($parts.Type -join ',')"
+                Assert-True ($letters.Esp -ne $letters.Windows) 'the two partitions get different drive letters'
+                foreach ($letter in $letters.Esp, $letters.Windows) {
+                    $diskOfLetter = (Get-Partition -DriveLetter $letter.Substring(0, 1)).DiskNumber
+                    Assert-True ($diskOfLetter -eq $number) "drive $letter is on disk $diskOfLetter, not the VHDX's disk $number"
+                }
+                $after = ((Get-Disk | Where-Object { $_.Number -ne $number } | ForEach-Object { "$($_.Number):$($_.PartitionStyle):$((@($_ | Get-Partition -ErrorAction SilentlyContinue)).Count)" }) -join ';')
+                Assert-True ($after -eq $others) "another disk changed: before $others, after $after"
+                Assert-True ($null -ne $systemDisk) 'this host has a system disk to compare against'
+            }
+            finally {
+                Dismount-VhdQuietly -Path $vhd
+                Remove-Item -LiteralPath $vhd -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    # Both tests below run the real build up to the temporary VM, with only the
+    # ISO, bcdboot and the guest's first boot replaced (they need a real
+    # Windows ISO and minutes of guest time).
+    function Initialize-VmStage {
+        function Mount-IsoReadOnly { param([string]$Path) return [pscustomobject]@{ Path = $Path; Root = 'X:\'; WasMounted = $true } }
+        function Find-Edition { return [pscustomobject]@{ Wim = 'X:\sources\install.wim'; Index = 1; Version = '10.0.26200' } }
+        function Expand-WindowsImage { }
+        function Invoke-Native {
+            param([string]$File, [string[]]$Arguments)
+            if ($File -like '*bcdboot.exe') {
+                $null = New-Item -ItemType File -Force -Path (Join-Path $Arguments[2] 'EFI\Microsoft\Boot\bootmgfw.efi')
+            }
+            else { & $File @Arguments }
+        }
+    }
+
+    Test-Case 'a failure after the temporary VM exists removes the VM and the disk, and stages the finisher apart from the shared scripts' {
+        & {
+            . $script:Build
+            . Initialize-VmStage
+            $script:layout = $null
+            function Start-VM {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='A stand-in for the Hyper-V cmdlet of the same name.')]
+                param($VM)
+                $vhd = (Get-VMHardDiskDrive -VM $VM).Path
+                $mounted = Get-WindowsPartitionRoot -VhdPath $vhd
+                try {
+                    $root = $mounted.Root
+                    $script:layout = [pscustomobject]@{
+                        FinishInOwnFolder = Test-Path -LiteralPath (Join-Path $root 'backroom-finish\Finish-Image.ps1')
+                        FinishBesideInstaller = Test-Path -LiteralPath (Join-Path $root 'backroom-setup\Finish-Image.ps1')
+                        Installer = Test-Path -LiteralPath (Join-Path $root 'backroom-setup\Install-Agent.ps1')
+                        Updates = Test-Path -LiteralPath (Join-Path $root 'backroom-setup\Disable-AutomaticUpdates.ps1')
+                        SetupComplete = Get-Content -LiteralPath (Join-Path $root 'Windows\Setup\Scripts\SetupComplete.cmd') -Raw
+                    }
+                }
+                finally { Dismount-VhdQuietly -Path $vhd }
+                throw 'injected failure after the VM exists'
+            }
+            $out = Join-Path $script:Work 'vm-fail-out'
+            $before = Get-HostState
+            $message = $null
+            try {
+                $null = Invoke-BuildImage -IsoPath $fakeIso -AgentPath $realExe -OutputDirectory $out -ArchiveName 'windows-amd64.tar.gz' `
+                    -Edition 'Windows 11 Pro' -Locale 'en-US' -TimeZone 'UTC' -FinishTimeoutMinutes 1
+            }
+            catch { $message = $_.Exception.Message }
+            Assert-True ($message -like '*injected failure after the VM exists*') "expected the injected failure, got: $message"
+            Assert-True ($message -notlike '*cleanup is incomplete*') "cleanup should have completed: $message"
+            Assert-True ((Get-HostState) -eq $before) 'a disk, VM or mount was left behind'
+            Assert-True ($script:layout.FinishInOwnFolder -and -not $script:layout.FinishBesideInstaller) 'the finisher must be staged apart from the scripts Install-Agent.ps1 copies into the guest'
+            Assert-True ($script:layout.Installer -and $script:layout.Updates) 'the shared installer and update script are staged'
+            Assert-True ($script:layout.SetupComplete -like '*C:\backroom-finish\Finish-Image.ps1*') 'SetupComplete.cmd starts the finisher'
+            Assert-True (-not (Get-ChildItem -LiteralPath $out -Directory -Filter 'build-*')) 'the work folder should be removed after a failure'
+        }
+    }
+
+    Test-Case 'a VM that cannot be removed is reported, and its work folder is kept' {
+        & {
+            . $script:Build
+            . Initialize-VmStage
+            function Start-VM { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='A stand-in for the Hyper-V cmdlet of the same name.')] param($VM) throw 'injected failure after the VM exists' }
+            function Remove-VM { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='A stand-in for the Hyper-V cmdlet of the same name.')] param($VM, [switch]$Force) throw 'injected: the VM is stuck' }
+            $out = Join-Path $script:Work 'stuck-out'
+            $message = $null
+            try {
+                $null = Invoke-BuildImage -IsoPath $fakeIso -AgentPath $realExe -OutputDirectory $out -ArchiveName 'windows-amd64.tar.gz' `
+                    -Edition 'Windows 11 Pro' -Locale 'en-US' -TimeZone 'UTC' -FinishTimeoutMinutes 1 3>$null
+            }
+            catch { $message = $_.Exception.Message }
+            try {
+                Assert-True ($message -like '*injected failure after the VM exists*cleanup is incomplete*') "expected the failure and the incomplete cleanup, got: $message"
+                Assert-True ($message -like '*still exists*') "the leftover VM should be named: $message"
+                Assert-True ($null -ne (Get-ChildItem -LiteralPath $out -Directory -Filter 'build-*')) 'the work folder holds the VM files and must be kept'
+            }
+            finally {
+                Get-VM | Where-Object { $_.Name -like 'backroom-build-*' } | ForEach-Object { Stop-VM -VM $_ -TurnOff -Force -ErrorAction SilentlyContinue; Hyper-V\Remove-VM -VM $_ -Force }
+                Get-ChildItem -LiteralPath $out -Recurse -Filter '*.vhdx' | ForEach-Object { Dismount-VhdQuietly -Path $_.FullName }
             }
         }
     }

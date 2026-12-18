@@ -1,5 +1,5 @@
 # Runs once, inside the temporary Hyper-V VM that Build-HyperVImage.ps1 boots,
-# as the first logon command of the answer file. It turns the applied Windows
+# as SYSTEM from SetupComplete.cmd, when first-boot setup ends. It turns the applied Windows
 # image into the backroom image: automatic updates off, the guest agent on
 # COM1, the build account locked, build leftovers removed, then shutdown. The
 # host decides whether it worked by mounting the disk afterwards and looking
@@ -8,7 +8,11 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification='A throwaway random value is set only to lock the account; it is never stored or used.')]
 param()
 $ErrorActionPreference = 'Stop'
-$stage = Split-Path -Parent $MyInvocation.MyCommand.Path
+# The scripts shared with the other builds sit in a folder of their own because
+# Install-Agent.ps1 copies every script beside it into C:\backroom; this
+# finisher lives apart so the shipped guest never keeps it.
+$finishDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$stage = 'C:\backroom-setup'
 $log = 'C:\Windows\Temp\backroom-finish.log'
 $ok = $false
 try {
@@ -41,14 +45,19 @@ try {
 
     # The build password is known to the host that ran the build. Randomize it
     # and keep the account disabled: the agent runs as SYSTEM and needs no logon.
+    # The built-in administrator is found by its SID (RID 500): its name is
+    # localized on a non-English ISO.
+    $admin = Get-LocalUser | Where-Object { $_.SID.Value -like 'S-1-5-21-*-500' } | Select-Object -First 1
+    if (-not $admin) { throw 'the built-in administrator account was not found' }
     $bytes = New-Object byte[] 24
     [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     $random = ConvertTo-SecureString ([Convert]::ToBase64String($bytes)) -AsPlainText -Force
-    Set-LocalUser -Name 'Administrator' -Password $random
-    Disable-LocalUser -Name 'Administrator'
+    Set-LocalUser -SID $admin.SID -Password $random
+    Disable-LocalUser -SID $admin.SID
 
     # The answer file holds the build password in clear text.
     Remove-Item -Recurse -Force 'C:\Windows\Panther\unattend*.xml', 'C:\Windows\Panther\Unattend' -ErrorAction SilentlyContinue
+    Remove-Item -Force 'C:\Windows\Setup\Scripts\SetupComplete.cmd' -ErrorAction SilentlyContinue
 
     New-Item -ItemType File -Force -Path 'C:\backroom\finish.ok' | Out-Null
     $ok = $true
@@ -62,5 +71,5 @@ finally {
 }
 # A failed run shuts down too, so the host reads the log at once instead of
 # waiting out its timeout. The staging folder stays on failure for the same reason.
-if ($ok) { Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue }
+if ($ok) { Remove-Item -Recurse -Force $stage, $finishDir -ErrorAction SilentlyContinue }
 shutdown.exe /s /t 5 /f /c 'backroom image finished'
