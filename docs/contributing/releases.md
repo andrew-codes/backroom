@@ -5,7 +5,7 @@ order: 2
 
 # Releases
 
-backroom uses semantic versioning and publishes from GitHub releases. The first release is `v0.1.0`. A merged pull request keeps a draft release up to date and attaches the latest build to it. A person publishing that draft builds the final binaries and uploads them to the release.
+backroom uses semantic versioning and publishes from GitHub releases. A merged pull request keeps a draft release up to date and attaches the latest build to it. A person publishing that draft builds the final binaries and uploads them to the release.
 
 ## How the pieces fit
 
@@ -43,7 +43,7 @@ The label on the merged pull requests picks the bump. The highest one wins, and 
 | minor | `minor`, `new-feature`, `enhancement`, `performance` |
 | patch | `patch`, `bugfix`, `chore`, `ci`, `dependencies`, `documentation`, `refactor` |
 
-The autolabeler gives each pull request a type label from a conventional-commit style title (for example `fix: ...` or `docs(cli): ...`) or a branch name (for example `fix/...`). Titles are matched case-insensitively, with or without a scope, so `feat:`, `feat(cli):`, `feat!:` and `Fix(cli)!:` all count. Titles starting with `break`, titles with `!` before the colon (for example `feat!:` or `fix(cli)!:`) and a body containing `BREAKING CHANGE` get `major` and `breaking-change`. The type label is applied as well, so `feat!:` is both a new feature and a breaking change. Branch prefixes only matter when they are a type (`feat/`, `fix/`); worker branches such as `fm/...` are not, so those pull requests are labeled from their title. Other prefixes map like this:
+The autolabeler gives each pull request a type label from a conventional-commit style title (for example `fix: ...` or `docs(cli): ...`) or a branch name (for example `fix/...`). Titles are matched case-insensitively, with or without a scope, so `feat:`, `feat(cli):`, `feat!:` and `Fix(cli)!:` all count. Titles starting with `break:` or `breaking:`, titles with `!` before the colon (for example `feat!:` or `fix(cli)!:`) and a body containing `BREAKING CHANGE` get `major` and `breaking-change`. The type label is applied as well, so `feat!:` is both a new feature and a breaking change. Branch prefixes only matter when they are a type (`feat/`, `fix/`); worker branches such as `fm/...` are not, so those pull requests are labeled from their title. Other prefixes map like this:
 
 | Title or branch prefix | Label |
 | --- | --- |
@@ -53,14 +53,12 @@ The autolabeler gives each pull request a type label from a conventional-commit 
 | `perf` | `performance` |
 | `refactor` | `refactor` |
 | `ci` | `ci` |
-| `deps`, `bump`, `dependabot/` branches | `dependencies` |
+| Titles starting with `deps` or `bump`, and branches starting `deps/` or `dependabot/` | `dependencies` |
 | `chore`, `test`, `build`, `style` | `chore` |
 
 The type label also resolves the version bump, so no separate `minor` or `patch` label is needed. Change the label by hand when the autolabeler gets it wrong.
 
-The version lists live in three places that must stay in step: `version-resolver` in `.github/release-drafter.yml`, the label list in the `ensure-labels` job and the `labels:` input of the required-label check, both in `.github/workflows/ensure-pr-release-label.yml`. The mapping is the one the ps5-mqtt project uses.
-
-While the major version is 0, `major` and `breaking-change` still bump the major version, so a pull request with either label takes the next release to `1.0.0`. Use `minor` for a breaking change you want to keep in `0.x`.
+The version lists live in three places that must stay in step: `version-resolver` in `.github/release-drafter.yml`, the label list in the `ensure-labels` job and the `labels:` input of the required-label check, both in `.github/workflows/ensure-pr-release-label.yml`.
 
 ## Release notes sections
 
@@ -71,14 +69,6 @@ The draft release lists merged pull requests under a heading for their type, in 
 The autolabeler only runs on pull request events, so it never labels a pull request that was merged before a rule existed. The draft is rebuilt only by `draft-release.yml`, which runs on a push to `main`. Changing a label on a merged pull request does not rebuild it. After relabeling, either merge any pull request to `main` or re-run the latest `Draft release` run from the Actions tab (`gh run rerun <run-id>`). Release-drafter then reads the labels again and rewrites the notes. The re-run also rebuilds the draft assets, which is harmless. Relabel first and merge after, and the merge itself refreshes the draft.
 
 To fix pull requests merged with a `minor` or `patch` label but no type label (they sit under Other), add the type label by hand: `gh pr edit <number> --add-label new-feature` (or `bugfix`, `documentation`).
-
-## The first release, v0.1.0
-
-The first draft is not generated from every merged pull request. While no release has been published, `draft-release.yml` drafts with `.github/release-drafter-first.yml`, forces the version to `0.1.0` and uses `.github/release-notes-0.1.0.md` as the whole body. That file lists what has been verified on real hardware and, separately, what has not.
-
-Edit `release-notes-0.1.0.md` through a pull request, or edit the draft on GitHub, to change the notes before you publish.
-
-To retire it, delete `.github/release-notes-0.1.0.md` and `.github/release-drafter-first.yml` after `v0.1.0` is published. Even before then, `draft-release.yml` stops using them as soon as one published release exists. Later drafts come from `.github/release-drafter.yml`, which lists merged pull requests by label.
 
 ## What a release contains
 
@@ -178,7 +168,7 @@ Without the secret the job logs a notice and succeeds, so releases still ship. A
 
 Another repository calls the same workflow with its own name, description, homepage, license and binaries, and passes its own `HOMEBREW_TAP_TOKEN`. The header of `homebrew-tap.yml` has a worked example. The only requirements are release archives named `<name>_<version>_<os>_<arch>.tar.gz` with one top-level folder and a `checksums.txt` next to them.
 
-Before the first release the tap holds a placeholder formula that is disabled. The first published release replaces it with a working one, so no URL or checksum is ever written by hand.
+Each release rewrites the formula, so no URL or checksum is ever written by hand.
 
 ## Check a pipeline change
 

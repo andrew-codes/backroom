@@ -2,10 +2,7 @@
 #
 # The label lists under version-resolver are kept in sync with
 # ensure-pr-release-label.yml (the required-label check and the label
-# creation step). Same mapping as the ps5-mqtt project.
-#
-# The first release (v0.1.0) uses release-drafter-first.yml instead; see
-# docs/contributing/releases.md.
+# creation step).
 name-template: "v$RESOLVED_VERSION"
 tag-template: "v$RESOLVED_VERSION"
 change-template: "- $TITLE @$AUTHOR (#$NUMBER)"

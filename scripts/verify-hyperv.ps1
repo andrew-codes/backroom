@@ -4,7 +4,7 @@ Drives a real Hyper-V guest through backroom on a Windows host and reports PASS 
 
 .DESCRIPTION
 Run it from an elevated Windows PowerShell on a machine with the Hyper-V role, with a
-backroom.exe and an image bundle that has a VHDX disk (docs/images/hyperv-verification.md).
+backroom.exe and an image bundle that has a VHDX disk (docs/images/verification-runbook.md).
 It imports the bundle into a throwaway BACKROOM_HOME, defines one guest, and runs up, status,
 ls, exec (output, exit code, a second command), cp both ways (a 1 KB and a 200 KB file, compared byte for byte), screenshot, and down, then checks that no
 backroom-* VM or file is left. -Snapshots adds snapshot, restore and branch. Every backroom

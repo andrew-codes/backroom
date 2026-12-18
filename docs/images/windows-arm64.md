@@ -26,7 +26,7 @@ You can build such a disk from your own ISO with the scripted flow below, or bri
 brew install qemu swtpm
 ```
 
-`qemu` provides `qemu-system-aarch64`, `qemu-img` and the UEFI firmware. `swtpm` is only needed by a guest that runs on a host where QEMU can attach a TPM; on a Mac it is not used (see [No TPM on a Mac](#no-tpm-on-a-mac)). Check them:
+`qemu` provides `qemu-system-aarch64`, `qemu-img` and the UEFI firmware. `swtpm` is only needed by a guest that runs on a host where QEMU can attach a TPM; the build script checks for it on a Mac too and refuses to start without it (see [No TPM on a Mac](#no-tpm-on-a-mac)). Check them:
 
 ```sh
 qemu-system-aarch64 --version && qemu-img --version && swtpm --version
@@ -57,7 +57,7 @@ export PKR_VAR_build_password="$(openssl rand -base64 24)"
 sh images/windows-arm64/build.sh              # checks the tools, then packer init and build
 ```
 
-Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an answer file rendered in memory (never written to the repository), installs the virtio drivers and the agent, turns off automatic updates, and shuts down. The shutdown closes the build-only WinRM access and randomizes and disables the build account first, and only then powers the VM off. The result is `output/windows-arm64/windows-arm64.qcow2`.
+Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an answer file rendered in memory (never written to the repository), installs the virtio drivers and the agent, turns off automatic updates, and shuts down. The shutdown closes the build-only WinRM access and randomizes and disables the build account first, and only then powers the VM off. The result is `images/windows-arm64/packer/output/windows-arm64/windows-arm64.qcow2`.
 
 The image is not sysprepped. backroom VMs are ephemeral copy-on-write copies that are never joined to a domain, so skipping generalize keeps boot fast and avoids first-boot setup screens. Every VM from one image therefore shares the same machine SID and computer name.
 
@@ -113,7 +113,7 @@ Get-ScheduledTask BackroomLockBuildAccess           # present only before the lo
 Get-Content C:\Windows\Temp\backroom-lock.log
 ```
 
-To verify a fix, run `sh images/windows-arm64/build.sh` and look for `Executing shutdown command: powershell ...Shutdown-Image.ps1` with no `401`, then `Cleaning up` and `windows-arm64.qcow2` in `output/windows-arm64/`. Boot the image and check that `Get-LocalUser Administrator` shows `Enabled False`, that port 5985 does not answer, and that `C:\Windows\Temp\backroom-lock.log` ends with `backroom build access closed`.
+To verify a fix, run `sh images/windows-arm64/build.sh` and look for `Executing shutdown command: powershell ...Shutdown-Image.ps1` with no `401`, then `Cleaning up` and `windows-arm64.qcow2` in `images/windows-arm64/packer/output/windows-arm64/`. Boot the image and check that `Get-LocalUser Administrator` shows `Enabled False`, that port 5985 does not answer, and that `C:\Windows\Temp\backroom-lock.log` ends with `backroom build access closed`.
 
 ## How the shell fallback works
 
@@ -220,7 +220,7 @@ Stop the VM afterwards with `pkill -f windows-arm64.qcow2`.
 Wrap the disk into an image bundle. A VHDX works too: the script converts it with `qemu-img convert`.
 
 ```sh
-sh images/windows-arm64/make-bundle.sh output/windows-arm64/windows-arm64.qcow2 win11-arm64.tar.gz
+sh images/windows-arm64/make-bundle.sh images/windows-arm64/packer/output/windows-arm64/windows-arm64.qcow2 win11-arm64.tar.gz
 # prints sha256:<digest>
 backroom image import win11-arm64.tar.gz win11-arm64:1 --digest sha256:<digest>
 backroom image ls
@@ -287,5 +287,5 @@ It only builds on `darwin/arm64`.
 ## Not supported
 
 - Intel Macs and Windows on x86 (the guest must match the Mac's architecture for `hvf`).
-- Share mounts (there is no virtio-9p driver for Windows), `owner` on a copy mount, provisioning as another `user` and input events, which the QEMU backend does not implement for Windows guests. `mounts` with `mode: copy` work, with a drive path as `target` such as `C:\work`: the host directory is copied in once, on the first boot.
+- Share mounts (there is no virtio-9p driver for Windows), `owner` on a copy mount, provisioning as another `user`. `mounts` with `mode: copy` work, with a drive path as `target` such as `C:\work`: the host directory is copied in once, on the first boot.
 - Downloading Windows. Do not put an ISO, disk or bundle in a repository.

@@ -38,27 +38,31 @@ The image's own command is not run. backroom starts the container with a small i
 | Command | Behavior |
 | --- | --- |
 | `up` | creates the container on first use, starts it, then copies copy mounts and runs `provision` steps once (a failure stops the container and the next `up` repeats that part) |
-| `down` | stops the container, then removes it, its snapshot images and its record. With `stop_timeout` the guest gets that long (whole seconds, at least one) to exit after `SIGTERM`; without it, one second |
-| `status`, `ls` | state and the guest's IPv4 address while running. `created` means never started. A container the tool lost outside backroom reads as `unknown` and can still be removed with `down` |
+| `down` | stops the container, then removes it, its snapshot images and its record. With `stop_timeout` the guest gets that long (whole seconds, at least one) to exit after `SIGTERM`; without it the container is killed at once, with no `SIGTERM` and no grace |
+| `status`, `ls` | state. With `--output json` or `toon` it also gives the guest's IPv4 address (`addr`) while running. `created` means never started. A container the tool lost outside backroom reads as `unknown` and can still be removed with `down` |
 | `exec` | streams output as the guest produces it, with `-i` stdin, `-t` terminal (resize follows your window), `--env`, `--dir`, `--user`, `env`, `secrets`, `workdir` and `user` from the definition, and the command's exit code. Values go to the tool in a private temporary file, never on its command line |
 | `cp` | files and directories, both ways, through the tool's own copy. The destination rules are those of `cp -r` described in the [CLI reference](../cli/index.md#cp). The VM must be running |
 | `snapshot`, `restore`, `branch` | filesystem images made with `container commit`. The VM must be stopped. See below |
 | `mounts` | `mode: share` is a bind mount (`virtiofs`) of the host directory, `readonly` honoured. `mode: copy` copies once on first start, merged into `target`, with `owner` applied by `chown -R` |
 | `ports` | `127.0.0.1:<host>` published to the guest port, TCP and UDP, ranges one forward per port |
-| `provision`, `ready`, `env`, `workdir`, `user`, `secrets` | as on the other backends. Provision steps are `sh`, `bash` or `pwsh` and run as root unless the step names a `user` |
+| `provision`, `ready`, `env`, `workdir`, `user`, `secrets` | as on the other backends. Provision steps are `sh`, `bash` or `powershell` (run with `pwsh`) and run as root unless the step names a `user` |
 | `resources` | `cpus` and `memory`. `disk` is not applied: the tool sizes the container's filesystem itself |
 
-Snapshots hold the filesystem only, never memory or processes, like every backend. `snapshot create` commits the stopped container to an image named `backroom.local/<vm>:snap-<name>`; `restore` removes the container and builds it again from that image with the same resources, mounts and ports, so every write since is gone and the snapshot stays. A snapshot taken before the first start restores to a VM whose copy mounts and provision steps run again on the next `up`. `branch` commits the stopped source to `backroom.local/<new>:base` and creates the new VM from it, already provisioned. Deleting a VM deletes the images it made.
+Snapshots hold the filesystem only, never memory or processes, like every backend. `snapshot create` commits the stopped container to an image named `backroom.local/<vm>:snap-<name>`; `restore` removes the container and builds it again from that image with the same resources, mounts and ports, so every write since is gone and the snapshot stays. A snapshot taken before the first start restores to a VM whose copy mounts and provision steps run again on the next `up`. `branch` commits the stopped source to `backroom.local/<new>:base` and creates the new VM from it, already provisioned. A branch does not get the source's `ports`. Deleting a VM deletes the images it made.
 
 ## What is not supported
 
-These fail with a typed error (`not_supported` in `--output toon` or `--output json`, exit code 1), never a silent no-op:
+These fail with a typed error, never a silent no-op. The first group fails with `not_supported` (in `--output toon` or `--output json`, exit code 1):
 
 - `screenshot` and `input`. A container has no display, keyboard or pointer, only processes. Use `exec` to inspect the guest. There is nothing that could take host focus, so the no-host-focus check does not apply.
 - `network.mode: none`. The tool always attaches a network; `up` refuses the definition and `doctor --config` reports it. Use `nat`, or the `vz` or `qemu` backend.
-- A Windows or macOS guest, a Windows path as a mount target, and `provision` shells other than `sh`, `bash` and `powershell` (`pwsh`).
-- Environment values with a line break in them (the tool's env file cannot hold one).
-- Amd64 guests (the tool can run them under Rosetta; backroom does not enable that).
+- `pause`, `resume`, `pause --save`, `down --keep` and a `display` size or scale of 2 (see [Pause, resume and display](pause-display.md)).
+
+The second group is refused when the definition is read, with the error code `error`, and `up` reports it:
+
+- A Windows or macOS guest, a Windows path as a mount target, a `provision` shell other than `sh`, `bash` and `powershell`, and environment values with a line break in them (the tool's env file cannot hold one).
+
+An amd64 image is not refused in advance: backroom does not check the architecture, so `up` starts the container and the tool reports its own error.
 
 Because a container shares a lightweight VM with the tool's runtime, not a full machine, things that need a real boot do not apply: no systemd, no `reboot`, no kernel modules of your own.
 

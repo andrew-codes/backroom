@@ -5,7 +5,7 @@ order: 3
 
 # Snapshots and branches
 
-A **snapshot** is a named copy of a VM's disk. `restore` puts the disk back. A **branch** is a new VM that starts from a copy of another VM's disk. All three are copy-on-write on every backend except `wsl2`, so they are instant and cost disk space only as the guest writes afterwards. WSL 2 has no copy-on-write disk: there they are full copies of the file system.
+A **snapshot** is a named copy of a VM's disk. `restore` puts the disk back. A **branch** is a new VM that starts from a copy of another VM's disk. Snapshots and branches are copy-on-write on `qemu`, `hyperv` and `vz` (on APFS), and on `firecracker` with reflinks, so they are instant and cost disk space only as the guest writes afterwards. Elsewhere a branch can cost a full copy, and on `wsl2` and `container` a snapshot too; see the table.
 
 ```sh
 backroom up                              # boot and prepare the guest
@@ -21,13 +21,13 @@ backroom up web-tests-b
 
 Disk only. Memory, CPU state and running processes are never saved, so a restored or branched VM boots fresh from the saved disk. Saving a running VM's memory is a separate feature, [`pause --save`](../backends/pause-to-disk.md), and a VM saved that way refuses `snapshot`, `restore` and `branch` until `--stop` discards its memory.
 
-The VM must be stopped. A running VM is refused with an error that names `--stop`; with `--stop`, backroom powers the guest off first. That is the same immediate power-off as `down`, like pulling the plug: the guest does not flush, so what the snapshot holds is what had reached the disk. Stop the guest cleanly yourself first (for example `backroom exec web-tests -- sync`) when that matters.
+The VM must be stopped. A running VM is refused with an error that names `--stop`; with `--stop`, backroom powers the guest off first. On most backends that is an immediate power-off, like pulling the plug: the guest does not flush, so what the snapshot holds is what had reached the disk. `vz` first asks the guest to shut down, and `container` sends SIGTERM and waits one second. Stop the guest cleanly yourself first (for example `backroom exec web-tests -- sync`) when that matters.
 
 After `restore` the VM is left stopped. Run `backroom up` to boot it again; `provision` steps do not run again if they had finished when the snapshot was taken.
 
 ## Branches share an identity
 
-A branch has the same hostname, machine id, SSH host keys and Windows SID as its source, because its disk is the same. macOS guests get a new hardware machine identifier. On `qemu` and `firecracker`, a branch does not inherit the source's `ports` forwards, so a source and its branches can run together without fighting over host ports. Remapping forwards for a branch is not supported yet.
+A branch has the same hostname, machine id, SSH host keys and Windows SID as its source, because its disk is the same. macOS guests get a new hardware machine identifier. On every backend except `vz`, a branch does not inherit the source's `ports` forwards, so a source and its branches can run together without fighting over host ports. Known limit: on `vz` a branch keeps the forwards and the source's MAC address, so it cannot start beside its source while the source holds those host ports. The other drivers drop the forwards on a branch; the `vz` behavior is a known defect, not fixed yet. Remapping forwards for a branch is not supported.
 
 Regenerate whatever must be unique inside the guest before running several branches side by side on one network.
 
@@ -37,7 +37,11 @@ Regenerate whatever must be unique inside the guest before running several branc
 | --- | --- |
 | `qemu` | The VM's qcow2 disk is an overlay. A snapshot or branch freezes it as a read-only layer and puts a new empty overlay on top. |
 | `virtualbox`, `vmware` | The hypervisor's own snapshots of a stopped VM (disk state only). A branch is a full clone, not a layer, so it costs the whole disk. |
-| `hyperv` | The same, with differencing VHDX files. Hyper-V checkpoints are not used, because deleting one merges its disk into its parent. |
+| `hyperv` | Differencing VHDX files. Hyper-V checkpoints are not used, because deleting one merges its disk into its parent. |
+| `container` | The container tool commits the container to an image; a branch starts from that image. |
+| `utm` | UTM's own snapshots, and `duplicate` for a branch. |
+| `proxmox` | Proxmox snapshots, and a full clone for a branch. |
+| `libvirt` | Internal qcow2 snapshots, and `vol-clone` for a branch. |
 | `wsl2` | Full copies. A snapshot is `wsl --export` to a tar archive; a restore unregisters the distro and imports the archive again; a branch exports the source and imports it as a new distro. Each costs the size of the file system and the time to copy it. |
 | `vz` | APFS clones of the disk, auxiliary storage and UEFI variables. Needs an APFS volume to be copy-on-write; elsewhere it falls back to a full copy. |
 | `firecracker` | A copy of the raw disk: a reflink (copy-on-write) on btrfs or XFS with reflinks, otherwise a sparse copy. Snapshots live inside the VM's directory and go away with it. |

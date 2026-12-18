@@ -5,7 +5,25 @@ order: 4
 
 # Images
 
-An image is what a VM boots from. It lives in a local image store on each machine, never in your repository. Your `backroom.yaml` only [references it](../concepts/config-versus-image.md) by name and tag or digest. This repository ships no images, but it does ship a script that builds a minimal one.
+An image is what a VM boots from. It lives in a local image store on each machine, never in your repository. Your `backroom.yaml` only [references it](../concepts/config-versus-image.md) by name and tag or digest. This repository ships no images, but it ships scripts that build the ones in the table below.
+
+## Which image each backend boots
+
+| Backend | Host | Boots | Build or get it |
+| --- | --- | --- | --- |
+| `vz` | Apple silicon Mac | a macOS guest, or an arm64 Linux bundle with a kernel or a raw disk | [macOS guests](../backends/macos.md), [Disk-backed arm64 Linux](linux-arm64-disk.md) |
+| `qemu` | Linux, or macOS | a bundle with a kernel, or a `qcow2` or `raw` disk: Linux guests, and Windows 11 amd64 or ARM64 | `sh images/minimal/build.sh` (kernel bundle), [amd64 Linux disk](linux-amd64-disk.md), [Windows 11 amd64](windows-amd64.md), [Windows 11 ARM64](windows-arm64.md) |
+| `hyperv` | Windows | a `vhdx` disk: Windows 11 amd64 or Linux amd64 (a kernel in the bundle is ignored) | [Windows 11 amd64](windows-amd64.md), [Backends](../backends/index.md#windows-hyper-v) |
+| `libvirt` | Linux or macOS | a kernel bundle, a `qcow2` or `raw` disk of Linux amd64 or arm64, or Windows 11 amd64 (not arm64) | [libvirt](../backends/libvirt.md), [amd64 Linux disk](linux-amd64-disk.md) |
+| `proxmox` | any, with a Proxmox host | a `qcow2` or `raw` disk of amd64: Linux, or Windows 11 amd64 (no kernel-only bundles) | [Proxmox](../backends/proxmox.md) |
+| `firecracker` | Linux with KVM | a kernel bundle built for Firecracker (uncompressed kernel, agent on vsock), with an optional `raw` disk | `make firecracker-image`, [Firecracker](../backends/firecracker.md) |
+| `utm` | Apple silicon Mac | a Linux `qcow2` or `raw` disk that boots under UEFI (no kernel) | [UTM](../backends/utm.md) |
+| `virtualbox` | any, with the hypervisor installed | a `vdi`, `vmdk` or `vhd` disk, Linux or Windows | [VirtualBox](../backends/virtualbox.md) |
+| `vmware` | any, with the hypervisor installed | a single-file `vmdk` disk, Linux or Windows | [VMware](../backends/vmware.md) |
+| `wsl2` | Windows | a Linux root file system (`rootfs`) of the host's architecture | [WSL 2](../backends/wsl2.md) |
+| `container` | macOS | an OCI Linux image | [container](../backends/container.md) |
+
+The minimal bundle has a kernel and an initramfs and no disk, so only the backends that boot a kernel directly take it: `qemu` and `libvirt`. `firecracker` needs its own kernel and agent (see [Firecracker](../backends/firecracker.md)).
 
 ## The image bundle
 
@@ -44,7 +62,7 @@ An image is a bundle, distributed as a tar or tar.gz archive with flat files:
 
 The minimal image is a distro Linux kernel plus an initramfs whose `/init` is the guest agent, with busybox for a shell and basic tools. It boots in seconds and has no persistent disk use. Its `/init` loads the network and 9p drivers, brings up the network with DHCP and then becomes the agent.
 
-On a Debian or Ubuntu amd64 machine with Go, `cpio` and `apt-get`:
+On an Ubuntu amd64 machine with Go, `cpio`, `zstd` and `apt-get`:
 
 ```sh
 sh images/minimal/build.sh minimal.tar.gz
@@ -91,4 +109,4 @@ A digest wins over a tag. `backroom up` fails with `not_found` if the image was 
 
 ## Where images are stored
 
-Under the state directory (`$BACKROOM_HOME`, else `~/.local/share/backroom` on Linux), in `images/`: extracted bundles in `blobs/<hex>/` and tag pointers in `refs/<name>/<tag>`. The digest is verified when you import, not on every use.
+Under the state directory (`$BACKROOM_HOME`, else `~/.local/share/backroom` on Linux, `~/Library/Application Support/backroom` on macOS and `%AppData%\backroom` on Windows), in `images/`: extracted bundles in `blobs/<hex>/` and tag pointers in `refs/<name>/<tag>`. The digest is verified when you import, not on every use.

@@ -5,86 +5,110 @@ order: 1
 
 # Getting started
 
-## Build
+This walks through one VM on Linux with KVM: install the released backroom, build the minimal guest image, boot a VM, run commands in it, copy a file out, and delete it. Use a state folder that is empty when you start, as the steps below do.
 
-You need the Go version named in `go.mod`.
+## Requirements
+
+- An x86-64 Linux host with `/dev/kvm`. Check with `ls -l /dev/kvm`; your user needs read and write access to it.
+- QEMU, the image tools and git, on Ubuntu or Debian (step 2 builds the image on Ubuntu, or on Debian with `KERNEL` and `KMODULES` set):
+
+  ```sh
+  sudo apt-get install qemu-system-x86 qemu-utils cpio zstd git curl
+  ```
+
+- Go, for the version named in the repository's `go.mod`. The image build compiles the guest agent with it.
+
+## 1. Install the released backroom
+
+Pick the newest release on the [releases page](https://github.com/andrew-codes/backroom/releases/latest) and set `VERSION` to its number, without the `v`. Download its Linux archive and the checksums, check the archive, and put the program on your `PATH`:
 
 ```sh
-make build
+VERSION=1.2.1
+curl -fLO "https://github.com/andrew-codes/backroom/releases/download/v${VERSION}/backroom_${VERSION}_linux_amd64.tar.gz"
+curl -fLO "https://github.com/andrew-codes/backroom/releases/download/v${VERSION}/checksums.txt"
+sha256sum --ignore-missing -c checksums.txt
+tar -xzf "backroom_${VERSION}_linux_amd64.tar.gz"
+export PATH="$PWD/backroom_${VERSION}_linux_amd64:$PATH"
+backroom --output toon version
 ```
 
-This writes `bin/backroom`. Put it on your `PATH`.
+The [README](../../README.md#install) also lists the Homebrew tap, which installs the same release on Linux.
 
-## Define a VM
+## 2. Build the minimal image
 
-Create `backroom.yaml` in your project and commit it:
+The minimal guest is a Linux kernel with an initramfs whose `/init` is the backroom guest agent, plus busybox for a shell. Its build script is in the repository, so clone the same release and run the script from there. The script fetches the kernel, busybox and kernel modules from Ubuntu packages, so run it on an Ubuntu amd64 machine. On Debian, set `KERNEL` and `KMODULES` yourself as [the image notes](../images/index.md) describe:
+
+```sh
+mkdir -p ~/backroom-demo/state && cd ~/backroom-demo
+export BACKROOM_HOME="$HOME/backroom-demo/state"
+git clone --depth 1 --branch "v${VERSION}" https://github.com/andrew-codes/backroom.git
+sh backroom/images/minimal/build.sh minimal.tar.gz
+```
+
+It prints the bundle's sha256 digest when it finishes. Other guests and the images they need are in [Images](../images/index.md).
+
+## 3. Import the image
+
+Name it in the local image store. The name is the one your definition will use:
+
+```sh
+backroom image import minimal.tar.gz minimal:1.0
+```
+
+## 4. Define a VM
+
+Still in `~/backroom-demo`, create `backroom.yaml`. Only the image is a reference; the image itself lives in the local store:
 
 ```yaml
 version: 1
 name: web-tests
 image:
-  name: ubuntu-24.04
-  tag: "1.2.0"
+  name: minimal
+  tag: "1.0"
 resources:
-  cpus: 4
-  memory: 8GiB
-  disk: 40GiB
+  cpus: 2
+  memory: 1GiB
 mounts:
   - source: .
     target: /work
     readonly: true
-ports:
-  - host: 8080
-    guest: 80
 provision:
-  - name: install-tools
-    run: apt-get update && apt-get install -y curl
+  - name: make-app-dir
+    run: mkdir -p /srv/app
 ```
 
-A fuller example is in [`examples/backroom.yaml`](../../examples/backroom.yaml).
+The `provision` step runs once, on the first boot, with the guest's busybox shell. A fuller example is in [`examples/backroom.yaml`](../../examples/backroom.yaml) in the clone.
 
-## Validate it
+Check the file, and check that this host can run it:
 
 ```sh
 backroom config validate
+backroom doctor --config backroom.yaml
 ```
 
-For machine-readable output, which is what agents should use:
+For machine-readable output, which is what agents should use, add `--output toon` to any command.
 
-```sh
-backroom --output toon config validate
-```
-
-## Get an image
-
-The config only references an image; you bring the image. See [Images](../images/index.md) to build the minimal Linux guest and import it:
-
-```sh
-sh images/minimal/build.sh minimal.tar.gz
-bin/backroom image import minimal.tar.gz ubuntu-24.04:1.2.0
-```
-
-## Run it
-
-On Linux with QEMU installed (see [Backends](../backends/index.md)):
+## 5. Run it
 
 ```sh
 backroom up
+backroom status web-tests
 backroom exec web-tests -- uname -a
+backroom exec web-tests -- ls /work
+backroom exec web-tests -- sh -c 'echo hello from the guest > /srv/app/hello.txt'
+backroom cp web-tests:/srv/app/hello.txt ./hello.txt
 backroom screenshot web-tests --file shot.png
-backroom down
+backroom down web-tests
 ```
 
-The example config above also uses `mounts` and `provision`. They need a guest image whose kernel has the 9p drivers, which the image from `images/minimal/build.sh` has. A relative mount `source` is resolved against the directory you run `backroom` from.
+`cp` copies from the guest to the host here; the first path is the guest's, prefixed with the VM name. `down` deletes the VM and its disk. The image in the store is kept, so `backroom up` boots a new VM from it next time.
 
-## What works today
-
-On Linux and Windows: `up`, `down`, `status`, `ls`, `exec`, `screenshot`, `image ls`, `image import`, `pause`, `resume`, `snapshot`, `restore`, `branch`, `version` and `config validate`. `cp`, `mounts`, `ports` and `provision` work on the `qemu` backend (`provision` and share `mounts` on Linux guests only; `mode: copy` mounts work on Windows guests too), `cp` (slow: about 1 KB/s on a Windows guest, 0.25 KB/s on a Linux one), `mounts` (share on Linux guests only), `ports` and `provision` work on Hyper-V, `image push` and `image pull` work against an OCI registry on every platform (see [Registry images](../images/registry.md)), `image pull` of a name without a registry host works only on macOS (it installs macOS from Apple's restore image), and on macOS the default `vz` backend runs macOS and arm64 Linux guests (with `ports`, `provision` and `mode: copy` mounts), Windows 11 ARM64 guests on the `qemu` backend work, and the `container` backend runs Linux guests through Apple's `container` tool, without `screenshot` or `input` (see [Backends](../backends/index.md)). On a Linux host with KVM, `backend: firecracker` boots fast headless microVMs (no `screenshot`, `input` or share `mounts`; see [Firecracker microVMs](../backends/firecracker.md)). On a Windows host, `backend: wsl2` runs Linux guests as WSL 2 distros, without `screenshot`, `input` or `network.mode: none` (see [Linux guests on Windows](../backends/wsl2.md)). On any OS, `backend: virtualbox` or `backend: vmware` is a fallback where the native hypervisor is unavailable (see [Backends](../backends/index.md)). Stubs exit with code 2 and a "not implemented" error. See the [CLI reference](../cli/index.md).
-
-## Agent guides
-
-Agents that run backroom can load the task guides in [`installable_skills/`](../../installable_skills/README.md): test a desktop app, run guests in parallel, tear down, and author a config.
+A relative mount `source` is resolved against the directory you run `backroom` from, so run these commands from `~/backroom-demo`. The minimal image has 9p, so `mounts` work on it; `ls /work` in the guest lists the folder with `backroom.yaml`.
 
 ## Next
 
-Read [config versus image](../concepts/config-versus-image.md) to understand where the image comes from.
+- [Config versus image](../concepts/config-versus-image.md) explains where the image comes from and what the definition controls.
+- [Backends](../backends/index.md) lists the backend each host and guest uses, and what each one supports.
+- [Images](../images/index.md) lists the images to build for each backend.
+- [CLI reference](../cli/index.md) lists every command and flag.
+- [`installable_skills/`](../../installable_skills/README.md) has task guides for agents that run backroom.

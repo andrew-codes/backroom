@@ -213,7 +213,7 @@ func guestHint(kind, guestOS string, err error) string {
 		return "on the libvirt host install qemu-system for the guest architecture, UEFI firmware (edk2-ovmf, edk2-aarch64) and, for Windows, swtpm and swtpm-tools"
 	}
 	if guestOS == "windows" {
-		return "use a Proxmox VE 8.2+ node with the q35 machine type and the pve-edk2-firmware package"
+		return "use a Proxmox VE 8.3+ node with the q35 machine type and the pve-edk2-firmware package"
 	}
 	return "run arm64 guests on a libvirt host"
 }

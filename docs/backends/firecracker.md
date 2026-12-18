@@ -13,21 +13,24 @@ It needs a Linux host with KVM. It cannot run on macOS or Windows, and it never 
 
 | Operation | Behavior |
 | --- | --- |
-| `up`, `down`, `status`, `ls` | As on every backend. `status` shows the guest's address on the host tap. |
+| `up`, `down`, `status`, `ls` | As on every backend. `status --output json` shows the guest's address (`addr`) on the host tap; text `status` prints only name and state. |
 | `exec`, `run`, `cp` | Over the guest agent on a vsock, so no guest network is needed. Streaming output, stdin and a terminal (`-t`) work. |
 | `provision`, `mode: copy` mounts, `ports`, `network.mode` | Work. See below. |
 | `snapshot`, `restore`, `branch` | Disk-level, as on every backend. See below. |
 | `down` with `stop_timeout` | Sends Ctrl+Alt+Del and waits, then powers off. amd64 only; on arm64 it powers off at once. |
+| `pause`, `resume` | Pause and resume the microVM. `pause --save` is not supported (see below). |
 
 ## What is not supported
 
-These return the error code `not_supported` (exit code 1), not `not_implemented`. A Firecracker microVM has no such device, so no later release will add them.
+These return the error code `not_supported` (exit code 1), not `not_implemented`. The screen, keyboard and shared folder are devices a Firecracker microVM does not have, so no later release will add them.
 
 | Operation | Why | Use instead |
 | --- | --- | --- |
 | `screenshot` | There is no display or GPU device. | `exec` to inspect the guest. |
 | `input` | There is no keyboard or pointer device. | `exec` to drive the guest. |
 | `mounts` with `mode: share` | There is no virtio-fs or 9p device. | `mode: copy`, which copies over the agent on the first boot. |
+| `pause --save`, `down --keep` | No memory save yet (issue 108). | `snapshot`, which saves the disk only. |
+| `display` size or scale 2 | There is no display device. | Nothing: the guest has no screen. |
 
 Use the [QEMU backend](index.md) for a guest that needs a display.
 
@@ -56,7 +59,7 @@ A bundle for this backend has a kernel and, optionally, an initramfs and a raw d
 ```
 
 - `kernel` is required: Firecracker has no firmware, so it boots a kernel directly. It must be uncompressed, a `vmlinux` ELF on amd64 and an `Image` on arm64.
-- `disk`, if present, must be `raw` (Firecracker attaches a raw file; convert with `qemu-img convert -O raw`). It becomes `/dev/vda`, and backroom adds `root=/dev/vda rw` to the command line unless the manifest sets `root=`.
+- `disk`, if present, must be `raw` (Firecracker attaches a raw file; convert with `qemu-img convert -O raw`). It becomes `/dev/vda`, and backroom adds `root=/dev/vda` unless the manifest sets `root=`, and `rw` unless the manifest has `rw`.
 - backroom adds `console=ttyS0 reboot=k panic=1` (and `pci=off` on amd64) unless the manifest sets them, and `ip=<guest>::<host>:255.255.255.252::eth0:off` when the guest has a network. Anything the manifest sets is kept.
 - The guest kernel needs virtio-mmio, virtio-blk (for a disk), virtio-net, virtio-vsock and, for the `ip=` option, IP autoconfiguration (`CONFIG_IP_PNP`). The kernels Firecracker builds for its CI have all of them built in.
 - The image must run the backroom guest agent listening on vsock port 1024: `backroom-agent -vsock-port 1024`, the same agent and port as the `vz` backend.
@@ -78,7 +81,7 @@ backroom image import bin/firecracker-image.tar.gz fc:latest
 
 ### Networking
 
-Each guest gets its own tap device `bkfc<N>` and its own /30 inside `172.16.0.0/16`: the host end is on the tap, and the guest end is `172.16.x.y` (shown by `status`). The tap belongs to the user that runs backroom, so Firecracker attaches to it without privileges. With `network.mode: nat`, backroom also turns on `net.ipv4.ip_forward` if it is off and adds an iptables masquerade rule and two forward rules for that tap and subnet only. `down` removes the tap and the rules. The guest reaches the Internet through the host's default route; DNS is the image's business.
+Each guest gets its own tap device `bkfc<N>` and its own /30 inside `172.16.0.0/16`: the host end is on the tap, and the guest end is `172.16.x.y` (shown by `status --output json` as `addr`). The tap belongs to the user that runs backroom, so Firecracker attaches to it without privileges. With `network.mode: nat`, backroom also turns on `net.ipv4.ip_forward` if it is off and adds an iptables masquerade rule and two forward rules for that tap and subnet only. `down` removes the tap and the rules. The guest reaches the Internet through the host's default route; DNS is the image's business.
 
 ### Ports
 
@@ -105,7 +108,7 @@ jq .boot_ms "${BACKROOM_HOME:-$HOME/.local/share/backroom}/firecracker/vms/<name
 
 ## Verify on a Linux KVM host
 
-This backend was built and unit-tested without KVM. The commands below are what a person with a KVM host runs to prove it. They need Go, `curl`, `ar`, `xz`, `cpio`, `iproute2`, and `firecracker` on `PATH`.
+This backend was built and unit-tested without KVM. The commands below are what a person with a KVM host runs to prove it. They need Go, `curl`, `ar`, `xz`, `cpio`, `jq`, `iproute2`, and `firecracker` on `PATH`.
 
 ```sh
 # 1. The host is ready for this backend.
@@ -135,5 +138,5 @@ scripts/firecracker-boot-bench.sh -n 10 -c examples/firecracker.yaml
 - Linux hosts with KVM only, and only guests of the host's architecture.
 - No display, so no `screenshot` and `input`; no `mode: share` mounts.
 - Guest networking needs root or `sudo` for the tap. There is no rootless mode yet.
-- No memory snapshots: Firecracker can save and restore a running guest, which would resume in milliseconds, but backroom saves disks only on every backend.
-- `down --stop_timeout` is a real graceful stop on amd64 only, and only if the guest's init acts on Ctrl+Alt+Del.
+- No memory snapshots: `pause --save` and `down --keep` fail with `not_supported` (issue 108). Snapshots save the disk only, as on every backend.
+- `stop_timeout` in the definition is a real graceful stop on amd64 only, and only if the guest's init acts on Ctrl+Alt+Del.

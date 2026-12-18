@@ -31,62 +31,23 @@ jobs:
         with:
           persist-credentials: false
 
-      # The first release (v0.1.0) is curated by hand, not generated from every
-      # merged PR. While no release has been published and the notes file exists,
-      # draft with release-drafter-first.yml, version 0.1.0 and the file as the
-      # body. Once v0.1.0 is published this step stops selecting it, and deleting
-      # the two first-release files retires it for good.
-      - name: Choose config
-        id: choose
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          published=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq 'length')
-          if [ "$published" = 0 ] && [ -f .github/release-notes-0.1.0.md ] && [ -f .github/release-drafter-first.yml ]; then
-            echo "first=true" >>"$GITHUB_OUTPUT"
-            {
-              echo "notes<<RELEASE_NOTES_EOF"
-              cat .github/release-notes-0.1.0.md
-              echo "RELEASE_NOTES_EOF"
-            } >>"$GITHUB_OUTPUT"
-          else
-            echo "first=false" >>"$GITHUB_OUTPUT"
-          fi
-
-      - name: Draft the first release (v0.1.0)
-        id: first
-        if: steps.choose.outputs.first == 'true'
-        uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
-        with:
-          config-name: release-drafter-first.yml
-          version: 0.1.0
-          header: ${{ steps.choose.outputs.notes }}
-          # An explicit baseline keeps release-drafter from appending its
-          # "no previous release found" warning to the curated notes.
-          from: ${{ github.sha }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Draft the next release from merged pull requests
         id: next
-        if: steps.choose.outputs.first != 'true'
         uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
         with:
           config-name: release-drafter.yml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Hand the draft's id and tag to the build job, whichever step drafted it.
+      # Hand the draft's id and tag to the build job.
       - name: Expose the draft
         id: draft
         env:
-          FIRST_ID: ${{ steps.first.outputs.id }}
-          FIRST_TAG: ${{ steps.first.outputs.tag_name }}
           NEXT_ID: ${{ steps.next.outputs.id }}
           NEXT_TAG: ${{ steps.next.outputs.tag_name }}
         run: |
-          echo "id=${FIRST_ID:-$NEXT_ID}" >>"$GITHUB_OUTPUT"
-          echo "tag=${FIRST_TAG:-$NEXT_TAG}" >>"$GITHUB_OUTPUT"
+          echo "id=$NEXT_ID" >>"$GITHUB_OUTPUT"
+          echo "tag=$NEXT_TAG" >>"$GITHUB_OUTPUT"
 
   # Attach the latest build to the draft. Assets on a draft are visible only to
   # people with write access. No Homebrew tap update: that is for published
