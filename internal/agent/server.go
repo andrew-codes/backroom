@@ -67,6 +67,40 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 		return err
 	}
 
+	// A request's answers go only to the host that sent it. On a channel that
+	// outlives its host's connection (see hostWatcher), they are dropped once
+	// that host has gone, and its streaming commands are stopped.
+	hostLeft := func() <-chan struct{} { return nil }
+	if w, ok := rw.(hostWatcher); ok {
+		hostLeft = w.HostLeft
+	}
+	forHost := func(req Request, left <-chan struct{}) func(Response) error {
+		var once sync.Once
+		return func(resp Response) error {
+			select {
+			case <-left:
+				once.Do(func() {
+					tracef("serve#%d: id=%d op=%s: its host has gone, so its answers are dropped", sid, req.ID, req.Op)
+				})
+				return errHostLeft
+			default:
+			}
+			return write(resp)
+		}
+	}
+	stopOnLeave := func(ctx context.Context, left <-chan struct{}, cancel context.CancelFunc) {
+		if left == nil {
+			return
+		}
+		go func() {
+			select {
+			case <-left:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+
 	br := bufio.NewReader(rw)
 	dropped := 0
 	reqs := newRequestTrace()
@@ -79,6 +113,8 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 				if reqs.traced(req) {
 					tracef("serve#%d: req id=%d op=%s line=%dB", sid, req.ID, req.Op, len(line))
 				}
+				left := hostLeft()
+				send := forHost(req, left)
 				switch req.Op {
 				case OpCancel:
 					if st, ok := streams.Load(req.ID); ok {
@@ -100,12 +136,13 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 					rctx, cancel := context.WithCancel(sctx)
 					st := &execStream{cancel: cancel, stdin: newStdinPump(), credit: newCredit(TunnelWindow)}
 					streams.Store(req.ID, st)
+					stopOnLeave(rctx, left, cancel)
 					wg.Add(1)
 					go func() {
 						defer wg.Done()
 						defer streams.Delete(req.ID)
 						defer cancel()
-						runTunnel(rctx, st, req, write)
+						runTunnel(rctx, st, req, send)
 					}()
 				case OpExecStream:
 					// Registered before the next line is read, so a cancel,
@@ -116,12 +153,13 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 						st.stdin = newStdinPump()
 					}
 					streams.Store(req.ID, st)
+					stopOnLeave(rctx, left, cancel)
 					wg.Add(1)
 					go func() {
 						defer wg.Done()
 						defer streams.Delete(req.ID)
 						defer cancel()
-						runExecStream(rctx, st, req, write)
+						runExecStream(rctx, st, req, send)
 					}()
 				default:
 					// A put or get is in use from when it is read until its
@@ -137,7 +175,7 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 						start := time.Now()
 						resp := handle(ctx, req)
 						tracef("serve#%d: handled id=%d op=%s in %s", sid, req.ID, req.Op, time.Since(start).Round(time.Millisecond))
-						_ = write(resp)
+						_ = send(resp)
 					}()
 				}
 			} else if dropped++; dropped <= droppedTraceLimit {
@@ -157,6 +195,17 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 		}
 	}
 }
+
+// hostWatcher is a channel whose host end can go away while the channel stays
+// open: a COM port, whose line outlives each client of the VM's COM pipe on
+// the host. HostLeft returns a channel that is closed the next time the host's
+// end goes away; nil when the channel cannot tell.
+type hostWatcher interface {
+	HostLeft() <-chan struct{}
+}
+
+// errHostLeft is the error of a write for a host that has gone.
+var errHostLeft = errors.New("the host that sent the request has gone")
 
 func handle(ctx context.Context, req Request) Response {
 	switch req.Op {
