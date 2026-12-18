@@ -6,7 +6,7 @@ import "testing"
 // check calls it from another package, which Go's coverage for internal/cli does
 // not count, so the lines it resolves need a test here. Intent: the docs check
 // rejects a command line the CLI would refuse and accepts one it would run,
-// including group help (the docs-check review of BACK-89).
+// including group help.
 func TestCheckArgsAcceptsAndRejectsCommandLines(t *testing.T) {
 	accepted := [][]string{
 		{"version"},
@@ -23,6 +23,7 @@ func TestCheckArgsAcceptsAndRejectsCommandLines(t *testing.T) {
 		{"snapshot", "creat", "x"},
 		{"version", "--nosuchflag"},
 		{"version", "-o", "shot.png"},
+		{"snapshot", "create", "a", "b", "c"},
 	}
 	for _, args := range rejected {
 		if err := CheckArgs(args); err == nil {
