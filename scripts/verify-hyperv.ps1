@@ -42,7 +42,7 @@ How long any other backroom call may take before the step fails. Default 120.
 How long each cp may take. COM1 carries well under 1 KB/s here, so the 200 KB file needs minutes in each direction. Default 1800.
 
 .PARAMETER Snapshots
-Also run snapshot create, branch, restore and teardown of the branch (not run against a live host before).
+Also run snapshot create, branch, restore and teardown of the branch.
 
 .PARAMETER Trace
 Set BACKROOM_DEBUG_AGENT=1 and keep each call's stderr in the log directory, for a hung exec.
