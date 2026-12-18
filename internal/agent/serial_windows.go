@@ -42,7 +42,7 @@ func OpenSerial(path string) (io.ReadWriteCloser, error) {
 	if err != nil {
 		return nil, &pathError{op: "open", path: path, err: err}
 	}
-	p := &port{h: h, name: path, done: make(chan struct{})}
+	p := &port{h: h, name: path, done: make(chan struct{}), left: make(chan struct{})}
 	comm, err := configureComm(h)
 	if err != nil {
 		_ = windows.CloseHandle(h)
@@ -52,6 +52,9 @@ func OpenSerial(path string) (io.ReadWriteCloser, error) {
 	if tracing() {
 		tracef("serial %s: opened, %s%s", path, describeComm(h), writeSizeNote(comm))
 		go p.probe(probeEvery)
+	}
+	if comm {
+		go p.watchHost(hostPoll, func(m *uint32) error { return windows.GetCommModemStatus(h, m) })
 	}
 	return p, nil
 }
@@ -169,6 +172,7 @@ type port struct {
 	mu       sync.Mutex
 	closed   bool
 	inflight sync.WaitGroup
+	left     chan struct{} // closed when the host's end goes away, then replaced; see watchHost
 
 	// What the trace reports (see serial_trace_windows.go); guarded by mu.
 	stats portStats
@@ -270,10 +274,84 @@ func writeSizeNote(comm bool) string {
 }
 
 // Write sends all of b to the host. On a real COM port it does so in small
-// writes (commWriteChunk): see there.
+// writes (commWriteChunk): see there. It stops between two of them, with
+// errHostLeft, once the host's end has gone (see watchHost): the rest of an
+// answer a host left in the middle of would only reach the next one.
 func (p *port) Write(b []byte) (int, error) {
 	max := commWriteSize(p.comm)
-	return writeChunked(func(c []byte) (int, error) { return p.transfer(c, true) }, b, max)
+	left := p.HostLeft()
+	return writeChunked(func(c []byte) (int, error) {
+		select {
+		case <-left:
+			return 0, errHostLeft
+		default:
+		}
+		return p.transfer(c, true)
+	}, b, max)
+}
+
+// hostPoll is how often watchHost reads the modem lines. A variable so tests
+// can shorten it.
+var hostPoll = 100 * time.Millisecond
+
+// hostUp reports whether the modem lines say a host is there: Hyper-V raises
+// CTS, DSR and RLSD while a client has the VM's COM pipe open and lowers all
+// three when it leaves. QEMU keeps them up whatever its socket's client does.
+func hostUp(modem uint32) bool { return modem&(modemCts|modemDsr|modemRlsd) != 0 }
+
+// HostLeft returns a channel that is closed the next time the host's end of a
+// COM port goes away; nil for anything else, which cannot tell.
+func (p *port) HostLeft() <-chan struct{} {
+	if !p.comm {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.left
+}
+
+// watchHost reads the modem lines every poll and closes the HostLeft channel
+// each time they say the host went away (decision 0058).
+//
+// On Hyper-V, a host that leaves COM1's pipe while the guest still writes can
+// stop the guest to host direction until the VM restarts, and the guest keeps
+// writing whatever a host that left asked for: a streaming command's output
+// takes minutes over COM1. The next client would then get it, and leave while
+// it still comes. Serve drops the answers of a host that went away and stops
+// its streaming commands, and Write stops in the middle of one.
+func (p *port) watchHost(poll time.Duration, modem func(*uint32) error) {
+	tick := time.NewTicker(poll)
+	defer tick.Stop()
+	up := false
+	for {
+		select {
+		case <-p.done:
+			return
+		case <-tick.C:
+		}
+		// begin keeps Close from releasing the handle during the call.
+		if !p.begin() {
+			return
+		}
+		var m uint32
+		err := modem(&m)
+		p.inflight.Done()
+		if err != nil {
+			tracef("serial %s: cannot read the modem lines, so the host's comings and goings are not followed: %v", p.name, err)
+			return
+		}
+		now := hostUp(m)
+		if up && !now {
+			tracef("serial %s: the host went away (modem=%#x)", p.name, m)
+			p.mu.Lock()
+			close(p.left)
+			p.left = make(chan struct{})
+			p.mu.Unlock()
+		} else if !up && now {
+			tracef("serial %s: a host is there (modem=%#x)", p.name, m)
+		}
+		up = now
+	}
 }
 
 // Close cancels the I/O in flight, which ends a blocked Read, and releases the

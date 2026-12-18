@@ -26,15 +26,19 @@ const errPipeBusy syscall.Errno = 231
 // stdin, cancel and resize frame until the guest sent output, and a command
 // waiting for its input would never see it end (decision 0043 is the guest
 // side). An *os.File opened overlapped is no way around it: its Read and Write
-// share an offset field without a lock, which the race detector reports. Close
-// cancels a pending Read.
+// share an offset field without a lock, which the race detector reports.
+//
+// Close ends a pending Read at once, but lets go of the pipe only once the
+// guest has stopped sending (see quietConn): on Hyper-V, leaving the pipe while
+// the guest writes can stop COM1's guest to host direction until the VM
+// restarts.
 func DialPipe(ctx context.Context, path string) (io.ReadWriteCloser, error) {
 	start := time.Now()
 	for attempt := 1; ; attempt++ {
 		p, err := agent.OpenSerial(path)
 		if err == nil {
 			agent.Debugf("pipe %s: opened after %d attempt(s) in %s", path, attempt, time.Since(start).Round(time.Millisecond))
-			return p, nil
+			return newQuietConn(p, pipeQuiet, pipeQuietLimit), nil
 		}
 		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errPipeBusy) {
 			agent.Debugf("pipe %s: open failed for good: %v", path, err)
