@@ -58,23 +58,23 @@ What it does, in order:
 5. Boots the disk once in a temporary Hyper-V VM with no network. Inside it, [`Disable-AutomaticUpdates.ps1`](#windows-update) runs first, then `Install-Agent.ps1 -Channel com1`, then the built-in administrator (found by its well-known ID, so a non-English ISO works) is locked, the finishing script and answer file are deleted, and the VM shuts down.
 6. Mounts the disk read-only to confirm the guest finished, compacts it, and writes `manifest.json` and the `tar.gz` beside its final name, then moves it into place only if no file of that name exists.
 
-It changes no disk except the VHDX it made, refuses any other, detaches the VHDX and the ISO and removes the temporary VM on every failure (including Ctrl+C), then checks each is gone. When it cannot confirm that, or cannot delete the work folder, it fails and names what is left, and keeps the folder. It writes only inside the `-OutputDirectory` you gave: its work folder is a subfolder that it deletes at the end, and DISM's scratch space and log are kept there too. A failure leaves one log file named after the run in that folder. It never overwrites an existing archive, and it refuses a drive root, a network or removable drive, a folder reached through a link, and a folder under Windows or Program Files as the output folder. The disk number is never trusted alone: each write goes through the disk object it checked, and the check runs again before the next one.
+It changes no disk except the VHDX it made, refuses any other, detaches the VHDX and the ISO it mounted and removes the temporary VM on every failure (including Ctrl+C), then checks each is gone. An ISO that was already mounted when you started is used as it is and left mounted. When it cannot confirm that, or cannot delete the work folder, it fails and names what is left, and keeps the folder. It writes only inside the `-OutputDirectory` you gave: its work folder is a subfolder that it deletes at the end, and DISM's scratch space and log are kept there too. A failure leaves one log file named after the run in that folder. It never overwrites an existing archive, and it refuses a drive root, a network or removable drive, a folder reached through a link, and a folder under Windows or Program Files as the output folder. The disk number is never trusted alone: each write goes through the disk object it checked, and the check runs again before the next one.
 
 This archive is a Hyper-V bundle (`manifest.json` with `os` `windows` and a `windows.vhdx`). It is not the Packer bundle: the [Packer build](#build-the-disk-from-your-iso) makes a qcow2 that `make-bundle.sh` wraps for QEMU, Proxmox and libvirt, and `make-hyperv-bundle.sh` converts that to a VHDX for Hyper-V. The two Windows images differ in three ways: this one keeps no WinRM or virtio drivers, it is built from `install.wim` rather than by Windows Setup, and the build account is locked the same way but by `Finish-Image.ps1`. Like the other, it is not sysprepped for reuse beyond backroom.
 
 ### Measured
 
-On a Windows 11 PC with Hyper-V (build 26300, 4 CPUs for the guest, a local SSD), built from Microsoft's Windows 11 Enterprise evaluation ISO (8.2 GB; it has one edition, `Windows 11 Enterprise Evaluation`, so `-Edition` named it):
+On a Windows 11 PC with Hyper-V (build 26300, whose DISM was build 26100 while the ISO's Windows was build 26300: the script warned and the apply worked; 4 CPUs for the guest, a local SSD), built from Microsoft's Windows 11 Enterprise evaluation ISO (8.2 GB; it has one edition, `Windows 11 Enterprise Evaluation`, so `-Edition` named it):
 
 | Step | Time |
 |---|---|
-| `Expand-WindowsImage` and `bcdboot` | 5 min 30 s |
-| One boot in the temporary VM, to finish | 8 min 30 s |
-| Compact, `manifest.json` and `tar.gz` | 6 min 50 s |
-| Whole command | 21 min 7 s |
-| `backroom image import` | 2 min 17 s |
+| `Expand-WindowsImage` and `bcdboot` | 5 min 1 s |
+| One boot in the temporary VM, to finish | 5 min 40 s |
+| Check the disk, compact, `manifest.json` and `tar.gz` | 6 min |
+| Whole command | 17 min 2 s |
+| `backroom image import` | 1 min 27 s |
 
-The archive is 7.44 GiB (7,986,691,316 bytes); the VHDX in it is 14.9 GiB on disk (64 GiB virtual). The build needed about 8 GiB for the ISO, 16 GiB for the work folder at its largest and 8 GiB for the archive. With `BACKROOM_BOOT_TIMEOUT=10m`, `up` took 1 min 16 s, `exec` about 3 s, `cp` 3 to 6 s for a small file, `screenshot` 4 s and a guest restart 1 min 5 s until the agent answered again. The guest shows the lock screen: its only account is locked on purpose, and the agent needs no logon.
+The archive is 7.44 GiB (7,986,849,788 bytes). An earlier build measured the VHDX in it at 14.9 GiB on disk (64 GiB virtual), the work folder at 16 GiB at its largest and the ISO at about 8 GiB. With `BACKROOM_BOOT_TIMEOUT=10m`, `up` took 56 s, `exec` about 3 s, `cp` 2 to 6 s for a small file, `screenshot` 4 s and a guest restart 38 s until the agent answered again. The guest shows the lock screen: its only account is locked on purpose, and the agent needs no logon.
 
 ### If it fails
 

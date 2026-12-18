@@ -113,33 +113,33 @@ function Resolve-LocalPath {
 
 function Get-LongPath {
     # 8.3 short names (C:\PROGRA~1) would slip past a prefix check against the
-    # protected folders, so the checks run on the long form of the longest part of
-    # the path that exists; the part that does not exist yet has no alias.
+    # protected folders, so each existing part of the path is replaced by the
+    # name the directory listing reports for it. This compiles nothing: a
+    # compiler would write temporary files outside the output folder, even in -Check.
+    # A part that exists but cannot be expanded throws, so the caller refuses the
+    # path instead of comparing an alias it cannot see through.
     param([string]$Path)
-    if (-not ('Backroom.NativePath' -as [type])) {
-        Add-Type -Namespace Backroom -Name NativePath -MemberDefinition @'
-[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
-public static extern uint GetLongPathName(string shortPath, System.Text.StringBuilder longPath, uint size);
-'@
+    $root = [IO.Path]::GetPathRoot($Path)
+    $current = $root
+    $rest = $Path.Substring($root.Length).Split('\', [StringSplitOptions]::RemoveEmptyEntries)
+    for ($i = 0; $i -lt $rest.Count; $i++) {
+        $candidate = Join-Path $current $rest[$i]
+        if (-not (Test-Path -LiteralPath $candidate)) {
+            # Nothing below a part that does not exist yet has an alias.
+            return (Join-Path $current (($rest[$i..($rest.Count - 1)]) -join '\'))
+        }
+        $found = @(([IO.DirectoryInfo]$current).GetFileSystemInfos($rest[$i]))
+        if ($found.Count -ne 1) { throw "cannot confirm the long name of ${candidate}" }
+        $current = Join-Path $current $found[0].Name
     }
-    $tail = New-Object Collections.Generic.List[string]
-    $head = $Path
-    while ($head -and -not (Test-Path -LiteralPath $head)) {
-        $tail.Insert(0, (Split-Path -Leaf $head))
-        $head = Split-Path -Parent $head
-    }
-    if (-not $head) { return $Path }
-    $sb = New-Object Text.StringBuilder 32768
-    $n = [Backroom.NativePath]::GetLongPathName($head, $sb, [uint32]$sb.Capacity)
-    if ($n -gt 0 -and $n -lt $sb.Capacity) { $head = $sb.ToString() }
-    foreach ($part in $tail) { $head = Join-Path $head $part }
-    return $head
+    return $current
 }
 
 function Test-UnsafeOutputDirectory {
     # A drive root, a network or removable drive, a link, or a folder Windows owns, is never a place to write a build.
     param([string]$Path)
-    $full = (Get-LongPath -Path (Resolve-LocalPath -Path $Path)).TrimEnd('\')
+    try { $full = (Get-LongPath -Path (Resolve-LocalPath -Path $Path)).TrimEnd('\') }
+    catch { return "cannot be confirmed as a safe folder: $_" }
     if ($full -match '^[A-Za-z]:$' -or $full.StartsWith('\\')) { return "is a drive root or a network share: $Path" }
     if ($full -notmatch '^[A-Za-z]:\\') { return "is not a path on a local drive: $Path" }
     $driveType = [string][IO.DriveInfo]::new($full.Substring(0, 2)).DriveType
@@ -154,7 +154,10 @@ function Test-UnsafeOutputDirectory {
     }
     foreach ($var in 'SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData') {
         $dir = [Environment]::GetEnvironmentVariable($var)
-        if ($dir) { $dir = (Get-LongPath -Path $dir).TrimEnd('\') }
+        if ($dir) {
+            try { $dir = (Get-LongPath -Path $dir).TrimEnd('\') }
+            catch { return "cannot be confirmed as a safe folder: $_" }
+        }
         if ($dir -and ($full -ieq $dir -or $full.StartsWith($dir + '\',[StringComparison]::OrdinalIgnoreCase))) {
             return "is inside $dir"
         }
@@ -492,6 +495,8 @@ function Invoke-BuildImage {
         & $checkWindows
         & $checkEsp
         $null = Invoke-Native -File (Join-Path $env:SystemRoot 'System32\bcdboot.exe') -Arguments @((Join-Path $letters.Windows 'Windows'), '/s', $letters.Esp.Substring(0, 2), '/f', 'UEFI')
+        # bcdboot is a separate program: the letter is checked again before this script writes through it.
+        & $checkEsp
         # A new Hyper-V VM starts with no boot entry in its firmware variables, so
         # the firmware falls back to this path.
         $fallback = Join-Path $letters.Esp 'EFI\BOOT'

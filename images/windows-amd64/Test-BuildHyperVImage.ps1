@@ -207,6 +207,11 @@ function Get-Problem {
         finally { Pop-Location }
     }
 
+    Test-Case 'an output folder whose long name cannot be confirmed is refused' {
+        function Get-LongPath { throw 'cannot confirm the long name of X' }
+        Assert-LineHas (Get-Problem @{ OutputDirectory = (Join-Path $script:Work 'out') }) 'cannot be confirmed as a safe folder'
+    }
+
     Test-Case 'an 8.3 short name of a protected folder is refused as the output folder' {
         $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:ProgramFiles).ShortPath
         if ($short -eq $env:ProgramFiles) { Write-Output 'note: this volume has no 8.3 names, so the alias is the real name'; return }
@@ -259,7 +264,7 @@ Test-Case 'a build with bad inputs is refused before anything is made' {
 }
 
 if (-not $script:CanRunLive) {
-    foreach ($n in '-Check with good inputs changes no disk, VM or mount', 'only the disk it made passes the disk gate', 'a failure after the VHDX is attached detaches it and leaves only the folder given', 'an unreadable ISO fails cleanly', 'a disk whose identity changes after it is initialized gets no partition', 'a drive letter that is not the partition this build made is refused') {
+    foreach ($n in '-Check with good inputs changes no disk, VM or mount', 'only the disk it made passes the disk gate', 'a failure after the VHDX is attached detaches it and leaves only the folder given', 'an unreadable ISO fails cleanly', 'a disk whose identity changes after it is initialized gets no partition', 'a drive letter that is not the partition this build made is refused', 'a boot volume that changes after bcdboot gets no fallback loader') {
         Skip-Case $n 'needs an elevated Windows PowerShell on a host with Hyper-V'
     }
 }
@@ -466,6 +471,33 @@ else {
             Assert-True ($script:layout.Installer -and $script:layout.Updates) 'the shared installer and update script are staged'
             Assert-True ($script:layout.SetupComplete -like '*C:\backroom-finish\Finish-Image.ps1*') 'SetupComplete.cmd starts the finisher'
             Assert-True (-not (Get-ChildItem -LiteralPath $out -Directory -Filter 'build-*')) 'the work folder should be removed after a failure'
+        }
+    }
+
+    Test-Case 'a boot volume that changes after bcdboot gets no fallback loader' {
+        & {
+            . $script:Build
+            . Initialize-VmStage
+            # bcdboot is a separate program, so the ESP's letter can move while it runs.
+            function Invoke-Native {
+                param([string]$File, [string[]]$Arguments)
+                if ($File -like '*bcdboot.exe') {
+                    $esp = $Arguments[2]
+                    $null = New-Item -ItemType File -Force -Path (Join-Path $esp 'EFI\Microsoft\Boot\bootmgfw.efi')
+                    Get-Partition -DriveLetter $esp.Substring(0, 1) | Remove-PartitionAccessPath -AccessPath "$esp\"
+                }
+                else { & $File @Arguments }
+            }
+            $out = Join-Path $script:Work 'esp-moved-out'
+            $before = Get-HostState
+            $message = $null
+            try {
+                $null = Invoke-BuildImage -IsoPath $fakeIso -AgentPath $realExe -OutputDirectory $out -ArchiveName 'windows-amd64.tar.gz' `
+                    -Edition 'Windows 11 Pro' -Locale 'en-US' -TimeZone 'UTC' -FinishTimeoutMinutes 1
+            }
+            catch { $message = $_.Exception.Message }
+            Assert-True ($message -like 'refusing drive*no longer the partition this build made*') "expected the drive refusal, got: $message"
+            Assert-True ((Get-HostState) -eq $before) 'a disk, VM or mount was left behind'
         }
     }
 
