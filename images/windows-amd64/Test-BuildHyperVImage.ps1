@@ -144,32 +144,39 @@ function Get-Problem {
 
     # Rule (the task's safety rule): the build writes to a disk only when it is
     # the file-backed virtual disk of the VHDX this run made, of that size and,
-    # for the first write, still blank. Bounded check: every combination of the
-    # four facts the gate reads, on the real Assert-OwnDisk, with a stand-in
-    # Get-Disk that only supplies those facts.
-    Test-Case 'the disk gate accepts exactly the disk this run made, in every combination of its four facts' {
+    # for the first write, still blank. Every case below is typed by hand from
+    # that sentence; the stand-in Get-Disk only supplies the facts the gate reads.
+    # Sizes: 68719476736 is 64 GiB, the size the guide promises.
+    Test-Case 'the disk gate accepts the disk this run made and refuses each other disk' {
         $mine = Join-Path $script:Work 'mine.vhdx'
-        $fakeDisk = $null
-        function Get-Disk { return $fakeDisk }
-        $cases = 0
-        foreach ($bus in 'File Backed Virtual', 'SATA', 'NVMe', 'SAS', 'USB') {
-            foreach ($location in $mine, (Join-Path $script:Work 'other.vhdx'), '') {
-                # The size is typed here, not read from the script: 64 GiB is the contract with the guide.
-                foreach ($size in ([uint64]68719476736), ([uint64]549755813888)) {
-                    foreach ($style in 'RAW', 'GPT') {
-                        foreach ($blank in $true, $false) {
-                            $fakeDisk = [pscustomobject]@{ BusType = $bus; Location = $location; Size = $size; PartitionStyle = $style }
-                            $accepted = $true
-                            try { $null = Assert-OwnDisk -Number 7 -VhdPath $mine -Blank:$blank } catch { $accepted = $false }
-                            $expected = ($bus -eq 'File Backed Virtual') -and ($location -eq $mine) -and ($size -eq 68719476736) -and ((-not $blank) -or ($style -eq 'RAW'))
-                            Assert-True ($accepted -eq $expected) "bus=$bus location=$location size=$size style=$style blank=${blank}: accepted=$accepted, expected $expected"
-                            $cases++
-                        }
-                    }
-                }
-            }
+        $other = Join-Path $script:Work 'other.vhdx'
+        $script:fakeDisk = $null
+        function Get-Disk { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='A stand-in that accepts the real cmdlet parameters.')] [CmdletBinding()] param([int]$Number) return $script:fakeDisk }
+        $cases = @(
+            @{ Why = 'the disk this run made, blank';                 Bus = 'File Backed Virtual'; Loc = $mine;                 Size = 68719476736;  Style = 'RAW'; Blank = $true;  Accept = $true }
+            @{ Why = 'the same disk, later steps (not blank)';        Bus = 'File Backed Virtual'; Loc = $mine;                 Size = 68719476736;  Style = 'GPT'; Blank = $false; Accept = $true }
+            @{ Why = 'the same disk, raw, later steps';               Bus = 'File Backed Virtual'; Loc = $mine;                 Size = 68719476736;  Style = 'RAW'; Blank = $false; Accept = $true }
+            @{ Why = 'the same file named in other letter case';      Bus = 'File Backed Virtual'; Loc = $mine.ToUpperInvariant(); Size = 68719476736; Style = 'RAW'; Blank = $true; Accept = $true }
+            @{ Why = 'partitioned disk asked for as a blank target';  Bus = 'File Backed Virtual'; Loc = $mine;                 Size = 68719476736;  Style = 'GPT'; Blank = $true;  Accept = $false }
+            @{ Why = 'a SATA disk';                                   Bus = 'SATA';                Loc = '';                    Size = 68719476736;  Style = 'RAW'; Blank = $true;  Accept = $false }
+            @{ Why = 'an NVMe disk of the right size';                Bus = 'NVMe';                Loc = '';                    Size = 68719476736;  Style = 'RAW'; Blank = $false; Accept = $false }
+            @{ Why = 'a USB disk';                                    Bus = 'USB';                 Loc = '';                    Size = 549755813888; Style = 'GPT'; Blank = $false; Accept = $false }
+            @{ Why = 'a SAS disk claiming this file';                 Bus = 'SAS';                 Loc = $mine;                 Size = 68719476736;  Style = 'RAW'; Blank = $true;  Accept = $false }
+            @{ Why = 'a virtual disk backed by another file';         Bus = 'File Backed Virtual'; Loc = $other;                Size = 68719476736;  Style = 'RAW'; Blank = $true;  Accept = $false }
+            @{ Why = 'a virtual disk with no location';               Bus = 'File Backed Virtual'; Loc = '';                    Size = 68719476736;  Style = 'RAW'; Blank = $false; Accept = $false }
+            @{ Why = 'this file at another size (512 GiB)';           Bus = 'File Backed Virtual'; Loc = $mine;                 Size = 549755813888; Style = 'RAW'; Blank = $true;  Accept = $false }
+            @{ Why = 'this file one byte short of 64 GiB';            Bus = 'File Backed Virtual'; Loc = $mine;                 Size = 68719476735;  Style = 'RAW'; Blank = $false; Accept = $false }
+        )
+        foreach ($c in $cases) {
+            $script:fakeDisk = [pscustomobject]@{ BusType = $c.Bus; Location = $c.Loc; Size = [uint64]$c.Size; PartitionStyle = $c.Style; UniqueId = 'd1' }
+            $accepted = $true
+            try { $null = Assert-OwnDisk -Number 7 -VhdPath $mine -Blank:$c.Blank } catch { $accepted = $false }
+            Assert-True ($accepted -eq $c.Accept) "$($c.Why): accepted=$accepted, expected $($c.Accept)"
         }
-        Assert-True ($cases -eq 120) "ran $cases cases, expected 120"
+        $script:fakeDisk = [pscustomobject]@{ BusType = 'File Backed Virtual'; Location = $mine; Size = [uint64]68719476736; PartitionStyle = 'GPT'; UniqueId = 'd2' }
+        $accepted = $true
+        try { $null = Assert-OwnDisk -Number 7 -VhdPath $mine -UniqueId 'd1' } catch { $accepted = $false }
+        Assert-True (-not $accepted) 'a disk number that now holds a disk with another identity is refused'
     }
 
     Test-Case 'the answer file is valid XML, escapes its inputs and names no account' {
@@ -198,6 +205,13 @@ function Get-Problem {
             Assert-True ([IO.Directory]::GetCurrentDirectory() -ne $parent) 'the .NET folder must differ from the PowerShell folder for this test to mean anything'
         }
         finally { Pop-Location }
+    }
+
+    Test-Case 'an 8.3 short name of a protected folder is refused as the output folder' {
+        $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:ProgramFiles).ShortPath
+        if ($short -eq $env:ProgramFiles) { Write-Output 'note: this volume has no 8.3 names, so the alias is the real name'; return }
+        Assert-True ($short -like '*~*') "expected an 8.3 alias, got $short"
+        Assert-LineHas (Get-Problem @{ OutputDirectory = (Join-Path $short 'backroom\out') }) 'is inside'
     }
 
     Test-Case 'an output folder behind a link is refused' {
@@ -245,7 +259,7 @@ Test-Case 'a build with bad inputs is refused before anything is made' {
 }
 
 if (-not $script:CanRunLive) {
-    foreach ($n in '-Check with good inputs changes no disk, VM or mount', 'only the disk it made passes the disk gate', 'a failure after the VHDX is attached detaches it and leaves only the folder given', 'an unreadable ISO fails cleanly') {
+    foreach ($n in '-Check with good inputs changes no disk, VM or mount', 'only the disk it made passes the disk gate', 'a failure after the VHDX is attached detaches it and leaves only the folder given', 'an unreadable ISO fails cleanly', 'a disk whose identity changes after it is initialized gets no partition', 'a drive letter that is not the partition this build made is refused') {
         Skip-Case $n 'needs an elevated Windows PowerShell on a host with Hyper-V'
     }
 }
@@ -330,6 +344,74 @@ else {
         }
     }
 
+    Test-Case 'a disk whose identity changes after it is initialized gets no partition' {
+        & {
+            . $script:Build
+            $vhd = Join-Path $script:Work 'swap.vhdx'
+            $null = New-VHD -Path $vhd -SizeBytes $script:DiskSizeBytes -Dynamic
+            try {
+                $null = Mount-VHD -Path $vhd -NoDriveLetter -PassThru
+                $number = (Get-VHD -Path $vhd).DiskNumber
+                $script:getDiskCalls = 0
+                $script:newPartitionCalls = 0
+                # The first reading is the real disk; every later one is the same disk number
+                # answering as a disk with another identity, as a number that was reused would.
+                function Get-Disk {
+                    [CmdletBinding()] param([int]$Number)
+                    $script:getDiskCalls++
+                    $real = Storage\Get-Disk -Number $Number
+                    if ($script:getDiskCalls -le 1) { return $real }
+                    return [pscustomobject]@{ BusType = $real.BusType; Location = $real.Location; Size = $real.Size; PartitionStyle = $real.PartitionStyle; UniqueId = 'another-disk' }
+                }
+                function New-Partition {
+                    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='A stand-in that accepts the real cmdlet parameters.')]
+                    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='A stand-in for the Storage cmdlet of the same name.')]
+                    [CmdletBinding()] param([Parameter(ValueFromPipeline)]$InputObject, $Size, [switch]$UseMaximumSize, $GptType, [switch]$AssignDriveLetter)
+                    process { $script:newPartitionCalls++ }
+                }
+                $message = $null
+                try { $null = Initialize-BuildDisk -Number $number -VhdPath $vhd } catch { $message = $_.Exception.Message }
+                Assert-True ($message -like '*identity changed*') "expected the identity refusal, got: $message"
+                Assert-True ($script:newPartitionCalls -eq 0) "New-Partition ran $($script:newPartitionCalls) time(s) on a disk that was no longer the one made"
+            }
+            finally {
+                Dismount-VhdQuietly -Path $vhd
+                Remove-Item -LiteralPath $vhd -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    Test-Case 'a drive letter that is not the partition this build made is refused before DISM, bcdboot or staging write through it' {
+        & {
+            . $script:Build
+            $vhd = Join-Path $script:Work 'letters.vhdx'
+            $null = New-VHD -Path $vhd -SizeBytes $script:DiskSizeBytes -Dynamic
+            try {
+                $null = Mount-VHD -Path $vhd -NoDriveLetter -PassThru
+                $number = (Get-VHD -Path $vhd).DiskNumber
+                $l = Initialize-BuildDisk -Number $number -VhdPath $vhd
+                $target = @{ Number = $number; VhdPath = $vhd; DiskId = $l.UniqueId }
+                Assert-DriveIsBuildPartition -Drive $l.Windows -PartitionId $l.WindowsPartitionId @target
+                Assert-DriveIsBuildPartition -Drive $l.Esp -PartitionId $l.EspPartitionId @target
+                $refusals = @{
+                    'the system drive'                 = @{ Drive = $env:SystemDrive + '\'; PartitionId = $l.WindowsPartitionId }
+                    'the other partition of this disk' = @{ Drive = $l.Esp; PartitionId = $l.WindowsPartitionId }
+                    'a partition that is not on the disk' = @{ Drive = $l.Windows; PartitionId = 'not-a-partition' }
+                }
+                foreach ($name in $refusals.Keys) {
+                    $r = $refusals[$name]
+                    $threw = $false
+                    try { Assert-DriveIsBuildPartition -Drive $r.Drive -PartitionId $r.PartitionId @target } catch { $threw = $_.Exception.Message -like 'refusing drive*' }
+                    Assert-True $threw "$name must be refused"
+                }
+            }
+            finally {
+                Dismount-VhdQuietly -Path $vhd
+                Remove-Item -LiteralPath $vhd -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
     # Both tests below run the real build up to the temporary VM, with only the
     # ISO, bcdboot and the guest's first boot replaced (they need a real
     # Windows ISO and minutes of guest time).
@@ -391,8 +473,9 @@ else {
         & {
             . $script:Build
             . Initialize-VmStage
-            function Start-VM { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='A stand-in for the Hyper-V cmdlet of the same name.')] param($VM) throw 'injected failure after the VM exists' }
-            function Remove-VM { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='A stand-in for the Hyper-V cmdlet of the same name.')] param($VM, [switch]$Force) throw 'injected: the VM is stuck' }
+            $script:ownVmId = $null
+            function Start-VM { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='A stand-in for the Hyper-V cmdlet of the same name.')] param($VM) $script:ownVmId = $VM.Id; throw 'injected failure after the VM exists' }
+            function Remove-VM { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='A stand-in that accepts the real cmdlet parameters.')] [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='A stand-in for the Hyper-V cmdlet of the same name.')] param($VM, [switch]$Force) throw 'injected: the VM is stuck' }
             $out = Join-Path $script:Work 'stuck-out'
             $message = $null
             try {
@@ -406,7 +489,8 @@ else {
                 Assert-True ($null -ne (Get-ChildItem -LiteralPath $out -Directory -Filter 'build-*')) 'the work folder holds the VM files and must be kept'
             }
             finally {
-                Get-VM | Where-Object { $_.Name -like 'backroom-build-*' } | ForEach-Object { Stop-VM -VM $_ -TurnOff -Force -ErrorAction SilentlyContinue; Hyper-V\Remove-VM -VM $_ -Force }
+                # Only the VM this test's build made: another build's VM on the host is none of its business.
+                if ($script:ownVmId) { Get-VM -Id $script:ownVmId -ErrorAction SilentlyContinue | ForEach-Object { Stop-VM -VM $_ -TurnOff -Force -ErrorAction SilentlyContinue; Hyper-V\Remove-VM -VM $_ -Force } }
                 Get-ChildItem -LiteralPath $out -Recurse -Filter '*.vhdx' | ForEach-Object { Dismount-VhdQuietly -Path $_.FullName }
             }
         }

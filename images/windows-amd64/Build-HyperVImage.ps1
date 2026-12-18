@@ -14,7 +14,7 @@ What it does, in order:
   3. Partitions it (GPT: EFI, MSR, Windows), applies the edition from the ISO's
      install.wim with Expand-WindowsImage and writes the boot files with bcdboot.
   4. Stages the agent and the scripts, and writes an answer file that skips
-     first-run setup and runs Finish-Image.ps1 at first logon.
+     first-run setup and runs Finish-Image.ps1 from SetupComplete.cmd when first-boot setup ends.
   5. Boots the disk once in a temporary Hyper-V VM with no network. Inside it
      Disable-AutomaticUpdates.ps1 and Install-Agent.ps1 -Channel com1 run, the
      build account is locked and the VM shuts down.
@@ -111,20 +111,51 @@ function Resolve-LocalPath {
     return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 }
 
+function Get-LongPath {
+    # 8.3 short names (C:\PROGRA~1) would slip past a prefix check against the
+    # protected folders, so the checks run on the long form of the longest part of
+    # the path that exists; the part that does not exist yet has no alias.
+    param([string]$Path)
+    if (-not ('Backroom.NativePath' -as [type])) {
+        Add-Type -Namespace Backroom -Name NativePath -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+public static extern uint GetLongPathName(string shortPath, System.Text.StringBuilder longPath, uint size);
+'@
+    }
+    $tail = New-Object Collections.Generic.List[string]
+    $head = $Path
+    while ($head -and -not (Test-Path -LiteralPath $head)) {
+        $tail.Insert(0, (Split-Path -Leaf $head))
+        $head = Split-Path -Parent $head
+    }
+    if (-not $head) { return $Path }
+    $sb = New-Object Text.StringBuilder 32768
+    $n = [Backroom.NativePath]::GetLongPathName($head, $sb, [uint32]$sb.Capacity)
+    if ($n -gt 0 -and $n -lt $sb.Capacity) { $head = $sb.ToString() }
+    foreach ($part in $tail) { $head = Join-Path $head $part }
+    return $head
+}
+
 function Test-UnsafeOutputDirectory {
     # A drive root, a network or removable drive, a link, or a folder Windows owns, is never a place to write a build.
     param([string]$Path)
-    $full = (Resolve-LocalPath -Path $Path).TrimEnd('\')
+    $full = (Get-LongPath -Path (Resolve-LocalPath -Path $Path)).TrimEnd('\')
     if ($full -match '^[A-Za-z]:$' -or $full.StartsWith('\\')) { return "is a drive root or a network share: $Path" }
     if ($full -notmatch '^[A-Za-z]:\\') { return "is not a path on a local drive: $Path" }
     $driveType = [string][IO.DriveInfo]::new($full.Substring(0, 2)).DriveType
     if ($driveType -ne 'Fixed') { return "is on a $driveType drive; use a local fixed disk: $Path" }
+    # LinkType names symlinks and junctions; the attribute also catches the other
+    # reparse points (mount points, cloud folders), which a build must not write through.
     for ($p = $full; $p; $p = Split-Path -Parent $p) {
-        if ((Test-Path -LiteralPath $p) -and (Get-Item -LiteralPath $p -Force).LinkType) { return "goes through the link ${p}: $Path" }
+        if (Test-Path -LiteralPath $p) {
+            $item = Get-Item -LiteralPath $p -Force
+            if ($item.LinkType -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return "goes through the link ${p}: $Path" }
+        }
     }
     foreach ($var in 'SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData') {
         $dir = [Environment]::GetEnvironmentVariable($var)
-        if ($dir -and ($full -ieq $dir.TrimEnd('\') -or $full.StartsWith($dir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase))) {
+        if ($dir) { $dir = (Get-LongPath -Path $dir).TrimEnd('\') }
+        if ($dir -and ($full -ieq $dir -or $full.StartsWith($dir + '\',[StringComparison]::OrdinalIgnoreCase))) {
             return "is inside $dir"
         }
     }
@@ -167,7 +198,7 @@ function Get-BuildProblem {
     if (-not (Test-Path (Join-Path $env:SystemRoot 'System32\tar.exe'))) { $problems.Add('missing tar.exe in System32 (Windows 10 build 17063 or later has it)') }
     $dismBuild = Get-DismBuild
     if ($dismBuild -and $dismBuild -lt 22000) {
-        $problems.Add("the DISM on this PC is build $dismBuild; applying a Windows 11 image needs the DISM of Windows 11 (build 22000) or later: update Windows, or install the Deployment Tools of the Windows ADK")
+        $problems.Add("the DISM on this PC is build $dismBuild; applying a Windows 11 image needs the DISM of Windows 11 (build 22000) or later: update Windows to a build that has it")
     }
     if ($Edition -eq '') { $problems.Add('-Edition is empty') }
 
@@ -369,7 +400,21 @@ function Initialize-BuildDisk {
     foreach ($part in $esp, $win) { Assert-PartitionOnDisk -Disk $disk -Partition $part }
     $null = Format-Volume -Partition $esp -FileSystem FAT32 -NewFileSystemLabel 'System' -Confirm:$false
     $null = Format-Volume -Partition $win -FileSystem NTFS -NewFileSystemLabel 'Windows' -Confirm:$false
-    return [pscustomobject]@{ Esp = "$($esp.DriveLetter):\"; Windows = "$($win.DriveLetter):\"; UniqueId = $id }
+    return [pscustomobject]@{
+        Esp = "$($esp.DriveLetter):\"; Windows = "$($win.DriveLetter):\"; UniqueId = $id
+        EspPartitionId = $esp.UniqueId; WindowsPartitionId = $win.UniqueId
+    }
+}
+
+function Assert-DriveIsBuildPartition {
+    # A drive letter is a name that can move: before DISM, bcdboot or the staging
+    # copy writes through one, it must still be the partition this run made on
+    # this run's disk.
+    param([string]$Drive, [int]$Number, [string]$VhdPath, [string]$DiskId, [string]$PartitionId)
+    $disk = Assert-OwnDisk -Number $Number -VhdPath $VhdPath -UniqueId $DiskId
+    $part = @($disk | Get-Partition | Where-Object { $_.UniqueId -eq $PartitionId })
+    if ($part.Count -ne 1) { throw "refusing drive ${Drive}: the partition this build made is no longer on its disk" }
+    if ("$($part[0].DriveLetter):" -ne $Drive.Substring(0, 2)) { throw "refusing drive ${Drive}: it is no longer the partition this build made (its letter moved)" }
 }
 
 function Assert-PartitionOnDisk {
@@ -433,14 +478,19 @@ function Invoke-BuildImage {
         $null = Mount-VHD -Path $vhd -NoDriveLetter -PassThru
         $number = (Get-VHD -Path $vhd).DiskNumber
         $letters = Initialize-BuildDisk -Number $number -VhdPath $vhd
-        $null = Assert-OwnDisk -Number $number -VhdPath $vhd
+        $null = Assert-OwnDisk -Number $number -VhdPath $vhd -UniqueId $letters.UniqueId
+        $checkWindows = { Assert-DriveIsBuildPartition -Drive $letters.Windows -Number $number -VhdPath $vhd -DiskId $letters.UniqueId -PartitionId $letters.WindowsPartitionId }
+        $checkEsp = { Assert-DriveIsBuildPartition -Drive $letters.Esp -Number $number -VhdPath $vhd -DiskId $letters.UniqueId -PartitionId $letters.EspPartitionId }
 
         $scratch = Join-Path $work 'dism-scratch'
         $null = New-Item -ItemType Directory -Force -Path $scratch
+        & $checkWindows
         Write-Step "applying '$Edition' to $($letters.Windows) (Expand-WindowsImage)"
         $null = Expand-WindowsImage -ImagePath $src.Wim -Index $src.Index -ApplyPath $letters.Windows -ScratchDirectory $scratch -LogPath (Join-Path $work 'dism.log')
 
         Write-Step 'writing the UEFI boot files (bcdboot)'
+        & $checkWindows
+        & $checkEsp
         $null = Invoke-Native -File (Join-Path $env:SystemRoot 'System32\bcdboot.exe') -Arguments @((Join-Path $letters.Windows 'Windows'), '/s', $letters.Esp.Substring(0, 2), '/f', 'UEFI')
         # A new Hyper-V VM starts with no boot entry in its firmware variables, so
         # the firmware falls back to this path.
@@ -449,6 +499,7 @@ function Invoke-BuildImage {
         Copy-Item -LiteralPath (Join-Path $letters.Esp 'EFI\Microsoft\Boot\bootmgfw.efi') -Destination (Join-Path $fallback 'BOOTX64.EFI') -Force
 
         Write-Step 'staging the agent, the scripts and the answer file'
+        & $checkWindows
         # Install-Agent.ps1 copies every *.ps1 beside it into C:\backroom, so the
         # build-only finisher lives in a folder of its own and never ships.
         $stage = Join-Path $letters.Windows 'backroom-setup'
@@ -483,7 +534,7 @@ function Invoke-BuildImage {
         $deadline = [DateTime]::UtcNow.AddMinutes($FinishTimeoutMinutes)
         $lastNote = [DateTime]::UtcNow
         while ((Get-VM -Id $vm.Id).State -ne 'Off') {
-            if ([DateTime]::UtcNow -gt $deadline) { throw "the temporary VM did not shut down within $FinishTimeoutMinutes minutes (-FinishTimeoutMinutes)" }
+            if ([DateTime]::UtcNow -gt $deadline) { throw "the temporary VM did not shut down within $FinishTimeoutMinutes minutes (-FinishTimeoutMinutes); the finishing script runs from SetupComplete.cmd, which Windows skips on a non-Enterprise edition installed with an OEM key" }
             if (([DateTime]::UtcNow - $lastNote).TotalMinutes -ge 2) {
                 Write-Step "still finishing (VM state $((Get-VM -Id $vm.Id).State))"
                 $lastNote = [DateTime]::UtcNow
@@ -539,30 +590,39 @@ function Invoke-BuildImage {
         $leftovers = New-Object Collections.Generic.List[string]
         if ($vm) {
             try {
-                if ((Get-VM -Id $vm.Id -ErrorAction SilentlyContinue).State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
+                if ((Get-VM -Id $vm.Id -ErrorAction Stop).State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
                 Remove-VM -VM $vm -Force
             }
             catch { $leftovers.Add("the temporary VM ${vmName} could not be removed: $_") }
-            if (Get-VM -Id $vm.Id -ErrorAction SilentlyContinue) { $leftovers.Add("the temporary VM ${vmName} still exists") }
+            # An unreadable list is not an empty one: only a clean read that lacks the VM proves it gone.
+            try {
+                if (@(Get-VM -ErrorAction Stop | Where-Object { $_.Id -eq $vm.Id }).Count -gt 0) { $leftovers.Add("the temporary VM ${vmName} still exists") }
+            }
+            catch { $leftovers.Add("could not check that the temporary VM ${vmName} is gone: $_") }
         }
         Dismount-VhdQuietly -Path $vhd
-        if ((Test-Path -LiteralPath $vhd) -and (Get-VHD -Path $vhd -ErrorAction SilentlyContinue).Attached) { $leftovers.Add("the VHDX is still attached: $vhd") }
+        if (Test-Path -LiteralPath $vhd) {
+            try {
+                if ((Get-VHD -Path $vhd -ErrorAction Stop).Attached) { $leftovers.Add("the VHDX is still attached: $vhd") }
+            }
+            catch { $leftovers.Add("could not check that the VHDX is detached: $vhd ($_)") }
+        }
         if ($iso -and -not $iso.WasMounted) {
             try { Dismount-DiskImage -ImagePath $iso.Path | Out-Null } catch { $leftovers.Add("the ISO could not be detached: $_") }
         }
-        if ($leftovers.Count -gt 0) {
-            Write-Warning "the work folder is kept, with the temporary VM's files: $work"
-        }
-        elseif ($succeeded -or -not $KeepOnFailure) {
+        if ($leftovers.Count -eq 0 -and ($succeeded -or -not $KeepOnFailure)) {
             if (-not $succeeded) {
                 # Keep what the guest logged: the work folder goes, the log is the reason.
                 foreach ($log in 'backroom-finish.log', 'backroom-finish.failed', 'dism.log') {
                     if (Test-Path -LiteralPath (Join-Path $work $log)) { Copy-Item -LiteralPath (Join-Path $work $log) -Destination (Join-Path $out "$id-$log") -ErrorAction SilentlyContinue }
                 }
             }
-            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+            try { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop }
+            catch { $leftovers.Add("the work folder could not be removed: $work ($_)") }
+            if (Test-Path -LiteralPath $work) { $leftovers.Add("the work folder is still there: $work") }
         }
-        else { Write-Warning "the work folder is kept for debugging: $work" }
+        if ($leftovers.Count -gt 0) { Write-Warning "the work folder is kept, with the temporary VM's files: $work" }
+        elseif (-not $succeeded -and $KeepOnFailure) { Write-Warning "the work folder is kept for debugging: $work" }
         if ($leftovers.Count -gt 0) {
             $first = if ($failure) { "$($failure.Exception.Message); " } else { '' }
             throw ("${first}cleanup is incomplete: " + ($leftovers -join '; '))
