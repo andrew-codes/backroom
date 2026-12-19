@@ -64,7 +64,7 @@ This archive is a Hyper-V bundle (`manifest.json` with `os` `windows` and a `win
 
 ### Measured
 
-On a Windows 11 PC with Hyper-V (build 26300, whose DISM was build 26100 while the ISO's Windows was build 26300: the script warned and the apply worked; 4 CPUs for the guest, a local SSD), built from Microsoft's Windows 11 Enterprise evaluation ISO (8.2 GB; it has one edition, `Windows 11 Enterprise Evaluation`, so `-Edition` named it):
+On a Windows 11 PC with Hyper-V (build 26300, whose DISM was build 26100 while the ISO's Windows was build 26300: the script warned and the apply worked; a local SSD), built from Microsoft's Windows 11 Enterprise evaluation ISO (8.2 GB; it has one edition, `Windows 11 Enterprise Evaluation`, so `-Edition` named it). The temporary build VM used two virtual CPUs; the imported guest used four:
 
 | Step | Time |
 |---|---|

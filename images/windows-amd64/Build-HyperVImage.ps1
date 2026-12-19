@@ -130,6 +130,7 @@ function Get-LongPath {
         }
         $found = @(([IO.DirectoryInfo]$current).GetFileSystemInfos($rest[$i]))
         if ($found.Count -ne 1) { throw "cannot confirm the long name of ${candidate}" }
+        if ($found[0].Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "path goes through a reparse point: $candidate" }
         $current = Join-Path $current $found[0].Name
     }
     return $current
@@ -138,12 +139,14 @@ function Get-LongPath {
 function Test-UnsafeOutputDirectory {
     # A drive root, a network or removable drive, a link, or a folder Windows owns, is never a place to write a build.
     param([string]$Path)
-    try { $full = (Get-LongPath -Path (Resolve-LocalPath -Path $Path)).TrimEnd('\') }
+    try { $full = (Resolve-LocalPath -Path $Path).TrimEnd('\') }
     catch { return "cannot be confirmed as a safe folder: $_" }
     if ($full -match '^[A-Za-z]:$' -or $full.StartsWith('\\')) { return "is a drive root or a network share: $Path" }
     if ($full -notmatch '^[A-Za-z]:\\') { return "is not a path on a local drive: $Path" }
     $driveType = [string][IO.DriveInfo]::new($full.Substring(0, 2)).DriveType
     if ($driveType -ne 'Fixed') { return "is on a $driveType drive; use a local fixed disk: $Path" }
+    try { $full = (Get-LongPath -Path $full).TrimEnd('\') }
+    catch { return "cannot be confirmed as a safe folder: $_" }
     # LinkType names symlinks and junctions; the attribute also catches the other
     # reparse points (mount points, cloud folders), which a build must not write through.
     for ($p = $full; $p; $p = Split-Path -Parent $p) {
@@ -206,10 +209,16 @@ function Get-BuildProblem {
     if ($Edition -eq '') { $problems.Add('-Edition is empty') }
 
     if (-not $IsoPath) { $problems.Add('-IsoPath is required: the Windows 11 x64 ISO you downloaded') }
-    elseif (-not (Test-Path -LiteralPath $IsoPath -PathType Leaf)) { $problems.Add("-IsoPath is not a file: $IsoPath") }
-    elseif ($IsoPath -notlike '*.iso') { $problems.Add("-IsoPath is not an .iso file: $IsoPath") }
-    elseif ((Resolve-LocalPath -Path $IsoPath).StartsWith('\\')) { $problems.Add("-IsoPath is on a network share; copy the ISO to a local disk: $IsoPath") }
+    else {
+        $isoFull = Resolve-LocalPath -Path $IsoPath
+        if ($isoFull -notmatch '^[A-Za-z]:\\' -or [string][IO.DriveInfo]::new($isoFull.Substring(0, 2)).DriveType -ne 'Fixed') {
+            $problems.Add("-IsoPath is not on a local fixed disk: $IsoPath")
+        }
+        elseif (-not (Test-Path -LiteralPath $isoFull -PathType Leaf)) { $problems.Add("-IsoPath is not a file: $IsoPath") }
+        elseif ($isoFull -notlike '*.iso') { $problems.Add("-IsoPath is not an .iso file: $IsoPath") }
+    }
 
+    if ($AgentPath) { $AgentPath = Resolve-LocalPath -Path $AgentPath }
     if (-not $AgentPath) { $problems.Add('-AgentPath is required: bin/backroom-agent-amd64.exe from make agent-windows-amd64') }
     elseif (-not (Test-Path -LiteralPath $AgentPath -PathType Leaf)) { $problems.Add("-AgentPath is not a file: $AgentPath") }
     else {
@@ -344,22 +353,15 @@ function Invoke-Native {
 }
 
 function Mount-IsoReadOnly {
-    # An ISO that was already mounted is used as it is and left mounted; one this
-    # run mounts is detached again here when its volume cannot be read, since the
-    # caller has no handle to it yet.
-    param([string]$Path)
+    # Retain ownership before mounting so the caller can confirm cleanup even if volume lookup fails.
+    param([string]$Path, [ref]$Mount)
     $image = Get-DiskImage -ImagePath $Path -ErrorAction Stop
     $wasMounted = [bool]$image.Attached
-    if (-not $wasMounted) { $image = Mount-DiskImage -ImagePath $Path -Access ReadOnly -PassThru }
-    try {
-        $letter = ($image | Get-Volume).DriveLetter
-        if (-not $letter) { throw "the ISO mounted without a drive letter: $Path" }
-    }
-    catch {
-        if (-not $wasMounted) { Dismount-DiskImage -ImagePath $Path | Out-Null }
-        throw
-    }
-    return [pscustomobject]@{ Path = $Path; Root = "${letter}:\"; WasMounted = $wasMounted }
+    $Mount.Value = [pscustomobject]@{ Path = $Path; Root = $null; WasMounted = $wasMounted }
+    if (-not $wasMounted) { $image = Mount-DiskImage -ImagePath $Path -Access ReadOnly -PassThru -ErrorAction Stop }
+    $letter = ($image | Get-Volume -ErrorAction Stop).DriveLetter
+    if (-not $letter) { throw "the ISO mounted without a drive letter: $Path" }
+    $Mount.Value.Root = "${letter}:\"
 }
 
 function Find-Edition {
@@ -472,7 +474,7 @@ function Invoke-BuildImage {
     $null = New-Item -ItemType Directory -Force -Path $work
     try {
         Write-Step "mounting the ISO read-only: $IsoPath"
-        $iso = Mount-IsoReadOnly -Path $IsoPath
+        Mount-IsoReadOnly -Path $IsoPath -Mount ([ref]$iso)
         $src = Find-Edition -IsoRoot $iso.Root -Edition $Edition -WorkDirectory $work
         Write-Step "edition '$Edition' is index $($src.Index) of $($src.Wim), Windows $($src.Version)"
 
@@ -525,7 +527,10 @@ function Invoke-BuildImage {
 
         Write-Step 'detaching the VHDX and the ISO'
         Dismount-VHD -Path $vhd
-        if (-not $iso.WasMounted) { Dismount-DiskImage -ImagePath $iso.Path | Out-Null }
+        if (-not $iso.WasMounted) {
+            Dismount-DiskImage -ImagePath $iso.Path -ErrorAction Stop | Out-Null
+            if ((Get-DiskImage -ImagePath $iso.Path -ErrorAction Stop).Attached) { throw "the ISO is still attached: $($iso.Path)" }
+        }
         $iso = $null
 
         Write-Step "booting it once in the temporary VM $vmName (no network); finishing takes several minutes"
@@ -613,7 +618,11 @@ function Invoke-BuildImage {
             catch { $leftovers.Add("could not check that the VHDX is detached: $vhd ($_)") }
         }
         if ($iso -and -not $iso.WasMounted) {
-            try { Dismount-DiskImage -ImagePath $iso.Path | Out-Null } catch { $leftovers.Add("the ISO could not be detached: $_") }
+            try {
+                if ((Get-DiskImage -ImagePath $iso.Path -ErrorAction Stop).Attached) { Dismount-DiskImage -ImagePath $iso.Path -ErrorAction Stop | Out-Null }
+                if ((Get-DiskImage -ImagePath $iso.Path -ErrorAction Stop).Attached) { $leftovers.Add("the ISO is still attached: $($iso.Path)") }
+            }
+            catch { $leftovers.Add("could not detach or check the ISO: $_") }
         }
         if ($leftovers.Count -eq 0 -and ($succeeded -or -not $KeepOnFailure)) {
             if (-not $succeeded) {
@@ -658,7 +667,7 @@ function Invoke-Main {
     }
     $resolvedOutput = Resolve-LocalPath -Path $OutputDirectory
     $null = New-Item -ItemType Directory -Force -Path $resolvedOutput
-    Write-Output (Invoke-BuildImage -IsoPath (Resolve-LocalPath -Path $IsoPath) -AgentPath $AgentPath -OutputDirectory $resolvedOutput `
+    Write-Output (Invoke-BuildImage -IsoPath (Resolve-LocalPath -Path $IsoPath) -AgentPath (Resolve-LocalPath -Path $AgentPath) -OutputDirectory $resolvedOutput `
             -ArchiveName $ArchiveName -Edition $Edition -Locale $Locale -TimeZone $TimeZone `
             -FinishTimeoutMinutes $FinishTimeoutMinutes -KeepOnFailure:$KeepOnFailure)
 }

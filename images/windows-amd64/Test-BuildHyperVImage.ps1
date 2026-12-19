@@ -98,6 +98,53 @@ function Get-Problem {
         Assert-True ($inputs.Count -eq 0) "unexpected: $($inputs -join ' | ')"
     }
 
+    Test-Case 'network paths are refused before probing them' {
+        & {
+            function Test-Path {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification='The stand-in refuses network probes in this test.')]
+                param([string]$LiteralPath, $PathType, $Path)
+                if ($LiteralPath -like '\\*') { throw 'network path was probed' }
+                Microsoft.PowerShell.Management\Test-Path @PSBoundParameters
+            }
+            Assert-LineHas (Get-Problem @{ IsoPath = '\\server\share\windows.iso' }) 'not on a local fixed disk'
+            Assert-LineHas (Get-Problem @{ OutputDirectory = '\\server\share\out' }) 'network share'
+        }
+    }
+
+    Test-Case 'relative agent paths use the PowerShell location for checking and staging' {
+        & {
+            $old = [Environment]::CurrentDirectory
+            Push-Location $env:SystemRoot\System32
+            try {
+                [Environment]::CurrentDirectory = $script:Work
+                $p = Get-Problem @{ AgentPath = '.\whoami.exe' }
+                Assert-True (-not ($p | Where-Object { $_ -like '*-AgentPath*' })) "unexpected agent problem: $($p -join ' | ')"
+                function Get-BuildProblem { return @() }
+                function Invoke-BuildImage { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the build arguments and returns the staged agent path.')] param($IsoPath, $AgentPath, $OutputDirectory, $ArchiveName, $Edition, $Locale, $TimeZone, $FinishTimeoutMinutes, $KeepOnFailure) return $AgentPath }
+                $out = Join-Path $script:Work 'relative-agent-out'
+                $staged = Invoke-Main -IsoPath $fakeIso -AgentPath '.\whoami.exe' -OutputDirectory $out -ArchiveName 'x.tar.gz' -Edition 'Windows 11 Pro' -Locale 'en-US' -TimeZone 'UTC' -FinishTimeoutMinutes 1 -MinFreeGiB 1 -Check $false -KeepOnFailure $false
+                Assert-True ($staged -ieq $realExe) "staged agent was $staged"
+            }
+            finally { [Environment]::CurrentDirectory = $old; Pop-Location }
+        }
+    }
+
+    Test-Case 'an owned ISO stays tracked when volume lookup and detachment fail' {
+        & {
+            function Get-DiskImage { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the cmdlet arguments.')] [CmdletBinding()] param($ImagePath) return [pscustomobject]@{ Attached = $script:attached } }
+            function Mount-DiskImage { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the cmdlet arguments.')] [CmdletBinding()] param($ImagePath, $Access, [switch]$PassThru) $script:attached = $true; return [pscustomobject]@{ Attached = $true } }
+            function Get-Volume { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the cmdlet arguments.')] [CmdletBinding()] param([Parameter(ValueFromPipeline)]$InputObject) process { throw 'volume lookup failed' } }
+            function Dismount-DiskImage { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the cmdlet arguments.')] [CmdletBinding()] param($ImagePath) }
+            $script:attached = $false
+            $out = Join-Path $script:Work 'iso-failure'
+            $message = $null
+            try { Invoke-BuildImage -IsoPath $fakeIso -AgentPath $realExe -OutputDirectory $out -ArchiveName 'x.tar.gz' -Edition 'Windows 11 Pro' -Locale 'en-US' -TimeZone 'UTC' -FinishTimeoutMinutes 1 }
+            catch { $message = $_.Exception.Message }
+            Assert-True ($message -like '*volume lookup failed*' -and $message -like '*ISO is still attached*') "expected both failures, got: $message"
+            Assert-True (@(Get-ChildItem -LiteralPath $out -Directory -Filter 'build-*').Count -eq 1) 'the work folder must be kept until detachment is confirmed'
+        }
+    }
+
     Test-Case 'missing arguments are each named' {
         $p = Get-Problem @{ IsoPath = ''; AgentPath = ''; OutputDirectory = '' }
         Assert-LineHas $p '-IsoPath is required'
@@ -224,7 +271,7 @@ function Get-Problem {
         $link = Join-Path $script:Work 'link-out'
         $null = New-Item -ItemType Directory -Path $real
         $null = New-Item -ItemType Junction -Path $link -Target $real
-        Assert-LineHas (Get-Problem @{ OutputDirectory = (Join-Path $link 'sub') }) 'goes through the link'
+        Assert-LineHas (Get-Problem @{ OutputDirectory = (Join-Path $link 'sub') }) 'reparse point'
     }
 
     Test-Case 'the manifest is what backroom image import reads for a Hyper-V Windows image' {
@@ -303,7 +350,8 @@ else {
                 $threw = $false
                 try { $null = Assert-OwnDisk -Number $systemDisk -VhdPath $vhd } catch { $threw = $_.Exception.Message -like 'refusing disk*' }
                 Assert-True $threw 'the system disk must be refused'
-                Initialize-Disk -Number $number -PartitionStyle GPT
+                $disk = Assert-OwnDisk -Number $number -VhdPath $vhd -Blank
+                $disk | Initialize-Disk -PartitionStyle GPT
                 $threw = $false
                 try { $null = Assert-OwnDisk -Number $number -VhdPath $vhd -Blank } catch { $threw = $_.Exception.Message -like '*already has*' }
                 Assert-True $threw 'a disk that is already partitioned must be refused as a blank target'
@@ -421,7 +469,7 @@ else {
     # ISO, bcdboot and the guest's first boot replaced (they need a real
     # Windows ISO and minutes of guest time).
     function Initialize-VmStage {
-        function Mount-IsoReadOnly { param([string]$Path) return [pscustomobject]@{ Path = $Path; Root = 'X:\'; WasMounted = $true } }
+        function Mount-IsoReadOnly { param([string]$Path, [ref]$Mount) $Mount.Value = [pscustomobject]@{ Path = $Path; Root = 'X:\'; WasMounted = $true } }
         function Find-Edition { return [pscustomobject]@{ Wim = 'X:\sources\install.wim'; Index = 1; Version = '10.0.26200' } }
         function Expand-WindowsImage { }
         function Invoke-Native {
@@ -533,7 +581,7 @@ else {
             . $script:Build
             # Stand-ins for the two steps that need a real Windows ISO; everything
             # after them, the VHDX, its partitions and the cleanup, is the real thing.
-            function Mount-IsoReadOnly { param([string]$Path) return [pscustomobject]@{ Path = $Path; Root = 'X:\'; WasMounted = $true } }
+            function Mount-IsoReadOnly { param([string]$Path, [ref]$Mount) $Mount.Value = [pscustomobject]@{ Path = $Path; Root = 'X:\'; WasMounted = $true } }
             function Find-Edition { return [pscustomobject]@{ Wim = 'X:\sources\install.wim'; Index = 1; Version = '10.0.26200' } }
             function Expand-WindowsImage { throw 'injected failure while applying the image' }
             $out = Join-Path $script:Work 'fail-out'
