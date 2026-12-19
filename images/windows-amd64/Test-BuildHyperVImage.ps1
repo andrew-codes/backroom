@@ -139,9 +139,10 @@ function Get-Problem {
 
     Test-Case 'a failed ISO mount does not detach an attachment made by another process' {
         & {
-            function Get-DiskImage { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the cmdlet arguments.')] [CmdletBinding()] param($ImagePath) return [pscustomobject]@{ Attached = $false } }
-            function Mount-DiskImage { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the cmdlet arguments.')] [CmdletBinding()] param($ImagePath, $Access, [switch]$PassThru) throw 'another process attached the ISO' }
+            function Get-DiskImage { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the cmdlet arguments.')] [CmdletBinding()] param($ImagePath) return [pscustomobject]@{ Attached = $script:attached } }
+            function Mount-DiskImage { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the cmdlet arguments.')] [CmdletBinding()] param($ImagePath, $Access, [switch]$PassThru) $script:attached = $true; throw 'another process attached the ISO' }
             function Dismount-DiskImage { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the cmdlet arguments.')] [CmdletBinding()] param($ImagePath) $script:dismounts++ }
+            $script:attached = $false
             $script:dismounts = 0
             $out = Join-Path $script:Work 'iso-mount-rejected'
             $message = $null
