@@ -210,21 +210,29 @@ function Get-BuildProblem {
 
     if (-not $IsoPath) { $problems.Add('-IsoPath is required: the Windows 11 x64 ISO you downloaded') }
     else {
-        $isoFull = Resolve-LocalPath -Path $IsoPath
-        if ($isoFull -notmatch '^[A-Za-z]:\\' -or [string][IO.DriveInfo]::new($isoFull.Substring(0, 2)).DriveType -ne 'Fixed') {
-            $problems.Add("-IsoPath is not on a local fixed disk: $IsoPath")
+        try {
+            $isoFull = Resolve-LocalPath -Path $IsoPath
+            if ($isoFull -notmatch '^[A-Za-z]:\\' -or [string][IO.DriveInfo]::new($isoFull.Substring(0, 2)).DriveType -eq 'Network') {
+                $problems.Add("-IsoPath is not on a local disk: $IsoPath")
+            }
+            elseif (-not (Test-Path -LiteralPath $isoFull -PathType Leaf)) { $problems.Add("-IsoPath is not a file: $IsoPath") }
+            elseif ($isoFull -notlike '*.iso') { $problems.Add("-IsoPath is not an .iso file: $IsoPath") }
         }
-        elseif (-not (Test-Path -LiteralPath $isoFull -PathType Leaf)) { $problems.Add("-IsoPath is not a file: $IsoPath") }
-        elseif ($isoFull -notlike '*.iso') { $problems.Add("-IsoPath is not an .iso file: $IsoPath") }
+        catch { $problems.Add("-IsoPath cannot be resolved or checked: $IsoPath ($_)" ) }
     }
 
-    if ($AgentPath) { $AgentPath = Resolve-LocalPath -Path $AgentPath }
     if (-not $AgentPath) { $problems.Add('-AgentPath is required: bin/backroom-agent-amd64.exe from make agent-windows-amd64') }
-    elseif (-not (Test-Path -LiteralPath $AgentPath -PathType Leaf)) { $problems.Add("-AgentPath is not a file: $AgentPath") }
     else {
-        $machine = Get-PeMachine -Path $AgentPath
-        if ($null -eq $machine) { $problems.Add("-AgentPath is not a Windows program: $AgentPath") }
-        elseif ($machine -ne 0x8664) { $problems.Add(('-AgentPath is not an x64 program (machine 0x{0:X4}); build it with make agent-windows-amd64' -f $machine)) }
+        try {
+            $agentFull = Resolve-LocalPath -Path $AgentPath
+            if (-not (Test-Path -LiteralPath $agentFull -PathType Leaf)) { $problems.Add("-AgentPath is not a file: $AgentPath") }
+            else {
+                $machine = Get-PeMachine -Path $agentFull
+                if ($null -eq $machine) { $problems.Add("-AgentPath is not a Windows program: $AgentPath") }
+                elseif ($machine -ne 0x8664) { $problems.Add(('-AgentPath is not an x64 program (machine 0x{0:X4}); build it with make agent-windows-amd64' -f $machine)) }
+            }
+        }
+        catch { $problems.Add("-AgentPath cannot be resolved or checked: $AgentPath ($_)" ) }
     }
 
     foreach ($name in 'Install-Agent.ps1', 'Disable-AutomaticUpdates.ps1') {
@@ -353,12 +361,12 @@ function Invoke-Native {
 }
 
 function Mount-IsoReadOnly {
-    # Retain ownership before mounting so the caller can confirm cleanup even if volume lookup fails.
+    # Retain ownership after a successful mount, before volume lookup can fail.
     param([string]$Path, [ref]$Mount)
     $image = Get-DiskImage -ImagePath $Path -ErrorAction Stop
     $wasMounted = [bool]$image.Attached
-    $Mount.Value = [pscustomobject]@{ Path = $Path; Root = $null; WasMounted = $wasMounted }
     if (-not $wasMounted) { $image = Mount-DiskImage -ImagePath $Path -Access ReadOnly -PassThru -ErrorAction Stop }
+    $Mount.Value = [pscustomobject]@{ Path = $Path; Root = $null; WasMounted = $wasMounted }
     $letter = ($image | Get-Volume -ErrorAction Stop).DriveLetter
     if (-not $letter) { throw "the ISO mounted without a drive letter: $Path" }
     $Mount.Value.Root = "${letter}:\"

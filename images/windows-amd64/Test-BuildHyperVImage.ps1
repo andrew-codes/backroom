@@ -106,9 +106,17 @@ function Get-Problem {
                 if ($LiteralPath -like '\\*') { throw 'network path was probed' }
                 Microsoft.PowerShell.Management\Test-Path @PSBoundParameters
             }
-            Assert-LineHas (Get-Problem @{ IsoPath = '\\server\share\windows.iso' }) 'not on a local fixed disk'
+            Assert-LineHas (Get-Problem @{ IsoPath = '\\server\share\windows.iso' }) 'not on a local disk'
             Assert-LineHas (Get-Problem @{ OutputDirectory = '\\server\share\out' }) 'network share'
         }
+    }
+
+    Test-Case 'unresolvable ISO and agent paths do not hide other preflight problems' {
+        $p = Get-Problem @{ IsoPath = 'NoSuchDrive:\windows.iso'; AgentPath = 'NoSuchDrive:\agent.exe'; OutputDirectory = ''; Edition = '' }
+        Assert-LineHas $p '-IsoPath cannot be resolved or checked'
+        Assert-LineHas $p '-AgentPath cannot be resolved or checked'
+        Assert-LineHas $p '-OutputDirectory is required'
+        Assert-LineHas $p '-Edition is empty'
     }
 
     Test-Case 'relative agent paths use the PowerShell location for checking and staging' {
@@ -126,6 +134,21 @@ function Get-Problem {
                 Assert-True ($staged -ieq $realExe) "staged agent was $staged"
             }
             finally { [Environment]::CurrentDirectory = $old; Pop-Location }
+        }
+    }
+
+    Test-Case 'a failed ISO mount does not detach an attachment made by another process' {
+        & {
+            function Get-DiskImage { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the cmdlet arguments.')] [CmdletBinding()] param($ImagePath) return [pscustomobject]@{ Attached = $false } }
+            function Mount-DiskImage { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the cmdlet arguments.')] [CmdletBinding()] param($ImagePath, $Access, [switch]$PassThru) throw 'another process attached the ISO' }
+            function Dismount-DiskImage { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification='The stand-in accepts the cmdlet arguments.')] [CmdletBinding()] param($ImagePath) $script:dismounts++ }
+            $script:dismounts = 0
+            $out = Join-Path $script:Work 'iso-mount-rejected'
+            $message = $null
+            try { Invoke-BuildImage -IsoPath $fakeIso -AgentPath $realExe -OutputDirectory $out -ArchiveName 'x.tar.gz' -Edition 'Windows 11 Pro' -Locale 'en-US' -TimeZone 'UTC' -FinishTimeoutMinutes 1 }
+            catch { $message = $_.Exception.Message }
+            Assert-True ($message -like '*another process attached the ISO*') "expected mount refusal, got: $message"
+            Assert-True ($script:dismounts -eq 0) 'a mount this run did not acquire must not be detached'
         }
     }
 
