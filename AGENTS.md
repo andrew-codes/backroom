@@ -38,3 +38,4 @@ Run `make lint vet test docs-lint tidy-check` before declaring work done, and `m
 ## More
 
 Read `agent-docs/index.md` for invariants, how-tos and decision records.
+Contributor setup, checks and pull request rules are in `CONTRIBUTING.md`.
