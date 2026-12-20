@@ -85,7 +85,7 @@ The archive is 7.44 GiB (7,986,849,788 bytes). An earlier build measured the VHD
 
 ## Build the disk from your ISO
 
-This page builds the disk on a Mac or Linux host with `build.sh`. Building it on a Windows PC is not covered yet.
+This section builds the disk on a Mac or Linux host with `build.sh`. To build on a Windows PC instead, use the [native Hyper-V recipe](#build-the-image-on-a-windows-pc-with-hyper-v) above.
 
 `images/windows-amd64/` is a scripted build, the amd64 counterpart of [Windows 11 ARM64 on a Mac](windows-arm64.md#build-the-image-from-your-iso). [Packer](https://developer.hashicorp.com/packer) boots your Windows 11 x64 ISO under QEMU with OVMF (UEFI), installs it unattended, adds the agent with `Install-Agent.ps1 -Channel com1`, closes the build-only WinRM access and shuts down. The result is the `windows-amd64.qcow2` that the next section wraps.
 
