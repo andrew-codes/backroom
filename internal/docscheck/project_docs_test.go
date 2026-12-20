@@ -14,11 +14,11 @@ import (
 )
 
 // projectDocs are the Markdown files a reader or a coding agent follows: the
-// README, AGENTS.md and everything under docs/. The installable skills are
+// README, AGENTS.md, CONTRIBUTING.md and everything under docs/. The installable skills are
 // checked in docscheck_test.go; agent-docs/ is not checked by this package.
 func projectDocs(t *testing.T) []string {
 	t.Helper()
-	files := []string{filepath.Join(repoRoot, "README.md"), filepath.Join(repoRoot, "AGENTS.md")}
+	files := []string{filepath.Join(repoRoot, "README.md"), filepath.Join(repoRoot, "AGENTS.md"), filepath.Join(repoRoot, "CONTRIBUTING.md")}
 	err := filepath.WalkDir(filepath.Join(repoRoot, "docs"), func(p string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".md") {
 			files = append(files, p)
