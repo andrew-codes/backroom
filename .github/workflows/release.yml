@@ -114,6 +114,8 @@ jobs:
     uses: ./.github/workflows/winget-package.yml
     with:
       tag: ${{ github.event.release.tag_name || inputs.tag }}
+    secrets:
+      WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
 
   chocolatey:
     name: Chocolatey package

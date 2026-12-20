@@ -22,6 +22,12 @@ on:
         description: Run in the winget environment, where the key lives. Only a test that must send nothing turns this off.
         type: boolean
         default: true
+    # Optional so a caller with no key (the windows-packages test) is still valid.
+    # The caller names an environment-only secret; the job's winget environment
+    # then supplies its value.
+    secrets:
+      WINGET_CREATE_GITHUB_TOKEN:
+        required: false
 
 permissions:
   contents: read
