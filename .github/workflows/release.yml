@@ -124,3 +124,5 @@ jobs:
     uses: ./.github/workflows/chocolatey-package.yml
     with:
       tag: ${{ github.event.release.tag_name || inputs.tag }}
+    secrets:
+      CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}

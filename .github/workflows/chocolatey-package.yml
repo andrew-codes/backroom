@@ -24,6 +24,11 @@ on:
         description: Run in the chocolatey environment, where the key lives. Only a test that must send nothing turns this off.
         type: boolean
         default: true
+    # Optional so a caller with no key (the windows-packages test) is still valid.
+    # GitHub rejects a caller's named secret that the called workflow does not declare.
+    secrets:
+      CHOCOLATEY_API_KEY:
+        required: false
 
 permissions:
   contents: read
