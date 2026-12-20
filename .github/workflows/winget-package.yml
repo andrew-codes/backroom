@@ -23,8 +23,8 @@ on:
         type: boolean
         default: true
     # Optional so a caller with no key (the windows-packages test) is still valid.
-    # A called workflow reads only secrets its caller passes by name; the winget
-    # environment's own secret is not reachable through a reusable workflow's job.
+    # The caller names an environment-only secret; the job's winget environment
+    # then supplies its value.
     secrets:
       WINGET_CREATE_GITHUB_TOKEN:
         required: false
