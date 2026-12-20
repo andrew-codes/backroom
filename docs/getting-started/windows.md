@@ -24,6 +24,8 @@ Download the Windows x64 archive and checksums from the [release page](https://g
 ```powershell
 $version = '1.3.0'
 $demo = Join-Path $env:USERPROFILE 'backroom-demo'
+& {
+$ErrorActionPreference = 'Stop'
 if (Test-Path $demo) { throw "Choose a new folder: $demo already exists" }
 New-Item -ItemType Directory $demo | Out-Null
 Set-Location $demo
@@ -38,12 +40,13 @@ $exe = Get-ChildItem bin -Filter backroom.exe -Recurse | Select-Object -First 1
 if (-not $exe) { throw 'backroom.exe is missing from the archive' }
 $env:PATH = "$($exe.Directory.FullName);$env:PATH"
 backroom version
+}
 ```
 
 The archive has the host executable, not the image builder or guest agent. Get the matching source and build the Windows agent:
 
 ```powershell
-git clone --depth 1 --branch "v$version" https://github.com/andrew-codes/backroom.git source
+git clone --config core.autocrlf=false --depth 1 --branch "v$version" https://github.com/andrew-codes/backroom.git source
 Set-Location source
 $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
 go build -trimpath -o bin\backroom-agent-amd64.exe .\cmd\backroom-agent
@@ -106,9 +109,9 @@ WSL shares a kernel and network with other distros. It is not a security boundar
 The Debian disk builder runs in a privileged Linux container, then `qemu-img` converts the disk to VHDX. Its image includes Hyper-V integration daemons and CIFS tools for ports and shares. The image recipe is in the current source, not the v1.3.0 archive. Obtain the current source separately:
 
 ```powershell
-git clone https://github.com/andrew-codes/backroom.git linux-source
+git clone --config core.autocrlf=false https://github.com/andrew-codes/backroom.git linux-source
 wsl -d Ubuntu -- bash -lc 'sudo apt-get update && sudo apt-get install -y make qemu-utils golang-go'
-wsl -d Ubuntu -- bash -lc 'cd "$(wslpath "$1")" && make linux-amd64-hyperv-image' -- "$demo\linux-source"
+wsl -d Ubuntu --cd "$demo\linux-source" -- make linux-amd64-hyperv-image
 backroom image import .\linux-source\bin\linux-amd64-hyperv-image.tar.gz debian:hyperv
 ```
 
@@ -137,7 +140,7 @@ New-Item -ItemType Directory share | Out-Null
 version: 1
 name: linux-demo
 image: { name: debian, tag: hyperv }
-resources: { cpus: 2, memory: 4GiB }
+resources: { cpus: 2, memory: 4GiB, disk: 4GiB }
 mounts:
   - source: ./share
     target: /work
