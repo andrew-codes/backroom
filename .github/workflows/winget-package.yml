@@ -22,6 +22,12 @@ on:
         description: Run in the winget environment, where the key lives. Only a test that must send nothing turns this off.
         type: boolean
         default: true
+    # Optional so a caller with no key (the windows-packages test) is still valid.
+    # A called workflow reads only secrets its caller passes by name; the winget
+    # environment's own secret is not reachable through a reusable workflow's job.
+    secrets:
+      WINGET_CREATE_GITHUB_TOKEN:
+        required: false
 
 permissions:
   contents: read
