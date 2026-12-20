@@ -97,11 +97,15 @@ How it works:
 
 ### Build a Hyper-V image
 
+For a Windows 11 guest, the quickest way is one command on the Windows PC itself: `images/windows-amd64/Build-HyperVImage.ps1` turns your Windows 11 x64 ISO into the archive, see [Build the image on a Windows PC with Hyper-V](../images/windows-amd64.md#build-the-image-on-a-windows-pc-with-hyper-v). The steps below are the same work by hand, and the way for a Linux guest.
+
 An image is a tar.gz with a `manifest.json` and a VHDX. Whatever the guest OS, it must start `backroom-agent` at boot on COM1.
 
 ```json
 { "schema": 1, "arch": "amd64", "os": "windows", "disk": "base.vhdx", "disk_format": "vhdx" }
 ```
+
+Use `"os": "windows"` for a Windows guest and `"os": "linux"` for a Linux one; a manifest without `os` makes backroom treat the image as Linux.
 
 - Windows guest: install a generation 2 Windows VM, then build the agent with `go build -o backroom-agent-amd64.exe ./cmd/backroom-agent` (with `GOOS=windows GOARCH=amd64`) and copy it into the guest. In the guest, run `powershell -ExecutionPolicy Bypass -File .\Install-Agent.ps1 -AgentPath .\backroom-agent-amd64.exe -Channel com1` ([Windows 11 amd64](../images/windows-amd64.md) has the script). It registers the `BackroomAgent` task, which starts at boot, restarts on failure and writes a log. The agent listens on `\\.\COM1`. Turn off automatic updates with `images/windows-arm64/scripts/Disable-AutomaticUpdates.ps1`, or an update's restart cuts off a running `exec` or `cp` (see [Windows Update](../images/windows-amd64.md#windows-update)). Shut the guest down and take its VHDX.
 - Linux guest: use a UEFI-bootable cloud or server image converted with `qemu-img convert -O vhdx -o subformat=dynamic disk.qcow2 base.vhdx`. Build the agent with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o backroom-agent ./cmd/backroom-agent` and run it from a systemd service (`ExecStart=/usr/local/bin/backroom-agent -dev /dev/ttyS0`).

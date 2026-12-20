@@ -11,7 +11,7 @@ backroom does not ship or download Windows. You supply a Windows 11 disk that yo
 
 ## What the disk must contain
 
-backroom boots a ready-to-boot disk, in `qcow2` or `raw`. It does not boot an install ISO. The disk must contain:
+backroom boots a ready-to-boot disk. It does not boot an install ISO. The disk format depends on the backend: `qcow2` or `raw` for QEMU, Proxmox and libvirt (the Packer build below makes a qcow2), `vhdx` for Hyper-V (the one-command build on a Windows PC makes a VHDX bundle, and `make-hyperv-bundle.sh` converts the Packer disk). The disk must contain:
 
 - Windows 11 amd64, installed, with a UEFI (GPT) layout. Proxmox and libvirt boot it with OVMF and a TPM 2.0, which is also what Windows 11 setup asks for, so a guest installed on either one already has the layout.
 - The backroom guest agent, started at every boot as SYSTEM and listening on `\\.\COM1`.
@@ -21,9 +21,71 @@ The built-in `qemu` driver runs the same image on any host that has QEMU: see [R
 
 The agent serves its protocol on COM1 by default, so no extra drivers are needed for the agent channel. The qemu driver on a Mac uses a virtio-serial port instead, which is why the installer takes a `-Channel` argument.
 
+## Build the image on a Windows PC with Hyper-V
+
+On a Windows PC with Hyper-V, one command in an elevated Windows PowerShell turns your Windows 11 x64 ISO into the archive that `backroom image import` accepts. It needs no Packer, QEMU or bash, and it never touches a disk other than the virtual disk it makes.
+
+You need:
+
+- An x64 PC running Windows 11 (or a Windows with the same DISM: the script refuses a DISM older than build 22000, because Microsoft supports applying an image only with a DISM at least as new as the image; update Windows to a build that has it). It needs the Hyper-V role on, Windows PowerShell 5.1 started with Run as administrator, and about 40 GiB free on a local fixed drive that receives the archive. A network share, a removable drive and a folder reached through a link are refused.
+- The Windows 11 x64 ISO you are licensed to use, on a local disk. Microsoft's [Download Windows 11](https://www.microsoft.com/software-download/windows11) page has it.
+- The guest agent, `backroom-agent-amd64.exe`. From a clone of this repository with Go, `make agent-windows-amd64` writes `bin/backroom-agent-amd64.exe`. Without `make`: `$env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'; go build -trimpath -o bin\backroom-agent-amd64.exe .\cmd\backroom-agent`.
+
+Check first. `-Check` names what is missing and changes nothing: no disk, VM, mount or file is made.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File images\windows-amd64\Build-HyperVImage.ps1 `
+    -IsoPath D:\Win11_x64.iso -AgentPath bin\backroom-agent-amd64.exe -OutputDirectory D:\backroom-image -Check
+```
+
+Then run the same command without `-Check`. It prints each step with the elapsed time, and the archive's digest on the last line.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File images\windows-amd64\Build-HyperVImage.ps1 `
+    -IsoPath D:\Win11_x64.iso -AgentPath bin\backroom-agent-amd64.exe -OutputDirectory D:\backroom-image
+backroom image import D:\backroom-image\windows-amd64.tar.gz win11-amd64:1 --digest sha256:<digest>
+backroom image ls
+```
+
+`-Edition` picks the image inside the ISO's `install.wim` (default `Windows 11 Pro`; the script lists the names the ISO has when the one you ask for is missing). `-Locale` (default `en-US`) and `-TimeZone` (default `UTC`) go into the answer file. `-ArchiveName` renames the archive. `-FinishTimeoutMinutes` (default 60) is how long the single boot may take. `-KeepOnFailure` keeps the work folder for debugging.
+
+What it does, in order:
+
+1. Checks the host and every input, and refuses with a named reason before it makes anything.
+2. Makes a new 64 GiB dynamic VHDX, mounts it, and checks that the disk it got is that file, of that size and still blank, before it partitions it (GPT: the MSR that Windows adds to a new GPT disk, the EFI system partition, Windows).
+3. Applies the edition with `Expand-WindowsImage` and writes the boot files with `bcdboot`, with the UEFI fallback loader so a fresh VM finds it.
+4. Stages the agent and the scripts in the guest and writes an answer file that skips first-run setup. A `SetupComplete.cmd` starts the finishing script as SYSTEM when setup ends, so no account has to log on. Microsoft documents one exception: Windows does not run `SetupComplete.cmd` on a non-Enterprise edition installed with an OEM product key. The build uses no key, but if the finishing script never runs, the build waits for `-FinishTimeoutMinutes` and then fails with a message saying so.
+5. Boots the disk once in a temporary Hyper-V VM with no network. Inside it, [`Disable-AutomaticUpdates.ps1`](#windows-update) runs first, then `Install-Agent.ps1 -Channel com1`, then the built-in administrator (found by its well-known ID, so a non-English ISO works) is locked, the finishing script and answer file are deleted, and the VM shuts down.
+6. Mounts the disk read-only to confirm the guest finished, compacts it, and writes `manifest.json` and the `tar.gz` beside its final name, then moves it into place only if no file of that name exists.
+
+It changes no disk except the VHDX it made, refuses any other, detaches the VHDX and the ISO it mounted and removes the temporary VM on every failure (including Ctrl+C), then checks each is gone. An ISO that was already mounted when you started is used as it is and left mounted. When it cannot confirm that, or cannot delete the work folder, it fails and names what is left, and keeps the folder. It writes only inside the `-OutputDirectory` you gave: its work folder is a subfolder that it deletes at the end, and DISM's scratch space and log are kept there too. A failure leaves one log file named after the run in that folder. It never overwrites an existing archive, and it refuses a drive root, a network or removable drive, a folder reached through a link, and a folder under Windows or Program Files as the output folder. The disk number is never trusted alone: each write goes through the disk object it checked, and the check runs again before the next one.
+
+This archive is a Hyper-V bundle (`manifest.json` with `os` `windows` and a `windows.vhdx`). It is not the Packer bundle: the [Packer build](#build-the-disk-from-your-iso) makes a qcow2 that `make-bundle.sh` wraps for QEMU, Proxmox and libvirt, and `make-hyperv-bundle.sh` converts that to a VHDX for Hyper-V. The two Windows images differ in three ways: this one keeps no WinRM or virtio drivers, it is built from `install.wim` rather than by Windows Setup, and the build account is locked the same way but by `Finish-Image.ps1`. Like the other, it is not sysprepped for reuse beyond backroom.
+
+### Measured
+
+On a Windows 11 PC with Hyper-V (build 26300, whose DISM was build 26100 while the ISO's Windows was build 26300: the script warned and the apply worked; a local SSD), built from Microsoft's Windows 11 Enterprise evaluation ISO (8.2 GB; it has one edition, `Windows 11 Enterprise Evaluation`, so `-Edition` named it). The temporary build VM used two virtual CPUs; the imported guest used four:
+
+| Step | Time |
+|---|---|
+| `Expand-WindowsImage` and `bcdboot` | 5 min 1 s |
+| One boot in the temporary VM, to finish | 5 min 40 s |
+| Check the disk, compact, `manifest.json` and `tar.gz` | 6 min |
+| Whole command | 17 min 2 s |
+| `backroom image import` | 1 min 27 s |
+
+The archive is 7.44 GiB (7,986,849,788 bytes). An earlier build measured the VHDX in it at 14.9 GiB on disk (64 GiB virtual), the work folder at 16 GiB at its largest and the ISO at about 8 GiB. With `BACKROOM_BOOT_TIMEOUT=10m`, `up` took 56 s, `exec` about 3 s, `cp` 2 to 6 s for a small file, `screenshot` 4 s and a guest restart 38 s until the agent answered again. The guest shows the lock screen: its only account is locked on purpose, and the agent needs no logon.
+
+### If it fails
+
+- `not elevated`: start PowerShell with Run as administrator. The Hyper-V cmdlets also need a launcher that gives you the real administrator token.
+- The work folder and the folder that holds `BACKROOM_HOME` must be readable by SYSTEM, because the Hyper-V service opens the disk as SYSTEM. Your profile folder already grants it. On a folder that does not, `up` stops with a message that says so, and `icacls "<folder>" /grant "*S-1-5-18:(OI)(CI)F"` fixes it.
+- A failed build prints the reason, removes its work folder and keeps a log named after the run (`<id>-backroom-finish.log` from the guest, `<id>-dism.log`) in the output folder. `-KeepOnFailure` keeps the whole work folder, detached, so you can mount the VHDX and read `Windows\Temp\backroom-finish.log`.
+- The script says which edition names the ISO has when `-Edition` does not match one.
+
 ## Build the disk from your ISO
 
-This page builds the disk on a Mac or Linux host with `build.sh`. Building it on a Windows PC is not covered yet.
+This section builds the disk on a Mac or Linux host with `build.sh`. To build on a Windows PC instead, use the [native Hyper-V recipe](#build-the-image-on-a-windows-pc-with-hyper-v) above.
 
 `images/windows-amd64/` is a scripted build, the amd64 counterpart of [Windows 11 ARM64 on a Mac](windows-arm64.md#build-the-image-from-your-iso). [Packer](https://developer.hashicorp.com/packer) boots your Windows 11 x64 ISO under QEMU with OVMF (UEFI), installs it unattended, adds the agent with `Install-Agent.ps1 -Channel com1`, closes the build-only WinRM access and shuts down. The result is the `windows-amd64.qcow2` that the next section wraps.
 
