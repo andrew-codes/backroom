@@ -40,6 +40,9 @@ Not supported, each with the error code `not_supported` (exit code 1, never exit
 | `display.width` and `display.height`, `display.scale: 2` | a WSL 2 distro has no display |
 | `network.mode: none` | every WSL 2 distro shares one virtual machine and one network, so a guest cannot be cut off from it |
 | `ports` with `protocol: udp` | the host side is TCP only |
+| `pause --save`, `down --keep` | a WSL 2 distro has no memory snapshot; use `down` |
+
+`pause` and `resume` are not implemented and exit 2 with `not_implemented`.
 
 ## What is different from a VM
 
@@ -112,11 +115,11 @@ backroom down
 
 ### Ports
 
-WSL 2 already forwards a port a guest listens on to `localhost` on the host, when the guest listens on the same port number. So a `ports` entry whose `host` and `guest` are equal needs nothing from backroom, and it works without administrator rights. The guest service has to listen on `0.0.0.0` or `localhost`, which is WSL's rule. An entry with different numbers (`host: 8080`, `guest: 80`) is a `netsh interface portproxy` rule from `127.0.0.1:<host>` to the guest's address, added on every boot and removed by `down`. That needs an elevated shell and the IP Helper service, and the default NAT networking of WSL (`networkingMode=nat` in `.wslconfig`). Mirrored networking has no separate guest address, so forwards with different numbers fail there with a clear message.
+WSL 2 already forwards a port a guest listens on to `localhost` on the host, when the guest listens on the same port number. So a `ports` entry whose `host` and `guest` are equal needs nothing from backroom, and it works without administrator rights. The guest service has to listen on `0.0.0.0` or `localhost`, which is WSL's rule. An entry with different numbers (`host: 8080`, `guest: 80`) is a `netsh interface portproxy` rule from `127.0.0.1:<host>` to the guest's address, added on every boot and removed by `down`. That needs an elevated shell and the IP Helper service, and the default NAT networking of WSL (`networkingMode=nat` in `.wslconfig`). backroom does not check WSL's networking mode. A forward with different numbers has only been run under the default NAT networking.
 
 ### Snapshots and branches
 
-`snapshot` runs `wsl --export` to a tar archive under `<state dir>/wsl2/<name>/snapshots/`; `restore` unregisters the distro and imports that archive again, which keeps the snapshot (if the import fails, run `restore` again: it imports without the unregister step); `branch` exports the source and imports it as a new distro. They are full copies of the file system, so each costs its size in disk and time, unlike the copy-on-write snapshots of the other backends, and the VM must be stopped (`--stop` does that). A branch keeps its source's `provision` and `mounts`, but no snapshots, and not its `ports`, so two guests do not claim the same host port.
+`snapshot` runs `wsl --export` to a tar archive under `<state dir>/wsl2/<name>/snapshots/`; `restore` unregisters the distro and imports that archive again, which keeps the snapshot (if the import fails, run `restore` again: it imports without the unregister step); `branch` exports the source and imports it as a new distro. They are full copies of the file system, so each costs its size in disk and time, unlike the copy-on-write snapshots of `qemu`, `hyperv` and `vz`, and the VM must be stopped (`--stop` does that). A branch keeps its source's `provision` and `mounts`, but no snapshots, and not its `ports`, so two guests do not claim the same host port.
 
 ## Verify on a Windows host
 
@@ -152,4 +155,4 @@ go test -count=1 -tags wsl2_integration -run E2EWSL2 -v ./internal/cli
 
 While a guest runs, `wsl --list --running --quiet` shows `backroom-<name>` and no window may be open, not even WSL's welcome window on a host that never ran a distro. After `down`, `wsl --list --quiet` must not list it.
 
-backroom reads a failing `wsl --list` as an empty list only for exit code 1 or 0xFFFFFFFF (-1) with no backroom distro printed and wsl.exe's English sentence ("has no installed distributions" or "There are no running distributions"), and treats every other failure as an error. A non-English `wsl.exe` therefore fails closed. Those codes and sentences are not verified against a real `wsl.exe`. On a host with no distros, and on a host with nothing running, check the exit codes and the printed sentence of `wsl --list --quiet` and `wsl --list --running --quiet` (`$LASTEXITCODE`).
+backroom lists distros with `wsl --list --quiet` and `wsl --list --running --quiet`. On a Windows 11 host with WSL 3.0.5, both exit 0 and print nothing when no distro is registered or running, so backroom reads an empty list (decision 0050). The forms without `--quiet` exit 0xFFFFFFFF (-1) there and print "has no installed distributions" or "There are no running distributions". backroom also reads exit 1 or -1 as an empty list, but only with no backroom distro printed and that English sentence, and treats every other failure as an error, so a non-English `wsl.exe` fails closed. A first `up` with no distros registered passed end to end on that host.

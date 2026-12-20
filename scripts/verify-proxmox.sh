@@ -33,10 +33,11 @@
 #
 # Everything it creates is deleted at the end, and when it is interrupted or a
 # step fails. The guests carry the owner label ver-<pid>, so
-# `backroom reap --dry-run --owner ver-<pid>` lists anything a killed run left.
-# It runs with a throwaway BACKROOM_HOME, so your own images and guests are not
-# touched. Exit 0: every step passed. Exit 1: a step failed. Exit 2: bad usage
-# or a missing setting.
+# `backroom reap --dry-run --owner ver-<pid> --all` lists anything a killed run left.
+# With -B it imports the bundle into a throwaway BACKROOM_HOME, so your own images
+# are not touched. With -i it uses your own image store, where the image must
+# already be; it still deletes only the guests and files this run made. Exit 0:
+# every step passed. Exit 1: a step failed. Exit 2: bad usage or a missing setting.
 # shellcheck disable=SC2329
 set -u
 
@@ -50,7 +51,7 @@ timeout=10m
 skip_snap=0
 keep=0
 logdir=
-usage() { sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while getopts "b:B:i:m:d:p:t:Skl:h" o; do
 	case $o in
 	b) bk=$OPTARG ;;
@@ -84,13 +85,16 @@ if [ -z "${BACKROOM_REMOTE_CREDENTIALS:-}" ]; then
 	[ -z "$missing" ] || { echo "not set:$missing (see docs/backends/proxmox.md)" >&2; exit 2; }
 fi
 
-BACKROOM_HOME=$(mktemp -d)
-export BACKROOM_HOME
+scratch=$(mktemp -d)
+if [ -n "$bundle" ]; then
+	BACKROOM_HOME=$(mktemp -d)
+	export BACKROOM_HOME
+fi
 export BACKROOM_REMOTE_OWNER="${BACKROOM_REMOTE_OWNER:-ver-$$}"
 export BACKROOM_BOOT_TIMEOUT="$timeout"
 name=bkv-$$
 branch=$name-b
-cfg=$BACKROOM_HOME/backroom.yaml
+cfg=$scratch/backroom.yaml
 [ -n "$img" ] || img=verify-image:test
 cat >"$cfg" <<EOF
 version: 1
@@ -125,7 +129,8 @@ cleanup() {
 		b down "$name" >/dev/null 2>&1
 		rmdir "$logdir" 2>/dev/null
 	fi
-	rm -rf "$BACKROOM_HOME"
+	rm -rf "$scratch"
+	[ -z "$bundle" ] || rm -rf "$BACKROOM_HOME"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -191,9 +196,9 @@ if [ "$code" = 7 ]; then echo "PASS  exec: exit code 7 is propagated"; else out=
 stdin_test() { printf 'hello-from-stdin' | b exec "$name" -- cat; }
 expect "exec: stdin reaches the command" hello-from-stdin stdin_test
 
-head -c 200000 /dev/urandom >"$BACKROOM_HOME/blob" 2>/dev/null
-step "cp: host to guest" b cp "$BACKROOM_HOME/blob" "$name:/tmp/bkverify.bin"
-cp_back() { b cp "$name:/tmp/bkverify.bin" "$BACKROOM_HOME/back" && cmp "$BACKROOM_HOME/blob" "$BACKROOM_HOME/back"; }
+head -c 200000 /dev/urandom >"$scratch/blob" 2>/dev/null
+step "cp: host to guest" b cp "$scratch/blob" "$name:/tmp/bkverify.bin"
+cp_back() { b cp "$name:/tmp/bkverify.bin" "$scratch/back" && cmp "$scratch/blob" "$scratch/back"; }
 step "cp: guest to host, bytes identical" cp_back
 
 if [ "$skip_snap" = 0 ]; then
@@ -201,13 +206,13 @@ if [ "$skip_snap" = 0 ]; then
 	step "snapshot create (stops the guest)" b snapshot create --stop clean "$name"
 	expect "snapshot ls shows it" clean b snapshot ls "$name"
 	step "branch (full clone, stopped)" b branch "$branch" "$name"
-	step "up the branch" b up --wait "$branch"
+	step "up the branch" b up "$branch"
 	expect "the branch has the snapshot's file" before gexec "$branch" 'cat /root/bk-state'
 	step "down the branch" b down "$branch"
-	step "up after snapshot" b up --wait "$name"
+	step "up after snapshot" b up "$name"
 	step "change the guest after the snapshot" gexec "$name" 'echo changed > /root/bk-state; sync'
 	step "restore (stops the guest)" b restore --stop clean "$name"
-	step "up after restore" b up --wait "$name"
+	step "up after restore" b up "$name"
 	expect "restore brought back the snapshot" before gexec "$name" 'cat /root/bk-state'
 fi
 

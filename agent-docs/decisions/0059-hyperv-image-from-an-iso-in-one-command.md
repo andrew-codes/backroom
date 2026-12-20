@@ -1,4 +1,4 @@
-# 0058 - The Windows amd64 image is built on a Windows PC by one PowerShell command
+# 0059 - The Windows amd64 image is built on a Windows PC by one PowerShell command
 
 Status: accepted. Adds `images/windows-amd64/Build-HyperVImage.ps1` beside the Packer build; refines 0007 (Hyper-V driver) and builds on 0057 (automatic updates off). The Packer build (`build.sh`, `packer/`) and the ARM64 image are unchanged.
 

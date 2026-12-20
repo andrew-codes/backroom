@@ -26,12 +26,12 @@ Do not use it for work a plain process can do. Use the host directly.
 | Linux | amd64 or arm64 Linux | `qemu` | up, exec, `cp`, screenshot, input, mounts, provision, ports |
 | Linux with KVM | Windows 11 amd64 | `qemu` | exec, `cp`, screenshot, input, copy mounts, ports. You supply the image, see [the Windows amd64 image guide](https://github.com/andrew-codes/backroom/blob/main/docs/images/windows-amd64.md). Needs OVMF and swtpm |
 | Linux with KVM | Linux of the host's architecture | `firecracker` | up, exec, `cp`, copy mounts, provision, ports. **No screenshot and no input** (`not_supported`), so it cannot run a desktop app: use `qemu` for that. Project docs only, not run live here |
-| Windows | Windows or Linux x86-64 | `hyperv` | up, exec, `cp`, screenshot, input, mounts, provision, ports. `cp` is slow (about 1 KB/s on a Windows guest, 0.25 KB/s on a Linux one), so keep files small. Needs an elevated session |
+| Windows | Windows or Linux x86-64 | `hyperv` | up, exec, `cp`, screenshot, input, mounts, provision, ports. `cp` is slow (about 1 KB/s into a Windows guest and 0.75 KB/s back, about 0.25 KB/s into a Linux one), so keep files small. Needs an elevated session |
 | Windows | Linux, host architecture | `wsl2` (`backend: wsl2`) | no display: `screenshot` and `input` fail with `not_supported`, so it cannot test a desktop app. Use it for command-line work, see [the WSL 2 backend doc](https://github.com/andrew-codes/backroom/blob/main/docs/backends/wsl2.md) |
 
-The image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` (X session drawn, seen in a screenshot) and `TestE2EArm64DiskImageStateOnQEMU`; both skip without their image variable. The `xcalc` and `input` steps in this guide were not run end to end by the guide's author. macOS guests, Windows guests and Hyper-V were not run (they need images or a Windows host); their rows come from the project docs. Hyper-V `input` is unit-tested but has not been run against a real guest.
+The image from `make linux-arm64-disk-image` is checked by the Go tests `TestVZLinuxDiskIntegration` (X session drawn, seen in a screenshot) and `TestE2EArm64DiskImageStateOnQEMU`; both skip without their image variable. The `xcalc` and `input` steps in this guide were not run end to end by the guide's author. macOS guests were not run (they need an image and a Mac); Windows guests were run on `qemu` (below) and on `hyperv` by the project's Hyper-V checks, not by this guide. Hyper-V keyboard input is tested in CI on a real Linux guest; Hyper-V pointer input (`input click`) is not in CI and was checked live on a Windows 11 guest's sign-in screen.
 
-Known limits: the image bundle comes from you (backroom ships none; the repo can build a minimal arm64 Linux console image with `make linux-arm64-image`, which has no desktop and keeps no state, and a disk-backed arm64 Linux image with Xorg, `xterm`, `xcalc` and a `builder` user with `make linux-arm64-disk-image`; otherwise use a guest image that has the display stack your app needs). `input type` assumes a US layout. On `vz` only the left mouse button works. Windows guests take `exec -t` (ConPTY, needs an image with a current agent) and reject `user`. The guest display is fixed at 1280 by 800 on `vz` Linux guests.
+Known limits: the image bundle comes from you (backroom ships none; the repo can build a minimal arm64 Linux console image with `make linux-arm64-image`, which has no desktop and keeps no state, and a disk-backed arm64 Linux image with Xorg, `xterm`, `xcalc` and a `builder` user with `make linux-arm64-disk-image`; otherwise use a guest image that has the display stack your app needs). `input type` assumes a US layout. On `vz` only the left mouse button works. Windows guests take `exec -t` (ConPTY, needs an image with a current agent) and reject `user`. The guest display is 1280 by 800 on `vz` Linux guests by default; `display: {width, height}` changes it.
 
 ## On a Windows guest
 
@@ -52,7 +52,7 @@ Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9
    backroom doctor --config backroom.yaml
    ```
 
-   Exit 0 means this exact definition can run on this host. Exit 1 prints which check failed (image missing, backend cannot boot the image, missing `qemu-system`, `swtpm` or firmware).
+   Exit 0 means the host, the image, and the definition's resources, network-mode, display, mounts, ports and provision rules that doctor checks are fine. Exit 1 prints which check failed (image missing, backend cannot boot the image, missing `qemu-system`, `swtpm` or firmware).
 
 ## Steps
 
@@ -121,7 +121,7 @@ For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one comma
 | --- | --- |
 | `exec` or `run` exit N | the guest command exited N |
 | exit 130 | you or SIGTERM interrupted it; output so far is kept |
-| exit 1 with `{"error": ...}` | backroom failed. `code` is `error`, `invalid_config`, `not_supported`, `not_found`, `exists`, `running` |
+| exit 1 with `{"error": ...}` | backroom failed. `code` is `error`, `invalid_config`, `not_supported`, `not_found`, `exists`, `running`, `paused`, `saved` or `saved_stale` |
 | exit 2 | the command is not implemented for this backend (for example `cp` on `vz`) |
 | exit 1 with code `not_supported` | the backend cannot do it by design (`screenshot` or `input` on `firecracker`); pick a backend with a display |
 | `doctor` exit 1 | no backend ready, or the definition cannot run here |
@@ -137,8 +137,8 @@ For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one comma
 | Symptom | Fix |
 | --- | --- |
 | `image ... not_found` | `backroom image import` the bundle, or fix `image:` in the definition |
-| `the guest agent did not answer in time` | the image does not run `backroom-agent`, or its kernel lacks virtio vsock. The error ends with the guest console. Raise the wait with `BACKROOM_BOOT_TIMEOUT=5m` |
-| `exec` or `cp` fails with `guest agent did not answer in 1m0s, so the request was not sent` | the guest is restarting or its agent stopped. The request did not reach the guest, so run the command again once the guest is back |
+| `the guest agent did not answer in time` | the image does not run `backroom-agent`, or its kernel lacks virtio vsock. On a Linux guest the error ends with the guest console. `vz` always waits 5 minutes and ignores `BACKROOM_BOOT_TIMEOUT`; on the other drivers, raise the wait with `BACKROOM_BOOT_TIMEOUT=5m` |
+| `exec` or `cp` fails with `guest agent did not answer in 1m0s, so the request was not sent` | the guest is restarting or its agent stopped. The request did not reach the guest, so run the command again once the guest is back. If it keeps failing on a running Hyper-V guest, restart the VM (`Stop-VM backroom-<name> -Force`, then `Start-VM backroom-<name>`): its COM1 stopped sending to the host |
 | `exec`, `input` or `cp` fails with code `paused` | the VM was paused: `backroom resume <name>` |
 | `exec`, `input` or `cp` fails with code `saved` | the VM was saved to disk with `pause --save`: `backroom resume <name>` |
 | `resume` or `up` fails with code `saved_stale` | the VM changed since it was saved; `backroom up --fresh <name>` discards the saved memory and boots from the disk |

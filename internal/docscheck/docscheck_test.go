@@ -1,4 +1,6 @@
-// Package docscheck holds test-only checks over the installable agent guides.
+// Package docscheck holds test-only checks over the docs a reader follows: the
+// installable skills (checked here) and the README, AGENTS.md and docs/ (checked
+// in project_docs_test.go). agent-docs/ is not checked by this package.
 package docscheck
 
 import (

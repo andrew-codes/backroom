@@ -18,11 +18,14 @@ A paused VM has stopped CPUs and keeps its memory in the host process, so `resum
 | `container` (macOS hosts, Linux guests) | not supported: the container tool cannot freeze a container, so `pause` and `resume` fail with `not_supported` | Use `down`, or the `vz` or `qemu` backend. |
 | `firecracker` (Linux hosts) | the Firecracker API, `PATCH /vm` with state `Paused` and `Resumed` | The state is recorded in the VM's `vm.json`. `down` with `stop_timeout` resumes the guest before it sends Ctrl+Alt+Del. |
 | `hyperv` (Windows hosts) | `Suspend-VM` and `Resume-VM` | Hyper-V reports the state `Paused`. `down` resumes the guest before it asks it to shut down. A VM in Hyper-V's `Saved` state is a [saved VM](pause-to-disk.md), not a pause. |
+| `wsl2` (Windows hosts) | not implemented: `pause` and `resume` exit 2 with `not_implemented` | Use `down`. |
+| `virtualbox`, `vmware` | not implemented: `pause` and `resume` exit 2 with `not_implemented` | Use `down`. |
+| `proxmox`, `libvirt` | not supported: `pause` and `resume` exit 1 with `not_supported` | Use `down`. |
 | `utm` (macOS hosts, Linux guests) | not supported: the driver does not drive UTM's suspend, so `pause` and `resume` fail with `not_supported` | Use `down`, or the `vz` or `qemu` backend. |
 
 A VM that is not running fails with `vm "<name>" is not running`.
 
-While a VM is paused, `exec`, `run`, `cp`, `input` and `up` fail at once with the `paused` error (exit code 1) instead of hanging on a guest that cannot answer. `down` works. The `snapshot`, `restore` and `branch` verbs treat a paused VM as running and ask you to stop it first.
+While a VM is paused, `exec`, `cp`, `input` and `up` fail at once with the `paused` error (exit code 1) instead of hanging on a guest that cannot answer; on `hyperv`, `screenshot` does too. `down` works. The `snapshot`, `restore` and `branch` verbs treat a paused VM as running: without `--stop` they refuse it, and `--stop` stops it and then runs the verb.
 
 To keep a VM across a host reboot or the owning process dying, save it to disk instead (a plain `down` still deletes the VM, its disk and the saved state; `down --keep` keeps them): [`pause --save`](pause-to-disk.md).
 

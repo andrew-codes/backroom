@@ -5,7 +5,7 @@ order: 7
 
 # Images for the Proxmox, Hyper-V and Linux host verifications
 
-This page is a runbook for three checks of the real-hardware matrix: a macOS host that controls amd64 Linux and Windows guests on Proxmox, a Windows host (the `windows-dev` VM) that controls Linux and Windows guests with Hyper-V, and an Ubuntu 24.04 amd64 host with KVM that runs backroom's own `qemu` and `libvirt` drivers (Check 3). It says which image each check needs, how to build them, how to hand them over, and what counts as a pass. Nothing here is run by CI. The commands that talk to Proxmox, to the Windows host or to libvirt are yours to run.
+This page is a runbook for three checks of the real-hardware matrix: a macOS host that controls amd64 Linux and Windows guests on Proxmox, a Windows 11 host with Hyper-V (a VM with nested Hyper-V was used) that controls Linux and Windows guests, and an Ubuntu 24.04 amd64 host with KVM that runs backroom's own `qemu` and `libvirt` drivers (Check 3). It says which image each check needs, how to build them, how to hand them over, and what counts as a pass. CI covers the unit tests, the Linux `qemu` end-to-end test and a Linux Hyper-V boot (`.github/workflows/hyperv.yml`). The verify scripts, Proxmox, libvirt and all Windows guests are run by hand. The commands that talk to Proxmox, to the Windows host or to libvirt are yours to run.
 
 ## Which image for which check
 
@@ -13,10 +13,11 @@ This page is a runbook for three checks of the real-hardware matrix: a macOS hos
 | --- | --- | --- | --- | --- |
 | 1a | macOS, Proxmox node | Linux amd64 | `linux-amd64-disk-image.tar.gz` (raw disk, BIOS and UEFI) | `make linux-amd64-disk-image` |
 | 1b | macOS, Proxmox node | Windows 11 amd64 | `windows-amd64-image.tar.gz` (qcow2) | `windows-amd64-disk`, then `windows-amd64-image` |
-| 2a | `windows-dev`, Hyper-V | Linux amd64 | `linux-amd64-hyperv-image.tar.gz` (VHDX) | `make linux-amd64-hyperv-image` |
-| 2b | `windows-dev`, Hyper-V | Windows 11 amd64 | `windows-amd64-hyperv-image.tar.gz` (VHDX) | `windows-amd64-disk`, then `windows-amd64-hyperv-image` |
+| 2a | Windows 11 host, Hyper-V | Linux amd64 | `linux-amd64-hyperv-image.tar.gz` (VHDX) | `make linux-amd64-hyperv-image` |
+| 2b | Windows 11 host, Hyper-V | Windows 11 amd64 | `windows-amd64-hyperv-image.tar.gz` (VHDX) | `windows-amd64-disk`, then `windows-amd64-hyperv-image` |
 | 3 | Ubuntu 24.04 KVM host, `qemu` driver | Linux amd64 | `e2e-image.tar.gz` (kernel), `linux-amd64-disk-image.tar.gz` (raw disk) | `make e2e-image`, `make linux-amd64-disk-image` |
 | 3 | Ubuntu 24.04 KVM host, `libvirt` driver (`qemu:///session`) | Linux amd64 | the same two images | the same make targets |
+| 3 | Ubuntu 24.04 KVM host, `qemu` driver | Windows 11 amd64 | `windows-amd64-image.tar.gz` (qcow2) | `windows-amd64-disk`, then `windows-amd64-image` |
 | 3 | Ubuntu 24.04 KVM host, `libvirt` driver (`qemu:///session`) | Windows 11 amd64 | `windows-amd64-image.tar.gz` (qcow2) | `windows-amd64-disk`, then `windows-amd64-image` |
 
 The Windows disk is built once and wrapped twice. Proxmox and libvirt upload a qcow2 (wrapped by `make-bundle.sh`); Hyper-V boots a VHDX (wrapped by `make-hyperv-bundle.sh`). Each bundle is a tar.gz of `manifest.json` and one disk, with the backroom guest agent already inside the disk.
@@ -75,7 +76,7 @@ Hyper-V's virtual COM port has a second problem. It drops bytes the guest writes
 
 ## Check 1: macOS host, Proxmox guests
 
-Prerequisites are in [Proxmox VE](../backends/proxmox.md): a node whose `pve-xtermjs` accepts an API token on the console relay, an API token with the listed privileges, an import storage and a guest storage. Export the connection settings the page lists (`BACKROOM_PROXMOX_URL`, `BACKROOM_PROXMOX_TOKEN_ID`, `BACKROOM_PROXMOX_TOKEN_SECRET_FILE`, `BACKROOM_PROXMOX_NODE`, `BACKROOM_PROXMOX_STORAGE`, `BACKROOM_PROXMOX_FINGERPRINT`). Keep the token secret in a file, as the page shows. `backroom doctor --config <definition>` tells you whether the node can work before anything is uploaded.
+Prerequisites are in [Proxmox VE](../backends/proxmox.md): a node whose `pve-xtermjs` accepts an API token on the console relay, an API token with the listed privileges, an import storage and a guest storage. Export the connection settings the page lists (`BACKROOM_PROXMOX_URL`, `BACKROOM_PROXMOX_TOKEN_ID`, `BACKROOM_PROXMOX_TOKEN_SECRET_FILE`, `BACKROOM_PROXMOX_NODE`, `BACKROOM_PROXMOX_STORAGE`, `BACKROOM_PROXMOX_FINGERPRINT`). Keep the token secret in a file, as the page shows. `backroom doctor --config <definition>` checks the settings and the control plane before anything is uploaded; for a Linux amd64 guest it does not test the console relay, which `up` does.
 
 ### 1a: Linux amd64
 
@@ -97,15 +98,15 @@ scripts/verify-remote-guest.sh -k proxmox -i win11-amd64:1 -g windows -b bin/bac
 
 Add `-s` if the storage cannot snapshot a guest with a TPM. The first boot waits up to 15 minutes. The image boots from SATA with an e1000e card, which is the default (`BACKROOM_PROXMOX_WINDOWS_DISK=sata`). If you built with the virtio-win ISO you can try `BACKROOM_PROXMOX_WINDOWS_DISK=scsi BACKROOM_PROXMOX_WINDOWS_NIC=virtio` afterwards and compare boot times.
 
-Pass: the script ends with `all checks passed` (doctor, up, `exec` of `cmd /c ver` and PowerShell, exit code 7, stdin, `cp` both ways, snapshot, restore, branch, down). A boot that stops at `INACCESSIBLE_BOOT_DEVICE` means the disk bus does not match the image's drivers; see [Windows 11 amd64](windows-amd64.md#what-the-disk-must-contain).
+Pass: the script ends with `ALL STEPS PASSED: a windows guest booted on proxmox and ran exec` (doctor, up, `exec` of `cmd /c ver` and PowerShell, exit code 7, stdin, `cp` both ways, snapshot, restore, branch, down). A boot that stops at `INACCESSIBLE_BOOT_DEVICE` means the disk bus does not match the image's drivers; see [Windows 11 amd64](windows-amd64.md#what-the-disk-must-contain).
 
-## Check 2: `windows-dev` as the Hyper-V host
+## Check 2: a Windows PC as the Hyper-V host
 
 ### Prepare the host
 
-`windows-dev` is a Windows VM, so Hyper-V runs nested inside it. The outer hypervisor has to pass virtualization extensions through (on Proxmox, a `host` CPU type for the VM) and give it enough CPU and memory for a Windows 11 guest next to the Windows host: a few vCPUs and 12 GiB or more. On a starved host `up` is slow, so set `BACKROOM_BOOT_TIMEOUT=15m`.
+If the Windows PC is itself a VM, Hyper-V runs nested inside it. The outer hypervisor has to pass virtualization extensions through (on Proxmox, a `host` CPU type for the VM) and give it enough CPU and memory for a Windows 11 guest next to the Windows host: a few vCPUs and 12 GiB or more. On a starved host `up` is slow, so set `BACKROOM_BOOT_TIMEOUT=15m`.
 
-From an elevated PowerShell on `windows-dev`:
+From an elevated PowerShell on the Windows PC:
 
 ```powershell
 # Hyper-V is enabled (State: Enabled), and the session may use it (prints VMs or nothing, never an error)
@@ -123,7 +124,7 @@ make build-all                                                # bin/backroom-win
 scp bin/backroom-windows-amd64.exe scripts/verify-hyperv.ps1 \
     "$CACHE/linux-amd64/linux-amd64-hyperv-image.tar.gz" \
     "$CACHE/windows-amd64/windows-amd64-hyperv-image.tar.gz" \
-    <user>@windows-dev:C:/backroom-verify/
+    <user>@<windows-pc>:C:/backroom-verify/
 ```
 
 Any other copy path works (an SMB share, a USB disk). The Windows bundle is a few GiB, so check the copy: `Get-FileHash -Algorithm SHA256 C:\backroom-verify\*.tar.gz` must match `shasum -a 256` on the Mac.
@@ -138,17 +139,17 @@ cd C:\backroom-verify
 .\verify-hyperv.ps1 -Backroom .\backroom-windows-amd64.exe -Image .\windows-amd64-hyperv-image.tar.gz -Guest windows -Memory 4GiB -Disk 64GiB -Trace -LogDir C:\backroom-verify\logs-windows
 ```
 
-Add `-Snapshots` to also run `snapshot create`, `branch`, `restore` and `up` of the branch (not yet run against a live Hyper-V host). `-Trace` sets `BACKROOM_DEBUG_AGENT=1` and keeps each call's stderr, which is what a hung `exec` needs (see [Trace a hung `exec`](../backends/index.md#trace-a-hung-exec)). If you have Go on the host, `BACKROOM_E2E_HYPERV_IMAGE=<bundle> BACKROOM_E2E_HYPERV_GUEST=windows|linux go test -count=1 -tags hyperv_integration -run E2EHyperV -v ./internal/cli` runs the repository's own end-to-end test against the same bundles.
+Add `-Snapshots` to also run `snapshot create`, `branch`, `restore` and `up` of the branch (a recorded run on a Windows 11 VM with nested Hyper-V on 2026-12-16 passed every step, before the script copied files; the script does not read the data back after a restore). Known limit: `up after restore` fails with `Access is denied` on the disk. `-Trace` sets `BACKROOM_DEBUG_AGENT=1` and keeps each call's stderr, which is what a hung `exec` needs (see [Trace a hung `exec`](../backends/index.md#trace-a-hung-exec)). If you have Go on the host, run the repository's own end-to-end test against the same bundles. In PowerShell, set `$env:BACKROOM_E2E_HYPERV_IMAGE='<bundle>'` and `$env:BACKROOM_E2E_HYPERV_GUEST='linux'` (or `'windows'`), then run `go test -count=1 -tags hyperv_integration -run '^TestE2EHyperVGuestLifecycle$' -v ./internal/cli`.
 
 Pass: the script prints `all checks passed` and exits 0 for each bundle.
 
-The script also copies a 1 KB and a 200 KB random file to the guest and back with `cp` and compares SHA-256 of the original and the returned file; it prints the time of each. `cp` goes over COM1, so the 200 KB file takes minutes each way (measured on windows-dev: Windows guest 203 s up and 269 s back, Linux guest 810 s up and 703 s back); `-CpTimeoutSeconds` (default 1800) bounds each copy. Known limits that are not failures: the Linux image has no Hyper-V integration daemons so `ports` and `mode: share` need a different image, and a Hyper-V guest's disk cannot be larger than the image's disk (4 GiB for the Linux bundle, 64 GiB for the Windows one by default).
+The script also copies a 1 KB and a 200 KB random file to the guest and back with `cp` and compares SHA-256 of the original and the returned file; it prints the time of each. `cp` goes over COM1, so the 200 KB file takes minutes each way (measured on a Windows 11 VM with nested Hyper-V on 2026-12-17: Windows guest 203 s up and 269 s back, Linux guest 810 s up and 703 s back; since the agent client pings before each request, the Linux guest took 888 s up). Known limit: the 200 KB copy back from a Linux guest can end with `lost the connection to the guest agent`; `-CpTimeoutSeconds` (default 1800) bounds each copy. Known limits that are not failures: the Linux image has no Hyper-V integration daemons so `ports` and `mode: share` need a different image, and a Hyper-V guest's disk cannot be larger than the image's disk (4 GiB for the Linux bundle, 64 GiB for the Windows one by default).
 
 A Windows `exec` that hangs after a successful `up` means the image's agent predates the COM1 write fix (see above): rebuild the image, or check that `C:\backroom\agent.log` says `writes of at most 8B` when the port opens. If it does and `exec` still hangs, the `-Trace` logs and that log are the evidence the [trace guide](../backends/index.md#trace-a-hung-exec) asks for.
 
 ## Check 3: Ubuntu 24.04 amd64 host with KVM
 
-This check runs backroom's own drivers on a Linux host: the built-in `qemu` driver for Linux guests (it refuses Windows amd64 by design, decision 0036), and `libvirt` for Linux and Windows guests. It was run on an Ubuntu 24.04.5 amd64 VM with 32 vCPUs, 50 GiB of memory and nested KVM (`/dev/kvm` open read-write for the user), with 457 GB free. Keep at least 60 GB free: the Windows disk is a 64 GiB sparse file that used 16 GB, and the bundle is 9 GB more.
+This check runs backroom's own drivers on a Linux host: the built-in `qemu` driver for Linux and Windows 11 amd64 guests (decision 0047), and `libvirt` for Linux and Windows guests. It was run on an Ubuntu 24.04.5 amd64 VM with 32 vCPUs, 50 GiB of memory and nested KVM (`/dev/kvm` open read-write for the user), with 457 GB free. Keep at least 60 GB free: the Windows disk is a 64 GiB sparse file that used 16 GB, and the bundle is 9 GB more.
 
 ### Packages
 
@@ -184,6 +185,7 @@ On a host with KVM, `build.sh` picks `kvm` as the accelerator, so the Windows in
 ```sh
 make e2e                                # minimal image, CLI through the qemu driver
 make e2e-amd64-disk                     # disk image, qemu with KVM
+scripts/verify-remote-guest.sh -k qemu -i win11-amd64:1 -g windows -b bin/backroom   # Windows 11 amd64 on qemu; the recorded run did not include this step
 scripts/verify-save-state.sh -b bin/backroom -c backroom.yaml -g linux   # pause to disk, see pause-to-disk.md
 ```
 
@@ -286,7 +288,7 @@ Pass: `verify-remote.sh` prints `all checks passed` for the kernel image.
 
 The disk image run is expected to fail at `FAIL restore did not bring back the snapshot` until the first-`exec` hang below is fixed. In the recorded run the boot, `exec`, stdin, `cp`, console and root-device checks passed before that line. The first `exec` after a boot is the one that hangs. The likelier cause of this line is that the restore check's first `exec` after the snapshot restore's boot returned empty output, so the script read the marker as not restored; the write itself is not what failed. The line stays FAIL until the first-`exec` hang is fixed.
 
-The shipped `scripts/verify-remote-guest.sh` does not finish the Windows check today. With a short guest name it passes `up`, the `exec` checks and `cp` guest to host, then hangs at `cp: host to guest` with its 200,000-byte file (see below). It never reaches snapshot, restore, branch or down, and it has no screenshot, input or guest-state check. Until that is fixed, run the same checks by hand, with a 1,000-byte file (the size that passes). Keep this definition in its own folder as `win-check.yaml`:
+The shipped `scripts/verify-remote-guest.sh` does not finish the Windows check today. With a short guest name it passes `up` and the `exec` checks, then hangs at `cp: host to guest` with its 200,000-byte file (see below). It never reaches snapshot, restore, branch or down, and it has no screenshot, input or guest-state check. Until that is fixed, run the same checks by hand, with a 1,000-byte file (the size that passes). Keep this definition in its own folder as `win-check.yaml`:
 
 ```yaml
 version: 1
@@ -355,7 +357,7 @@ Each time is one run on this host, except the Linux disk build, whose first try 
 
 These failed in the verified run, so a pass needs them fixed or a different route. Each is an open defect, not part of this check:
 
-- On libvirt, the first `exec` after a Linux disk guest boots can hang with no timeout (4 of 5 boots). The kernel image does not show it.
-- `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out on both drivers. The docs give about 100 KB/s.
+- On libvirt, the first `exec` after a Linux disk guest boots hung with no timeout (4 of 5 boots) in a run made before decision 0054, which makes a request the agent never reads fail after one minute. The kernel image does not show it.
+- `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out on both drivers.
 - A Windows guest name over 18 characters cannot start on libvirt (see above).
 - `cp` from the host into a Windows guest over COM1 hangs or arrives short from 64 KB up. `cp` out and 1 KB in pass.

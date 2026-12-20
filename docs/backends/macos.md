@@ -5,14 +5,14 @@ order: 1
 
 # macOS guests (Apple Virtualization)
 
-The macOS backend runs macOS guests on Apple silicon with Apple's Virtualization framework. A guest runs headless: no window, no Dock icon, and the host keeps its focus. `up`, `status`, `ls`, `exec`, `screenshot` and `down` work against it.
+The macOS backend runs macOS guests on Apple silicon with Apple's Virtualization framework. A guest runs headless: no window, no Dock icon, and the host keeps its focus. `up`, `status`, `ls`, `exec`, `screenshot`, `input`, `pause`, `resume`, `snapshot`, `restore`, `branch` and `down` work against it. `cp` does not: it exits 2 with `not_implemented`.
 
 Linux guests use the same backend; see [Linux guests on a Mac](linux-on-macos.md).
 
 ## Requirements
 
 - A Mac with Apple silicon, macOS 13 or newer, and about 60 GiB free (the base image is a sparse 64 GiB disk; each VM is a copy-on-write clone that costs space only as the guest writes).
-- Xcode command line tools, to build the helpers (`make build`).
+- Xcode command line tools, only if you build from source (`make build`). An installed `backroom` needs none.
 - Apple allows at most **two** macOS guests running at once per host. `up` fails with a clear error before starting a third; stop one with `backroom down <name>`.
 
 ## What gets built
@@ -32,15 +32,17 @@ All steps run on the Mac. The base image is built once and reused by every VM.
 1. **Install macOS.** This downloads Apple's latest restore image (about 25 GB), verifies and caches it by SHA-256, and installs macOS headless. It takes a few minutes.
 
     ```sh
-    bin/backroom image pull macos:latest
+    backroom image pull macos:latest
     ```
 
-    Use `--source ~/Downloads/restore.ipsw` for a restore image you already have, and `--sha256 <hex>` to pin its digest. Apple publishes no SHA-256 for restore images, so without `--sha256` the digest is recorded on first download and checked on every later use.
+    From a source build, run `bin/backroom` instead. Use `--source ~/Downloads/restore.ipsw` for a restore image you already have, and `--sha256 <hex>` to pin its digest. Apple publishes no SHA-256 for restore images, so without `--sha256` the digest is recorded on first download and checked on every later use.
 
 2. **Finish Setup Assistant and install the agent.** This step needs you, because Apple requires a person to accept the macOS license and create the first account.
 
+    Run it from a clone of this repository at the release tag you installed, with `BACKROOM_BIN_DIR` set to the folder that holds the installed `backroom` (after a source build, leave it unset so the clone's `bin/` is used):
+
     ```sh
-    scripts/vz/prepare-image.sh macos:latest
+    BACKROOM_BIN_DIR="$(dirname "$(command -v backroom)")" scripts/vz/prepare-image.sh macos:latest
     ```
 
     A window opens with the guest. Click through Setup Assistant, create a user (the examples use `admin` with password `admin`; pick your own for anything shared), and skip the Apple Account and other optional steps. Then open Terminal in the guest and run:

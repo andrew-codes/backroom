@@ -33,6 +33,8 @@ Versus the native `vz` driver (decision 0009, 0010): `vz` owns the Virtualizatio
 - All AppleScript is built in `internal/utm` with every value passed through `quote`. The driver talks to it through `utmControl`, and host ports through `utmHost`, so tests use fakes.
 - Doctor: `utm` is a host-wide backend on darwin (osascript, UTM.app, version 5 or newer) and scoped by `doctor --config` including the image check.
 
+Later note (2026-12-17): the driver was run against a real UTM 5.0.9 on Apple silicon on 2026-12-04 with `scripts/verify-utm.sh`. Growing a qcow2 drive is still unverified; the list below is otherwise historical.
+
 ## Open until verified on a real UTM
 
 Still never executed against a real UTM: the display hardware names (`virtio-vga`, `virtio-ramfb`), the serial port, NIC and drive edits in `internal/utm` (written as partial `update configuration` records that name one list element by index, since UTM drops list elements the record does not name), status normalisation (`normalizeStatus` maps raw `StSa`-style constants), and where `capture screen` can write under UTM's sandbox (`Screenshot` tries the state directory, then UTM's container). The captain runs `scripts/verify-utm.sh` on a Mac with UTM 5+ and reports on issue 103; the steps are in `docs/backends/utm.md`.

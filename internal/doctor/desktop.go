@@ -56,11 +56,11 @@ func checkVirtualBox(ctx context.Context, h Host, m *image.Manifest) []Check {
 
 func checkVMware(h Host, m *image.Manifest) []Check {
 	hint := map[string]string{
-		"darwin":  "brew install --cask vmware-fusion",
-		"windows": "winget install VMware.WorkstationPro",
+		"darwin":  "download VMware Fusion from https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion",
+		"windows": "download VMware Workstation Pro from https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion",
 	}[h.OS()]
 	if hint == "" {
-		hint = "install VMware Workstation from https://www.vmware.com/products/desktop-hypervisor"
+		hint = "install VMware Workstation or Fusion from https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion"
 	}
 	bin, err := desktopFinder(h).Find(vmware.EnvBin, "vmrun", vmware.InstallPaths(h.OS()))
 	if err != nil {

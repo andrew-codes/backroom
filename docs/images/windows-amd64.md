@@ -85,6 +85,8 @@ The archive is 7.44 GiB (7,986,849,788 bytes). An earlier build measured the VHD
 
 ## Build the disk from your ISO
 
+This page builds the disk on a Mac or Linux host with `build.sh`. Building it on a Windows PC is not covered yet.
+
 `images/windows-amd64/` is a scripted build, the amd64 counterpart of [Windows 11 ARM64 on a Mac](windows-arm64.md#build-the-image-from-your-iso). [Packer](https://developer.hashicorp.com/packer) boots your Windows 11 x64 ISO under QEMU with OVMF (UEFI), installs it unattended, adds the agent with `Install-Agent.ps1 -Channel com1`, closes the build-only WinRM access and shuts down. The result is the `windows-amd64.qcow2` that the next section wraps.
 
 The build disk is SATA with an e1000e network card, both of which Windows has drivers for, so the build needs no virtio driver. The [virtio-win](https://fedoraproject.org/wiki/Windows_Virtual_drivers) ISO is optional: when you pass it, its `viostor`, `vioscsi`, `NetKVM`, `vioserial`, `Balloon` and `vioinput` drivers go into the driver store, so the finished image can also boot from virtio-scsi and virtio-net.
@@ -117,7 +119,7 @@ sh images/windows-amd64/build.sh --check         # tools, firmware and inputs, n
 sh images/windows-amd64/build.sh                 # packer init and build
 ```
 
-`windows_image_name` is an image name inside the ISO's `install.wim` (`Windows 11 Pro`, `Home`, `Enterprise`, `Education` and their `N` editions have a generic install key built in; any other name needs `PKR_VAR_windows_product_key`). The generic keys install but never activate Windows. The result is `images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2`, a sparse 64 GiB disk (`PKR_VAR_vm_disk_size`).
+`windows_image_name` is an image name inside the ISO's `install.wim` (the generic install key is built in for `Windows 11 Home`, `Home N`, `Pro`, `Pro N`, `Enterprise`, `Education` and `Windows 11 Enterprise Evaluation`, which needs no key; any other name needs `PKR_VAR_windows_product_key`). The generic keys install but never activate Windows. The result is `images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2`, a sparse 64 GiB disk (`PKR_VAR_vm_disk_size`).
 
 `build.sh` picks the accelerator: `kvm` on a Linux host with `/dev/kvm`, `hvf` on an Intel Mac, otherwise `tcg`, software emulation. **On an Apple silicon Mac there is no x86 acceleration, so the install runs under emulation and takes hours.** `PKR_VAR_winrm_timeout` (default `8h`) is how long Packer waits for the finished install. On a machine with KVM the same build took 56 minutes on the Ubuntu 24.04 host in [Check 3 of the verification runbook](verification-runbook.md#check-3-ubuntu-2404-amd64-host-with-kvm).
 

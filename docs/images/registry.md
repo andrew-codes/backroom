@@ -28,7 +28,7 @@ image:
 
 A tag works too (`tag: "1.0"`), but a digest is exact and a tag can move. When both are set the digest wins. A registry on a port is written `localhost:5050/team/img`. A name without a host (`minimal`, `org/img`) is a local-store name, as before.
 
-`up` looks in the local store first. Only when the image is missing and the name has a registry host does it pull, verifying every chunk and the manifest digest, and then boots from the store. An image already in the store is never downloaded again, and nothing is checked against the registry once it is cached, so a pinned config works offline after the first pull.
+`up` looks in the local store first. Only when the image is missing and the name has a registry host does it pull, verifying every chunk and the manifest digest, and then boots from the store. An image already in the store is never downloaded again, and nothing is checked against the registry once it is cached, so a pinned config works offline after the first pull. `doctor --config` looks only in the local store, so run `backroom image pull <ref>` before it, or it reports the image as missing.
 
 `backroom doctor --config` looks in the same two places. For an image that is only in the registry it reads the manifest, which is a few small requests, checks it against the definition and the host, and leaves the disk where it is.
 
@@ -87,6 +87,8 @@ docker run -d --name registry -p 127.0.0.1:5050:5000 registry:3
 backroom image push minimal:1.0 localhost:5050/team/minimal:1.0
 backroom image pull localhost:5050/team/minimal:1.0
 ```
+
+The example pushes `minimal:1.0`, so build or import that image first. `backroom image ls` lists the images on your machine.
 
 The example uses port 5050 on purpose. On macOS the AirPlay Receiver listens on port 5000, so a registry there makes push and pull fail with a TLS handshake timeout or a 403. Pick another port, or turn AirPlay Receiver off in System Settings.
 

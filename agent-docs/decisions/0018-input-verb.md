@@ -10,3 +10,4 @@ Status: accepted (captain intent for issue 5). `Backend.Input` already existed; 
 - A driver that cannot do an input kind returns an error. It never ignores one.
 - Verification: `scripts/verify-no-host-focus.sh` works on any backend through the CLI. It needs a real probe: macOS reads NSWorkspace's frontmost app and `NSEvent.mouseLocation` (no Automation permission needed), Linux needs X11 and `xdotool`, Windows uses user32 through PowerShell. A probe that fails, or a reading that changes before the test, is exit 2, never a pass. `FOCUS_PROBE` replaces the probe, for tests and new platforms.
 - Not done: scroll, drag, key hold, and non-US layouts.
+- Later note (2026-12-17): keyboard input now runs on a real Linux Hyper-V guest in CI (`TestE2EHyperVGuestLifecycle`, the hyperv workflow). Pointer input is still not run on a real guest.

@@ -64,7 +64,7 @@ func TestVirtualBoxChecks(t *testing.T) {
 }
 
 func TestVMwareChecks(t *testing.T) {
-	for os, want := range map[string]string{"darwin": "brew install --cask vmware-fusion", "windows": "winget install VMware", "linux": "vmware.com"} {
+	for os, want := range map[string]string{"darwin": "vmware.com/products/desktop-hypervisor/workstation-and-fusion", "windows": "vmware.com/products/desktop-hypervisor/workstation-and-fusion", "linux": "vmware.com/products/desktop-hypervisor/workstation-and-fusion"} {
 		h := &fakeHost{os: os, arch: "amd64"}
 		if c := checkVMware(h, nil); !strings.Contains(c[0].Hint, want) {
 			t.Errorf("%s hint = %q", os, c[0].Hint)

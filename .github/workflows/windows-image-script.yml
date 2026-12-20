@@ -4,7 +4,7 @@ name: windows-image-script
 # on a GitHub-hosted Windows runner: PSScriptAnalyzer and its tests. The tests that
 # need an elevated Hyper-V host run here too, because the hosted image has Hyper-V
 # (see hyperv.yml). The build itself needs a Windows ISO and a boot of the guest;
-# it is proven by hand, see agent-docs/decisions/0058-hyperv-image-from-an-iso-in-one-command.md.
+# it is proven by hand, see agent-docs/decisions/0059-hyperv-image-from-an-iso-in-one-command.md.
 # No secret and a read-only token: safe for fork pull requests.
 
 on:

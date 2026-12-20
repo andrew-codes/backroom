@@ -17,14 +17,14 @@
 
 ## Implement a backend method
 
-1. Edit the driver file for the target OS (`vz_darwin.go`, `hyperv_windows.go`, `qemu_linux.go`). Put non-trivial code in a sibling file with the same suffix.
+1. Edit the portable driver file (`vz.go`, `hyperv.go`, `qemu.go`), and use an OS file only for code that cannot build elsewhere (`hyperv_windows.go`, `qemu_linux.go`). Put non-trivial code in a sibling file.
 2. Remove the method from the stub path; keep the rest stubbed.
 3. Test on the target OS. Tests that need a hypervisor must skip when it is unavailable, not fail.
 4. Update `docs/backends/index.md` status table.
 
 ## Run the Linux end-to-end test
 
-1. Needs `qemu-system-x86_64`, `qemu-img`, `cpio` and a Debian or Ubuntu amd64 host for the default image build. Elsewhere set `KERNEL`, `BUSYBOX` and optionally `AGENT` (see `images/minimal/build.sh`).
+1. Needs `qemu-system-x86_64`, `qemu-img`, `cpio`, and `zstd` plus an Ubuntu amd64 host for the default image build. On Debian or elsewhere set `KERNEL`, `KMODULES`, `BUSYBOX` and optionally `AGENT` (see `images/minimal/build.sh`).
 2. `make e2e` builds `bin/e2e-image.tar.gz` and runs `TestE2EGuestLifecycle` (`internal/cli/e2e_linux_test.go`).
 3. The test skips without `BACKROOM_E2E_IMAGE` or QEMU. CI sets `BACKROOM_E2E_REQUIRE=1` so a missing prerequisite fails instead of skipping.
 4. No KVM needed: without `/dev/kvm` it runs under TCG. To test from macOS, cross-compile the test with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c ./internal/cli` and run it in a Linux container with QEMU; an x86 guest runs under TCG there.
@@ -104,7 +104,7 @@ Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh 
 
 ## Change the release pipeline
 
-1. Files: `.github/release-drafter.yml` (notes and version-resolver), `.github/release-drafter-first.yml` and `.github/release-notes-0.1.0.md` (v0.1.0 only), and the workflows `ensure-pr-release-label.yml`, `draft-release.yml`, `release.yml` and the reusable `build-release.yml`. Human description: `docs/contributing/releases.md`.
+1. Files: `.github/release-drafter.yml` (notes and version-resolver), and the workflows `ensure-pr-release-label.yml`, `draft-release.yml`, `release.yml` and the reusable `build-release.yml`. Human description: `docs/contributing/releases.md`.
 2. The label lists in `version-resolver`, the `ensure-labels` job and the required-label check must match. Change all three together.
 3. `ensure-pr-release-label.yml` runs on `pull_request_target`. Never add a checkout or any step that runs pull request code.
 4. `build-release.yml` holds the build and is called by `release.yml` (published release, never reads draft assets, also runs the Homebrew job) and by `draft-release.yml` (every merge to main, replaces the draft's assets through `scripts/replace-draft-assets.sh`, no Homebrew). It takes the version from the release or draft tag through `scripts/release-version.sh` (test: `make test-release-scripts`, run by `make test` and CI) and packages with `scripts/package-release.sh`. The macOS helpers are built by `make build-vz` on a macOS runner, ad hoc signed.
@@ -113,4 +113,3 @@ Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh 
 7. Published archives never change (decision 0056). `scripts/package-release.sh` is reproducible: every file takes `SOURCE_DATE_EPOCH` (default: the commit time), names are sorted, zips use `zip -X -D`, tars go through `gzip -n`, and `build-release.yml` passes `DATE` from the commit time to the build. When `release.yml` publishes assets, `scripts/compare-published-archives.sh` reads the release with `gh release view` (a gh error fails the step) and skips the attest and upload steps when `checksums.txt` was uploaded after the release was published; one from before is the draft build's leftover and is replaced. A re-run of the whole workflow also re-sends to both stores, so a store catch-up is a manual store run. Tests: `scripts/package-release.test.sh` and `scripts/compare-published-archives.test.sh` (both in `make test-release-scripts`; the packaging test needs `zip`, skips without it on a developer PC and fails without it when `CI` is set).
 8. Store packages. After the build, `release.yml` runs `winget-package.yml` and `chocolatey-package.yml`, one job per store, on a published release or by hand (`tag` and `store` inputs, no rebuild; the `plan` job turns the build off for a store run). Both read `checksums.txt` through `scripts/new-store-packages.ps1` and the files in `packaging/`. Each job runs in a GitHub environment (`winget`, `chocolatey`) that are limited to `main` and `v*` (create them that way before using a new repository), and, when its key is missing, still generates and validates its package and skips only the send with a notice. The Chocolatey key goes to `choco push` as an argument on the single-use runner (masked in logs); the winget token stays in its environment variable. Describe the stores in `docs/contributing/releases.md`.
 9. Windows proof. `windows-packages.yml` runs on packaging changes on GitHub-hosted x64 and ARM64 Windows and installs, runs, updates and removes the Chocolatey package from two released versions. `scripts/test-windows-packages.ps1` does the same for either store on a person's PC from local files; it needs an administrator terminal and restores what it changed. Windows PowerShell 5.1 and PowerShell 7 both run it, so keep the scripts compatible with 5.1.
-10. After v0.1.0 is published, delete `release-drafter-first.yml` and `release-notes-0.1.0.md`; `draft-release.yml` already ignores them once a release is published.

@@ -7,7 +7,7 @@ order: 4
 
 `make linux-arm64-disk-image` builds an arm64 Debian guest that boots from a raw disk through UEFI and runs systemd, the backroom guest agent and a small X11 display stack. Unlike the [minimal initramfs image](../backends/linux-on-macos.md#build-and-import-a-minimal-image), its root filesystem is a real disk, so what a guest writes survives `snapshot`, `restore` and `branch`, and a graphical program renders and shows up in `backroom screenshot`.
 
-It runs on both drivers that run arm64 Linux: `vz` (the default on an Apple silicon Mac) and `qemu` (`backend: qemu`, with `hvf` on a Mac or `kvm` on an arm64 Linux host).
+It runs on `vz` (the default on an Apple silicon Mac), `qemu` (`backend: qemu`, with `hvf` on a Mac or `kvm` on an arm64 Linux host) and `libvirt`.
 
 ## Build and import
 
@@ -52,7 +52,7 @@ Use `backroom input move` before `backroom input click` when you drive a program
 
 ## Limits
 
-- arm64 only. There is no amd64 equivalent.
-- The display is 1280 by 800 under `vz`. There is no window manager, so windows have no title bars and cannot be moved with the pointer.
+- arm64 only. The amd64 disk image (linux-amd64-disk.md) has no desktop.
+- The display is 1280 by 800 under `vz` by default; `display.width` and `display.height` set another size. There is no window manager, so windows have no title bars and cannot be moved with the pointer.
 - `snapshot create --stop` powers the guest off without a clean shutdown, like pulling the plug. `sync` first when what you wrote must reach the disk.
 - The root account has an empty password and `builder` can `sudo` without one. The image is for throwaway guests on your own machine, not for a network.
