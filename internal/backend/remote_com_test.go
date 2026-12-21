@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/rand/v2"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
@@ -238,6 +240,62 @@ func TestRemoteCopyIntoWindowsGuestKeepsEveryByte(t *testing.T) {
 	if refused == 0 || refused > cases/2 {
 		t.Errorf("%d of %d paths were refused; the cases no longer reach both sides of the limit", refused, cases)
 	}
+}
+
+// losingGuest never gets the third piece of a copy, and says that it does not
+// hold it when a ping asks (decision 0060). It is scripted because the real
+// agent sweeps its staging files on a clock that a synctest bubble cannot hold.
+type losingGuest struct{ *fakeRemoteHost }
+
+func (losingGuest) DialAgent(context.Context, string) (io.ReadWriteCloser, error) {
+	host, guest := net.Pipe()
+	go func() {
+		defer func() { _ = guest.Close() }()
+		sc := bufio.NewScanner(guest)
+		for puts := 0; sc.Scan(); {
+			var req agent.Request
+			if json.Unmarshal(sc.Bytes(), &req) != nil {
+				continue
+			}
+			if req.Op == agent.OpPut {
+				if puts++; puts == 3 {
+					continue
+				}
+			}
+			data, _ := json.Marshal(agent.Response{ID: req.ID, Unknown: req.Of})
+			if _, err := guest.Write(append(data, '\n')); err != nil {
+				return
+			}
+		}
+	}()
+	return host, nil
+}
+
+// Intent: `cp` ends as `exec` does when the guest lost the request (decision
+// 0060, docs/cli/index.md), also over the one console that a copy into a
+// Windows guest holds.
+func TestRemoteCopyIntoWindowsGuestEndsWhenAPieceIsLost(t *testing.T) {
+	b := newRemote(t.TempDir(), losingGuest{newFakeRemoteHost()}, "ann", time.Hour)
+	spec := rSpec(t, "win")
+	spec.ImagePath = qcowImage(t, winManifest)
+	if _, err := b.Create(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(t.Context(), "win"); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), "in.bin")
+	blob(t, src, 20_000)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		err := b.Copy(t.Context(), "win", CopyRequest{HostPath: src, GuestPath: "C:/in.bin", ToGuest: true})
+		if !errors.Is(err, agent.ErrAnswerLost) {
+			t.Fatalf("err = %v, want ErrAnswerLost", err)
+		}
+		if took := time.Since(start); took > 30*time.Second {
+			t.Errorf("took %s, want at most the 30s the docs name", took)
+		}
+	})
 }
 
 // Intent: a copy mount of a Windows guest on COM1 arrives intact at the first
