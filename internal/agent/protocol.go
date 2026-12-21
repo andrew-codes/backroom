@@ -53,7 +53,11 @@ const (
 	// OpTunnelData carries one chunk of what the host writes to the tunnel with
 	// the same ID (Data), or its end (EOF, which half-closes a TCP connection).
 	// For udp, one chunk is one datagram. The agent acknowledges consumed bytes
-	// with Ack frames, as it does for OpStdin.
+	// with Ack frames, as it does for OpStdin. Offset is where the chunk ends in
+	// the stream: when that is not what the agent has received, bytes were lost
+	// on the way, and the agent ends the tunnel with an Error rather than hand
+	// the service a stream with a hole. Hosts built before that send no Offset,
+	// and agents built before it ignore it.
 	OpTunnelData = "tunnel-data"
 	// OpTunnelAck tells the agent the host consumed Length bytes of the tunnel's
 	// output, so the agent may send that many more (TunnelWindow).
@@ -100,8 +104,8 @@ const errUnknownOpPrefix = "unknown op"
 // both ends must handle.
 const ChunkSize = 192 << 10
 
-// COMChunk is the file and stdin chunk for a guest whose agent channel is a
-// Windows COM port. serial.sys has a 4096 byte receive buffer and no flow
+// COMChunk is the file, stdin and tunnel chunk for a guest whose agent channel
+// is a Windows COM port. serial.sys has a 4096 byte receive buffer and no flow
 // control, so a host to guest line over about 4 KB is lost (decision 0046). A
 // 2 KiB chunk is about 2.7 KB once base64 encoded, with room for the frame.
 const COMChunk = 2 << 10
@@ -125,6 +129,7 @@ type Request struct {
 	Xfer string `json:"xfer,omitempty"`
 	// Data is the chunk of a put; Offset is where it starts in the stream and
 	// Last marks the final chunk, which makes the agent unpack the stream.
+	// OpTunnelData and OpPing (see Of) use Offset too.
 	Data   []byte `json:"data,omitempty"`
 	Offset int64  `json:"offset,omitempty"`
 	Last   bool   `json:"last,omitempty"`
@@ -153,8 +158,10 @@ type Request struct {
 	Proto string `json:"proto,omitempty"`
 
 	// Of on an OpPing is the ID of an earlier request: the answer says in
-	// Unknown when the agent does not hold it. Agents built before it answer
-	// like any other ping.
+	// Unknown when the agent does not hold it, or, with Offset set, when fewer
+	// than Offset bytes of the tunnel's stream had arrived before this ping.
+	// Agents built before Of answer like any other ping, and those built before
+	// its Offset ignore that.
 	Of uint64 `json:"of,omitempty"`
 }
 
@@ -182,6 +189,7 @@ type Response struct {
 	Ack      int      `json:"ack,omitempty"`
 	// Unknown answers an OpPing with Of set: it repeats that ID when the agent
 	// neither works on the request nor still has to send its last answer, so
-	// that answer has already been sent or will never come.
+	// that answer has already been sent or will never come. With Offset set it
+	// also does so for a tunnel that is missing some of its data.
 	Unknown uint64 `json:"unknown,omitempty"`
 }

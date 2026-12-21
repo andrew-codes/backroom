@@ -289,7 +289,7 @@ func TestExecChannelStartsAndStopsTheHelper(t *testing.T) {
 	dir := shortDir(t)
 	guestPort, hostPort := echoListener(t), freeTCPPort(t)
 	ch := execChannel{exe: os.Args[0], env: []string{envFakeRemoteChan + "=1"}}
-	pid, err := ch.Start(context.Background(), dir, "libvirt", "web", []config.Forward{{Host: hostPort, Guest: guestPort}})
+	pid, err := ch.Start(context.Background(), dir, channelGuest{kind: "libvirt", name: "web", os: "linux"}, []config.Forward{{Host: hostPort, Guest: guestPort}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,30 +337,30 @@ func TestExecChannelStartFailures(t *testing.T) {
 	taken, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer func() { _ = taken.Close() }()
 	busy := taken.Addr().(*net.TCPAddr).Port
-	if _, err := ch.Start(context.Background(), dir, "libvirt", "web", []config.Forward{{Host: busy, Guest: 80}}); err == nil || !strings.Contains(err.Error(), strconv.Itoa(busy)) {
+	if _, err := ch.Start(context.Background(), dir, channelGuest{kind: "libvirt", name: "web", os: "linux"}, []config.Forward{{Host: busy, Guest: 80}}); err == nil || !strings.Contains(err.Error(), strconv.Itoa(busy)) {
 		t.Errorf("busy port = %v", err)
 	}
 	// A helper that dies before reporting.
 	dying := execChannel{exe: "false"}
-	if _, err := dying.Start(context.Background(), dir, "libvirt", "web", []config.Forward{{Host: 1, Guest: 1}}); err == nil || !strings.Contains(err.Error(), "exited") {
+	if _, err := dying.Start(context.Background(), dir, channelGuest{kind: "libvirt", name: "web", os: "linux"}, []config.Forward{{Host: 1, Guest: 1}}); err == nil || !strings.Contains(err.Error(), "exited") {
 		t.Errorf("dying helper = %v", err)
 	}
 	silent := execChannel{exe: os.Args[0], env: []string{envFakeRemoteChan + "=silent"}}
 	// One that never reports is abandoned when the context ends.
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if _, err := (silent).Start(ctx, dir, "libvirt", "web", []config.Forward{{Host: 1, Guest: 1}}); err == nil {
+	if _, err := (silent).Start(ctx, dir, channelGuest{kind: "libvirt", name: "web", os: "linux"}, []config.Forward{{Host: 1, Guest: 1}}); err == nil {
 		t.Error("a silent helper was accepted")
 	}
 	// One that never reports within the timeout.
 	old := chanReadyTimeout
 	chanReadyTimeout = 100 * time.Millisecond
 	defer func() { chanReadyTimeout = old }()
-	if _, err := (silent).Start(context.Background(), dir, "libvirt", "web", []config.Forward{{Host: 1, Guest: 1}}); err == nil || !strings.Contains(err.Error(), "not ready") {
+	if _, err := (silent).Start(context.Background(), dir, channelGuest{kind: "libvirt", name: "web", os: "linux"}, []config.Forward{{Host: 1, Guest: 1}}); err == nil || !strings.Contains(err.Error(), "not ready") {
 		t.Errorf("timeout = %v", err)
 	}
 	// A binary that cannot start.
-	if _, err := (execChannel{exe: filepath.Join(dir, "nope")}).Start(context.Background(), dir, "libvirt", "web", nil); err == nil {
+	if _, err := (execChannel{exe: filepath.Join(dir, "nope")}).Start(context.Background(), dir, channelGuest{kind: "libvirt", name: "web", os: "linux"}, nil); err == nil {
 		t.Error("a missing helper was accepted")
 	}
 	// A TMPDIR too long for a unix socket is refused with its length.
@@ -369,7 +369,7 @@ func TestExecChannelStartFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", filepath.Join(dir, strings.Repeat("t", 120)))
-	if _, err := ch.Start(context.Background(), long, "libvirt", "web", nil); err == nil || !strings.Contains(err.Error(), "unix socket limit") {
+	if _, err := ch.Start(context.Background(), long, channelGuest{kind: "libvirt", name: "web", os: "linux"}, nil); err == nil || !strings.Contains(err.Error(), "unix socket limit") {
 		t.Errorf("long path = %v", err)
 	}
 }
@@ -447,7 +447,7 @@ func TestExecChannelUsesAShortSocketForALongRecordDirectory(t *testing.T) {
 		t.Error("the fallback path must be stable per directory and differ between directories")
 	}
 	ch := execChannel{exe: os.Args[0], env: []string{envFakeRemoteChan + "=1"}}
-	if _, err := ch.Start(context.Background(), dir, "libvirt", "web", []config.Forward{{Host: freeTCPPort(t), Guest: echoListener(t)}}); err != nil {
+	if _, err := ch.Start(context.Background(), dir, channelGuest{kind: "libvirt", name: "web", os: "linux"}, []config.Forward{{Host: freeTCPPort(t), Guest: echoListener(t)}}); err != nil {
 		t.Fatal(err)
 	}
 	if !channelAlive(dir) {

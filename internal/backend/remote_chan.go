@@ -20,8 +20,8 @@ import (
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
-	"github.com/andrew-codes/backroom/internal/agentmux"
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/portfwd"
 	"github.com/andrew-codes/backroom/internal/remote"
 )
@@ -58,7 +58,7 @@ var chanWatch = 10 * time.Second
 type remoteChannel interface {
 	// Start runs the helper for the guest and returns its pid once the ports
 	// are bound and the guest agent has been seen to support them.
-	Start(ctx context.Context, dir, kind, name string, forwards []config.Forward) (int, error)
+	Start(ctx context.Context, dir string, guest channelGuest, forwards []config.Forward) (int, error)
 }
 
 // execChannel re-runs the backroom binary as the helper. exe and env override
@@ -119,7 +119,7 @@ func ownSocket(sock string) bool {
 }
 
 // Start implements remoteChannel.
-func (c execChannel) Start(ctx context.Context, dir, kind, name string, forwards []config.Forward) (int, error) {
+func (c execChannel) Start(ctx context.Context, dir string, guest channelGuest, forwards []config.Forward) (int, error) {
 	sock := chanSockPath(dir)
 	if len(sock) >= maxChanSockPath {
 		return 0, fmt.Errorf("socket path %q is %d bytes, over the %d-byte unix socket limit; set TMPDIR to a shorter directory", sock, len(sock), maxChanSockPath)
@@ -138,7 +138,7 @@ func (c execChannel) Start(ctx context.Context, dir, kind, name string, forwards
 	_ = os.Remove(ready)
 	_ = os.Remove(sock)
 	_ = os.Remove(logPath)
-	args := []string{RemoteChannelCommand, "-kind", kind, "-name", name, "-sock", sock, "-ready", ready}
+	args := []string{RemoteChannelCommand, "-kind", guest.kind, "-name", guest.name, "-guest-os", guest.os, "-sock", sock, "-ready", ready}
 	for _, f := range forwards {
 		args = append(args, "-forward", portfwd.FormatForward(portfwd.Forward{Host: f.Host, Guest: f.Guest, Protocol: f.Protocol}))
 	}
@@ -231,6 +231,7 @@ func stopChannel(dir string) {
 // chanOptions are the helper's settings.
 type chanOptions struct {
 	Name     string
+	GuestOS  string
 	Sock     string
 	Ready    string
 	Forwards []portfwd.Forward
@@ -263,6 +264,7 @@ func runRemoteChannel(ctx context.Context, args []string, stderr io.Writer, open
 	kind := fs.String("kind", "", "proxmox or libvirt")
 	var o chanOptions
 	fs.StringVar(&o.Name, "name", "", "guest name")
+	fs.StringVar(&o.GuestOS, "guest-os", image.OSLinux, "linux or windows")
 	fs.StringVar(&o.Sock, "sock", "", "unix socket the other commands connect to")
 	fs.StringVar(&o.Ready, "ready", "", "file written once serving, or with the error")
 	var fws forwardFlags
@@ -345,9 +347,13 @@ func serveChannel(ctx context.Context, host remote.Host, o chanOptions) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	broker := agentmux.New(func(ctx context.Context) (io.ReadWriteCloser, error) {
+	client := agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
 		return host.DialAgent(ctx, o.Name)
-	}, o.Idle)
+	}}
+	if o.GuestOS == image.OSWindows {
+		client.Chunk = agent.COMChunk
+	}
+	client, broker := shareConsole(client, o.Idle)
 	defer broker.Close()
 
 	if err := ensureSockDir(o.Sock); err != nil {
@@ -365,7 +371,6 @@ func serveChannel(ctx context.Context, host remote.Host, o chanOptions) error {
 	}
 	go func() { _ = broker.Serve(ctx, l) }()
 
-	client := agent.Client{Dial: broker.Dial}
 	if len(o.Forwards) > 0 {
 		feats, err := agentFeatures(ctx, client, agentReadyTimeout)
 		if err != nil {

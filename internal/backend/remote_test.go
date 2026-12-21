@@ -1181,14 +1181,15 @@ type fakeChannel struct {
 }
 
 type fakeChannelCall struct {
-	dir, kind, name string
-	forwards        []config.Forward
+	dir      string
+	guest    channelGuest
+	forwards []config.Forward
 }
 
-func (f *fakeChannel) Start(_ context.Context, dir, kind, name string, fw []config.Forward) (int, error) {
+func (f *fakeChannel) Start(_ context.Context, dir string, guest channelGuest, fw []config.Forward) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, fakeChannelCall{dir, kind, name, fw})
+	f.calls = append(f.calls, fakeChannelCall{dir, guest, fw})
 	return 4242, f.err
 }
 
@@ -1226,7 +1227,7 @@ func TestRemoteStartForwardsPortsAfterTheAgentIsReady(t *testing.T) {
 	}
 	got := ch.calls[0]
 	want := []config.Forward{{Host: 18080, Guest: 80}, {Host: 15000, Guest: 5000, Protocol: "udp"}, {Host: 15001, Guest: 5001, Protocol: "udp"}}
-	if got.kind != "proxmox" || got.name != "web" || got.dir != b.dir("web") || !reflect.DeepEqual(got.forwards, want) {
+	if got.guest != (channelGuest{kind: "proxmox", name: "web", os: "linux"}) || got.dir != b.dir("web") || !reflect.DeepEqual(got.forwards, want) {
 		t.Errorf("helper call = %+v, want forwards %+v", got, want)
 	}
 	// up is idempotent: a guest that already runs gets its forwards re-checked,

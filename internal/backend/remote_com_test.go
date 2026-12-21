@@ -18,17 +18,14 @@ import (
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
+	"github.com/andrew-codes/backroom/internal/comtest"
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/remote"
 )
 
-// serialBuffer is the receive buffer Windows' serial.sys gives a COM port. The
-// port has no flow control, so a longer line loses its tail (decision 0047).
-const serialBuffer = 4096
-
 // comGuest is a guest whose real agent sits behind a serial port. With lossy
-// set the port is a Windows COM1: a line over serialBuffer never reaches the
-// agent whole, so it is never answered.
+// set the port is a Windows COM1, which drops what the agent is behind on (see
+// comtest.Port).
 type comGuest struct {
 	*fakeRemoteHost
 	lossy bool
@@ -42,7 +39,7 @@ func (g *comGuest) DialAgent(context.Context, string) (io.ReadWriteCloser, error
 	g.mu.Lock()
 	g.dials++
 	g.mu.Unlock()
-	host, port := net.Pipe()
+	host, port := g.serial()
 	wire, guest := net.Pipe()
 	go func() {
 		_ = agent.Serve(context.Background(), guest)
@@ -50,7 +47,7 @@ func (g *comGuest) DialAgent(context.Context, string) (io.ReadWriteCloser, error
 	}()
 	go func() {
 		_, _ = io.Copy(port, wire)
-		_ = port.Close()
+		_ = host.Close()
 	}()
 	go func() {
 		defer func() { _ = wire.Close() }()
@@ -58,9 +55,6 @@ func (g *comGuest) DialAgent(context.Context, string) (io.ReadWriteCloser, error
 		sc.Buffer(nil, 1<<24)
 		for sc.Scan() {
 			line := sc.Bytes()
-			if g.lossy && len(line)+2 > serialBuffer {
-				continue
-			}
 			var req agent.Request
 			_ = json.Unmarshal(line, &req)
 			if req.Op == agent.OpPut {
@@ -81,6 +75,15 @@ func (g *comGuest) DialAgent(context.Context, string) (io.ReadWriteCloser, error
 		}
 	}()
 	return host, nil
+}
+
+// serial returns the host's and the guest's end of a new line.
+func (g *comGuest) serial() (host io.ReadWriteCloser, guest io.ReadWriter) {
+	if g.lossy {
+		port := comtest.New()
+		return port, port.Open()
+	}
+	return net.Pipe()
 }
 
 func (g *comGuest) counts() (dials, puts int) {
