@@ -1320,6 +1320,7 @@ func TestRemoteReconcileRestartsTheHelperOfARunningGuest(t *testing.T) {
 func TestRemoteStartDiagnosesAnUnreadyGuest(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
+	t.Setenv(EnvBootTimeout, "300ms")
 	t.Setenv(EnvDiagDir, dir)
 	t.Setenv(EnvKeepFailed, "")
 	b, fake := newTestRemote(t)
@@ -1347,6 +1348,7 @@ func TestRemoteStartDiagnosesAnUnreadyGuest(t *testing.T) {
 // be read, and the error says how to remove it.
 func TestRemoteStartKeepsAnUnreadyGuestWhenAsked(t *testing.T) {
 	ctx := context.Background()
+	t.Setenv(EnvBootTimeout, "300ms")
 	t.Setenv(EnvDiagDir, t.TempDir())
 	t.Setenv(EnvKeepFailed, "1")
 	b, fake := newTestRemote(t)
