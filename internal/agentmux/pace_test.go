@@ -20,11 +20,15 @@ import (
 	"github.com/andrew-codes/backroom/internal/comtest"
 )
 
-// comBroker is a broker of a guest on COM1. serve runs the guest's end.
-func comBroker(serve func(*comtest.Port)) (*Broker, *comtest.Port) {
+// comBroker is a broker of a guest on COM1. serve runs the guest's end, and
+// can open the port again to restart the agent.
+func comBroker(serve func(p *comtest.Port, guest io.ReadWriter)) (*Broker, *comtest.Port) {
 	p := comtest.New()
 	b := New(func(context.Context) (io.ReadWriteCloser, error) {
-		go serve(p)
+		// The guest has COM1 open before the host dials. Opened after the dial
+		// returned, it would lose what the broker wrote first, as a restart does.
+		guest := p.Open()
+		go serve(p, guest)
 		return p, nil
 	}, -1)
 	b.Unread = agent.COMLineMax
@@ -36,7 +40,7 @@ func comBroker(serve func(*comtest.Port)) (*Broker, *comtest.Port) {
 // lines are answered one by one, connections that send, or connections that
 // receive, whose acknowledgements nothing answers.
 func TestBrokerNeverOverrunsACOMPort(t *testing.T) {
-	b, port := comBroker(func(p *comtest.Port) { _ = agent.Serve(context.Background(), p.Open()) })
+	b, port := comBroker(func(_ *comtest.Port, guest io.ReadWriter) { _ = agent.Serve(context.Background(), guest) })
 	defer b.Close()
 	client := agent.Client{Dial: b.Dial, Chunk: agent.COMChunk}
 	echo := echoServer(t)
@@ -104,8 +108,7 @@ func bigPing(id uint64) []byte {
 // guest restarts and loses what was to make that room (decision 0069).
 func TestPacedRequestGoesOutAfterTheGuestRestarted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b, _ := comBroker(func(p *comtest.Port) {
-			p.Open()
+		b, _ := comBroker(func(p *comtest.Port, _ io.ReadWriter) {
 			time.Sleep(40 * time.Second) // no agent runs; then one does, with an empty port
 			_ = agent.Serve(context.Background(), p.Open())
 		})
@@ -141,7 +144,7 @@ func TestPacedRequestGoesOutAfterTheGuestRestarted(t *testing.T) {
 // seconds.
 func TestPacedRequestEndsWithItsConsole(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b, port := comBroker(func(p *comtest.Port) { p.Open() })
+		b, port := comBroker(func(*comtest.Port, io.ReadWriter) {})
 		var second io.ReadWriteCloser
 		for id := range uint64(2) {
 			c, err := b.Dial(t.Context())
