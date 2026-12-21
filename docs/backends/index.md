@@ -204,5 +204,5 @@ The macOS requirements are in [macOS guests](macos.md). Expect hardware virtuali
 ## Known limits
 
 - `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out under KVM, so a few MB take minutes. See [how the `qemu` driver works](#linux-qemukvm).
-- Windows guests on COM1 (libvirt, Proxmox, VirtualBox and VMware): `cp` into the guest is slow, and `exec` refuses a request over about 3.8 KB. See [libvirt](libvirt.md#known-limits), [Proxmox](proxmox.md#known-limits), [VirtualBox](virtualbox.md#limits) and [VMware](vmware.md#limits).
+- Windows guests on COM1 (libvirt, Proxmox, VirtualBox and VMware): `cp` into the guest is slow, and `exec` refuses a request over about 3.8 KB. On libvirt and Proxmox, uploads through a forwarded port are slow too. See [libvirt](libvirt.md#known-limits), [Proxmox](proxmox.md#known-limits), [VirtualBox](virtualbox.md#limits) and [VMware](vmware.md#limits).
 - VirtualBox: a guest takes one command at a time. See [VirtualBox](virtualbox.md#limits).
