@@ -10,7 +10,8 @@
 // clients over it. The agent protocol is line-delimited JSON whose requests and
 // answers carry a random 64-bit ID, so the broker only has to remember which
 // client sent which ID and hand each answer line back to that client; it never
-// rewrites a line. A client sees the same protocol it would see on the console.
+// rewrites an answer. A client sees the same protocol it would see on the
+// console.
 package agentmux
 
 import (
@@ -349,7 +350,7 @@ func (b *Broker) readUpstream(up *upstream) {
 	br := bufio.NewReaderSize(up.conn, 64<<10)
 	for {
 		line, err := br.ReadBytes('\n')
-		if t := bytes.TrimSpace(line); len(t) > 0 {
+		if t := agent.DropStale(bytes.TrimSpace(line)); len(t) > 0 {
 			var h header
 			if json.Unmarshal(t, &h) == nil {
 				b.answer(h, append(t, '\n'))

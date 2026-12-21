@@ -96,7 +96,7 @@ func (t *Tunnel) readLoop(br *bufio.Reader, opened chan<- error) {
 			return
 		}
 		var resp Response
-		if json.Unmarshal(line, &resp) != nil || resp.ID != t.id {
+		if json.Unmarshal(DropStale(line), &resp) != nil || resp.ID != t.id {
 			continue // noise or the answer to an abandoned request
 		}
 		switch {

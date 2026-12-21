@@ -92,10 +92,10 @@ if [ "$mode" = disk ]; then
 	[ "$kb" -ge 5242880 ] || fail "root filesystem is $kb KiB; it should have grown past 5 GiB"
 	pass "root grew to the VM's disk ($kb KiB)"
 
-	guest "$name" 'echo before > /root/state.txt; sync'
+	guest "$name" 'echo before > /root/state.txt; sync' || fail "write the state before the snapshot"
 	b snapshot create --stop s1 "$name" >/dev/null || fail "snapshot"
 	b up >/dev/null || fail "up after snapshot"
-	guest "$name" 'echo changed > /root/state.txt; echo late > /root/late.txt; sync'
+	guest "$name" 'echo changed > /root/state.txt; echo late > /root/late.txt; sync' || fail "change the state after the snapshot"
 	b restore --stop s1 "$name" >/dev/null || fail "restore"
 	b up >/dev/null || fail "up after restore"
 	[ "$(guest "$name" 'cat /root/state.txt; test -e /root/late.txt && echo LATE || true')" = before ] || fail "restore did not bring back the snapshot"

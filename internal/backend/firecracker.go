@@ -326,9 +326,13 @@ func (b *firecrackerBackend) client(dir string) agent.Client {
 	uds := filepath.Join(dir, vsockSocketFile)
 	// A microVM is up in a fraction of a second, so poll often: the default
 	// pause would be a visible part of the boot time.
-	return agent.Client{Poll: 20 * time.Millisecond, Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
-		return firecracker.DialVsock(ctx, uds, firecracker.AgentPort)
-	}}
+	return agent.Client{
+		Poll: 20 * time.Millisecond,
+		Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
+			return firecracker.DialVsock(ctx, uds, firecracker.AgentPort)
+		},
+		Paused: pausedCheck(b.Status, filepath.Base(dir)), // a VM's folder has its ID as name
+	}
 }
 
 // Start boots the VM and returns once the guest agent answers, so exec works

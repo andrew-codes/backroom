@@ -148,9 +148,13 @@ func (b *hypervBackend) save(dir string, rec *hypervRecord) error {
 // what its measured 370 B/s needs, while 2 KB chunks arrived (decision 0049),
 // so every guest gets small chunks for put, copy mounts and stdin.
 func (b *hypervBackend) agentClient(id string) agent.Client {
-	return agent.Client{Chunk: agent.COMChunk, Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
-		return b.dial(ctx, hyperv.PipePath(id))
-	}}
+	return agent.Client{
+		Chunk: agent.COMChunk,
+		Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
+			return b.dial(ctx, hyperv.PipePath(id))
+		},
+		Paused: pausedCheck(b.Status, id),
+	}
 }
 
 // Create defines the VM and its differencing disk. It does not start it.

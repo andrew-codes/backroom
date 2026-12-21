@@ -151,6 +151,11 @@ type Request struct {
 	// Port and Proto are the guest loopback endpoint of an OpTunnel.
 	Port  int    `json:"port,omitempty"`
 	Proto string `json:"proto,omitempty"`
+
+	// Of on an OpPing is the ID of an earlier request: the answer says in
+	// Unknown when the agent does not hold it. Agents built before it answer
+	// like any other ping.
+	Of uint64 `json:"of,omitempty"`
 }
 
 // Response is a guest to host message. Error reports a failure to run the
@@ -161,6 +166,7 @@ type Request struct {
 // and Error. Frames of the two streams are not ordered against each other
 // beyond the order they were read in the guest.
 type Response struct {
+	// ID comes first and is always written: DropStale finds an answer by it.
 	ID       uint64 `json:"id"`
 	Error    string `json:"error,omitempty"`
 	ExitCode int    `json:"exit_code"`
@@ -174,4 +180,8 @@ type Response struct {
 	// command has consumed, so the host may send that many more.
 	Features []string `json:"features,omitempty"`
 	Ack      int      `json:"ack,omitempty"`
+	// Unknown answers an OpPing with Of set: it repeats that ID when the agent
+	// neither works on the request nor still has to send its last answer, so
+	// that answer has already been sent or will never come.
+	Unknown uint64 `json:"unknown,omitempty"`
 }

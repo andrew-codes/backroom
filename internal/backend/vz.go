@@ -442,7 +442,10 @@ func (v *vz) running(id string) error {
 // agent returns the client for the guest agent of VM id. The host process
 // proxies this unix socket to the guest's vsock port.
 func (v *vz) agent(id string) agent.Client {
-	return agent.Client{Socket: filepath.Join(v.store.VMDir(id), vzstore.AgentSockFile)}
+	return agent.Client{
+		Socket: filepath.Join(v.store.VMDir(id), vzstore.AgentSockFile),
+		Paused: pausedCheck(v.Status, id),
+	}
 }
 
 // Exec runs a command in the guest through the guest agent.

@@ -49,6 +49,10 @@ type Client struct {
 	// COM port sets COMChunk. A get is not limited: the guest to host
 	// direction already writes in small pieces.
 	Chunk int
+	// Paused reports whether the VM is paused. A driver that can pause a VM
+	// sets it, so a command outlives a pause of any length: a paused guest
+	// answers nothing, which otherwise ends the wait (see channel.watch).
+	Paused func(ctx context.Context) bool
 }
 
 // checkLine refuses a request a COM port guest would lose, before any
@@ -303,11 +307,11 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 	if err := c.checkLine(req); err != nil {
 		return 0, err
 	}
-	conn, br, pong, err := c.connect(ctx)
+	ch, pong, err := c.connect(ctx)
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = conn.Close() }()
+	defer func() { _ = ch.conn.Close() }()
 	if pong.Error != "" { // a broker that could not reach the guest says so
 		return 0, fmt.Errorf("guest exec: %s", pong.Error)
 	}
@@ -315,29 +319,15 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 	if req.ID, err = newID(); err != nil {
 		return 0, err
 	}
-	data, err := json.Marshal(req)
-	if err != nil {
-		return 0, err
-	}
-	// The leading newline ends any partial line left in the guest's buffer.
-	connDebugf(conn, "request id=%d op=%s bytes=%d", req.ID, req.Op, len(data)+2)
-	if _, err := conn.Write(append(append([]byte{'\n'}, data...), '\n')); err != nil {
-		return 0, ctxOr(ctx, err)
+	stopWatch := ch.watch(ctx, req.ID, c.Paused)
+	defer stopWatch()
+	if err := ch.write(req); err != nil {
+		return 0, ch.failure(ctx, err)
 	}
 
-	var wmu sync.Mutex
 	send := func(r Request) {
 		r.ID = req.ID
-		b, err := json.Marshal(r)
-		if err != nil {
-			return
-		}
-		wmu.Lock()
-		defer wmu.Unlock()
-		if r.Op != OpStdin { // a line per stdin chunk would drown the rest
-			connDebugf(conn, "request id=%d op=%s bytes=%d", r.ID, r.Op, len(b)+2)
-		}
-		_, _ = conn.Write(append(append([]byte{'\n'}, b...), '\n'))
+		_ = ch.write(r) // a failed write shows as the read failing
 	}
 	cancelGuest := func() { send(Request{Op: OpCancel}) }
 	// When ctx ends, ask the guest to stop the command and keep reading for its
@@ -348,7 +338,7 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 	go func() {
 		select {
 		case <-ctx.Done():
-			t := time.AfterFunc(cancelGrace, func() { _ = conn.Close() })
+			t := time.AfterFunc(cancelGrace, func() { _ = ch.conn.Close() })
 			defer t.Stop()
 			cancelGuest()
 			<-done
@@ -378,17 +368,12 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 	}
 
 	for {
-		line, err := br.ReadBytes('\n')
+		resp, err := ch.answerTo(ctx, req.ID)
 		if err != nil {
-			return 0, ctxOr(ctx, err)
-		}
-		var resp Response
-		if json.Unmarshal(line, &resp) != nil || resp.ID != req.ID {
-			connDebugf(conn, "ignored a line of %dB (noise or another request's answer)", len(line))
-			continue // noise or the answer to an abandoned request
+			return 0, err
 		}
 		if resp.Done {
-			connDebugf(conn, "response id=%d done exit=%d error=%t", resp.ID, resp.ExitCode, resp.Error != "")
+			connDebugf(ch.conn, "response id=%d done exit=%d error=%t", resp.ID, resp.ExitCode, resp.Error != "")
 		}
 		switch {
 		case resp.Done:
@@ -401,7 +386,7 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 			if resp.Stream == StreamStderr {
 				w = sio.Stderr
 			}
-			if err := writeAll(w, resp.Data); err != nil {
+			if err := ch.deliver(func() error { return writeAll(w, resp.Data) }); err != nil {
 				cancelGuest()
 				return 0, err
 			}
@@ -450,13 +435,13 @@ func pumpStdin(r io.Reader, size int, window *credit, send func(Request)) {
 // of any kind count as an answer for the wait: an agent still writing an
 // abandoned request's answer, which takes minutes over a COM port, answers the
 // ping after it.
-func (c Client) connect(ctx context.Context) (io.ReadWriteCloser, *bufio.Reader, Response, error) {
+func (c Client) connect(ctx context.Context) (*channel, Response, error) {
 	conn, err := c.dial(ctx)
 	if err != nil {
-		return nil, nil, Response{}, fmt.Errorf("connect to guest agent: %w", err)
+		return nil, Response{}, fmt.Errorf("connect to guest agent: %w", err)
 	}
 	heard := &lastRead{r: conn, start: time.Now()}
-	br := bufio.NewReader(heard)
+	ch := &channel{conn: conn, br: bufio.NewReader(heard), heard: heard}
 	closeConn := sync.OnceFunc(func() { _ = conn.Close() })
 
 	var mu sync.Mutex
@@ -466,20 +451,14 @@ func (c Client) connect(ctx context.Context) (io.ReadWriteCloser, *bufio.Reader,
 		if err != nil {
 			return err
 		}
-		data, err := json.Marshal(Request{ID: id, Op: OpPing})
-		if err != nil {
-			return err
-		}
 		mu.Lock()
 		pings[id] = true
 		mu.Unlock()
-		connDebugf(conn, "request id=%d op=%s bytes=%d", id, OpPing, len(data)+2)
-		_, err = conn.Write(append(append([]byte{'\n'}, data...), '\n'))
-		return err
+		return ch.write(Request{ID: id, Op: OpPing})
 	}
 	if err := ping(); err != nil {
 		closeConn()
-		return nil, nil, Response{}, ctxOr(ctx, err)
+		return nil, Response{}, ctxOr(ctx, err)
 	}
 
 	var gaveUp atomic.Bool
@@ -512,21 +491,18 @@ func (c Client) connect(ctx context.Context) (io.ReadWriteCloser, *bufio.Reader,
 
 	pong, err := func() (Response, error) {
 		for {
-			line, err := br.ReadBytes('\n')
+			resp, err := ch.read()
 			if err != nil {
 				return Response{}, err
 			}
-			var resp Response
-			if json.Unmarshal(line, &resp) == nil {
-				mu.Lock()
-				ours := pings[resp.ID]
-				mu.Unlock()
-				if ours {
-					connDebugf(conn, "response id=%d to op=%s", resp.ID, OpPing)
-					return resp, nil
-				}
+			mu.Lock()
+			ours := pings[resp.ID]
+			mu.Unlock()
+			if ours {
+				connDebugf(conn, "response id=%d to op=%s", resp.ID, OpPing)
+				return resp, nil
 			}
-			connDebugf(conn, "ignored a line of %dB (noise or another request's answer)", len(line))
+			connDebugf(conn, "ignored an answer to id=%d (another request's)", resp.ID)
 		}
 	}()
 	// The request goes out only after the pinger has stopped, so the two
@@ -536,13 +512,13 @@ func (c Client) connect(ctx context.Context) (io.ReadWriteCloser, *bufio.Reader,
 	// gaveUp comes first: a pong read just as the pinger gave up arrived on a
 	// connection that is already closed.
 	if gaveUp.Load() {
-		return nil, nil, Response{}, fmt.Errorf("%w in %s, so the request was not sent; the guest may be restarting, or its agent may have stopped", ErrUnanswered, readerWait)
+		return nil, Response{}, fmt.Errorf("%w in %s, so the request was not sent; the guest may be restarting, or its agent may have stopped", ErrUnanswered, readerWait)
 	}
 	if err != nil {
 		closeConn()
-		return nil, nil, Response{}, ctxOr(ctx, err)
+		return nil, Response{}, ctxOr(ctx, err)
 	}
-	return conn, br, pong, nil
+	return ch, pong, nil
 }
 
 // lastRead is a reader that remembers when it last returned bytes. Times are
@@ -556,10 +532,15 @@ type lastRead struct {
 func (l *lastRead) Read(p []byte) (int, error) {
 	n, err := l.r.Read(p)
 	if n > 0 {
-		l.last.Store(int64(time.Since(l.start)))
+		l.touch()
 	}
 	return n, err
 }
+
+func (l *lastRead) touch() { l.last.Store(int64(time.Since(l.start))) }
+
+// at is when the reader last returned bytes, as an offset from start.
+func (l *lastRead) at() int64 { return l.last.Load() }
 
 // since is how long ago the reader last returned bytes, or was made.
 func (l *lastRead) since() time.Duration {
@@ -579,11 +560,11 @@ func (c Client) do(ctx context.Context, req Request) (Response, error) {
 	if err := c.checkLine(req); err != nil {
 		return Response{}, err
 	}
-	conn, br, pong, err := c.connect(ctx)
+	ch, pong, err := c.connect(ctx)
 	if err != nil {
 		return Response{}, err
 	}
-	defer func() { _ = conn.Close() }()
+	defer func() { _ = ch.conn.Close() }()
 	if req.Op == OpPing || pong.Error != "" {
 		// connect's ping answers a ping. An error is a broker's that could not
 		// reach the guest, and the caller words it like the agent's own.
@@ -595,8 +576,8 @@ func (c Client) do(ctx context.Context, req Request) (Response, error) {
 	go func() {
 		select {
 		case <-ctx.Done():
-			connDebugf(conn, "context ended (%v): closing the connection", ctx.Err())
-			_ = conn.Close()
+			connDebugf(ch.conn, "context ended (%v): closing the connection", ctx.Err())
+			_ = ch.conn.Close()
 		case <-done:
 		}
 	}()
@@ -604,29 +585,17 @@ func (c Client) do(ctx context.Context, req Request) (Response, error) {
 	if req.ID, err = newID(); err != nil {
 		return Response{}, err
 	}
-	data, err := json.Marshal(req)
+	stopWatch := ch.watch(ctx, req.ID, c.Paused)
+	defer stopWatch()
+	if err := ch.write(req); err != nil {
+		return Response{}, ch.failure(ctx, err)
+	}
+	resp, err := ch.answerTo(ctx, req.ID)
 	if err != nil {
 		return Response{}, err
 	}
-	// The leading newline ends any partial line left in the guest's buffer.
-	connDebugf(conn, "request id=%d op=%s bytes=%d", req.ID, req.Op, len(data)+2)
-	if _, err := conn.Write(append(append([]byte{'\n'}, data...), '\n')); err != nil {
-		return Response{}, ctxOr(ctx, err)
-	}
-
-	for {
-		line, err := br.ReadBytes('\n')
-		if err != nil {
-			return Response{}, ctxOr(ctx, err)
-		}
-		var resp Response
-		if json.Unmarshal(line, &resp) == nil && resp.ID == req.ID {
-			connDebugf(conn, "response id=%d exit=%d error=%t", resp.ID, resp.ExitCode, resp.Error != "")
-			return resp, nil
-		}
-		// Anything else is noise or the answer to an abandoned request.
-		connDebugf(conn, "ignored a line of %dB (noise or another request's answer)", len(line))
-	}
+	connDebugf(ch.conn, "response id=%d exit=%d error=%t", resp.ID, resp.ExitCode, resp.Error != "")
+	return resp, nil
 }
 
 // dial connects to the agent. With BACKROOM_DEBUG_AGENT set the connection

@@ -47,6 +47,16 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 	defer cancelAll()
 	var streams sync.Map // request ID to *execStream
 
+	// held has the ID of every request that still owes the host an answer. It
+	// answers a ping's Of, so an ID goes in before the next line is read and
+	// out only after the last answer is written: a host told the agent does
+	// not hold its request stops waiting for that answer.
+	var held sync.Map
+	hold := func(id uint64) (release func()) {
+		held.Store(id, true)
+		return func() { held.Delete(id) }
+	}
+
 	frames := newFrameTrace(sid)
 	write := func(resp Response) error {
 		data, err := json.Marshal(resp)
@@ -137,9 +147,11 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 					st := &execStream{cancel: cancel, stdin: newStdinPump(), credit: newCredit(TunnelWindow)}
 					streams.Store(req.ID, st)
 					stopOnLeave(rctx, left, cancel)
+					release := hold(req.ID)
 					wg.Add(1)
 					go func() {
 						defer wg.Done()
+						defer release()
 						defer streams.Delete(req.ID)
 						defer cancel()
 						runTunnel(rctx, st, req, send)
@@ -154,9 +166,11 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 					}
 					streams.Store(req.ID, st)
 					stopOnLeave(rctx, left, cancel)
+					release := hold(req.ID)
 					wg.Add(1)
 					go func() {
 						defer wg.Done()
+						defer release()
 						defer streams.Delete(req.ID)
 						defer cancel()
 						runExecStream(rctx, st, req, send)
@@ -167,13 +181,23 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 					// cross a COM port, which must not count as idle, and a
 					// chunk read before its transfer's abort keeps the abort
 					// in force until the chunk has been refused.
-					release := transfers.hold(req)
+					releaseXfer := transfers.hold(req)
+					release := hold(req.ID)
+					var unknown uint64
+					if req.Op == OpPing && req.Of != 0 {
+						if _, ok := held.Load(req.Of); !ok {
+							unknown = req.Of
+							tracef("serve#%d: ping id=%d asks about id=%d, which is not held", sid, req.ID, req.Of)
+						}
+					}
 					wg.Add(1)
 					go func() {
 						defer wg.Done()
 						defer release()
+						defer releaseXfer()
 						start := time.Now()
 						resp := handle(ctx, req)
+						resp.Unknown = unknown
 						tracef("serve#%d: handled id=%d op=%s in %s", sid, req.ID, req.Op, time.Since(start).Round(time.Millisecond))
 						_ = send(resp)
 					}()
