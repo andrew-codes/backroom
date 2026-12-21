@@ -236,6 +236,27 @@ func TestOmittedDiskReportsTheImageSize(t *testing.T) {
 	}
 }
 
+// BACK-164: doctor reads libvirt's disk the way qemu's is read, so a written
+// size below the image's is refused and an omitted one reports the image's own.
+func TestLibvirtDiskNeverSmallerThanTheImage(t *testing.T) {
+	h := linuxHost()
+	h.remotes[config.BackendLibvirt] = goodProbe()
+	h.diskSize = 24 << 30
+	img := bundle("", "amd64", "qcow2", false)
+	img.Dir = "/images/x"
+	c := cfgFor("libvirt")
+	c.Resources.Disk = 20 * config.GiB
+	r := RunConfig(context.Background(), h, c, img)
+	if d := find(t, r.Backends[0], "resources"); r.Ready || d.Status != StatusFail || !strings.Contains(d.Detail, "smaller than the image's disk (24GiB)") {
+		t.Errorf("written 20GiB: ready=%v resources = %+v", r.Ready, d)
+	}
+	c.Resources.DiskOmitted = true
+	r = RunConfig(context.Background(), h, c, img)
+	if d := find(t, r.Backends[0], "resources"); !r.Ready || !strings.HasSuffix(d.Detail, "a 24GiB disk (the image's own size)") {
+		t.Errorf("omitted: ready=%v resources = %+v", r.Ready, d)
+	}
+}
+
 // A vhdx or vmdk keeps its size deep inside the file, so for one that is still in
 // a registry doctor says what it could not judge.
 func TestDiskSizeUnknownUntilPulled(t *testing.T) {

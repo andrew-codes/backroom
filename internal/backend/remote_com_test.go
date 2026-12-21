@@ -95,7 +95,7 @@ func newCOMGuest(t *testing.T, kind string, lossy bool) (*remoteBackend, *comGue
 	fake := newFakeRemoteHost()
 	fake.kind = kind
 	g := &comGuest{fakeRemoteHost: fake, lossy: lossy}
-	return newRemote(t.TempDir(), g, "ann", time.Hour), g
+	return newTestRemoteBackend(t.TempDir(), g, "ann", time.Hour), g
 }
 
 // blob writes n bytes no compression or repetition can hide a loss in.
@@ -275,7 +275,7 @@ func (losingGuest) DialAgent(context.Context, string) (io.ReadWriteCloser, error
 // 0060, docs/cli/index.md), also over the one console that a copy into a
 // Windows guest holds.
 func TestRemoteCopyIntoWindowsGuestEndsWhenAPieceIsLost(t *testing.T) {
-	b := newRemote(t.TempDir(), losingGuest{newFakeRemoteHost()}, "ann", time.Hour)
+	b := newTestRemoteBackend(t.TempDir(), losingGuest{newFakeRemoteHost()}, "ann", time.Hour)
 	spec := rSpec(t, "win")
 	spec.ImagePath = qcowImage(t, winManifest)
 	if _, err := b.Create(t.Context(), spec); err != nil {

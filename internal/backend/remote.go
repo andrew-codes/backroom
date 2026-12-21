@@ -41,6 +41,8 @@ type remoteBackend struct {
 	now   func() time.Time
 	// hashDisk returns the hex SHA-256 of a base disk; tests replace it.
 	hashDisk func(path string) (string, error)
+	// diskSize reads the size the guest sees of a base disk; tests replace it.
+	diskSize func(ctx context.Context, path, format string) (uint64, error)
 	// chans starts the helper that holds a guest's agent channel and forwards
 	// its ports; tests replace it.
 	chans remoteChannel
@@ -56,6 +58,7 @@ var (
 func newRemote(home string, host remote.Host, owner string, ttl time.Duration) *remoteBackend {
 	b := &remoteBackend{kind: host.Kind(), home: home, host: host, owner: owner, ttl: ttl, now: time.Now, chans: execChannel{}}
 	b.hashDisk = b.cachedDiskSHA256
+	b.diskSize = DiskVirtualSize
 	return b
 }
 
@@ -224,7 +227,7 @@ func (b *remoteBackend) OwnsImages(config.Config) bool { return false }
 
 // checkRemoteSetup refuses what a remote guest cannot do, so the mistake shows
 // at create: an image the hypervisor cannot boot, then the definition.
-func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config.Config) error {
+func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config.Config, diskBytes uint64) error {
 	if m.Disk == "" {
 		// A bare kernel and initramfs: the host uploads both to storage the
 		// hypervisor reads, or says why it cannot.
@@ -240,7 +243,9 @@ func checkRemoteSetup(kind string, kernelBoot error, m *image.Manifest, c config
 	if err := checkRemoteGuest(kind, m); err != nil {
 		return err
 	}
-	return FirstDefinitionError(kind, BundleGuest(m), c)
+	g := BundleGuest(m)
+	g.DiskBytes = diskBytes
+	return FirstDefinitionError(kind, g, c)
 }
 
 // checkRemoteGuest says whether a hypervisor kind can run the image's guest.
@@ -272,8 +277,26 @@ func (b *remoteBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	if err != nil {
 		return VM{}, err
 	}
-	if err := checkRemoteSetup(b.kind, b.kernelBoot(), manifest, c); err != nil {
+	// Libvirt makes the guest's disk an overlay on the image's, which it cuts
+	// to the overlay's size when that is smaller; the definition is judged
+	// against the image's size, read here once the format is known to be one
+	// libvirt takes.
+	var imageDisk uint64
+	if b.kind == remote.KindLibvirt && manifest.Disk != "" && (manifest.DiskFormat == "qcow2" || manifest.DiskFormat == "raw") {
+		if imageDisk, err = b.diskSize(ctx, filepath.Join(spec.ImagePath, manifest.Disk), manifest.DiskFormat); err != nil {
+			return VM{}, fmt.Errorf("read the size of the image's disk: %w", err)
+		}
+	}
+	if err := checkRemoteSetup(b.kind, b.kernelBoot(), manifest, c, imageDisk); err != nil {
 		return VM{}, err
+	}
+	diskBytes := uint64(c.Resources.Disk)
+	if b.kind == remote.KindLibvirt {
+		g := BundleGuest(manifest)
+		g.DiskBytes = imageDisk
+		if diskBytes, err = QEMUDiskBytes(g, c.Resources); err != nil {
+			return VM{}, err
+		}
 	}
 	mounts, err := resolveMounts(c.Mounts)
 	if err != nil {
@@ -284,7 +307,7 @@ func (b *remoteBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 	}
 	cs := remote.CreateSpec{
 		Name: c.Name, CPUs: c.Resources.CPUs, MemoryMiB: uint64(c.Resources.Memory / config.MiB),
-		DiskBytes: uint64(c.Resources.Disk), Network: c.Network.Mode != config.NetworkNone,
+		DiskBytes: diskBytes, Network: c.Network.Mode != config.NetworkNone,
 		GuestOS: manifest.GuestOS(), Arch: manifest.Arch,
 	}
 	if manifest.Disk != "" {

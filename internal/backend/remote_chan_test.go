@@ -379,7 +379,7 @@ func TestExecChannelStartFailures(t *testing.T) {
 func TestRemoteCommandsUseTheHelperAndStopEndsIt(t *testing.T) {
 	home := shortDir(t)
 	fake := newFakeRemoteHost()
-	b := newRemote(home, fake, "ann", time.Hour)
+	b := newTestRemoteBackend(home, fake, "ann", time.Hour)
 	b.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
 	b.chans = execChannel{exe: os.Args[0], env: []string{envFakeRemoteChan + "=1"}}
 	ctx := context.Background()

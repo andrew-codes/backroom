@@ -79,7 +79,7 @@ func driverCases() []driverCase {
 		return driverCase{kind, guest, false, false, owner, func(t *testing.T) driverUnderTest {
 			f := newFakeRemoteHost()
 			f.kind = kind
-			b := newRemote(t.TempDir(), f, "ann", 0)
+			b := newTestRemoteBackend(t.TempDir(), f, "ann", 0)
 			s := rSpec(t, "web")
 			s.ImagePath = qcowImage(t, manifest)
 			return driverUnderTest{b: b, home: b.home, spec: s, calls: func() []string { return f.calls }}
