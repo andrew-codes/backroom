@@ -133,7 +133,7 @@ func (b *desktopBackend) checkEndpoint(id, dir string) error {
 // serial port on every architecture, so a Windows guest has it on COM1, which
 // loses host to guest lines over about 4 KB (decision 0047): it gets small
 // chunks. VirtualBox's socket turns a client away while it still holds another,
-// so the client dials again (decision 0065); on the pipe a dial waits for its turn.
+// so the client dials again (decision 0067); on the pipe a dial waits for its turn.
 func (b *desktopBackend) agentClient(rec *desktopRecord, dir string) agent.Client {
 	ep := b.endpoint(rec.ID, dir)
 	c := agent.Client{Socket: ep, Redial: true}
