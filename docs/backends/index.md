@@ -205,4 +205,4 @@ The macOS requirements are in [macOS guests](macos.md). Expect hardware virtuali
 
 - `cp` to an amd64 guest runs at about 10 KB/s in and 17 KB/s out under KVM.
 - libvirt: a Windows guest name longer than 18 characters fails. See [libvirt](libvirt.md#known-limits).
-- Windows guests on COM1 (libvirt and Proxmox): `cp` is limited to small files; it loses data above about 3 KB on libvirt. See [libvirt](libvirt.md#known-limits) and [Proxmox](proxmox.md#known-limits).
+- Windows guests on COM1 (libvirt and Proxmox): `cp` into the guest is slow, and `exec` refuses a request over about 3.8 KB. See [libvirt](libvirt.md#known-limits) and [Proxmox](proxmox.md#known-limits).
