@@ -69,6 +69,8 @@ jobs:
       - run: make cover
       - name: Upload coverage to Codecov
         # Repos without CODECOV_TOKEN (and fork PRs) must not fail the PR.
+        # Codecov waits for a fixed number of uploads: adding or removing one
+        # (a matrix OS included) changes after_n_builds in codecov.yml.
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
