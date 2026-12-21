@@ -48,6 +48,10 @@ type Broker struct {
 	dial Dialer
 	idle time.Duration
 
+	// ctx ends at Close, so Close does not wait for a slow dial.
+	ctx  context.Context //nolint:containedctx // the broker's life, not a call's
+	stop context.CancelFunc
+
 	// connMu serializes opening the upstream.
 	connMu sync.Mutex
 
@@ -67,7 +71,8 @@ func New(dial Dialer, idle time.Duration) *Broker {
 	if idle == 0 {
 		idle = DefaultIdle
 	}
-	return &Broker{dial: dial, idle: idle, routes: map[uint64]*route{}, clients: map[*client]struct{}{}}
+	ctx, stop := context.WithCancel(context.Background())
+	return &Broker{dial: dial, idle: idle, ctx: ctx, stop: stop, routes: map[uint64]*route{}, clients: map[*client]struct{}{}}
 }
 
 type upstream struct {
@@ -181,6 +186,7 @@ func (b *Broker) serveConn(conn net.Conn) bool {
 
 // Close ends every client and the upstream connection.
 func (b *Broker) Close() {
+	b.stop()
 	b.mu.Lock()
 	b.closed = true
 	up := b.up
@@ -323,7 +329,7 @@ func (b *Broker) ensureUpstream() (*upstream, error) {
 	if up != nil {
 		return up, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(b.ctx, 2*time.Minute)
 	defer cancel()
 	conn, err := b.dial(ctx)
 	if err != nil {

@@ -30,6 +30,19 @@ func TestLabelsRoundTrip(t *testing.T) {
 	}
 }
 
+// Intent: a machine that did not create a guest learns its OS from the guest's
+// tags, so it can copy into a Windows guest whose serial port loses long lines.
+func TestGuestOSLabelRoundTrips(t *testing.T) {
+	for _, os := range []string{OSLinux, OSWindows} {
+		l := NewLabels("ann", time.Unix(1_700_000_000, 0), time.Hour)
+		l.GuestOS = os
+		got, managed := ParseTags(l.Tags())
+		if !managed || got != l {
+			t.Errorf("ParseTags(%v) = %+v, %v, want %+v", l.Tags(), got, managed, l)
+		}
+	}
+}
+
 func TestLabelsEdgeCases(t *testing.T) {
 	if _, managed := ParseTags([]string{"prod", "bk-owner-ann"}); managed {
 		t.Error("a guest without the backroom tag is not ours")

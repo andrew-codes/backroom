@@ -286,7 +286,7 @@ The Windows script names its guest with 22 characters, and swtpm's certificate f
 
 Pass: `verify-remote.sh` prints `all checks passed` for the kernel image and for the disk image.
 
-The shipped `scripts/verify-remote-guest.sh` does not finish the Windows check today. With a short guest name it passes `up` and the `exec` checks, then hangs at `cp: host to guest` with its 200,000-byte file (see below). It never reaches snapshot, restore, branch or down, and it has no screenshot, input or guest-state check. Until that is fixed, run the same checks by hand, with a 1,000-byte file (the size that passes). Keep this definition in its own folder as `win-check.yaml`:
+With a short guest name, `scripts/verify-remote-guest.sh` passes every step on a libvirt host: `up`, `exec`, `cp` of 200,000 bytes in and back, snapshot, branch, restore and `down`. It has no screenshot or input check, and it does not check that a restore brings back the guest's state. Run those by hand. Keep this definition in its own folder as `win-check.yaml`:
 
 ```yaml
 version: 1
@@ -305,7 +305,7 @@ resources:
 
 ```sh
 B="/path/to/backroom/bin/backroom -c win-check.yaml"
-head -c 1000 /dev/urandom > small.txt                       # 1,000 bytes, the size that passed
+head -c 1000 /dev/urandom > small.txt                       # 1,000 bytes: cp of a large file takes minutes
 $B up                                                       # creates win-check and boots it, about two minutes
 $B exec win-check -- cmd /c ver
 $B exec win-check -- cmd /c exit 7; echo "exit $?"          # prints exit 7
@@ -351,6 +351,7 @@ Each time is one run on this host, except the Linux disk build, whose first try 
 | `verify-remote.sh` kernel image, libvirt | Pass | 14 s |
 | `verify-remote.sh` disk image, libvirt | Pass, 3 of 3 | 65 to 79 s |
 | Windows guest boot to a first answer, libvirt | Pass, 110 to 145 s over 6 boots | 110 to 145 s |
+| `verify-remote-guest.sh` Windows guest with a short name, libvirt | Pass | about 11 min |
 
 ### Known failures on this host
 
@@ -358,4 +359,3 @@ These failed in the verified run, so a pass needs them fixed or a different rout
 
 - `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out on both drivers.
 - A Windows guest name over 18 characters cannot start on libvirt (see above).
-- `cp` from the host into a Windows guest over COM1 hangs or arrives short from 64 KB up. `cp` out and 1 KB in pass.

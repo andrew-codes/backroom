@@ -41,8 +41,8 @@ libvirt:
 ## How it works
 
 - `up` uploads the image's base disk into the pool once (a volume named after its digest, so the next `up` from the same image uploads nothing; parallel `up` runs on one image take a `<volume>.lock` marker volume in the pool, wait up to 15 minutes for it, and if a killed run left it behind, the error names the `virsh vol-delete` that clears it), creates a qcow2 volume for the guest backed by it, grown to `resources.disk`, and defines a domain `backroom-<name>` with virtio disk and network, a serial port, a VGA display with VNC on the host's loopback, and a USB keyboard and tablet.
-- The guest agent protocol runs on the guest's first serial port (`ttyS0`, COM1 on Windows, `ttyAMA0` on arm64), carried by `virsh console`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput: on an Ubuntu KVM host the runbook measured about 10 KB/s into an amd64 Linux guest and 17 KB/s out, and the rate depends on the host (the slow direction is a known limit). One `virsh` process per request, or one for all of them while the guest has [forwarded ports](#forwarding-ports).
-- Each guest carries a label in its description with the owner and expiry. `ls`, `status`, `exec` and the other commands see only the guests of your owner. See [reaping leaked guests](#reaping-leaked-guests).
+- The guest agent protocol runs on the guest's first serial port (`ttyS0`, COM1 on Windows, `ttyAMA0` on arm64), carried by `virsh console`. That is a UART, so `exec` streams, takes stdin and a terminal, and `cp` works, with a UART's throughput: on an Ubuntu KVM host the runbook measured about 10 KB/s into an amd64 Linux guest and 17 KB/s out, and the rate depends on the host (the slow direction is a known limit). Each request runs one `virsh` process. A whole `cp` into a Windows guest runs one, and every command shares one while the guest has [forwarded ports](#forwarding-ports).
+- Each guest carries a label in its description with the owner, expiry and guest OS. `ls`, `status`, `exec` and the other commands see only the guests of your owner. See [reaping leaked guests](#reaping-leaked-guests).
 - `snapshot`, `restore` and `branch` use libvirt internal qcow2 snapshots and `vol-clone`. The guest must be stopped. A branch is a full copy of the disk, not copy-on-write.
 - `screenshot` uses `virsh screenshot` and `input` sends QMP `input-send-event` through `virsh qemu-monitor-command`, so nothing touches the host's screen, focus or pointer.
 - `down` powers the guest off and deletes it and its volume; with `stop_timeout` set it asks the guest to shut down first.
@@ -68,7 +68,7 @@ A bundle with `"os": "windows"` and `"arch": "amd64"` boots as a Windows 11 gues
 - A SATA boot disk and an e1000e network card by default, or virtio with `BACKROOM_LIBVIRT_WINDOWS_DISK=virtio` and `BACKROOM_LIBVIRT_WINDOWS_NIC=virtio`. A local clock (`offset='localtime'`, as Windows expects) and, under KVM, the Hyper-V enlightenments.
 - The first serial port, which Windows sees as COM1. The agent listens there and backroom reaches it with `virsh console`, as for a Linux guest's `ttyS0`.
 
-Known limits: a Windows guest's name can be at most 18 characters, and `cp` into the guest loses data above about 3 KB, so copy only small files in. The by-hand Windows check is in the [verification runbook](../images/verification-runbook.md#libvirt-commands).
+Known limits: a Windows guest's name can be at most 18 characters, and `cp` is slow (see [Known limits](#known-limits)). The by-hand Windows check is in the [verification runbook](../images/verification-runbook.md#libvirt-commands).
 
 - `down` also deletes the guest's TPM state (`virsh undefine --tpm`; on a libvirt too old to know that flag, backroom retries without it and the TPM state is left to libvirt). A `branch` is a new domain with a new, empty TPM: it does not inherit the source's TPM keys, which backroom guests do not rely on.
 - `up` waits 10 minutes by default for a Windows guest to boot; change it with `BACKROOM_BOOT_TIMEOUT`.
@@ -143,4 +143,6 @@ BACKROOM_E2E_REMOTE=libvirt go test -run TestLiveHost -v ./internal/remote/
 
 - `cp` into a guest is slow: about 10 KB/s into an amd64 Linux guest under KVM.
 - A Windows guest's name can be at most 18 characters.
-- `cp` into a Windows guest over COM1 loses data above about 3 KB.
+- A Windows guest's COM1 loses a request over about 4 KB. backroom sends files to it in 2 KB pieces and waits for the guest to confirm each one, so `cp` and `mode: copy` mounts deliver files of any size, slowly: 0.4 to 1.8 KB/s, measured on a busy KVM host, so 1 MB took 13 minutes. Put large data in the image, or fetch it from inside the guest.
+- `exec` on a Windows guest refuses a request over about 3.8 KB (the command, its arguments and its environment together) with an error that names the limit. Put a long script in a file and `cp` it in.
+- A forwarded port loses data that a client sends to a Windows guest in one go: 60,000 bytes arrived as 38,032, with no error on either side. A request of 1,000 bytes arrived whole. Send files with `cp` until this is fixed.

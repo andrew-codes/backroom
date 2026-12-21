@@ -18,6 +18,10 @@ type Labels struct {
 	Created time.Time
 	// Expires is when `reap` may remove the guest. Zero means never.
 	Expires time.Time
+	// GuestOS is OSLinux or OSWindows, so a machine that did not create the
+	// guest knows how to talk to its agent. Empty on a guest created before
+	// this label existed.
+	GuestOS string
 }
 
 // Expired reports whether the guest is past its TTL at now.
@@ -32,6 +36,7 @@ const (
 	ownerPrefix   = "bk-owner-"
 	createdPrefix = "bk-created-"
 	expiresPrefix = "bk-expires-"
+	guestOSPrefix = "bk-os-"
 )
 
 var ownerBad = regexp.MustCompile(`[^a-z0-9]+`)
@@ -58,6 +63,9 @@ func (l Labels) Tags() []string {
 	if !l.Expires.IsZero() {
 		tags = append(tags, expiresPrefix+strconv.FormatInt(l.Expires.Unix(), 10))
 	}
+	if l.GuestOS != "" {
+		tags = append(tags, guestOSPrefix+l.GuestOS)
+	}
 	return tags
 }
 
@@ -77,6 +85,8 @@ func ParseTags(tags []string) (Labels, bool) {
 			l.Created = unixTag(strings.TrimPrefix(t, createdPrefix))
 		case strings.HasPrefix(t, expiresPrefix):
 			l.Expires = unixTag(strings.TrimPrefix(t, expiresPrefix))
+		case strings.HasPrefix(t, guestOSPrefix):
+			l.GuestOS = strings.TrimPrefix(t, guestOSPrefix)
 		}
 	}
 	return l, managed
