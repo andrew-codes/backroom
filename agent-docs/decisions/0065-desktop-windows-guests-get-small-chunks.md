@@ -1,4 +1,4 @@
-# 0064 - Desktop Windows guests get small chunks, and a client VirtualBox turns away dials again
+# 0065 - Desktop Windows guests get small chunks, and a client VirtualBox turns away dials again
 
 Status: accepted (from the review of 0061, which names the gap). Refines 0027 and 0054. Closes the `virtualbox` and `vmware` part of the gap 0061 names.
 
