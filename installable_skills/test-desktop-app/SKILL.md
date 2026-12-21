@@ -23,7 +23,7 @@ Do not use it for work a plain process can do. Use the host directly.
 | macOS (Apple silicon) | arm64 Linux | `qemu` (`backend: qemu`) | up, exec, `cp`, screenshot, input, mounts, provision |
 | macOS 26 (Apple silicon) | Linux from an OCI image | `container` (`backend: container`) | up, exec, `cp`, mounts, provision, ports. No screenshot and no input (no display), so it cannot test a desktop app |
 | macOS (Apple silicon) | Windows 11 ARM64 | `qemu` (`backend: qemu`) | exec, `cp`, screenshot, input, copy mounts. You supply the image, see [the Windows ARM64 image guide](https://github.com/andrew-codes/backroom/blob/main/docs/images/windows-arm64.md) |
-| Linux | amd64 or arm64 Linux | `qemu` | up, exec, `cp`, screenshot, input, mounts, provision, ports |
+| Linux | amd64 or arm64 Linux | `qemu` | up, exec, `cp`, screenshot, input, mounts, provision, ports. `cp` to an amd64 guest is slow under KVM (about 10 KB/s in and 17 KB/s out), so keep files small or use a share mount |
 | Linux with KVM | Windows 11 amd64 | `qemu` | exec, `cp`, screenshot, input, copy mounts, ports. You supply the image, see [the Windows amd64 image guide](https://github.com/andrew-codes/backroom/blob/main/docs/images/windows-amd64.md). Needs OVMF and swtpm |
 | Linux with KVM | Linux of the host's architecture | `firecracker` | up, exec, `cp`, copy mounts, provision, ports. **No screenshot and no input** (`not_supported`), so it cannot run a desktop app: use `qemu` for that. Project docs only, not run live here |
 | Windows | Windows or Linux x86-64 | `hyperv` | up, exec, `cp`, screenshot, input, mounts, provision, ports. `cp` is slow (about 1 KB/s into a Windows guest and 0.75 KB/s back, about 0.25 KB/s into a Linux one), so keep files small. Needs an elevated session |
