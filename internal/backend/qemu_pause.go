@@ -6,6 +6,7 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/qemu"
 )
 
@@ -17,9 +18,21 @@ func (b *qemuBackend) Pause(ctx context.Context, id string) error {
 	return b.setPaused(ctx, id, true)
 }
 
-// Resume continues a paused guest with the QMP cont command.
+// Resume continues a paused guest with the QMP cont command, then sets the clock
+// of a Windows guest.
 func (b *qemuBackend) Resume(ctx context.Context, id string) error {
-	return b.setPaused(ctx, id, false)
+	rec, dir, err := b.load(id)
+	if err != nil {
+		return err
+	}
+	if err := b.setPaused(ctx, id, false); err != nil || rec.State != StatePaused {
+		return err
+	}
+	// The guest runs either way, so an unreadable image does not fail the resume.
+	if manifest, err := image.LoadManifest(rec.ImagePath); err == nil {
+		stepPausedGuestClock(ctx, b.agentClient(dir, usesCOM(manifest)), id, manifest.GuestOS())
+	}
+	return nil
 }
 
 func (b *qemuBackend) setPaused(ctx context.Context, id string, pause bool) error {

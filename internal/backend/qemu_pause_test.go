@@ -5,10 +5,14 @@ package backend
 import (
 	"context"
 	"errors"
+	"net"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/config"
 )
 
@@ -83,6 +87,77 @@ func TestQEMUPauseIsRepeatable(t *testing.T) {
 	}
 	if st, _ := b.Status(ctx, "vm1"); st.State != StateRunning {
 		t.Errorf("state = %v, want running", st.State)
+	}
+}
+
+// pausableGuest is a running VM whose guest agent socket is ln.
+func pausableGuest(t *testing.T, b *qemuBackend, id, imagePath string) (ln net.Listener) {
+	t.Helper()
+	dir := runningQEMU(t, b, id)
+	rec, _, err := b.load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.ImagePath = imagePath
+	if err := b.save(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	serveQMP(t, dir, &inputQMP{})
+	ln, err = net.Listen("unix", filepath.Join(dir, "agent.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return ln
+}
+
+// A guest's clock stands still while it is paused. A Windows 11 guest that was
+// paused for 20 seconds stayed about 20 seconds behind after `resume`.
+func TestQEMUResumeSetsTheClockOfAPausedWindowsGuest(t *testing.T) {
+	ctx := context.Background()
+	b := newTestBackend(t)
+	warns := clockWarnings(t)
+	guest := &fakeAgentGuest{answer: func(agent.Request) agent.Response { return agent.Response{Done: true} }}
+	go guest.serve(pausableGuest(t, b, "win", windowsAMD64Bundle(t)))
+
+	if err := b.Pause(ctx, "win"); err != nil {
+		t.Fatal(err)
+	}
+	for _, resume := range []string{"paused", "already running"} {
+		if err := b.Resume(ctx, "win"); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(guest.requests(agent.OpExecStream)); n != 1 {
+			t.Errorf("after the resume of a guest that was %s: the clock was set %d times, want once", resume, n)
+		}
+	}
+	if len(*warns) != 0 {
+		t.Errorf("unexpected warnings %v", *warns)
+	}
+}
+
+// QEMU's agent socket serves one client at a time, so while a command that was
+// running at the pause goes on, a new connection opens and gets no answer.
+func TestQEMUResumeWarnsWhenACommandKeepsTheAgentBusy(t *testing.T) {
+	old := pausedAgentWait
+	pausedAgentWait = 50 * time.Millisecond
+	t.Cleanup(func() { pausedAgentWait = old })
+	ctx := context.Background()
+	b := newTestBackend(t)
+	warns := clockWarnings(t)
+	pausableGuest(t, b, "win", windowsAMD64Bundle(t))
+
+	if err := b.Pause(ctx, "win"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Resume(ctx, "win"); err != nil {
+		t.Fatalf("a clock that cannot be set must not fail the resume: %v", err)
+	}
+	if st, err := b.Status(ctx, "win"); err != nil || st.State != StateRunning {
+		t.Errorf("status = %v, %v; want running", st.State, err)
+	}
+	if len(*warns) != 1 || !strings.Contains((*warns)[0], "win: could not set the guest clock after the pause") {
+		t.Errorf("warnings = %v, want one about the clock", *warns)
 	}
 }
 
