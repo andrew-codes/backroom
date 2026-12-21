@@ -149,6 +149,8 @@ Ctrl-C (or SIGTERM) stops the copy, prints `interrupted` and exits 130. A second
 
 While a copy runs, the guest keeps it in a `backroom-xfer-*` file in its temp folder (`C:\Windows\SystemTemp` in a Windows guest). A copy that stops early, in either direction, tells the guest to delete that file. When backroom cannot tell it, because backroom was killed or lost the guest, the guest deletes the file once the copy has gone 10 minutes without a chunk, also after a guest restart. A guest image built before this keeps such files; rebuild it to get the cleanup.
 
+On the `qemu` backend, a copy to or from an arm64 Linux guest can pause for 15 seconds at a time when the image was built with backroom 1.3.0 or earlier. The agent in such an image can sleep through a request until backroom sends the next one. Rebuild the image to get the fix. If your host also runs backroom 1.3.0 or earlier, such a copy never finishes.
+
 ### exec
 
 ```sh

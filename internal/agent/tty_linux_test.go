@@ -95,6 +95,71 @@ func TestOpenChannelAcceptsNonTTY(t *testing.T) {
 	}
 }
 
+// TestOpenChannelIsNotPolled guards the fix for copies that never finished on
+// a virtio-serial port (decision 0064): the port must not be in an epoll set
+// while the agent reads it with a blocking read. A fifo stands in for the
+// port: it is no tty either, and os.OpenFile puts it in the runtime's epoll
+// set too.
+func TestOpenChannelIsNotPolled(t *testing.T) {
+	path := t.TempDir() + "/port"
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Skipf("no fifo: %v", err)
+	}
+	ch, err := OpenChannel(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ch.Close() }()
+	if n := timesPolled(t, path); n != 0 {
+		t.Errorf("the port is in an epoll set %d times, want 0", n)
+	}
+
+	// The same count sees a file that is polled, so the 0 above means something.
+	before := timesPolled(t, path)
+	polled, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // a path the test made
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = polled.Close() }()
+	if n := timesPolled(t, path) - before; n != 1 {
+		t.Errorf("os.OpenFile added the file to %d epoll sets, want 1", n)
+	}
+}
+
+// timesPolled counts the descriptors of the file at path that are in an epoll
+// set of this process.
+func timesPolled(t *testing.T, path string) int {
+	t.Helper()
+	want, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skipf("no /proc: %v", err)
+	}
+	n := 0
+	for _, fd := range fds {
+		if to, _ := os.Readlink("/proc/self/fd/" + fd.Name()); to != "anon_inode:[eventpoll]" {
+			continue
+		}
+		info, err := os.ReadFile("/proc/self/fdinfo/" + fd.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(info), "\n") {
+			f := strings.Fields(line) // "tfd: <watched descriptor> events: ..."
+			if len(f) < 2 || f[0] != "tfd:" {
+				continue
+			}
+			if got, err := os.Stat("/proc/self/fd/" + f[1]); err == nil && os.SameFile(got, want) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 func TestPersistentPortWaitsOutHostDisconnects(t *testing.T) {
 	// A pipe whose write end closes and reopens stands in for a virtio-serial
 	// port: reads return end of file while the host is away.
