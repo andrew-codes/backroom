@@ -8,13 +8,16 @@ Status: accepted (a Windows guest was 7 to 10 seconds behind after `pause --save
 - `clockStepTimeout` is 1 minute, not 20 seconds. On a host with a load of 27, PowerShell printed nothing for 20 seconds and the clock stayed 43 seconds behind.
 - Plain `pause`: the guest's clock stands still, so it is behind by the whole pause. The qemu `Resume` now runs the step for a Windows guest that was `paused` (`stepPausedGuestClock`). `resume` then takes as long as PowerShell needs, where it was instant.
 - A command that ran through a plain pause still holds COM1, and the agent serves one client at a time. `Resume` waits `pausedAgentWait` (5 s) for the agent, then warns and leaves the clock. A restore has no such client: its host process is new.
-- Measured on a Windows 11 amd64 guest on qemu with KVM, on a busy host. Each range holds the real value; its width is how long the read took:
+- Measured on a Windows 11 amd64 guest on qemu with KVM, on a busy host (load 17 to 29). The guest answered 20 lines in a row with its time, so each number is right to about 0.1 s:
 
   | Seconds behind after `resume` | Before | After |
   | --- | --- | --- |
-  | `pause --save`, 20 s away | 4.4 to 10.1, 3.3 to 8.3 | -4.5 to 1.9, -2.9 to 1.2, -4.4 to 1.7 |
-  | `pause`, 20 s | 16.2 to 22.1 | -3.8 to 1.9 |
-  | `pause`, 60 s more | 74.0 to 82.8 | |
+  | `pause --save`, 8 to 20 s away | 10.2 | 0.2, 0.2, 0.2, 0.2 |
+  | `pause`, 20 s | 20.2 | 0.2, 0.3 |
+  | `pause`, 60 s | not run | 0.3 |
+  | `pause` with a command that runs through it, 10 s | not run | 10.3, with the warning |
+
+  `resume` after a plain pause took 7, 11 and 23 s, and 0.01 s before. `scripts/verify-save-state.sh -g windows` failed its clock check before (off by 8 and 13 s). It passed every check with this change, at its default 5 seconds.
 
 - Rejected:
   - Adding the expected delay to the time. The start of PowerShell varied between 3 and over 20 seconds.
