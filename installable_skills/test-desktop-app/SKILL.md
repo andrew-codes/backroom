@@ -139,6 +139,7 @@ For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one comma
 | `image ... not_found` | `backroom image import` the bundle, or fix `image:` in the definition |
 | `the guest agent did not answer in time` | the image does not run `backroom-agent`, or its kernel lacks virtio vsock. On a Linux guest the error ends with the guest console. `vz` always waits 5 minutes and ignores `BACKROOM_BOOT_TIMEOUT`; on the other drivers, raise the wait with `BACKROOM_BOOT_TIMEOUT=5m` |
 | `exec` or `cp` fails with `guest agent did not answer in 1m0s, so the request was not sent` | the guest is restarting or its agent stopped. The request did not reach the guest, so run the command again once the guest is back. If it keeps failing on a running Hyper-V guest, restart the VM (`Stop-VM backroom-<name> -Force`, then `Start-VM backroom-<name>`): its COM1 stopped sending to the host |
+| `exec` or `cp` fails with `lost the guest agent's answer` | the guest or its agent restarted or stopped while the command ran. The command can have run, so look in the guest before you run it again |
 | `exec`, `input` or `cp` fails with code `paused` | the VM was paused: `backroom resume <name>` |
 | `exec`, `input` or `cp` fails with code `saved` | the VM was saved to disk with `pause --save`: `backroom resume <name>` |
 | `resume` or `up` fails with code `saved_stale` | the VM changed since it was saved; `backroom up --fresh <name>` discards the saved memory and boots from the disk |

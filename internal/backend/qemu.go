@@ -493,7 +493,10 @@ func usesCOM(m *image.Manifest) bool {
 // agentClient dials the VM's agent socket. A guest on COM1 loses host to guest
 // lines over about 4 KB (decision 0047), so it gets small chunks.
 func (b *qemuBackend) agentClient(dir string, onCOM bool) agent.Client {
-	c := agent.Client{Socket: filepath.Join(dir, agentSocketFile)}
+	c := agent.Client{
+		Socket: filepath.Join(dir, agentSocketFile),
+		Paused: pausedCheck(b.Status, filepath.Base(dir)), // a VM's folder has its ID as name
+	}
 	if onCOM {
 		c.Chunk = agent.COMChunk
 	}

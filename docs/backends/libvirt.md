@@ -141,7 +141,6 @@ BACKROOM_E2E_REMOTE=libvirt go test -run TestLiveHost -v ./internal/remote/
 
 ## Known limits
 
-- The first `exec` after a guest boots hung with no timeout in a run made before decision 0054, which makes a request the agent never reads fail after one minute, unsent. The libvirt run has not been repeated since, so an answer that never comes after the agent reads the request is unchecked here.
 - `cp` into a guest is slow: about 10 KB/s into an amd64 Linux guest under KVM.
 - A Windows guest's name can be at most 18 characters.
 - `cp` into a Windows guest over COM1 loses data above about 3 KB.
