@@ -23,9 +23,14 @@ apt-get install -y -qq --no-install-recommends ca-certificates debootstrap e2fsp
 
 rootfs=/rootfs
 # The package set: a kernel and initramfs, systemd, DHCP and DNS, and the tools
-# the guides use. Recommends are not installed. No display stack: the remote
-# drivers have no use for one and Proxmox has no screenshot API.
-pkgs="linux-image-amd64,initramfs-tools,systemd-sysv,systemd-resolved,udev,dbus,kmod,iproute2,iputils-ping,ca-certificates,procps,util-linux,e2fsprogs,gdisk,mount,tar,gzip,less,nano,curl,sudo,login,passwd"
+# the guides use. hyperv-daemons reports the guest's address to Hyper-V, which
+# ports and share mounts need; a udev rule starts its units only when a Hyper-V
+# VMBus device appears, so they stay off on other hypervisors. cifs-utils adds
+# mount.cifs and the other SMB client tools, and depends on python3; the agent
+# mounts a share through the kernel's CIFS driver and does not need it.
+# Recommends are not installed. No display stack: remote guests use the kernel
+# console rather than a graphical desktop.
+pkgs="linux-image-amd64,initramfs-tools,systemd-sysv,systemd-resolved,udev,dbus,kmod,iproute2,iputils-ping,ca-certificates,procps,util-linux,e2fsprogs,gdisk,mount,tar,gzip,less,nano,curl,sudo,login,passwd,hyperv-daemons,cifs-utils"
 echo "debootstrap $suite from $mirror" >&2
 debootstrap --variant=minbase --arch=amd64 --include="$pkgs" "$suite" "$rootfs" "$mirror" >/dev/null
 
