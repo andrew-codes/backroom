@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -231,4 +232,20 @@ func TestRedialNeverRepeatsARequest(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Intent: Ctrl-C ends a command that waits for the port at once, not when its
+// next dial comes, and sends nothing.
+func TestRedialEndsAtOnceWhenTheWaitIsInterrupted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &cutLine{away: math.MaxInt}
+		ctx, cancel := context.WithCancel(t.Context())
+		const after = 2 * time.Second // inside a pause between two dials
+		time.AfterFunc(after, cancel)
+		start := time.Now()
+		_, err := Client{Dial: g.dial, Redial: true}.Exec(ctx, []string{"build"}, nil, "", "")
+		if took := time.Since(start); !errors.Is(err, context.Canceled) || took != after || g.requests != 0 {
+			t.Errorf("err %v after %s with %d requests sent, want context.Canceled after %s with none", err, took, g.requests, after)
+		}
+	})
 }
