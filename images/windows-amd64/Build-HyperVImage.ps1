@@ -16,8 +16,9 @@ What it does, in order:
   4. Stages the agent and the scripts, and writes an answer file that skips
      first-run setup and runs Finish-Image.ps1 from SetupComplete.cmd when first-boot setup ends.
   5. Boots the disk once in a temporary Hyper-V VM with no network. Inside it
-     Disable-AutomaticUpdates.ps1 and Install-Agent.ps1 -Channel com1 run, the
-     build account is locked and the VM shuts down.
+     Disable-AutomaticUpdates.ps1, Disable-DisplayTimeout.ps1 and
+     Install-Agent.ps1 -Channel com1 run, the build account is locked and the
+     VM shuts down.
   6. Mounts the disk read-only to confirm that finished, compacts it and writes
      manifest.json and the tar.gz.
 
@@ -235,7 +236,7 @@ function Get-BuildProblem {
         catch { $problems.Add("-AgentPath cannot be resolved or checked: $AgentPath ($_)" ) }
     }
 
-    foreach ($name in 'Install-Agent.ps1', 'Disable-AutomaticUpdates.ps1') {
+    foreach ($name in 'Install-Agent.ps1', 'Disable-AutomaticUpdates.ps1', 'Disable-DisplayTimeout.ps1') {
         if (-not (Test-Path -LiteralPath (Join-Path $ArmScripts $name))) { $problems.Add("missing $name in $ArmScripts") }
     }
     if (-not (Test-Path -LiteralPath (Join-Path $ScriptRoot 'scripts\Finish-Image.ps1'))) { $problems.Add("missing scripts\Finish-Image.ps1 in $ScriptRoot") }
@@ -522,6 +523,7 @@ function Invoke-BuildImage {
         Copy-Item -LiteralPath $AgentPath -Destination (Join-Path $stage 'backroom-agent-amd64.exe')
         Copy-Item -LiteralPath (Join-Path $script:ArmScripts 'Install-Agent.ps1') -Destination $stage
         Copy-Item -LiteralPath (Join-Path $script:ArmScripts 'Disable-AutomaticUpdates.ps1') -Destination $stage
+        Copy-Item -LiteralPath (Join-Path $script:ArmScripts 'Disable-DisplayTimeout.ps1') -Destination $stage
         $finish = Join-Path $letters.Windows 'backroom-finish'
         $null = New-Item -ItemType Directory -Force -Path $finish
         Copy-Item -LiteralPath (Join-Path $script:ScriptRoot 'scripts\Finish-Image.ps1') -Destination $finish

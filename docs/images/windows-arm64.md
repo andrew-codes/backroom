@@ -17,6 +17,7 @@ backroom boots a ready-to-boot disk, in `qcow2` (or a VHDX that you convert). It
 - The virtio-win drivers `viostor`, `NetKVM` and `vioserial` (the disk, network and the guest channel).
 - The backroom guest agent (`backroom-agent.exe`, built for `windows/arm64`), started at every boot as SYSTEM.
 - Automatic updates turned off, so the guest never restarts for an update while backroom drives it: a restart cuts off a running `exec` or `cp`. `images/windows-arm64/scripts/Disable-AutomaticUpdates.ps1` does it, see [Windows Update](windows-amd64.md#windows-update).
+- The display timeout set to 0, so a screenshot of an idle guest is not black. `images/windows-arm64/scripts/Disable-DisplayTimeout.ps1` does it, see [Idle display](windows-amd64.md#idle-display).
 
 You can build such a disk from your own ISO with the scripted flow below, or bring your own.
 
@@ -57,7 +58,7 @@ export PKR_VAR_build_password="$(openssl rand -base64 24)"
 sh images/windows-arm64/build.sh              # checks the tools, then packer init and build
 ```
 
-Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an answer file rendered in memory (never written to the repository), installs the virtio drivers and the agent, turns off automatic updates, and shuts down. The shutdown closes the build-only WinRM access and randomizes and disables the build account first, and only then powers the VM off. The result is `images/windows-arm64/packer/output/windows-arm64/windows-arm64.qcow2`.
+Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an answer file rendered in memory (never written to the repository), installs the virtio drivers and the agent, turns off automatic updates and the display timeout, and shuts down. The shutdown closes the build-only WinRM access and randomizes and disables the build account first, and only then powers the VM off. The result is `images/windows-arm64/packer/output/windows-arm64/windows-arm64.qcow2`.
 
 The image is not sysprepped. backroom VMs are ephemeral copy-on-write copies that are never joined to a domain, so skipping generalize keeps boot fast and avoids first-boot setup screens. Every VM from one image therefore shares the same machine SID and computer name.
 

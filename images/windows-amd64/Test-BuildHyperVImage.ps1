@@ -522,6 +522,7 @@ else {
                         FinishBesideInstaller = Test-Path -LiteralPath (Join-Path $root 'backroom-setup\Finish-Image.ps1')
                         Installer = Test-Path -LiteralPath (Join-Path $root 'backroom-setup\Install-Agent.ps1')
                         Updates = Test-Path -LiteralPath (Join-Path $root 'backroom-setup\Disable-AutomaticUpdates.ps1')
+                        Display = Test-Path -LiteralPath (Join-Path $root 'backroom-setup\Disable-DisplayTimeout.ps1')
                         SetupComplete = Get-Content -LiteralPath (Join-Path $root 'Windows\Setup\Scripts\SetupComplete.cmd') -Raw
                     }
                 }
@@ -540,7 +541,7 @@ else {
             Assert-True ($message -notlike '*cleanup is incomplete*') "cleanup should have completed: $message"
             Assert-True ((Get-HostState) -eq $before) 'a disk, VM or mount was left behind'
             Assert-True ($script:layout.FinishInOwnFolder -and -not $script:layout.FinishBesideInstaller) 'the finisher must be staged apart from the scripts Install-Agent.ps1 copies into the guest'
-            Assert-True ($script:layout.Installer -and $script:layout.Updates) 'the shared installer and update script are staged'
+            Assert-True ($script:layout.Installer -and $script:layout.Updates -and $script:layout.Display) 'the shared installer, update and display scripts are staged'
             Assert-True ($script:layout.SetupComplete -like '*C:\backroom-finish\Finish-Image.ps1*') 'SetupComplete.cmd starts the finisher'
             Assert-True (-not (Get-ChildItem -LiteralPath $out -Directory -Filter 'build-*')) 'the work folder should be removed after a failure'
         }
