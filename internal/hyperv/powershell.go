@@ -266,6 +266,31 @@ func (p PowerShell) StartVM(ctx context.Context, name string) error {
 	return err
 }
 
+// StartVMWithReplacementDisk restores the per-VM disk access that New-VM
+// grants on the original file. Replacing the file keeps its path, not its ACL.
+func (p PowerShell) StartVMWithReplacementDisk(ctx context.Context, name, path string) error {
+	script := fmt.Sprintf(`$vm = Get-VM -Name %s
+$disk = %s
+if ($vm.State -eq 'Off') {
+  $sid = [Security.Principal.NTAccount]::new('NT VIRTUAL MACHINE', $vm.Id.ToString()).Translate([Security.Principal.SecurityIdentifier])
+  $rights = [Security.AccessControl.FileSystemRights]'Read, Write, Synchronize'
+  $acl = Get-Acl -LiteralPath $disk
+  $granted = 0
+  foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+    if ($rule.IdentityReference.Value -eq $sid.Value -and $rule.AccessControlType -eq 'Allow') {
+      $granted = $granted -bor $rule.FileSystemRights
+    }
+  }
+  if (($granted -band $rights) -ne $rights) {
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, $rights, 'Allow'))
+    Set-Acl -LiteralPath $disk -AclObject $acl
+  }
+}
+Start-VM -VM $vm`, quote(HostName(name)), quote(path))
+	_, err := p.Runner.Run(ctx, script)
+	return err
+}
+
 const turnOff = `$v = Get-VM -Name %s -ErrorAction SilentlyContinue
 if ($v -and $v.State -ne 'Off') { Stop-VM -Name %s -TurnOff -Force }
 `

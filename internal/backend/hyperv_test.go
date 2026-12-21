@@ -84,6 +84,10 @@ func (f *fakeHyperV) CreateVM(_ context.Context, s hyperv.VMSpec) error {
 	return nil
 }
 
+func (f *fakeHyperV) StartVMWithReplacementDisk(ctx context.Context, name, _ string) error {
+	return f.StartVM(ctx, name)
+}
+
 func (f *fakeHyperV) StartVM(_ context.Context, name string) error {
 	if err := f.do("start", name); err != nil {
 		return err

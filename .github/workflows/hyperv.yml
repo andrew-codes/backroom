@@ -92,6 +92,7 @@ jobs:
           Get-Service vmms | Format-List Name, Status
           Get-VMHost | Format-List Name, LogicalProcessorCount, MemoryCapacity
           Get-ChildItem hyperv-image -ErrorAction SilentlyContinue | Format-Table Name, Length
-      - name: Boot a guest and drive it through the CLI
-        # This lifecycle check does not exercise ports or shared folders.
-        run: go test -count=1 -tags hyperv_integration -run '^TestE2EHyperVGuestLifecycle$' -v ./internal/cli
+      - name: Boot guests and drive them through the CLI
+        # Match the driver's Windows PowerShell edition for security module discovery.
+        shell: powershell
+        run: go test -count=1 -timeout 20m -tags hyperv_integration -run '^TestE2EHyperV(GuestLifecycle|ReplacementDiskBoot)$' -v ./internal/cli

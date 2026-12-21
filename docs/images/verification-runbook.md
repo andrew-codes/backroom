@@ -139,7 +139,9 @@ cd C:\backroom-verify
 .\verify-hyperv.ps1 -Backroom .\backroom-windows-amd64.exe -Image .\windows-amd64-hyperv-image.tar.gz -Guest windows -Memory 4GiB -Disk 64GiB -Trace -LogDir C:\backroom-verify\logs-windows
 ```
 
-Add `-Snapshots` to also run `snapshot create`, `branch`, `restore` and `up` of the branch (a recorded run on a Windows 11 VM with nested Hyper-V on 2026-12-16 passed every step, before the script copied files; the script does not read the data back after a restore). Known limit: `up after restore` fails with `Access is denied` on the disk. `-Trace` sets `BACKROOM_DEBUG_AGENT=1` and keeps each call's stderr, which is what a hung `exec` needs (see [Trace a hung `exec`](../backends/index.md#trace-a-hung-exec)). If you have Go on the host, run the repository's own end-to-end test against the same bundles. In PowerShell, set `$env:BACKROOM_E2E_HYPERV_IMAGE='<bundle>'` and `$env:BACKROOM_E2E_HYPERV_GUEST='linux'` (or `'windows'`), then run `go test -count=1 -tags hyperv_integration -run '^TestE2EHyperVGuestLifecycle$' -v ./internal/cli`.
+Add `-Snapshots` to run `snapshot create`, `branch`, `up` of the branch, `restore` and `up` of the restored VM. The script does not read guest data back after a restore. `-Trace` sets `BACKROOM_DEBUG_AGENT=1` and keeps each call's stderr, which is what a hung `exec` needs (see [Trace a hung `exec`](../backends/index.md#trace-a-hung-exec)).
+
+The repository's end-to-end tests also check that the original VM boots after each disk replacement in a profile-style state folder. In PowerShell, set `$env:BACKROOM_E2E_HYPERV_IMAGE='<bundle>'` and `$env:BACKROOM_E2E_HYPERV_GUEST='linux'` (or `'windows'`). Then run `go test -count=1 -timeout 20m -tags hyperv_integration -run '^TestE2EHyperV(GuestLifecycle|ReplacementDiskBoot)$' -v ./internal/cli`.
 
 Pass: the script prints `all checks passed` and exits 0 for each bundle.
 
