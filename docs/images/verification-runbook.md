@@ -284,11 +284,9 @@ sh images/linux-amd64-disk/verify-remote.sh libvirt bin/linux-amd64-disk-image.t
 scripts/verify-remote-guest.sh -k libvirt -i win11-amd64:1 -g windows -b bin/backroom
 ```
 
-The Windows script names its guest with 22 characters, and swtpm's certificate field caps a libvirt guest name at 18. Until that is fixed, run the script from a copy whose guest name is 18 characters or fewer. `up` fails with the name too long otherwise.
-
 Pass: `verify-remote.sh` prints `all checks passed` for the kernel image and for the disk image.
 
-With a short guest name, `scripts/verify-remote-guest.sh` passes every step on a libvirt host: `up`, `exec`, `cp` of 200,000 bytes in and back, snapshot, branch, restore and `down`. It has no screenshot or input check, and it does not check that a restore brings back the guest's state. Run those by hand. Keep this definition in its own folder as `win-check.yaml`:
+`scripts/verify-remote-guest.sh` passes every step on a libvirt host: `up`, `exec`, `cp` of 200,000 bytes in and back, snapshot, branch, restore and `down`. It has no screenshot or input check, and it does not check that a restore brings back the guest's state. Run those by hand. Keep this definition in its own folder as `win-check.yaml`:
 
 ```yaml
 version: 1
@@ -353,11 +351,10 @@ Each time is one run on this host, except the Linux disk build, whose first try 
 | `verify-remote.sh` kernel image, libvirt | Pass | 14 s |
 | `verify-remote.sh` disk image, libvirt | Pass, 3 of 3 | 65 to 79 s |
 | Windows guest boot to a first answer, libvirt | Pass, 110 to 145 s over 6 boots | 110 to 145 s |
-| `verify-remote-guest.sh` Windows guest with a short name, libvirt | Pass | about 11 min |
+| `verify-remote-guest.sh` Windows guest, libvirt | Pass | about 10 min |
 
 ### Known failures on this host
 
 These failed in the verified run, so a pass needs them fixed or a different route. Each is an open defect, not part of this check:
 
 - `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out on both drivers.
-- A Windows guest name over 18 characters cannot start on libvirt (see above).

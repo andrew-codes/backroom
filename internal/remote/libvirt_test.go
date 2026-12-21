@@ -58,6 +58,15 @@ const fakeDomCaps = `<domainCapabilities><os supported='yes'><loader supported='
 	`<devices><tpm supported='yes'><enum name='model'><value>tpm-crb</value></enum>` +
 	`<enum name='backendModel'><value>emulator</value></enum></tpm></devices></domainCapabilities>`
 
+// What a real libvirt 12.8 and swtpm 0.10 host does at the first start of a
+// domain with a TPM: libvirt passes swtpm_setup the id "<domain>:<uuid>", which
+// becomes a certificate's common name, and OpenSSL refuses one over 64
+// characters.
+const (
+	fakeUUID     = "66b54952-4d54-4ae7-b4af-9f49f66885d7"
+	swtpmNameMax = 64
+)
+
 var (
 	fakeNameRe = regexp.MustCompile(`<name>([^<]*)</name>`)
 	fakeDescRe = regexp.MustCompile(`(?s)<description>(.*?)</description>`)
@@ -138,6 +147,9 @@ func (f *fakeVirsh) Run(_ context.Context, args []string, _ io.Reader) ([]byte, 
 		d, err := dom()
 		if err != nil {
 			return nil, err
+		}
+		if strings.Contains(d.xml, "<tpm ") && len(a[0]+":"+fakeUUID) > swtpmNameMax {
+			return nil, fmt.Errorf("error: Failed to start domain '%s'\nerror: internal error: Could not run '/usr/bin/swtpm_setup'. exitstatus: 1; Check error log '/var/log/swtpm/libvirt/qemu/%s-swtpm.log' for details.", a[0], a[0])
 		}
 		d.state = "running"
 		return nil, nil
