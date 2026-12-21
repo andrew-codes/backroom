@@ -55,7 +55,7 @@ What it does, in order:
 2. Makes a new 64 GiB dynamic VHDX, mounts it, and checks that the disk it got is that file, of that size and still blank, before it partitions it (GPT: the MSR that Windows adds to a new GPT disk, the EFI system partition, Windows).
 3. Applies the edition with `Expand-WindowsImage` and writes the boot files with `bcdboot`, with the UEFI fallback loader so a fresh VM finds it.
 4. Stages the agent and the scripts in the guest and writes an answer file that skips first-run setup. A `SetupComplete.cmd` starts the finishing script as SYSTEM when setup ends, so no account has to log on. Microsoft documents one exception: Windows does not run `SetupComplete.cmd` on a non-Enterprise edition installed with an OEM product key. The build uses no key, but if the finishing script never runs, the build waits for `-FinishTimeoutMinutes` and then fails with a message saying so.
-5. Boots the disk once in a temporary Hyper-V VM with no network. Inside it, [`Disable-AutomaticUpdates.ps1`](#windows-update) runs first, then `Install-Agent.ps1 -Channel com1`, then the built-in administrator (found by its well-known ID, so a non-English ISO works) is locked, the finishing script and answer file are deleted, and the VM shuts down.
+5. Boots the disk once in a temporary Hyper-V VM with no network. Inside it, [`Disable-AutomaticUpdates.ps1`](#windows-update) runs first, then [`Disable-DisplayTimeout.ps1`](#idle-display), then `Install-Agent.ps1 -Channel com1`, then the built-in administrator (found by its well-known ID, so a non-English ISO works) is locked, the finishing script and answer file are deleted, and the VM shuts down.
 6. Mounts the disk read-only to confirm the guest finished, compacts it, and writes `manifest.json` and the `tar.gz` beside its final name, then moves it into place only if no file of that name exists.
 
 It changes no disk except the VHDX it made, refuses any other, detaches the VHDX and the ISO it mounted and removes the temporary VM on every failure (including Ctrl+C), then checks each is gone. An ISO that was already mounted when you started is used as it is and left mounted. When it cannot confirm that, or cannot delete the work folder, it fails and names what is left, and keeps the folder. It writes only inside the `-OutputDirectory` you gave: its work folder is a subfolder that it deletes at the end, and DISM's scratch space and log are kept there too. A failure leaves one log file named after the run in that folder. It never overwrites an existing archive, and it refuses a drive root, a network or removable drive, a folder reached through a link, and a folder under Windows or Program Files as the output folder. The disk number is never trusted alone: each write goes through the disk object it checked, and the check runs again before the next one.
@@ -125,7 +125,7 @@ sh images/windows-amd64/build.sh                 # packer init and build
 
 `build.sh --debug` keeps the VM when the build fails and serves its screen on `vnc://127.0.0.1:5999` (macOS: Finder, Go, Connect to Server); it waits 25 minutes for WinRM unless `PKR_VAR_winrm_timeout` is set. Stop a kept VM with `pkill -f windows-amd64.qcow2`. Set `PACKER_LOG=1` to print the exact QEMU command line.
 
-Like the arm64 image, this one is not sysprepped, and the build account is randomized and disabled before the VM powers off, with WinRM closed again. Automatic updates are off, see [Windows Update](#windows-update). The build fails if the image lacks the agent or its scheduled task, or if automatic updates are still on.
+Like the arm64 image, this one is not sysprepped, and the build account is randomized and disabled before the VM powers off, with WinRM closed again. Automatic updates are off, see [Windows Update](#windows-update), and the display stays on, see [Idle display](#idle-display). The build fails if the image lacks the agent or its scheduled task, if automatic updates are still on, or if the display timeout is not 0.
 
 ## Prepare the disk from a Windows 11 guest you already have
 
@@ -149,6 +149,13 @@ If you cannot run the scripted build, you need a Windows 11 amd64 VM that boots 
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\Disable-AutomaticUpdates.ps1
+   ```
+
+   Then keep the display on, so a screenshot of an idle guest is not black (see [Idle display](#idle-display)):
+
+   ```powershell
+   powercfg /change monitor-timeout-ac 0
+   powercfg /change monitor-timeout-dc 0
    ```
 
 3. The guest needs a COM1 for the agent to open. Give the VM a serial port: in Proxmox `qm set <vmid> --serial0 socket`, in libvirt a `<serial type='pty'>`, in Hyper-V `Set-VMComPort`. backroom adds it itself when it creates a guest from the finished image.
@@ -236,6 +243,14 @@ A guest from the scripted image never downloads, installs or restarts for an upd
 The Windows Update service stays on, so an update you ask for still installs: Check for updates in Settings, or `Add-WindowsCapability`, which downloads from Windows Update. On a guest a month behind, `Add-WindowsCapability` for OpenSSH Server downloaded more than 2 GB and took over ten minutes. An update you install yourself can still restart the guest. Microsoft Defender keeps its signatures current, and those updates never restart the guest.
 
 To keep guests current, build the image again from a newer ISO. To let one guest update on its own, remove the first policy in a `provision` step: `Remove-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU -Name NoAutoUpdate`.
+
+## Idle display
+
+A guest from the scripted image keeps its display on, so a screenshot shows the guest's screen however long nobody has used it. By default, Windows 11 turns the display off after 5 minutes without keyboard or mouse input, and `backroom exec` does not count as input. After that, `backroom screenshot` returns a black picture.
+
+`Disable-DisplayTimeout.ps1` sets the display timeout to 0, which means never, for mains and battery power: `powercfg /change monitor-timeout-ac 0` and `powercfg /change monitor-timeout-dc 0`.
+
+An image built before the scripts set this still has the timeout. Build the image again, or run the two commands in a `provision` step. If a guest's display is already off, send a key to turn it on: `backroom input key <name> escape`.
 
 ## Run it with the qemu driver
 

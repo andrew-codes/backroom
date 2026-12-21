@@ -170,6 +170,14 @@ build {
     ]
   }
 
+  // A guest nobody types into must not turn its display off: a screenshot of it
+  // would be black.
+  provisioner "powershell" {
+    inline = [
+      "& 'C:/Windows/Temp/backroom/Disable-DisplayTimeout.ps1'",
+    ]
+  }
+
   provisioner "powershell" {
     inline = [
       "& 'C:/Windows/Temp/backroom/Install-Agent.ps1' -AgentPath 'C:/Windows/Temp/backroom-agent.exe' -Channel com1",

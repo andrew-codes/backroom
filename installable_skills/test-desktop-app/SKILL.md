@@ -84,7 +84,7 @@ Use `--output toon` everywhere you parse results. Take the VM name from `name:` 
    backroom --output toon screenshot <name> --file shot.png
    ```
 
-   Result: `{"file": "shot.png", "bytes": N}`. Look at the PNG with your image reader. A black frame means the guest has not drawn yet (or has no virtio GPU driver); wait and retry.
+   Result: `{"file": "shot.png", "bytes": N}`. Look at the PNG with your image reader. A black frame means the guest has not drawn yet (or has no virtio GPU driver); wait and retry. If it stays black on a Windows guest, its display turned off while idle: press a key (`backroom input key <name> escape`), then retry.
 
 5. Drive it. Coordinates are guest pixels from the top-left, so read them off the screenshot:
 
@@ -143,6 +143,6 @@ For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one comma
 | `exec`, `input` or `cp` fails with code `paused` | the VM was paused: `backroom resume <name>` |
 | `exec`, `input` or `cp` fails with code `saved` | the VM was saved to disk with `pause --save`: `backroom resume <name>` |
 | `resume` or `up` fails with code `saved_stale` | the VM changed since it was saved; `backroom up --fresh <name>` discards the saved memory and boots from the disk |
-| screenshot is black | guest has not drawn yet, or has no virtio GPU driver; wait and retry |
+| screenshot is black | guest has not drawn yet, or has no virtio GPU driver; wait and retry. A Windows guest from an older image turns its display off after 5 idle minutes: press a key (`backroom input key <name> escape`), or run `powercfg /change monitor-timeout-ac 0` in the guest to keep it on |
 | `input` does nothing | guest kernel needs USB HID (`xhci_pci`, `usbhid`). A `qemu` VM created before input existed needs `down` then `up` |
 | `backroom-vzhost not found` on a Mac | run `make build` from the backroom repo and keep `backroom-vzhost` next to `backroom` |

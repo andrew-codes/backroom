@@ -18,6 +18,10 @@ foreach ($policy in @(
     $value = (Get-ItemProperty -Path $key -Name $name -ErrorAction SilentlyContinue).$name
     if ($value -ne $want) { $failures += "automatic updates are on: $name under $key is not $want" }
 }
+# powercfg prints the plugged-in and the battery timeout last, in hex. Its text
+# is localized, so only the numbers are read.
+$timeouts = @([regex]::Matches((powercfg.exe /query SCHEME_CURRENT SUB_VIDEO VIDEOIDLE | Out-String), '0x[0-9a-fA-F]{8}').Value | Select-Object -Last 2)
+if (($timeouts -join ' ') -ne '0x00000000 0x00000000') { $failures += "the display turns off when idle: its timeouts are $timeouts, not 0" }
 foreach ($name in 'viostor', 'netkvm') {
     if (-not (Get-Service -Name $name -ErrorAction SilentlyContinue)) { $failures += "driver service $name is missing" }
 }
