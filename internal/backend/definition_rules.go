@@ -101,7 +101,7 @@ func driverRules(driver string, g Guest, c config.Config) definitionErrs {
 	case config.BackendProxmox, config.BackendLibvirt:
 		return definitionErrs{
 			resources: checkLibvirtDisk(driver, g, c.Resources),
-			display: checkDisplay("the "+driver+" driver", c.Display, guestPicksSize, 1),
+			display:   checkDisplay("the "+driver+" driver", c.Display, guestPicksSize, 1),
 			mounts: firstErr(copyMountsOnly(c.Mounts, func(i int) error {
 				return fmt.Errorf("%w: mounts[%d]: a share mount cannot cross the network to a %s host; use mode: copy", ErrNotSupported, i, driver)
 			}), checkMounts(g.OS, c.Mounts, "")),
