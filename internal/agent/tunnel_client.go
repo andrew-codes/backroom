@@ -130,7 +130,7 @@ func (t *Tunnel) readLoop(opened chan<- error) {
 		resp, err := t.ch.read()
 		if err != nil {
 			if t.ch.silent.Load() {
-				end(t.ch.failure(context.Background(), err))
+				end(silenceError())
 				return
 			}
 			end(errors.New("guest agent connection closed"))

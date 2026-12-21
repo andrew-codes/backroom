@@ -146,9 +146,15 @@ func (ch *channel) deliver(f func() error) error {
 // failure words the error of a read or write on the channel.
 func (ch *channel) failure(ctx context.Context, err error) error {
 	if ctx.Err() == nil && ch.silent.Load() {
-		return fmt.Errorf("%w: nothing came back in %s, so the guest or its agent may have stopped; the guest may still be running the request", ErrAnswerLost, watchSilent*watchPing)
+		return silenceError()
 	}
 	return ctxOr(ctx, err)
+}
+
+// silenceError is the error of a channel that the watch closed because nothing
+// came back (see watchFor).
+func silenceError() error {
+	return fmt.Errorf("%w: nothing came back in %s, so the guest or its agent may have stopped; the guest may still be running the request", ErrAnswerLost, watchSilent*watchPing)
 }
 
 // watch makes sure that waiting for the answer to request id ends, however long
