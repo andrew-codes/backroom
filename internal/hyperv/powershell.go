@@ -357,15 +357,33 @@ func (p PowerShell) RemoveVM(ctx context.Context, name string) error {
 }
 
 // VMStates returns the Hyper-V state ("Running", "Off", ...) of every backroom
-// VM, keyed by backroom name, in one PowerShell run.
+// VM, keyed by backroom name, in one PowerShell run. A VM removed while it runs
+// is left out, as if the query had run after the removal.
 func (p PowerShell) VMStates(ctx context.Context) (map[string]string, error) {
-	out, err := p.Runner.Run(ctx, fmt.Sprintf(`$r = @(Get-VM | Where-Object { $_.Name -like %s } | ForEach-Object { [pscustomobject]@{ name = $_.Name; state = [string]$_.State } })
-ConvertTo-Json -InputObject $r -Compress`, quote(Prefix+"*")))
+	out, err := p.Runner.Run(ctx, fmt.Sprintf(vmStatesScript, quote(Prefix+"*")))
 	if err != nil {
 		return nil, err
 	}
 	return parseStates(out)
 }
+
+// vmStatesScript lists the backroom VMs with their states. Get-VM takes the
+// names of every VM in one call and then reads each matching VM on its own, so
+// a VM another process removes in between comes back as a non-terminating
+// error with the ObjectNotFound id. wrap's Stop preference made that error fail
+// the whole query, so a command on one VM failed while another VM was being
+// removed. Only that error is dropped: any other, such as a permission error,
+// still fails the query, so no VM is reported missing because Hyper-V could not
+// be asked. Reading State cannot fail the same way: PowerShell swallows a
+// property getter's exception, so a VM removed after Get-VM read it comes back
+// with its last known state or "", never an error. -Name keeps Get-VM from
+// reading VMs that are not backroom's at all.
+const vmStatesScript = `$listErrors = @()
+$r = @(Get-VM -Name %s -ErrorAction SilentlyContinue -ErrorVariable listErrors | ForEach-Object { [pscustomobject]@{ name = $_.Name; state = [string]$_.State } })
+foreach ($e in $listErrors) {
+  if ($e.CategoryInfo.Category -ne 'ObjectNotFound' -or $e.FullyQualifiedErrorId -notlike 'ObjectNotFound,*') { throw $e }
+}
+ConvertTo-Json -InputObject $r -Compress`
 
 func parseStates(out []byte) (map[string]string, error) {
 	out = bytes.TrimSpace(out)
