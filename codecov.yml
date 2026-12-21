@@ -1,5 +1,12 @@
 codecov:
   require_ci_to_pass: true
+  notify:
+    # The four uploads in .github/workflows/ci.yml: three test jobs and e2e.
+    # Without this, Codecov scores each upload as it arrives, and one job alone
+    # misses the target. wait_for_ci cannot do this: it reads commit statuses,
+    # and GitHub Actions reports check runs. If an upload is missing, Codecov
+    # posts no checks and no comment.
+    after_n_builds: 4
 
 coverage:
   precision: 1
