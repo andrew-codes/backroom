@@ -175,6 +175,71 @@ func TestRemoteCopyIntoWindowsGuestSurvivesCOM1(t *testing.T) {
 	}
 }
 
+// Intent: a copy into a remote Windows guest leaves there exactly the bytes that
+// were sent, whatever the file's size, name and content, or refuses the path
+// before it sends anything. Sizes gather around the ends of the pieces a copy
+// is cut into, and names around the longest path COM1 can carry with a piece.
+func TestRemoteCopyIntoWindowsGuestKeepsEveryByte(t *testing.T) {
+	const cases = 300
+	b, _ := newCOMGuest(t, remote.KindLibvirt, true)
+	spec := rSpec(t, "win")
+	spec.ImagePath = qcowImage(t, winManifest)
+	if _, err := b.Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(context.Background(), "win"); err != nil {
+		t.Fatal(err)
+	}
+	src := rand.NewChaCha8([32]byte{11})
+	r := rand.New(src)
+	host, guest := t.TempDir(), t.TempDir()
+	refused := 0
+	for i := range cases {
+		size := r.IntN(20_000)
+		if i%2 == 0 {
+			size = max(0, 512*r.IntN(24)+r.IntN(5)-2)
+		}
+		data := make([]byte, size)
+		if i%3 == 0 {
+			_, _ = src.Read(data) // and else zeros, which a sparse tar could drop
+		}
+		dir := guest
+		// JSON spends 1, 2 and 6 bytes on these, so equal paths differ on the wire.
+		letter := []string{"a", "é", "&"}[r.IntN(3)]
+		for range r.IntN(5) {
+			dir = filepath.Join(dir, strings.Repeat(letter, 1+r.IntN(80)))
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		in := filepath.Join(host, "in "+strings.Repeat("n", r.IntN(200)))
+		if err := os.WriteFile(in, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(dir, "out.bin")
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		err := b.Copy(ctx, "win", CopyRequest{HostPath: in, GuestPath: out, ToGuest: true})
+		cancel()
+		if err != nil {
+			if _, serr := os.Stat(out); !strings.Contains(err.Error(), "3800") || !os.IsNotExist(serr) {
+				t.Fatalf("case %d: %d bytes to a path of %d: %v", i, size, len(out), err)
+			}
+			refused++
+			continue
+		}
+		got, err := os.ReadFile(out)
+		if err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("case %d: %d bytes to a path of %d arrived as %d bytes (%v)", i, size, len(out), len(got), err)
+		}
+		if err := os.Remove(out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refused == 0 || refused > cases/2 {
+		t.Errorf("%d of %d paths were refused; the cases no longer reach both sides of the limit", refused, cases)
+	}
+}
+
 // Intent: a copy mount of a Windows guest on COM1 arrives intact at the first
 // start, as `backroom cp` does.
 func TestRemoteCopyMountIntoWindowsGuestSurvivesCOM1(t *testing.T) {
