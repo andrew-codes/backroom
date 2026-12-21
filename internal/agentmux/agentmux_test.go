@@ -375,6 +375,31 @@ func TestBrokerCloseEndsEverything(t *testing.T) {
 	}
 }
 
+// Intent: a `backroom cp` stopped with Ctrl-C while its console is still opening
+// ends then, and not when the dial gives up two minutes later.
+func TestBrokerCloseEndsADialInProgress(t *testing.T) {
+	dialing := make(chan struct{})
+	b := New(func(ctx context.Context) (io.ReadWriteCloser, error) {
+		close(dialing)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}, -1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = (agent.Client{Dial: b.Dial}).Ping(ctx) }()
+	<-dialing
+	closed := make(chan struct{})
+	go func() {
+		b.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Error("Close waited for the dial")
+	}
+}
+
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)

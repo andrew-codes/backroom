@@ -1,0 +1,239 @@
+package backend
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"math/rand/v2"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/andrew-codes/backroom/internal/agent"
+	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/remote"
+)
+
+// serialBuffer is the receive buffer Windows' serial.sys gives a COM port. The
+// port has no flow control, so a longer line loses its tail (decision 0047).
+const serialBuffer = 4096
+
+// comGuest is a guest whose real agent sits behind a serial port. With lossy
+// set the port is a Windows COM1: a line over serialBuffer never reaches the
+// agent whole, so it is never answered.
+type comGuest struct {
+	*fakeRemoteHost
+	lossy bool
+
+	mu    sync.Mutex
+	dials int
+	puts  int
+}
+
+func (g *comGuest) DialAgent(context.Context, string) (io.ReadWriteCloser, error) {
+	g.mu.Lock()
+	g.dials++
+	g.mu.Unlock()
+	host, port := net.Pipe()
+	wire, guest := net.Pipe()
+	go func() {
+		_ = agent.Serve(context.Background(), guest)
+		_ = guest.Close()
+	}()
+	go func() {
+		_, _ = io.Copy(port, wire)
+		_ = port.Close()
+	}()
+	go func() {
+		defer func() { _ = wire.Close() }()
+		sc := bufio.NewScanner(port)
+		sc.Buffer(nil, 1<<24)
+		for sc.Scan() {
+			line := sc.Bytes()
+			if g.lossy && len(line)+2 > serialBuffer {
+				continue
+			}
+			var req agent.Request
+			_ = json.Unmarshal(line, &req)
+			if req.Op == agent.OpPut {
+				g.mu.Lock()
+				g.puts++
+				g.mu.Unlock()
+			}
+			// A copy mount creates its parent with PowerShell, which the machine
+			// running this test may lack. The parent is there already.
+			if req.Op == agent.OpExec && req.Command[0] == "powershell.exe" {
+				ok, _ := json.Marshal(agent.Response{ID: req.ID})
+				_, _ = port.Write(append(ok, '\n'))
+				continue
+			}
+			if _, err := wire.Write(append(append([]byte(nil), line...), '\n')); err != nil {
+				return
+			}
+		}
+	}()
+	return host, nil
+}
+
+func (g *comGuest) counts() (dials, puts int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.dials, g.puts
+}
+
+func newCOMGuest(t *testing.T, kind string, lossy bool) (*remoteBackend, *comGuest) {
+	t.Helper()
+	t.Setenv(EnvBootTimeout, "20s")
+	fake := newFakeRemoteHost()
+	fake.kind = kind
+	g := &comGuest{fakeRemoteHost: fake, lossy: lossy}
+	return newRemote(t.TempDir(), g, "ann", time.Hour), g
+}
+
+// blob writes n bytes no compression or repetition can hide a loss in.
+func blob(t *testing.T, path string, n int) []byte {
+	t.Helper()
+	data := make([]byte, n)
+	r := rand.NewChaCha8([32]byte{11})
+	_, _ = r.Read(data)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func wantFile(t *testing.T, path string, want []byte) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("the guest has %d bytes that differ from the %d sent", len(got), len(want))
+	}
+}
+
+// Intent: `backroom cp` into a Windows guest on Proxmox or libvirt delivers a
+// file of any size intact, whichever machine created the guest (decision 0033
+// lets any machine of the same owner copy into it). A copy opens one console: a
+// Proxmox console is a task in the cluster's log, and each `virsh console` is a
+// process.
+func TestRemoteCopyIntoWindowsGuestSurvivesCOM1(t *testing.T) {
+	for _, kind := range []string{remote.KindProxmox, remote.KindLibvirt} {
+		for name, prepare := range map[string]func(*testing.T, *remoteBackend) string{
+			"created here": func(*testing.T, *remoteBackend) string { return "win" },
+			"created on another machine": func(t *testing.T, b *remoteBackend) string {
+				if err := os.RemoveAll(b.dir("win")); err != nil {
+					t.Fatal(err)
+				}
+				return "win"
+			},
+			"branched from a guest of another machine": func(t *testing.T, b *remoteBackend) string {
+				if err := os.RemoveAll(b.dir("win")); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := b.Clone(context.Background(), "win", "win2"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.RemoveAll(b.dir("win2")); err != nil {
+					t.Fatal(err)
+				}
+				return "win2"
+			},
+		} {
+			t.Run(kind+" "+name, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				b, g := newCOMGuest(t, kind, true)
+				spec := rSpec(t, "win")
+				spec.ImagePath = qcowImage(t, winManifest)
+				if _, err := b.Create(ctx, spec); err != nil {
+					t.Fatal(err)
+				}
+				id := prepare(t, b)
+				if err := b.Start(ctx, id); err != nil {
+					t.Fatal(err)
+				}
+				src, dst := filepath.Join(t.TempDir(), "in.bin"), filepath.Join(t.TempDir(), "guest.bin")
+				want := blob(t, src, 200_000)
+				before, _ := g.counts()
+				if err := b.Copy(ctx, id, CopyRequest{HostPath: src, GuestPath: dst, ToGuest: true}); err != nil {
+					t.Fatalf("Copy: %v", err)
+				}
+				wantFile(t, dst, want)
+				if after, _ := g.counts(); after-before != 1 {
+					t.Errorf("one copy opened %d consoles, want 1", after-before)
+				}
+			})
+		}
+	}
+}
+
+// Intent: a copy mount of a Windows guest on COM1 arrives intact at the first
+// start, as `backroom cp` does.
+func TestRemoteCopyMountIntoWindowsGuestSurvivesCOM1(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	b, _ := newCOMGuest(t, remote.KindLibvirt, true)
+	src, dst := t.TempDir(), filepath.Join(t.TempDir(), "work")
+	want := blob(t, filepath.Join(src, "in.bin"), 64_000)
+	spec := rSpec(t, "win")
+	spec.ImagePath = qcowImage(t, winManifest)
+	spec.Config.Mounts = []config.Mount{{Source: src, Target: dst, Mode: config.MountCopy}}
+	if _, err := b.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "win"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	wantFile(t, filepath.Join(dst, "in.bin"), want)
+}
+
+// Intent: an exec whose request a COM1 guest would lose fails at once with the
+// size and the limit, where it used to hang (decision 0047).
+func TestRemoteExecOverTheCOMLimitIsRefused(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	b, _ := newCOMGuest(t, remote.KindProxmox, true)
+	spec := rSpec(t, "win")
+	spec.ImagePath = qcowImage(t, winManifest)
+	if _, err := b.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "win"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := b.Exec(ctx, "win", ExecRequest{Command: []string{"cmd", "/c", strings.Repeat("x", 5000)}})
+	if err == nil || !strings.Contains(err.Error(), "3800") {
+		t.Errorf("err = %v, want it to name the 3800-byte limit", err)
+	}
+}
+
+// Intent: only COM1 has the limit. A Linux guest's serial driver keeps up with
+// long lines, and small chunks would make its copies many times slower.
+func TestRemoteCopyIntoLinuxGuestKeepsLargeChunks(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	b, g := newCOMGuest(t, remote.KindLibvirt, false)
+	if _, err := b.Create(ctx, rSpec(t, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	src, dst := filepath.Join(t.TempDir(), "in.bin"), filepath.Join(t.TempDir(), "guest.bin")
+	want := blob(t, src, 100_000)
+	if err := b.Copy(ctx, "web", CopyRequest{HostPath: src, GuestPath: dst, ToGuest: true}); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, dst, want)
+	if _, puts := g.counts(); puts != 1 {
+		t.Errorf("a 100 KB copy took %d put requests, want 1", puts)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
+	"github.com/andrew-codes/backroom/internal/agentmux"
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/input"
@@ -100,6 +101,19 @@ func (b *remoteBackend) load(id string) (*remoteRecord, error) {
 	return &r, nil
 }
 
+// recordOf is load for a guest the hypervisor just described. A guest without a
+// record here takes its OS from the label its creator put on it.
+func (b *remoteBackend) recordOf(g remote.Guest) (*remoteRecord, error) {
+	rec, err := b.load(g.Name)
+	if err != nil {
+		return nil, err
+	}
+	if rec.GuestOS == "" {
+		rec.GuestOS = g.Labels.GuestOS
+	}
+	return rec, nil
+}
+
 func (b *remoteBackend) save(rec *remoteRecord) error {
 	dir := b.dir(rec.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -166,13 +180,34 @@ func (b *remoteBackend) mapErr(err error, id string) error {
 // While the guest has port forwards, a helper process holds its console (a
 // console carries one connection at a time) and every command goes through it;
 // without one the command opens the console itself.
-func (b *remoteBackend) agentClient(id string) agent.Client {
-	return agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
-		if c, ok := dialChannel(ctx, b.dir(id)); ok {
+//
+// Every remote Windows guest is amd64 and has its agent on COM1, which loses
+// host to guest lines over about 4 KB (decision 0047), so it gets small chunks.
+func (b *remoteBackend) agentClient(rec *remoteRecord) agent.Client {
+	c := agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
+		if c, ok := dialChannel(ctx, b.dir(rec.ID)); ok {
 			return c, nil
 		}
-		return b.host.DialAgent(ctx, id)
+		return b.host.DialAgent(ctx, rec.ID)
 	}}
+	if rec.GuestOS == image.OSWindows {
+		c.Chunk = agent.COMChunk
+	}
+	return c
+}
+
+// putClient is agentClient for files going into the guest, and a function that
+// releases it. The agent client dials once per chunk, and a dial here is a
+// `virsh console` process or a Proxmox console task. With small chunks that is
+// hundreds of dials per MiB, so those copies share one console.
+func (b *remoteBackend) putClient(rec *remoteRecord) (agent.Client, func()) {
+	c := b.agentClient(rec)
+	if c.Chunk == 0 {
+		return c, func() {}
+	}
+	br := agentmux.New(c.Dial, -1)
+	c.Dial = br.Dial
+	return c, br.Close
 }
 
 // kernelBoot is nil when the host can boot a bare kernel and initramfs, and
@@ -274,6 +309,7 @@ func (b *remoteBackend) Create(ctx context.Context, spec CreateSpec) (VM, error)
 		return VM{}, err
 	}
 	labels := remote.NewLabels(b.owner, b.now(), b.ttl)
+	labels.GuestOS = manifest.GuestOS()
 	cs.Labels = labels
 	err = b.host.Create(ctx, cs)
 	if err != nil {
@@ -298,7 +334,7 @@ func (b *remoteBackend) Start(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("start vm: find the guest on the %s host: %w", b.kind, err)
 	}
-	rec, err := b.load(id)
+	rec, err := b.recordOf(g)
 	if err != nil {
 		return err
 	}
@@ -308,7 +344,7 @@ func (b *remoteBackend) Start(ctx context.Context, id string) error {
 	if err := b.host.Start(ctx, id); err != nil {
 		return fmt.Errorf("start vm: %w", b.mapErr(err, id))
 	}
-	if err := b.agentClient(id).WaitReady(ctx, bootTimeoutFor(rec.GuestOS)); err != nil {
+	if err := b.agentClient(rec).WaitReady(ctx, bootTimeoutFor(rec.GuestOS)); err != nil {
 		report := b.diagnose(ctx, id)
 		if os.Getenv(EnvKeepFailed) == "" {
 			_ = b.Stop(context.WithoutCancel(ctx), id)
@@ -401,21 +437,14 @@ func (b *remoteBackend) Reconcile(ctx context.Context, id string) error {
 
 // setup copies the copy mounts and runs the provision steps, each once.
 func (b *remoteBackend) setup(ctx context.Context, rec *remoteRecord) error {
-	client := b.agentClient(rec.ID)
 	guestOS := rec.GuestOS
 	if guestOS == "" {
 		guestOS = image.OSLinux
 	}
 	if !rec.Copied {
-		copied := false
-		for _, mt := range rec.Mounts {
-			if !mt.isCopy() {
-				continue
-			}
-			copied = true
-			if err := copyMount(ctx, client, guestOS, mt); err != nil {
-				return fmt.Errorf("copy %s to %s: %w", mt.Source, mt.Target, err)
-			}
+		copied, err := b.copyMounts(ctx, rec, guestOS)
+		if err != nil {
+			return err
 		}
 		if copied {
 			rec.Copied = true
@@ -427,11 +456,28 @@ func (b *remoteBackend) setup(ctx context.Context, rec *remoteRecord) error {
 	if rec.Provisioned || len(rec.Provision) == 0 {
 		return nil
 	}
-	if err := runProvision(ctx, client, guestOS, rec.Provision); err != nil {
+	if err := runProvision(ctx, b.agentClient(rec), guestOS, rec.Provision); err != nil {
 		return err
 	}
 	rec.Provisioned = true
 	return b.save(rec)
+}
+
+// copyMounts puts every copy mount into the guest and reports whether there was one.
+func (b *remoteBackend) copyMounts(ctx context.Context, rec *remoteRecord, guestOS string) (bool, error) {
+	client, release := b.putClient(rec)
+	defer release()
+	copied := false
+	for _, mt := range rec.Mounts {
+		if !mt.isCopy() {
+			continue
+		}
+		copied = true
+		if err := copyMount(ctx, client, guestOS, mt); err != nil {
+			return false, fmt.Errorf("copy %s to %s: %w", mt.Source, mt.Target, err)
+		}
+	}
+	return copied, nil
 }
 
 // Stop powers the guest off at once, like pulling the plug.
@@ -477,41 +523,47 @@ func (b *remoteBackend) Delete(ctx context.Context, id string) error {
 	return os.RemoveAll(b.dir(id))
 }
 
-func (b *remoteBackend) requireRunning(ctx context.Context, id string) error {
+func (b *remoteBackend) requireRunning(ctx context.Context, id string) (remote.Guest, error) {
 	g, err := b.guest(ctx, id)
 	if err != nil {
-		return err
+		return remote.Guest{}, err
 	}
 	if g.State != remote.StateRunning {
-		return fmt.Errorf("vm %q is not running", id)
+		return remote.Guest{}, fmt.Errorf("vm %q is not running", id)
 	}
-	return nil
+	return g, nil
 }
 
-func (b *remoteBackend) requireStopped(ctx context.Context, id string) error {
+// runningRecord is the record of a guest that runs, for work through its agent.
+func (b *remoteBackend) runningRecord(ctx context.Context, id string) (*remoteRecord, error) {
+	g, err := b.requireRunning(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return b.recordOf(g)
+}
+
+func (b *remoteBackend) requireStopped(ctx context.Context, id string) (remote.Guest, error) {
 	g, err := b.guest(ctx, id)
 	if err != nil {
-		return err
+		return remote.Guest{}, err
 	}
 	if g.State == remote.StateRunning {
-		return fmt.Errorf("%w: %q", ErrRunning, id)
+		return remote.Guest{}, fmt.Errorf("%w: %q", ErrRunning, id)
 	}
-	return nil
+	return g, nil
 }
 
 // Exec runs a command in the guest through the agent and waits for it.
 func (b *remoteBackend) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
-	if err := b.requireRunning(ctx, id); err != nil {
-		return ExecResult{}, err
-	}
-	rec, err := b.load(id)
+	rec, err := b.runningRecord(ctx, id)
 	if err != nil {
 		return ExecResult{}, err
 	}
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return ExecResult{}, err
 	}
-	resp, err := b.agentClient(id).Exec(ctx, req.Command, req.Env, req.Dir, req.User)
+	resp, err := b.agentClient(rec).Exec(ctx, req.Command, req.Env, req.Dir, req.User)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -521,33 +573,33 @@ func (b *remoteBackend) Exec(ctx context.Context, id string, req ExecRequest) (E
 // ExecStream runs a command in the guest through the agent and streams its
 // output, with stdin and a terminal when the request asks for them.
 func (b *remoteBackend) ExecStream(ctx context.Context, id string, req ExecRequest, stdout, stderr io.Writer) (int, error) {
-	if err := b.requireRunning(ctx, id); err != nil {
-		return 0, err
-	}
-	rec, err := b.load(id)
+	rec, err := b.runningRecord(ctx, id)
 	if err != nil {
 		return 0, err
 	}
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return 0, err
 	}
-	return execStreamIO(ctx, b.agentClient(id), req, stdout, stderr)
+	return execStreamIO(ctx, b.agentClient(rec), req, stdout, stderr)
 }
 
 // Copy moves a file or directory between host and guest through the agent.
 func (b *remoteBackend) Copy(ctx context.Context, id string, req CopyRequest) error {
-	if err := b.requireRunning(ctx, id); err != nil {
+	rec, err := b.runningRecord(ctx, id)
+	if err != nil {
 		return err
 	}
 	if req.ToGuest {
-		return b.agentClient(id).Put(ctx, req.HostPath, req.GuestPath)
+		client, release := b.putClient(rec)
+		defer release()
+		return client.Put(ctx, req.HostPath, req.GuestPath)
 	}
-	return b.agentClient(id).Get(ctx, req.GuestPath, req.HostPath)
+	return b.agentClient(rec).Get(ctx, req.GuestPath, req.HostPath)
 }
 
 // Snapshot records the stopped guest's disk state under name on the hypervisor.
 func (b *remoteBackend) Snapshot(ctx context.Context, id, name string) (Snapshot, error) {
-	if err := b.requireStopped(ctx, id); err != nil {
+	if _, err := b.requireStopped(ctx, id); err != nil {
 		return Snapshot{}, err
 	}
 	if err := b.host.Snapshot(ctx, id, name); err != nil {
@@ -584,7 +636,7 @@ func (b *remoteBackend) Snapshots(ctx context.Context, id string) ([]Snapshot, e
 
 // Restore returns the stopped guest's disk to the named snapshot.
 func (b *remoteBackend) Restore(ctx context.Context, id, name string) error {
-	if err := b.requireStopped(ctx, id); err != nil {
+	if _, err := b.requireStopped(ctx, id); err != nil {
 		return err
 	}
 	if err := b.host.Restore(ctx, id, name); err != nil {
@@ -610,13 +662,14 @@ func (b *remoteBackend) Clone(ctx context.Context, id, name string) (VM, error) 
 	if !remoteNamePattern.MatchString(name) {
 		return VM{}, fmt.Errorf("invalid vm name %q", name)
 	}
-	if err := b.requireStopped(ctx, id); err != nil {
+	parent, err := b.requireStopped(ctx, id)
+	if err != nil {
 		return VM{}, err
 	}
 	if err := b.checkNameFree(ctx, name); err != nil {
 		return VM{}, err
 	}
-	rec, err := b.load(id)
+	rec, err := b.recordOf(parent)
 	if err != nil {
 		return VM{}, err
 	}
@@ -624,6 +677,7 @@ func (b *remoteBackend) Clone(ctx context.Context, id, name string) (VM, error) 
 		return VM{}, err
 	}
 	labels := remote.NewLabels(b.owner, b.now(), b.ttl)
+	labels.GuestOS = rec.GuestOS
 	if err := b.host.Clone(ctx, id, name, labels); err != nil {
 		return VM{}, fmt.Errorf("clone: %w", b.mapErr(err, id))
 	}
@@ -678,7 +732,7 @@ func (b *remoteBackend) List(ctx context.Context) ([]Status, error) {
 
 // Screenshot captures the guest display as PNG, where the hypervisor can.
 func (b *remoteBackend) Screenshot(ctx context.Context, id string) ([]byte, error) {
-	if err := b.requireRunning(ctx, id); err != nil {
+	if _, err := b.requireRunning(ctx, id); err != nil {
 		return nil, err
 	}
 	png, err := b.host.Screenshot(ctx, id)
@@ -693,7 +747,7 @@ func (b *remoteBackend) Input(ctx context.Context, id string, ev InputEvent) err
 	if err := validateInput(ev); err != nil {
 		return err
 	}
-	if err := b.requireRunning(ctx, id); err != nil {
+	if _, err := b.requireRunning(ctx, id); err != nil {
 		return err
 	}
 	if ev.Kind == input.KindClick && ev.Button == "" {
