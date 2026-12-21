@@ -3,6 +3,8 @@ package remote
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -28,6 +30,10 @@ const libvirtPrefix = "backroom-"
 
 // libvirtTagsPrefix starts the domain description that carries the labels.
 const libvirtTagsPrefix = "backroom-tags: "
+
+// libvirtNameTag carries the backroom name of a guest whose domain name does
+// not spell it out; see libvirtDomainFor.
+const libvirtNameTag = "bk-name-"
 
 // VirshRunner runs one virsh command. args are everything after the program
 // name, including the leading `-c <uri>`. stdin may be nil.
@@ -130,7 +136,65 @@ func (l *Libvirt) virsh(ctx context.Context, args ...string) ([]byte, error) {
 
 func libvirtDomain(name string) string { return libvirtPrefix + name }
 
-func libvirtGuestVol(name string) string { return libvirtPrefix + name + ".qcow2" }
+// libvirtTPMDomainMax is the longest name a domain with an emulated TPM can
+// start under. libvirt sets the TPM up with the id "<domain>:<uuid>", and
+// swtpm_localca writes that id as the common name of the TPM's certificate,
+// which X.509 limits to 64 characters. A uuid is 36.
+const libvirtTPMDomainMax = 64 - len(":") - 36
+
+// libvirtNameHash is how many hex digits of a name's SHA-256 a shortened
+// domain name ends in.
+const libvirtNameHash = 10
+
+// libvirtDomainFor is the domain name of a guest. A guest with a TPM whose name
+// does not fit gets the start of its name, a dot and a hash of the whole name.
+// The dot keeps it apart from every other guest's domain: backroom names are
+// DNS labels, which have none.
+func libvirtDomainFor(name string, tpm bool) string {
+	dom := libvirtDomain(name)
+	if !tpm || len(dom) <= libvirtTPMDomainMax {
+		return dom
+	}
+	sum := sha256.Sum256([]byte(name))
+	tail := "." + hex.EncodeToString(sum[:])[:libvirtNameHash]
+	return dom[:libvirtTPMDomainMax-len(tail)] + tail
+}
+
+// libvirtDomains lists the domain names a guest called name can have. Only the
+// domain itself says whether it has a TPM, so a lookup tries each.
+func libvirtDomains(name string) []string {
+	doms := []string{libvirtDomain(name)}
+	if short := libvirtDomainFor(name, true); short != doms[0] {
+		doms = append(doms, short)
+	}
+	return doms
+}
+
+// libvirtTags renders the labels of the guest called name for the description
+// of its domain dom.
+func libvirtTags(name, dom string, labels Labels) string {
+	tags := labels.Tags()
+	if dom != libvirtDomain(name) {
+		tags = append(tags, libvirtNameTag+name)
+	}
+	return strings.Join(tags, " ")
+}
+
+// libvirtGuestName is the backroom name of the domain dom. Any user of the
+// hypervisor can write a description, and callers build file paths from the
+// name, so a name tag counts only on the domain that name leads to.
+func libvirtGuestName(dom string, tags []string) string {
+	for _, t := range tags {
+		name, ok := strings.CutPrefix(t, libvirtNameTag)
+		if ok && libvirtSafeName.MatchString(name) && libvirtDomainFor(name, true) == dom {
+			return name
+		}
+	}
+	return strings.TrimPrefix(dom, libvirtPrefix)
+}
+
+// libvirtGuestVol is the volume of a guest's disk, named after its domain.
+func libvirtGuestVol(dom string) string { return dom + ".qcow2" }
 
 func libvirtErrIs(err error, needles ...string) bool {
 	if err == nil {
@@ -254,7 +318,7 @@ func libvirtDomainXML(c libvirtDomainCfg) string {
 	arm := spec.ARM64()
 	var b strings.Builder
 	fmt.Fprintf(&b, "<domain type='%s'>\n", esc(c.DomainType))
-	fmt.Fprintf(&b, "  <name>%s</name>\n", esc(libvirtDomain(c.Name)))
+	fmt.Fprintf(&b, "  <name>%s</name>\n", esc(libvirtDomainFor(c.Name, windows)))
 	fmt.Fprintf(&b, "  <description>%s%s</description>\n", libvirtTagsPrefix, esc(c.Tags))
 	fmt.Fprintf(&b, "  <memory unit='MiB'>%d</memory>\n  <vcpu>%d</vcpu>\n", spec.MemoryMiB, spec.CPUs)
 	if boot := c.Boot; boot.kernel != "" {
@@ -418,17 +482,15 @@ func (l *Libvirt) withTemp(content string, fn func(path string) error) error {
 	return fn(f.Name())
 }
 
-func (l *Libvirt) exists(ctx context.Context, dom string) (bool, error) {
+// exists reports whether a domain a guest called name could have is defined,
+// backroom's or not.
+func (l *Libvirt) exists(ctx context.Context, name string) (bool, error) {
 	out, err := l.virsh(ctx, "list", "--all", "--name")
 	if err != nil {
 		return false, err
 	}
-	for _, n := range libvirtLines(out) {
-		if n == dom {
-			return true, nil
-		}
-	}
-	return false, nil
+	doms := libvirtDomains(name)
+	return slices.ContainsFunc(libvirtLines(out), func(n string) bool { return slices.Contains(doms, n) }), nil
 }
 
 func libvirtLines(out []byte) []string {
@@ -547,8 +609,7 @@ func (l *Libvirt) Create(ctx context.Context, spec CreateSpec) error {
 	if err := libvirtCheckName("guest", spec.Name); err != nil {
 		return err
 	}
-	dom := libvirtDomain(spec.Name)
-	exists, err := l.exists(ctx, dom)
+	exists, err := l.exists(ctx, spec.Name)
 	if err != nil {
 		return err
 	}
@@ -578,7 +639,8 @@ func (l *Libvirt) Create(ctx context.Context, spec CreateSpec) error {
 	if size == 0 {
 		return errors.New("create disk: the guest disk size is zero")
 	}
-	vol := libvirtGuestVol(spec.Name)
+	dom := libvirtDomainFor(spec.Name, spec.Windows())
+	vol := libvirtGuestVol(dom)
 	if _, err := l.virsh(ctx, append([]string{"vol-create-as", l.pool, vol, strconv.FormatUint(size, 10) + "B"}, diskArgs...)...); err != nil {
 		return fmt.Errorf("create disk: %w", err)
 	}
@@ -597,7 +659,7 @@ func (l *Libvirt) Create(ctx context.Context, spec CreateSpec) error {
 	}
 	xmlDoc := libvirtDomainXML(libvirtDomainCfg{
 		DomainType: domainType, Name: spec.Name, Spec: spec, DiskPath: strings.TrimSpace(string(path)),
-		Network: l.network, Tags: strings.Join(spec.Labels.Tags(), " "), WindowsDisk: l.windowsDisk, WindowsNIC: l.windowsNIC, Boot: boot,
+		Network: l.network, Tags: libvirtTags(spec.Name, dom, spec.Labels), WindowsDisk: l.windowsDisk, WindowsNIC: l.windowsNIC, Boot: boot,
 	})
 	if err := l.withTemp(xmlDoc, func(p string) error {
 		_, err := l.virsh(ctx, "define", p)
@@ -610,14 +672,11 @@ func (l *Libvirt) Create(ctx context.Context, spec CreateSpec) error {
 }
 
 func (l *Libvirt) guestDomain(ctx context.Context, name string) (string, error) {
-	if err := libvirtCheckName("guest", name); err != nil {
-		return "", err
-	}
 	g, err := l.Get(ctx, name)
 	if err != nil {
 		return "", err
 	}
-	return libvirtDomain(g.Name), nil
+	return g.ID, nil
 }
 
 // Start implements Host.
@@ -684,13 +743,20 @@ func (l *Libvirt) Delete(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	return l.deleteDomain(ctx, dom)
+}
+
+// libvirtHasTPM reports whether a domain's dumpxml has a TPM.
+func libvirtHasTPM(dumpxml []byte) bool { return bytes.Contains(dumpxml, []byte("<tpm ")) }
+
+func (l *Libvirt) deleteDomain(ctx context.Context, dom string) error {
 	if err := l.destroy(ctx, dom); err != nil {
 		return err
 	}
 	undefine := []string{"undefine", dom, "--nvram", "--snapshots-metadata"}
 	// A Windows guest has a TPM whose state libvirt keeps apart from the disk.
 	// Older virsh does not know --tpm: retry without it so the guest still goes.
-	if x, err := l.virsh(ctx, "dumpxml", dom, "--inactive"); err == nil && strings.Contains(string(x), "<tpm ") {
+	if x, err := l.virsh(ctx, "dumpxml", dom, "--inactive"); err == nil && libvirtHasTPM(x) {
 		_, err := l.virsh(ctx, append(undefine, "--tpm")...)
 		if err != nil && !libvirtErrIs(err, "unknown option", "unsupported option", "invalid option", "unrecognized option", "doesn't support option") {
 			return err
@@ -704,20 +770,30 @@ func (l *Libvirt) Delete(ctx context.Context, name string) error {
 			return err
 		}
 	}
-	if _, err := l.virsh(ctx, "vol-delete", "--pool", l.pool, libvirtGuestVol(name)); err != nil && !libvirtNoVol(err) {
+	if _, err := l.virsh(ctx, "vol-delete", "--pool", l.pool, libvirtGuestVol(dom)); err != nil && !libvirtNoVol(err) {
 		return err
 	}
 	return nil
 }
 
-// DeleteGuest implements Host. A libvirt domain name is unique, so the guest's
-// name already addresses exactly one domain; the ID is that domain name and is
-// checked against it.
+// DeleteGuest implements Host. The ID is the domain name, which addresses
+// exactly one domain; it is checked against the guest's name before and against
+// the domain's own label now.
 func (l *Libvirt) DeleteGuest(ctx context.Context, g Guest) error {
-	if g.ID != "" && g.ID != libvirtDomain(g.Name) {
+	if g.ID == "" {
+		return l.Delete(ctx, g.Name)
+	}
+	if !slices.Contains(libvirtDomains(g.Name), g.ID) {
 		return fmt.Errorf("libvirt guest %q has the unexpected domain %q", g.Name, g.ID)
 	}
-	return l.Delete(ctx, g.Name)
+	now, err := l.guest(ctx, g.ID)
+	if err != nil {
+		return err
+	}
+	if now.Name != g.Name {
+		return fmt.Errorf("%w: %q", ErrNotFound, g.Name)
+	}
+	return l.deleteDomain(ctx, g.ID)
 }
 
 func (l *Libvirt) state(ctx context.Context, dom string) (State, error) {
@@ -737,20 +813,24 @@ func (l *Libvirt) state(ctx context.Context, dom string) (State, error) {
 	return StateUnknown, nil
 }
 
-func (l *Libvirt) labels(ctx context.Context, dom string) (Labels, bool, error) {
+// describe reads a domain's guest name and labels, and reports whether the
+// domain is backroom's.
+func (l *Libvirt) describe(ctx context.Context, dom string) (name string, labels Labels, managed bool, err error) {
+	name = strings.TrimPrefix(dom, libvirtPrefix)
 	out, err := l.virsh(ctx, "desc", dom)
 	if err != nil {
 		if libvirtNoDomain(err) {
-			return Labels{}, false, fmt.Errorf("%w: %q", ErrNotFound, strings.TrimPrefix(dom, libvirtPrefix))
+			err = fmt.Errorf("%w: %q", ErrNotFound, name)
 		}
-		return Labels{}, false, err
+		return name, Labels{}, false, err
 	}
-	d := strings.TrimSpace(string(out))
-	if !strings.HasPrefix(d, strings.TrimSpace(libvirtTagsPrefix)) {
-		return Labels{}, false, nil
+	d, ok := strings.CutPrefix(strings.TrimSpace(string(out)), strings.TrimSpace(libvirtTagsPrefix))
+	if !ok {
+		return name, Labels{}, false, nil
 	}
-	lab, ok := ParseTags(strings.Fields(strings.TrimPrefix(d, strings.TrimSpace(libvirtTagsPrefix))))
-	return lab, ok, nil
+	tags := strings.Fields(d)
+	labels, managed = ParseTags(tags)
+	return libvirtGuestName(dom, tags), labels, managed, nil
 }
 
 // Get implements Host.
@@ -758,12 +838,20 @@ func (l *Libvirt) Get(ctx context.Context, name string) (Guest, error) {
 	if err := libvirtCheckName("guest", name); err != nil {
 		return Guest{}, err
 	}
-	return l.guest(ctx, libvirtDomain(name))
+	for _, dom := range libvirtDomains(name) {
+		g, err := l.guest(ctx, dom)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return Guest{}, err
+		}
+		if err == nil && g.Name == name {
+			return g, nil
+		}
+	}
+	return Guest{}, fmt.Errorf("%w: %q", ErrNotFound, name)
 }
 
 func (l *Libvirt) guest(ctx context.Context, dom string) (Guest, error) {
-	name := strings.TrimPrefix(dom, libvirtPrefix)
-	lab, managed, err := l.labels(ctx, dom)
+	name, lab, managed, err := l.describe(ctx, dom)
 	if err != nil {
 		return Guest{}, err
 	}
@@ -937,9 +1025,9 @@ var (
 )
 
 // libvirtCloneXML rewrites the dumpxml of a guest into the definition of its
-// clone: a new name, labels and disk path, and no uuid or MAC address, so
-// libvirt assigns fresh ones.
-func libvirtCloneXML(src, newName, oldPath, newPath, tags string) string {
+// clone: a new domain name, labels and disk path, and no uuid or MAC address,
+// so libvirt assigns fresh ones.
+func libvirtCloneXML(src, newDom, oldPath, newPath, tags string) string {
 	esc := func(s string) string {
 		var b bytes.Buffer
 		_ = xml.EscapeText(&b, []byte(s))
@@ -954,7 +1042,7 @@ func libvirtCloneXML(src, newName, oldPath, newPath, tags string) string {
 			return m // only the domain's own name changes, not a device's
 		}
 		named = true
-		return "<name>" + esc(libvirtDomain(newName)) + "</name>\n  <description>" + libvirtTagsPrefix + esc(tags) + "</description>"
+		return "<name>" + esc(newDom) + "</name>\n  <description>" + libvirtTagsPrefix + esc(tags) + "</description>"
 	})
 	return strings.ReplaceAll(x, esc(oldPath), esc(newPath))
 }
@@ -968,8 +1056,7 @@ func (l *Libvirt) Clone(ctx context.Context, name, newName string, labels Labels
 	if err := libvirtCheckName("guest", newName); err != nil {
 		return err
 	}
-	dst := libvirtDomain(newName)
-	exists, err := l.exists(ctx, dst)
+	exists, err := l.exists(ctx, newName)
 	if err != nil {
 		return err
 	}
@@ -980,12 +1067,13 @@ func (l *Libvirt) Clone(ctx context.Context, name, newName string, labels Labels
 	if err != nil {
 		return err
 	}
-	oldPath, err := l.virsh(ctx, "vol-path", "--pool", l.pool, libvirtGuestVol(name))
+	oldPath, err := l.virsh(ctx, "vol-path", "--pool", l.pool, libvirtGuestVol(src))
 	if err != nil {
 		return err
 	}
-	newVol := libvirtGuestVol(newName)
-	if _, err := l.virsh(ctx, "vol-clone", "--pool", l.pool, libvirtGuestVol(name), newVol); err != nil {
+	dst := libvirtDomainFor(newName, libvirtHasTPM(xmlOut))
+	newVol := libvirtGuestVol(dst)
+	if _, err := l.virsh(ctx, "vol-clone", "--pool", l.pool, libvirtGuestVol(src), newVol); err != nil {
 		return fmt.Errorf("copy disk: %w", err)
 	}
 	cleanup := func() {
@@ -996,7 +1084,7 @@ func (l *Libvirt) Clone(ctx context.Context, name, newName string, labels Labels
 		cleanup()
 		return err
 	}
-	doc := libvirtCloneXML(string(xmlOut), newName, strings.TrimSpace(string(oldPath)), strings.TrimSpace(string(newPath)), strings.Join(labels.Tags(), " "))
+	doc := libvirtCloneXML(string(xmlOut), dst, strings.TrimSpace(string(oldPath)), strings.TrimSpace(string(newPath)), libvirtTags(newName, dst, labels))
 	if err := l.withTemp(doc, func(p string) error {
 		_, err := l.virsh(ctx, "define", p)
 		return err
