@@ -34,6 +34,7 @@ type hypervControl interface {
 	DiskSize(ctx context.Context, path string) (uint64, error)
 	CreateVM(ctx context.Context, s hyperv.VMSpec) error
 	StartVM(ctx context.Context, name string) error
+	StartVMWithReplacementDisk(ctx context.Context, name, path string) error
 	StopVM(ctx context.Context, name string) error
 	PauseVM(ctx context.Context, name string) error
 	ResumeVM(ctx context.Context, name string) error
@@ -273,11 +274,17 @@ func (b *hypervBackend) Start(ctx context.Context, id string) error {
 		// that finished before it could be removed; it must not outlive it.
 		_ = savedstate.Discard(b.savedDir(dir))
 	}
-	if err := b.ctl.StartVM(ctx, id); err != nil {
+	var startErr error
+	if state == "Off" && rec.Base != "" {
+		startErr = b.ctl.StartVMWithReplacementDisk(ctx, id, filepath.Join(dir, "disk.vhdx"))
+	} else {
+		startErr = b.ctl.StartVM(ctx, id)
+	}
+	if startErr != nil {
 		if restoring {
-			return fmt.Errorf("start vm from its saved state: %w%s", err, restoreHint(id))
+			return fmt.Errorf("start vm from its saved state: %w%s", startErr, restoreHint(id))
 		}
-		return fmt.Errorf("start vm: %w", err)
+		return fmt.Errorf("start vm: %w", startErr)
 	}
 	if restoring {
 		// Hyper-V consumed the saved state and the guest runs again, so the
