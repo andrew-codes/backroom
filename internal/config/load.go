@@ -61,6 +61,7 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Resources.Disk == 0 {
 		c.Resources.Disk = DefaultDisk
+		c.Resources.DiskOmitted = true
 	}
 	for i := range c.Mounts {
 		if c.Mounts[i].Mode == "" {

@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,15 @@ import (
 )
 
 const maxSecretScan = 16 << 20
+
+// qcow2Header is the start of a qcow2 file whose disk is virtualSize bytes: the
+// part a driver reads to learn that size.
+func qcow2Header(virtualSize uint64) string {
+	hdr := make([]byte, 64)
+	copy(hdr, "QFI\xfb")
+	binary.BigEndian.PutUint64(hdr[24:], virtualSize)
+	return string(hdr)
+}
 
 // assertNoSecretOnDisk fails when any file under dir contains value. Files
 // over maxSecretScan are skipped: they are sparse disk images the driver never

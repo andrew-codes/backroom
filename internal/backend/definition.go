@@ -1,6 +1,9 @@
 package backend
 
 import (
+	"errors"
+	"fmt"
+
 	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/vzstore"
@@ -43,7 +46,7 @@ type Guest struct {
 }
 
 // BundleGuest is the guest of an image bundle. DiskBytes stays 0: the manifest
-// does not record it.
+// does not record it, DiskVirtualSize reads it from the disk.
 func BundleGuest(m *image.Manifest) Guest {
 	return Guest{OS: m.GuestOS(), Arch: m.Arch, AgentReady: true, DiskFormat: m.DiskFormat}
 }
@@ -78,7 +81,7 @@ func CheckDefinition(driver string, g Guest, c config.Config) []DefinitionCheck 
 		mountsErr, mountsFix = r.sources, sourceHint
 	}
 	return []DefinitionCheck{
-		{Field: FieldResources, Err: r.resources, Hint: hintIf(r.resources, resourcesHint(driver, g))},
+		{Field: FieldResources, Err: r.resources, Hint: hintIf(r.resources, resourcesHint(driver, g, r.resources))},
 		{Field: FieldNetwork, Err: r.network, Hint: hintIf(r.network, networkHint(driver))},
 		{Field: FieldDisplay, Err: r.display, Hint: hintIf(r.display, displayHint)},
 		{Field: FieldMounts, Err: mountsErr, Hint: hintIf(mountsErr, mountsFix)},
@@ -110,8 +113,10 @@ const (
 	sourceHint  = "create the directory, or correct the mount's source in backroom.yaml; a relative source starts at the directory you run backroom in"
 )
 
-func resourcesHint(driver string, g Guest) string {
+func resourcesHint(driver string, g Guest, err error) string {
 	switch {
+	case errors.Is(err, errDiskCutsImage):
+		return fmt.Sprintf("remove resources.disk from backroom.yaml, or set it to %s or more", settableSize(g.DiskBytes))
 	case driver == config.BackendHyperV:
 		return "lower resources.disk to the size of the image's disk, or build the image with a bigger disk"
 	case driver == config.BackendUTM:

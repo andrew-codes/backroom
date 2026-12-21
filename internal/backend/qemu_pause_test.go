@@ -170,6 +170,7 @@ func TestQEMUCreateDisplay(t *testing.T) {
 	// A Windows arm64 guest has a fixed framebuffer.
 	win := cfg("win", config.Display{Width: 1024, Height: 768})
 	win.ImagePath = windowsBundle(t, true)
+	win.Config.Resources.Disk = 64 * config.GiB
 	if _, err := b.Create(ctx, win); !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "ramfb") {
 		t.Errorf("windows guest: %v, want ErrNotSupported naming ramfb", err)
 	}

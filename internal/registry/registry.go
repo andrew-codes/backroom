@@ -235,13 +235,14 @@ func (c *Client) Pull(ctx context.Context, store image.Store, ref string) (Resul
 // Inspection is what Inspect learned about an image.
 type Inspection struct {
 	Manifest *image.Manifest
-	// DiskFileSize is the size in bytes of the bundle's disk file, 0 without one.
-	DiskFileSize uint64
+	// DiskSize is the size in bytes that a guest sees of the bundle's disk. It is
+	// 0 without a disk, and for a format that keeps the size deep inside the file.
+	DiskSize uint64
 }
 
-// Inspect reads the bundle manifest of the image ref names and leaves the rest,
-// which can be a 20 GB disk, in the registry. It writes nothing. It refuses
-// what Pull refuses before the download.
+// Inspect reads the bundle manifest of the image ref names and the size of its
+// disk, and leaves the rest, which can be a 20 GB disk, in the registry. It
+// writes nothing. It refuses what Pull refuses before the download.
 func (c *Client) Inspect(ctx context.Context, ref string) (Inspection, error) {
 	_, img, _, err := c.resolve(ctx, ref)
 	if err != nil {
@@ -269,7 +270,36 @@ func (c *Client) Inspect(ctx context.Context, ref string) (Inspection, error) {
 	if err != nil {
 		return Inspection{}, fmt.Errorf("pull %s: %w", ref, err)
 	}
-	return Inspection{Manifest: m, DiskFileSize: uint64(byTitle[m.Disk].size)}, nil //nolint:gosec // planFiles refuses a negative size
+	in := Inspection{Manifest: m}
+	if m.Disk != "" {
+		if in.DiskSize, err = c.diskSize(ctx, img, byTitle[m.Disk], m.DiskFormat); err != nil {
+			return Inspection{}, fmt.Errorf("pull %s: %s: %w", ref, m.Disk, err)
+		}
+	}
+	return in, nil
+}
+
+// diskSize is Inspection.DiskSize for the disk f. The header of a qcow2 is read
+// from the start of its first chunk and the rest of that chunk is not fetched,
+// so its digest stays unchecked until a pull.
+func (c *Client) diskSize(ctx context.Context, img v1.Image, f plannedFile, format string) (uint64, error) {
+	switch format {
+	case "raw":
+		return uint64(f.size), nil //nolint:gosec // planFiles refuses a negative size
+	case "qcow2":
+		var size uint64
+		err := retry(ctx, func() error {
+			rc, err := openChunk(img, f.chunks[0])
+			if err != nil {
+				return err
+			}
+			defer func() { _ = rc.Close() }()
+			size, err = image.QCOW2VirtualSize(rc)
+			return err
+		})
+		return size, err
+	}
+	return 0, nil
 }
 
 // resolve asks the registry for the image ref names and its digest, which must
@@ -461,24 +491,33 @@ func (c *Client) fetch(ctx context.Context, img v1.Image, plan []plannedFile, st
 }
 
 func (c *Client) fetchChunk(ctx context.Context, img v1.Image, out io.WriterAt, ch chunk) error {
+	return retry(ctx, func() error { return c.copyChunk(img, out, ch) })
+}
+
+// retry runs a read of one chunk until it works, chunkAttempts times at most.
+func retry(ctx context.Context, read func() error) error {
 	var err error
 	for attempt := 0; attempt < chunkAttempts; attempt++ {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		if err = c.copyChunk(img, out, ch); err == nil {
+		if err = read(); err == nil {
 			return nil
 		}
 	}
 	return err
 }
 
-func (c *Client) copyChunk(img v1.Image, out io.WriterAt, ch chunk) error {
+func openChunk(img v1.Image, ch chunk) (io.ReadCloser, error) {
 	layer, err := img.LayerByDigest(ch.desc.Digest)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	rc, err := layer.Compressed()
+	return layer.Compressed()
+}
+
+func (c *Client) copyChunk(img v1.Image, out io.WriterAt, ch chunk) error {
+	rc, err := openChunk(img, ch)
 	if err != nil {
 		return err
 	}

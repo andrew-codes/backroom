@@ -2,18 +2,19 @@ package backend
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
@@ -213,8 +214,13 @@ func utmCheckImage(m *image.Manifest) error {
 	return nil
 }
 
-// DiskVirtualSize is the size the guest sees for a qcow2 or raw disk file.
-func DiskVirtualSize(path, format string) (uint64, error) {
+// DiskVirtualSize is the size the guest sees of an image's disk file. It reads
+// qcow2 and raw itself, so utm needs no QEMU on the host. Any other format is
+// one only the qemu driver asks about, which needs qemu-img anyway.
+func DiskVirtualSize(ctx context.Context, path, format string) (uint64, error) {
+	if format != "raw" && format != "qcow2" {
+		return qemuImgDiskSize(ctx, path, format)
+	}
 	f, err := os.Open(path) //nolint:gosec // inside the resolved image bundle
 	if err != nil {
 		return 0, err
@@ -227,14 +233,32 @@ func DiskVirtualSize(path, format string) (uint64, error) {
 		}
 		return uint64(max(st.Size(), 0)), nil //nolint:gosec // clamped non-negative
 	}
-	hdr := make([]byte, 32)
-	if _, err := io.ReadFull(f, hdr); err != nil {
-		return 0, fmt.Errorf("read qcow2 header of %s: %w", path, err)
+	n, err := image.QCOW2VirtualSize(f)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", path, err)
 	}
-	if string(hdr[:4]) != "QFI\xfb" {
-		return 0, fmt.Errorf("%s is not a qcow2 image", path)
+	return n, nil
+}
+
+func qemuImgDiskSize(ctx context.Context, path, format string) (uint64, error) {
+	bin, err := exec.LookPath("qemu-img")
+	if err != nil {
+		return 0, fmt.Errorf("qemu-img not found on PATH; it reads the size of a %s disk", format)
 	}
-	return binary.BigEndian.Uint64(hdr[24:32]), nil
+	var stderr strings.Builder
+	cmd := exec.CommandContext(ctx, bin, "info", "--output=json", "-f", format, path) //nolint:gosec // fixed binary, path inside the resolved image bundle
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return 0, fmt.Errorf("qemu-img info %s: %w: %s", path, err, strings.TrimSpace(stderr.String()))
+	}
+	var info struct {
+		VirtualSize uint64 `json:"virtual-size"`
+	}
+	if err := json.Unmarshal(out, &info); err != nil || info.VirtualSize == 0 {
+		return 0, fmt.Errorf("qemu-img info %s: no virtual size in %q", path, out)
+	}
+	return info.VirtualSize, nil
 }
 
 // Create defines the VM in UTM. It does not start it.
@@ -259,7 +283,7 @@ func (b *utmBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	}
 	guest := BundleGuest(manifest)
 	diskPath := filepath.Join(spec.ImagePath, manifest.Disk)
-	if guest.DiskBytes, err = DiskVirtualSize(diskPath, manifest.DiskFormat); err != nil {
+	if guest.DiskBytes, err = DiskVirtualSize(ctx, diskPath, manifest.DiskFormat); err != nil {
 		return VM{}, err
 	}
 	if err := FirstDefinitionError(config.BackendUTM, guest, c); err != nil {

@@ -527,7 +527,7 @@ func TestArm64LinuxDiskBootSeedsUEFIVars(t *testing.T) {
 	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
 	fakeBin(t, "qemu-system-aarch64", `exit 0`)
 	fakeFirmware(t)
-	img := bundle(t, `{"schema":1,"arch":"arm64","os":"linux","disk":"root.qcow2","disk_format":"qcow2"}`, map[string]string{"root.qcow2": "D"})
+	img := bundle(t, `{"schema":1,"arch":"arm64","os":"linux","disk":"root.qcow2","disk_format":"qcow2"}`, map[string]string{"root.qcow2": qcow2Header(1 << 30)})
 	if _, err := b.Create(context.Background(), CreateSpec{
 		Config:    config.Config{Name: "a64d", Resources: config.Resources{CPUs: 1, Memory: 512 * config.MiB, Disk: config.GiB}},
 		ImagePath: img,

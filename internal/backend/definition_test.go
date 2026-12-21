@@ -159,6 +159,52 @@ func TestCheckDefinitionHints(t *testing.T) {
 	}
 }
 
+// The rule of agent-docs/decisions/0065-qemu-never-cuts-the-image-disk.md, for
+// every whole GiB up to 70 on both sides and the nearest sizes around each: the
+// guest's disk is never smaller than the image's nor than the size asked for, it
+// is no bigger than the larger of the two, and only a written size that is too
+// small is refused.
+func TestQEMUDiskIsNeverSmallerThanTheImage(t *testing.T) {
+	sizes := []uint64{0}
+	for n := uint64(1); n <= 70; n++ {
+		sizes = append(sizes, n<<30-1<<20, n<<30-1, n<<30, n<<30+1, n<<30+1<<20)
+	}
+	for _, img := range sizes {
+		for _, asked := range sizes {
+			for _, omitted := range []bool{false, true} {
+				g := Guest{OS: image.OSLinux, DiskBytes: img}
+				r := config.Resources{Disk: config.Size(asked), DiskOmitted: omitted}
+				got, err := QEMUDiskBytes(g, r)
+				if refuse := !omitted && asked < img; refuse != (err != nil) {
+					t.Fatalf("image %d, asked %d, omitted %t: err = %v", img, asked, omitted, err)
+				}
+				if err == nil && (got < img || got < asked || got != img && got != asked) {
+					t.Fatalf("image %d, asked %d, omitted %t: the guest gets %d", img, asked, omitted, got)
+				}
+			}
+		}
+	}
+}
+
+// Both causes of a refused resources field on qemu name their own fix.
+func TestQEMUResourcesHintNamesTheCause(t *testing.T) {
+	win := Guest{OS: image.OSWindows, Arch: "amd64", DiskFormat: "qcow2", DiskBytes: 64 << 30}
+	for _, tc := range []struct {
+		memory, disk config.Size
+		want         string
+	}{
+		{config.GiB, 64 * config.GiB, "set resources.memory to 2GiB or more"},
+		{4 * config.GiB, 40 * config.GiB, "remove resources.disk from backroom.yaml, or set it to 64GiB or more"},
+	} {
+		c := config.Config{Resources: config.Resources{CPUs: 2, Memory: tc.memory, Disk: tc.disk}}
+		for _, ch := range CheckDefinition(config.BackendQEMU, win, c) {
+			if ch.Field == FieldResources && !strings.Contains(ch.Hint, tc.want) {
+				t.Errorf("%s of memory and a %s disk: hint = %q, want %q", tc.memory, tc.disk, ch.Hint, tc.want)
+			}
+		}
+	}
+}
+
 // The remote drivers forward ports through a helper that runs on Linux and
 // macOS hosts only; doctor --config says so before `up` does.
 func TestCheckDefinitionRemotePorts(t *testing.T) {

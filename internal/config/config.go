@@ -123,6 +123,9 @@ type Resources struct {
 	CPUs   int  `yaml:"cpus" json:"cpus"`
 	Memory Size `yaml:"memory" json:"memory"`
 	Disk   Size `yaml:"disk" json:"disk"`
+	// DiskOmitted says that the definition has no resources.disk, so Disk is the
+	// default and not a size somebody asked for. Parse sets it.
+	DiskOmitted bool `yaml:"-" json:"-"`
 }
 
 // Mount modes accepted by Mount.Mode.

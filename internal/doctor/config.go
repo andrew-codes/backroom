@@ -40,10 +40,10 @@ type ImageInfo struct {
 	// in the local store.
 	Dir string
 	// Registry is the reference `up` pulls the bundle by when it is not in the
-	// local store; empty otherwise. DiskFileBytes is the size of the disk file
-	// in that registry, which for a raw disk is also the size the guest sees.
-	Registry      string
-	DiskFileBytes uint64
+	// local store; empty otherwise. DiskBytes is the size the guest sees of the
+	// disk in that registry, 0 when only a pull shows it.
+	Registry  string
+	DiskBytes uint64
 	// Err says why the image could not be used; set when Kind is empty.
 	Err error
 }
@@ -183,9 +183,10 @@ func definitionChecks(ctx context.Context, h Host, driver string, c config.Confi
 		return nil
 	}
 	var sizeErr error
-	diskUnknown := driver == config.BackendHyperV && img.Registry != "" && g.DiskFormat == "vhdx"
-	if needsDiskSize(driver) && bundleProblem(h, driver, img.Manifest) == "" {
+	diskUnknown := false
+	if needsDiskSize(driver) && img.Manifest != nil && img.Manifest.Disk != "" && bundleProblem(h, driver, img.Manifest) == "" {
 		g.DiskBytes, sizeErr = diskBytes(ctx, h, img)
+		diskUnknown = img.Registry != "" && g.DiskBytes == 0
 	}
 	var out []Check
 	for _, d := range backend.CheckDefinition(driver, g, c) {
@@ -195,7 +196,7 @@ func definitionChecks(ctx context.Context, h Host, driver string, c config.Confi
 		case d.Field == backend.FieldResources && sizeErr != nil:
 			out = append(out, missing(d.Field, "cannot read the size of the image's disk: "+sizeErr.Error(), "import or pull the image again"))
 		default:
-			out = append(out, ok(d.Field, accepted(driver, d.Field, c, diskUnknown)))
+			out = append(out, ok(d.Field, accepted(driver, d.Field, g, c, diskUnknown)))
 		}
 	}
 	return out
@@ -204,25 +205,20 @@ func definitionChecks(ctx context.Context, h Host, driver string, c config.Confi
 // needsDiskSize says whether the driver's answer on resources.disk depends on
 // the size of the image's disk.
 func needsDiskSize(driver string) bool {
-	return driver == config.BackendHyperV || driver == config.BackendUTM
+	return driver == config.BackendHyperV || driver == config.BackendUTM || driver == config.BackendQEMU
 }
 
-// diskBytes is the size the guest sees of the bundle's disk. It is 0 for a disk
-// that is still in a registry and whose format keeps the size inside the file:
-// reading that would mean downloading the disk. Only Hyper-V's vhdx rule needs
-// it there, since UTM grows any qcow2.
+// diskBytes is the size the guest sees of the bundle's disk, 0 when only a pull
+// shows it.
 func diskBytes(ctx context.Context, h Host, img ImageInfo) (uint64, error) {
-	switch {
-	case img.Dir != "":
-		return h.DiskSize(ctx, filepath.Join(img.Dir, img.Manifest.Disk), img.Manifest.DiskFormat)
-	case img.Manifest.DiskFormat == "raw":
-		return img.DiskFileBytes, nil
+	if img.Dir == "" {
+		return img.DiskBytes, nil
 	}
-	return 0, nil
+	return h.DiskSize(ctx, filepath.Join(img.Dir, img.Manifest.Disk), img.Manifest.DiskFormat)
 }
 
 // accepted says what the driver takes in one field of the definition.
-func accepted(driver, field string, c config.Config, diskUnknown bool) string {
+func accepted(driver, field string, g backend.Guest, c config.Config, diskUnknown bool) string {
 	list := func(n int) string {
 		if n == 0 {
 			return "the definition has no " + field
@@ -231,7 +227,11 @@ func accepted(driver, field string, c config.Config, diskUnknown bool) string {
 	}
 	switch field {
 	case backend.FieldResources:
-		s := fmt.Sprintf("the %s backend accepts %d CPU(s), %s of memory and a %s disk", driver, c.Resources.CPUs, c.Resources.Memory, c.Resources.Disk)
+		disk := c.Resources.Disk.String() + " disk"
+		if n, err := backend.QEMUDiskBytes(g, c.Resources); driver == config.BackendQEMU && err == nil && n > uint64(c.Resources.Disk) {
+			disk = config.Size(n).String() + " disk (the image's own size)"
+		}
+		s := fmt.Sprintf("the %s backend accepts %d CPU(s), %s of memory and a %s", driver, c.Resources.CPUs, c.Resources.Memory, disk)
 		if diskUnknown {
 			s += "; the image's own disk size is known only once `up` has pulled it"
 		}

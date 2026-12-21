@@ -97,7 +97,7 @@ func lookupBundle(ctx context.Context, d Deps, ref config.ImageRef) doctor.Image
 			info.Err = registryErr(ref, err)
 			return info
 		}
-		info.Kind, info.Manifest, info.DiskFileBytes = doctor.ImageBundle, in.Manifest, in.DiskFileSize
+		info.Kind, info.Manifest, info.DiskBytes = doctor.ImageBundle, in.Manifest, in.DiskSize
 		return info
 	}
 	m, err := image.LoadManifest(dir)

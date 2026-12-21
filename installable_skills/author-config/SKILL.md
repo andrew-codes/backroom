@@ -70,7 +70,7 @@ Verified on Windows 11 ARM64 (QEMU, Apple silicon Mac, hvf, Windows 10.0.26300.9
 | `name` | VM name: lowercase letters, digits, dashes | required |
 | `backend` | `vz`, `hyperv`, `qemu`, `container`, `firecracker`, `wsl2`, `virtualbox`, `vmware`, `utm`, `proxmox` or `libvirt` | host default |
 | `image` | `name`, plus `tag` and/or `digest` (one is required; with both, the digest wins) | required |
-| `resources` | `cpus` 1 to 256, `memory` (min `256MiB`), `disk` (min `1GiB`) | 2, `2GiB`, `20GiB` |
+| `resources` | `cpus` 1 to 256, `memory` (min `256MiB`), `disk` (min `1GiB`; on `qemu`, not less than the image's own disk) | 2, `2GiB`, `20GiB` (on `qemu`, the image's own size when that is bigger) |
 | `mounts` | `source`, `target`, `mode`, `readonly`, `owner` | none |
 | `ports` | `host`, `guest`, `protocol` (`tcp` or `udp`) | none |
 | `network.mode` | `nat` or `none` | `nat` |

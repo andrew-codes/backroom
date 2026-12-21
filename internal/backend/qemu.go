@@ -139,7 +139,17 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if manifest.DiskFormat == image.DiskRootFS {
 		return VM{}, errors.New("this image is a WSL 2 root file system archive (disk_format \"rootfs\"); only the wsl2 backend runs it, on a Windows host")
 	}
-	if err := FirstDefinitionError(config.BackendQEMU, BundleGuest(manifest), c); err != nil {
+	guest := BundleGuest(manifest)
+	if manifest.Disk != "" {
+		if guest.DiskBytes, err = DiskVirtualSize(ctx, filepath.Join(spec.ImagePath, manifest.Disk), manifest.DiskFormat); err != nil {
+			return VM{}, fmt.Errorf("read the size of the image's disk: %w", err)
+		}
+	}
+	if err := FirstDefinitionError(config.BackendQEMU, guest, c); err != nil {
+		return VM{}, err
+	}
+	diskBytes, err := QEMUDiskBytes(guest, c.Resources)
+	if err != nil {
 		return VM{}, err
 	}
 	mounts, err := resolveMounts(c.Mounts)
@@ -175,7 +185,7 @@ func (b *qemuBackend) Create(ctx context.Context, spec CreateSpec) (VM, error) {
 	if manifest.Disk != "" {
 		args = append(args, "-b", filepath.Join(spec.ImagePath, manifest.Disk), "-F", manifest.DiskFormat)
 	}
-	args = append(args, filepath.Join(dir, "disk.qcow2"), strconv.FormatUint(uint64(c.Resources.Disk), 10))
+	args = append(args, filepath.Join(dir, "disk.qcow2"), strconv.FormatUint(diskBytes, 10))
 	if out, err := exec.CommandContext(ctx, qemuImg, args...).CombinedOutput(); err != nil { //nolint:gosec // fixed binary, validated args
 		return VM{}, fmt.Errorf("create disk: %w: %s", err, strings.TrimSpace(string(out)))
 	}

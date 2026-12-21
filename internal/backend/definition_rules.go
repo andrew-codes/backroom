@@ -140,12 +140,41 @@ func refuseNetworkNone(n config.Network, format string) error {
 
 const fcShareWhy = ", Firecracker has no virtio-fs or 9p device"
 
-// checkQEMUResources refuses a Windows guest too little memory to boot.
+// checkQEMUResources refuses a Windows guest too little memory to boot, and any
+// guest a disk smaller than its image's.
 func checkQEMUResources(g Guest, r config.Resources) error {
 	if g.OS == image.OSWindows && r.Memory < 2*config.GiB {
 		return fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", r.Memory)
 	}
-	return nil
+	_, err := QEMUDiskBytes(g, r)
+	return err
+}
+
+// errDiskCutsImage marks a resources.disk smaller than the image's disk.
+var errDiskCutsImage = errors.New("the guest would lose the end of its disk")
+
+// QEMUDiskBytes is the size of the disk the qemu driver gives the guest, or why
+// it refuses resources.disk. qemu-img makes an overlay smaller than its backing
+// image without a word, and the guest then fails to boot or loses data. So an
+// omitted size is never less than the image's own, and a smaller one that the
+// definition asks for is refused instead of raised: nobody gets a size other
+// than the one they wrote.
+func QEMUDiskBytes(g Guest, r config.Resources) (uint64, error) {
+	want := uint64(r.Disk)
+	switch {
+	case want >= g.DiskBytes:
+		return want, nil
+	case r.DiskOmitted:
+		return g.DiskBytes, nil
+	}
+	return 0, fmt.Errorf("resources.disk %s is smaller than the image's disk (%s), so %w; remove resources.disk to get the image's own size, or set it to %s or more",
+		formatSize(r.Disk), formatSize(config.Size(g.DiskBytes)), errDiskCutsImage, settableSize(g.DiskBytes))
+}
+
+// settableSize is the smallest size a definition can hold that is not less than
+// n bytes: sizes there are whole MiB.
+func settableSize(n uint64) config.Size {
+	return config.Size((n + uint64(config.MiB) - 1) / uint64(config.MiB) * uint64(config.MiB))
 }
 
 // qemuDisplaySizeWhy says why a guest's screen size cannot be set, or "" when

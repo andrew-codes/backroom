@@ -145,7 +145,7 @@ func (SystemHost) Home() (string, error) { return paths.Home() }
 // DiskSize implements Host.
 func (SystemHost) DiskSize(ctx context.Context, path, format string) (uint64, error) {
 	if format != "vhdx" {
-		return backend.DiskVirtualSize(path, format)
+		return backend.DiskVirtualSize(ctx, path, format)
 	}
 	ctx, cancel := context.WithTimeout(ctx, hypervTimeout)
 	defer cancel()
