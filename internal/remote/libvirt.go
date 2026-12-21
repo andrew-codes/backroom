@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -749,14 +750,42 @@ func (l *Libvirt) Delete(ctx context.Context, name string) error {
 // libvirtHasTPM reports whether a domain's dumpxml has a TPM.
 func libvirtHasTPM(dumpxml []byte) bool { return bytes.Contains(dumpxml, []byte("<tpm ")) }
 
+// libvirtOwnsNVRAM reports whether the UEFI variable file a domain's dumpxml
+// names is the domain's own: one libvirt named after it, as
+// <nvram dir>/<domain>_VARS with no extension, .fd or .qcow2. A domain without
+// such a file owns nothing to keep. A branch made before backroom gave
+// branches their own file names its source's, which it must not delete.
+func libvirtOwnsNVRAM(dom string, dumpxml []byte) bool {
+	var d struct {
+		NVRAM string `xml:"os>nvram"`
+	}
+	file := ""
+	if xml.Unmarshal(dumpxml, &d) == nil {
+		file = strings.TrimSpace(d.NVRAM)
+	}
+	if file == "" {
+		return true
+	}
+	ext, ok := strings.CutPrefix(path.Base(file), dom+"_VARS")
+	return ok && (ext == "" || ext == ".fd" || ext == ".qcow2")
+}
+
 func (l *Libvirt) deleteDomain(ctx context.Context, dom string) error {
 	if err := l.destroy(ctx, dom); err != nil {
 		return err
 	}
-	undefine := []string{"undefine", dom, "--nvram", "--snapshots-metadata"}
+	x, err := l.virsh(ctx, "dumpxml", dom, "--inactive")
+	if err != nil {
+		x = nil // what a failed dumpxml printed is no definition to read
+	}
+	nvram := "--nvram"
+	if !libvirtOwnsNVRAM(dom, x) {
+		nvram = "--keep-nvram"
+	}
+	undefine := []string{"undefine", dom, nvram, "--snapshots-metadata"}
 	// A Windows guest has a TPM whose state libvirt keeps apart from the disk.
 	// Older virsh does not know --tpm: retry without it so the guest still goes.
-	if x, err := l.virsh(ctx, "dumpxml", dom, "--inactive"); err == nil && libvirtHasTPM(x) {
+	if libvirtHasTPM(x) {
 		_, err := l.virsh(ctx, append(undefine, "--tpm")...)
 		if err != nil && !libvirtErrIs(err, "unknown option", "unsupported option", "invalid option", "unrecognized option", "doesn't support option") {
 			return err
@@ -1022,11 +1051,18 @@ var (
 	libvirtMACRe  = regexp.MustCompile(`(?s)\s*<mac\b[^>]*/>`)
 	libvirtDescRe = regexp.MustCompile(`(?s)\s*<description>.*?</description>`)
 	libvirtNameRe = regexp.MustCompile(`<name>[^<]*</name>`)
+	// libvirtNVRAMRe matches the UEFI variable store, whose text is the file's
+	// path, and captures its attributes.
+	libvirtNVRAMRe = regexp.MustCompile(`(?s)<nvram\b([^>]*?)\s*(?:/>|>.*?</nvram>)`)
 )
 
 // libvirtCloneXML rewrites the dumpxml of a guest into the definition of its
-// clone: a new domain name, labels and disk path, and no uuid or MAC address,
-// so libvirt assigns fresh ones.
+// clone: a new domain name, labels and disk path, and no uuid, MAC address or
+// UEFI variable file, so libvirt assigns fresh ones. A clone that kept the
+// source's variable file would share it: both QEMU processes write it, and
+// undefining either with --nvram deletes it under the other. With the path
+// gone and the template kept, libvirt names a file after the clone's domain
+// and fills it from the firmware's template at its first start.
 func libvirtCloneXML(src, newDom, oldPath, newPath, tags string) string {
 	esc := func(s string) string {
 		var b bytes.Buffer
@@ -1044,6 +1080,7 @@ func libvirtCloneXML(src, newDom, oldPath, newPath, tags string) string {
 		named = true
 		return "<name>" + esc(newDom) + "</name>\n  <description>" + libvirtTagsPrefix + esc(tags) + "</description>"
 	})
+	x = libvirtNVRAMRe.ReplaceAllString(x, "<nvram$1/>")
 	return strings.ReplaceAll(x, esc(oldPath), esc(newPath))
 }
 

@@ -38,6 +38,7 @@ type fakeVirsh struct {
 	hostArch    string           // libvirt arch of the host, default x86_64
 	domcaps     string           // domcapabilities output, default UEFI and swtpm present
 	noTPMFlag   bool             // undefine rejects --tpm, as virsh before 8.9 does
+	uefiVars    map[string]bool  // UEFI variable files that exist on the host
 }
 
 type fakeDom struct {
@@ -50,7 +51,46 @@ func newFakeVirsh() *fakeVirsh {
 	return &fakeVirsh{
 		pools: map[string]bool{"default": true}, nets: map[string]bool{"default": true},
 		domains: map[string]*fakeDom{}, vols: map[string]string{}, failOn: map[string]error{},
+		uefiVars: map[string]bool{},
 	}
+}
+
+// What libvirt 12.8 did with the UEFI variable store, the <nvram> element, of
+// the domains backroom defines for Windows (agent-docs decision 0068). At
+// define time it picks the firmware for <os firmware='efi'> and writes the
+// loader and the store into the definition; a store without a path gets one
+// named after the domain. The first start copies the template to that path.
+// undefine refuses the domain while that file exists, unless told to delete it
+// (--nvram) or keep it (--keep-nvram). The firmware paths are those of
+// Ubuntu's ovmf package.
+const (
+	fakeUEFIVarsDir  = "/var/lib/libvirt/qemu/nvram"
+	fakeUEFIFirmware = "<loader readonly='yes' type='pflash' format='raw'>/usr/share/OVMF/OVMF_CODE_4M.fd</loader>\n" +
+		"    <nvram template='/usr/share/OVMF/OVMF_VARS_4M.fd' templateFormat='raw' format='raw'/>\n"
+)
+
+var (
+	fakeUEFIVarsRe  = regexp.MustCompile(`<nvram\b[^>]*>([^<]*)</nvram>`)
+	fakeNoUEFIVarRe = regexp.MustCompile(`<nvram\b([^>]*?)\s*/>`)
+)
+
+// fakeDefineUEFI fills in the firmware of the definition of dom as libvirt does.
+func fakeDefineUEFI(dom, def string) string {
+	if !strings.Contains(def, "<os firmware='efi'>") {
+		return def
+	}
+	if !strings.Contains(def, "<loader") {
+		def = strings.Replace(def, "<boot dev='hd'/></os>", fakeUEFIFirmware+"    <boot dev='hd'/></os>", 1)
+	}
+	return fakeNoUEFIVarRe.ReplaceAllString(def, "<nvram$1>"+fakeUEFIVarsDir+"/"+dom+"_VARS.fd</nvram>")
+}
+
+// uefiVars is the UEFI variable file a domain's definition names, "" for none.
+func (d *fakeDom) uefiVars() string {
+	if m := fakeUEFIVarsRe.FindStringSubmatch(d.xml); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // fakeDomCaps is a domcapabilities report of a host with UEFI firmware and swtpm.
@@ -152,6 +192,9 @@ func (f *fakeVirsh) Run(_ context.Context, args []string, _ io.Reader) ([]byte, 
 			return nil, fmt.Errorf("error: Failed to start domain '%s'\nerror: internal error: Could not run '/usr/bin/swtpm_setup'. exitstatus: 1; Check error log '/var/log/swtpm/libvirt/qemu/%s-swtpm.log' for details.", a[0], a[0])
 		}
 		d.state = "running"
+		if file := d.uefiVars(); file != "" {
+			f.uefiVars[file] = true
+		}
 		return nil, nil
 	case "destroy":
 		d, err := dom()
@@ -176,11 +219,20 @@ func (f *fakeVirsh) Run(_ context.Context, args []string, _ io.Reader) ([]byte, 
 		}
 		return nil, nil
 	case "undefine":
-		if _, err := dom(); err != nil {
+		d, err := dom()
+		if err != nil {
 			return nil, err
 		}
 		if f.noTPMFlag && slices.Contains(a, "--tpm") {
 			return nil, errors.New("error: command 'undefine' doesn't support option --tpm")
+		}
+		if file := d.uefiVars(); f.uefiVars[file] {
+			switch {
+			case slices.Contains(a, "--nvram"):
+				delete(f.uefiVars, file)
+			case !slices.Contains(a, "--keep-nvram"):
+				return nil, fmt.Errorf("error: Failed to undefine domain '%s'\nerror: Requested operation is not valid: Cannot undefine domain with NVRAM/varstore", a[0])
+			}
 		}
 		delete(f.domains, a[0])
 		return nil, nil
@@ -193,7 +245,7 @@ func (f *fakeVirsh) Run(_ context.Context, args []string, _ io.Reader) ([]byte, 
 		if m == nil {
 			return nil, errors.New("fake: no name in xml")
 		}
-		f.domains[m[1]] = &fakeDom{xml: string(data), state: "shut off"}
+		f.domains[m[1]] = &fakeDom{xml: fakeDefineUEFI(m[1], string(data)), state: "shut off"}
 		return nil, nil
 	case "dumpxml":
 		d, err := dom()
