@@ -100,6 +100,7 @@ func driverRules(driver string, g Guest, c config.Config) definitionErrs {
 		}
 	case config.BackendProxmox, config.BackendLibvirt:
 		return definitionErrs{
+			resources: checkLibvirtDisk(driver, g, c.Resources),
 			display: checkDisplay("the "+driver+" driver", c.Display, guestPicksSize, 1),
 			mounts: firstErr(copyMountsOnly(c.Mounts, func(i int) error {
 				return fmt.Errorf("%w: mounts[%d]: a share mount cannot cross the network to a %s host; use mode: copy", ErrNotSupported, i, driver)
@@ -145,6 +146,18 @@ const fcShareWhy = ", Firecracker has no virtio-fs or 9p device"
 func checkQEMUResources(g Guest, r config.Resources) error {
 	if g.OS == image.OSWindows && r.Memory < 2*config.GiB {
 		return fmt.Errorf("a windows guest needs at least 2GiB of memory, got %s", r.Memory)
+	}
+	_, err := QEMUDiskBytes(g, r)
+	return err
+}
+
+// checkLibvirtDisk applies the qemu disk rule to libvirt, whose volume is a
+// qcow2 overlay on the image just as qemu-img makes one, and which also cuts a
+// disk made smaller than its backing image without a word. Proxmox only grows a
+// disk, so it has no such rule.
+func checkLibvirtDisk(driver string, g Guest, r config.Resources) error {
+	if driver != config.BackendLibvirt {
+		return nil
 	}
 	_, err := QEMUDiskBytes(g, r)
 	return err

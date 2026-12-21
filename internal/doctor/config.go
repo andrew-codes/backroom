@@ -184,7 +184,7 @@ func definitionChecks(ctx context.Context, h Host, driver string, c config.Confi
 	}
 	var sizeErr error
 	diskUnknown := false
-	if needsDiskSize(driver) && img.Manifest != nil && img.Manifest.Disk != "" && bundleProblem(h, driver, img.Manifest) == "" {
+	if needsDiskSize(driver, img.Manifest) && img.Manifest.Disk != "" && bundleProblem(h, driver, img.Manifest) == "" {
 		g.DiskBytes, sizeErr = diskBytes(ctx, h, img)
 		diskUnknown = img.Registry != "" && g.DiskBytes == 0
 	}
@@ -204,7 +204,14 @@ func definitionChecks(ctx context.Context, h Host, driver string, c config.Confi
 
 // needsDiskSize says whether the driver's answer on resources.disk depends on
 // the size of the image's disk.
-func needsDiskSize(driver string) bool {
+func needsDiskSize(driver string, m *image.Manifest) bool {
+	switch {
+	case m == nil:
+		return false
+	case driver == config.BackendLibvirt:
+		// libvirt refuses any other format, and reading one needs qemu-img.
+		return m.DiskFormat == "qcow2" || m.DiskFormat == "raw"
+	}
 	return driver == config.BackendHyperV || driver == config.BackendUTM || driver == config.BackendQEMU
 }
 
@@ -228,7 +235,7 @@ func accepted(driver, field string, g backend.Guest, c config.Config, diskUnknow
 	switch field {
 	case backend.FieldResources:
 		disk := c.Resources.Disk.String() + " disk"
-		if n, err := backend.QEMUDiskBytes(g, c.Resources); driver == config.BackendQEMU && err == nil && n > uint64(c.Resources.Disk) {
+		if n, err := backend.QEMUDiskBytes(g, c.Resources); (driver == config.BackendQEMU || driver == config.BackendLibvirt) && err == nil && n > uint64(c.Resources.Disk) {
 			disk = config.Size(n).String() + " disk (the image's own size)"
 		}
 		s := fmt.Sprintf("the %s backend accepts %d CPU(s), %s of memory and a %s", driver, c.Resources.CPUs, c.Resources.Memory, disk)

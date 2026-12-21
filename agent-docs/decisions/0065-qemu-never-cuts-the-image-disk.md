@@ -16,6 +16,7 @@ Status: accepted. Applies to the `qemu` driver and to `doctor --config` for it. 
 ## Limits
 
 - A VM made before this change keeps its cut disk. `up` starts it as it was created; `down` and `up` make it again.
+- `libvirt` follows the same rule: `checkLibvirtDisk` calls `QEMUDiskBytes`, `remoteBackend.Create` reads the image's size with `DiskVirtualSize` and hands the result to the hypervisor as the volume's capacity. Proxmox only grows a disk and is not changed.
 - `hyperv` and `utm` have their own rules in `definition_rules.go` and are not changed here.
 
 ## Rejected

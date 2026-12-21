@@ -303,10 +303,24 @@ func rSpec(t *testing.T, name string) CreateSpec {
 	}
 }
 
+// newTestRemoteBackend is newRemote over a bundle whose base disk is a few
+// bytes of text, not a qcow2 file: the size it reads is the file's size.
+func newTestRemoteBackend(home string, host remote.Host, owner string, ttl time.Duration) *remoteBackend {
+	b := newRemote(home, host, owner, ttl)
+	b.diskSize = func(_ context.Context, path, _ string) (uint64, error) {
+		fi, err := os.Stat(path)
+		if err != nil {
+			return 0, err
+		}
+		return uint64(fi.Size()), nil
+	}
+	return b
+}
+
 func newTestRemote(t *testing.T) (*remoteBackend, *fakeRemoteHost) {
 	t.Helper()
 	fake := newFakeRemoteHost()
-	b := newRemote(t.TempDir(), fake, "ann", time.Hour)
+	b := newTestRemoteBackend(t.TempDir(), fake, "ann", time.Hour)
 	b.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
 	return b, fake
 }
@@ -1362,5 +1376,44 @@ func TestRemoteStartKeepsAnUnreadyGuestWhenAsked(t *testing.T) {
 	}
 	if st, _ := b.Status(ctx, "web"); st.State != StateRunning {
 		t.Errorf("the guest must be left running, got %s", st.State)
+	}
+}
+
+// BACK-164: libvirt makes the guest's disk an overlay on the image's disk, and
+// a smaller overlay silently cuts the image. The rule of decision 0065 holds
+// there as on qemu; Proxmox only grows a disk, so it keeps what it had.
+func TestRemoteDiskNeverSmallerThanTheImage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		kind    string
+		image   uint64
+		disk    config.Size
+		omitted bool
+		want    uint64
+		refused bool
+	}{
+		{"libvirt omitted, bigger image", remote.KindLibvirt, 24 << 30, 20 * config.GiB, true, 24 << 30, false},
+		{"libvirt omitted, smaller image", remote.KindLibvirt, 4 << 30, 20 * config.GiB, true, 20 << 30, false},
+		{"libvirt written, bigger than the image", remote.KindLibvirt, 24 << 30, 30 * config.GiB, false, 30 << 30, false},
+		{"libvirt written, smaller than the image", remote.KindLibvirt, 24 << 30, 20 * config.GiB, false, 0, true},
+		{"proxmox written, smaller than the image", remote.KindProxmox, 24 << 30, 20 * config.GiB, false, 20 << 30, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, fake := newTestRemote(t)
+			b.kind, fake.kind = tc.kind, tc.kind
+			b.diskSize = func(context.Context, string, string) (uint64, error) { return tc.image, nil }
+			spec := rSpec(t, "g")
+			spec.Config.Resources.Disk, spec.Config.Resources.DiskOmitted = tc.disk, tc.omitted
+			_, err := b.Create(context.Background(), spec)
+			if tc.refused {
+				if !errors.Is(err, errDiskCutsImage) || len(fake.created) != 0 {
+					t.Fatalf("err = %v, hypervisor created %d guests", err, len(fake.created))
+				}
+				return
+			}
+			if err != nil || fake.created[0].DiskBytes != tc.want {
+				t.Fatalf("err = %v, disk = %d, want %d", err, fake.created[0].DiskBytes, tc.want)
+			}
+		})
 	}
 }
