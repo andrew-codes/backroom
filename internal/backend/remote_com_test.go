@@ -178,11 +178,8 @@ func TestRemoteCopyIntoWindowsGuestSurvivesCOM1(t *testing.T) {
 }
 
 // Intent: a copy into a remote Windows guest leaves there exactly the bytes that
-// were sent, whatever the file's size, name and content, or refuses the path
-// before it sends anything. Sizes gather around the ends of the pieces a copy
-// is cut into, and names around the longest path COM1 can carry with a piece.
+// were sent, or refuses the path before it sends anything.
 func TestRemoteCopyIntoWindowsGuestKeepsEveryByte(t *testing.T) {
-	const cases = 300
 	b, _ := newCOMGuest(t, remote.KindLibvirt, true)
 	spec := rSpec(t, "win")
 	spec.ImagePath = qcowImage(t, winManifest)
@@ -192,6 +189,15 @@ func TestRemoteCopyIntoWindowsGuestKeepsEveryByte(t *testing.T) {
 	if err := b.Start(context.Background(), "win"); err != nil {
 		t.Fatal(err)
 	}
+	checkCopiesKeepEveryByte(t, b, "win")
+}
+
+// checkCopiesKeepEveryByte copies files of varied size, name and content into a
+// running guest on COM1. Sizes gather around the ends of the pieces a copy is
+// cut into, and names around the longest path COM1 can carry with a piece.
+func checkCopiesKeepEveryByte(t *testing.T, b Backend, id string) {
+	t.Helper()
+	const cases = 300
 	src := rand.NewChaCha8([32]byte{11})
 	r := rand.New(src)
 	host, guest := t.TempDir(), t.TempDir()
@@ -220,7 +226,7 @@ func TestRemoteCopyIntoWindowsGuestKeepsEveryByte(t *testing.T) {
 		}
 		out := filepath.Join(dir, "out.bin")
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		err := b.Copy(ctx, "win", CopyRequest{HostPath: in, GuestPath: out, ToGuest: true})
+		err := b.Copy(ctx, id, CopyRequest{HostPath: in, GuestPath: out, ToGuest: true})
 		cancel()
 		if err != nil {
 			if _, serr := os.Stat(out); !strings.Contains(err.Error(), "3800") || !os.IsNotExist(serr) {
