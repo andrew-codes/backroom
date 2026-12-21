@@ -54,9 +54,9 @@ func (p *persistentPort) Close() error                { return p.f.Close() }
 // would also put it in the runtime's epoll set, where it stays after Fd makes
 // it blocking again. Linux's virtio_console driver takes a request off its
 // queue inside poll, and then no interrupt wakes a read that was already
-// waiting: the agent slept on a request it had been sent until the host's next
-// one, and a copy never finished (decision 0064). os.NewFile polls only a
-// descriptor that is already non-blocking.
+// waiting, so the agent sleeps on a request until the host sends the next one
+// (decision 0064). os.NewFile polls only a descriptor that is already
+// non-blocking.
 func openBlocking(path string) (*os.File, error) {
 	for {
 		fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_NOCTTY|syscall.O_CLOEXEC, 0)
