@@ -1,8 +1,8 @@
-# 0060 - A libvirt Windows guest with a long name gets a short domain name
+# 0062 - A libvirt Windows guest with a long name gets a short domain name
 
 Status: accepted. Refines 0033 (labels, domain names) and 0036 (Windows guests on libvirt).
 
-- Symptom: `backroom up` of a Windows guest on libvirt failed before boot when its name had 19 characters or more, while backroom accepts 63. `virsh start` reported that `swtpm_setup` exited with status 1, and its log ended in `ASN1_mbstring_ncopy:string too long ... maxsize=64`. `scripts/verify-remote-guest.sh` names its guest with 22 characters, so it always failed.
+- Symptom: `backroom up` of a Windows guest on libvirt failed before boot when its name had 19 characters or more, while backroom accepts 63. `virsh start` reported that `swtpm_setup` exited with status 1, and its log ended in `ASN1_mbstring_ncopy:string too long ... maxsize=64`. `scripts/verify-remote-guest.sh` names its guest with 21 or 22 characters, so it always failed.
 - Cause: libvirt creates the TPM with `swtpm_setup --vmid <domain>:<uuid>`, and `swtpm_localca` writes that id as the common name of the TPM's certificate. X.509 caps a common name at 64 characters. The colon and the uuid take 37, so a domain name has 27, and `backroom-` leaves 18 for the guest. libvirt builds the id itself and offers no setting for it. Both programs still do this on their main branches (checked 2026-12-21).
 - Decision: `libvirtDomainFor` names the domain. A guest with a TPM whose `backroom-<name>` is over 27 characters gets `backroom-`, the first 7 characters of its name, a dot and the first 10 hex digits of the name's SHA-256. Every other guest keeps `backroom-<name>`. The disk volume is named after the domain.
 - The full name is a `bk-name-<name>` tag in the domain's description, next to the owner and expiry tags. `List`, and with it `ls` and `reap`, reads it back. A name tag counts only when it is a valid name and `libvirtDomainFor` maps it to that same domain. Anyone who can define a domain can write a description, and the driver builds file paths from guest names.
