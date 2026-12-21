@@ -106,7 +106,7 @@ WSL shares a kernel and network with other distros. It is not a security boundar
 
 ## Linux image for Hyper-V
 
-The Debian disk builder runs in a privileged Linux container, then `qemu-img` converts the disk to VHDX. Its image includes Hyper-V integration daemons and CIFS tools for ports and shares. The image recipe is in the current source, not the v1.3.0 archive. Obtain the current source separately:
+The Debian disk builder runs in a privileged Linux container, then `qemu-img` converts the disk to VHDX. Its image includes Hyper-V integration daemons and the kernel CIFS driver for ports and shares. The image recipe is in the current source, not the v1.3.0 archive. Obtain the current source separately:
 
 ```powershell
 git clone --config core.autocrlf=false https://github.com/andrew-codes/backroom.git linux-source
@@ -218,5 +218,5 @@ This removes the downloaded archive, source, images, snapshots and screenshots i
 - **Doctor reports Hyper-V or WSL missing:** follow the Microsoft setup links above and restart when requested. Windows Home does not include the Hyper-V role.
 - **Access denied on a VHDX:** use an administrator PowerShell and ensure SYSTEM can access the state and image build folders. See [Hyper-V requirements](../backends/index.md#windows-hyper-v).
 - **Build cannot find the ISO edition:** pass its listed name with `-Edition`. A pre-mounted ISO is left mounted. See the [image builder's failure notes](../images/windows-amd64.md#if-it-fails).
-- **Port or share fails:** check that the Default Switch gives the guest an IPv4 address, the IP Helper service runs, and the host port is free. The Linux image needs `hv_kvp_daemon` and `mount.cifs`.
+- **Port or share fails:** check that the Default Switch gives the guest an IPv4 address, the IP Helper service runs, and the host port is free. The Linux image needs `hv_kvp_daemon` and the kernel CIFS driver.
 - **Guest agent does not answer:** wait for boot or restart to finish and retry. `BACKROOM_BOOT_TIMEOUT` changes the boot wait, not the result of a failed guest command.
