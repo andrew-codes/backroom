@@ -646,12 +646,49 @@ func TestInspectReadsOnlyTheManifest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if *got.Manifest != *want || got.DiskFileSize != uint64(len(disk)) {
+		if *got.Manifest != *want || got.DiskSize != uint64(len(disk)) {
 			t.Errorf("%s: %+v, manifest %+v", r, got, got.Manifest)
 		}
 		if n, chunks := reg.gets()-before, int((fi.Size()+31)/32); n != chunks {
 			t.Errorf("%s: %d blob reads, want the manifest's %d", r, n, chunks)
 		}
+	}
+}
+
+// The size of a qcow2 is in its header, so doctor can refuse a definition that
+// asks for less before anybody downloads the disk (decision 0063).
+func TestInspectReadsTheSizeOfAQCOW2(t *testing.T) {
+	reg := newFakeRegistry(t)
+	push := func(tag, disk string) string {
+		t.Helper()
+		dir := t.TempDir()
+		for name, body := range map[string]string{
+			image.ManifestFile: `{"schema":1,"arch":"amd64","disk":"disk.qcow2","disk_format":"qcow2"}`,
+			"disk.qcow2":       disk,
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ref := reg.host() + "/team/img:" + tag
+		if _, err := New(Options{ChunkSize: 1 << 20}).Push(context.Background(), dir, ref, PushOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		return ref
+	}
+	// The start of the file that qemu-img 11.1.2 makes for a 64 GiB disk.
+	header := "QFI\xfb\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x10\x00\x00\x00\x00"
+	ref := push("good", header+strings.Repeat("d", 5<<20))
+	before := reg.gets()
+	got, err := New(Options{}).Inspect(context.Background(), ref)
+	if err != nil || got.DiskSize != 64<<30 {
+		t.Errorf("size = %d, %v; want %d", got.DiskSize, err, uint64(64<<30))
+	}
+	if n := reg.gets() - before; n != 2 {
+		t.Errorf("%d blob reads, want the manifest and the first of the disk's 6 chunks", n)
+	}
+	if _, err := New(Options{}).Inspect(context.Background(), push("bad", strings.Repeat("d", 64))); err == nil || !strings.Contains(err.Error(), "disk.qcow2: not a qcow2 image") {
+		t.Errorf("err = %v, want one that names the disk", err)
 	}
 }
 

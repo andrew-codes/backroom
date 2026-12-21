@@ -52,7 +52,7 @@ const windowsAMD64Manifest = `{"schema":1,"arch":"amd64","os":"windows","disk":"
 
 func windowsAMD64Bundle(t *testing.T) string {
 	t.Helper()
-	return bundle(t, windowsAMD64Manifest, map[string]string{"win.qcow2": "disk"})
+	return bundle(t, windowsAMD64Manifest, map[string]string{"win.qcow2": qcow2Header(64 << 30)})
 }
 
 // fakeOVMF points the OVMF lookup at stand-in files.
@@ -103,7 +103,7 @@ func TestQEMUCreatesWindowsAMD64WithItsOwnVarsCopy(t *testing.T) {
 
 	// A bundle's own vars win over the template.
 	withVars := bundle(t, `{"schema":1,"arch":"amd64","os":"windows","disk":"win.qcow2","disk_format":"qcow2","uefi_vars":"vars.fd"}`,
-		map[string]string{"win.qcow2": "disk", "vars.fd": "bundle-vars"})
+		map[string]string{"win.qcow2": qcow2Header(64 << 30), "vars.fd": "bundle-vars"})
 	if _, err := b.Create(ctx, CreateSpec{Config: winAMD64Config("w3", 4*config.GiB), ImagePath: withVars}); err != nil {
 		t.Fatal(err)
 	}

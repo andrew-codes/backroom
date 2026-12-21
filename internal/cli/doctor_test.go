@@ -149,6 +149,9 @@ func (tuxHost) Home() (string, error)                                       { re
 func (h tuxHost) FindVM(context.Context, string) (bool, error)              { return false, h.ask }
 func (tuxHost) PreflightStart(context.Context, config.Config, string) error { return nil }
 
+// qcow2Header64G is the start of the file qemu-img 11.1.2 makes for a 64 GiB disk.
+const qcow2Header64G = "QFI\xfb\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x10\x00\x00\x00\x00"
+
 // bundleOf builds an image archive from a manifest and the files it names.
 func bundleOf(t *testing.T, manifest string, files ...string) string {
 	t.Helper()
@@ -157,6 +160,9 @@ func bundleOf(t *testing.T, manifest string, files ...string) string {
 	all := map[string]string{"manifest.json": manifest}
 	for _, f := range files {
 		all[f] = "x"
+		if strings.HasSuffix(f, ".qcow2") {
+			all[f] = qcow2Header64G
+		}
 	}
 	for name, body := range all {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
@@ -385,6 +391,39 @@ func TestDoctorConfigRegistryImage(t *testing.T) {
 	srv.Close()
 	if code, out, _ = execWith(t, d, "doctor", "-c", def("1.0")); code != ExitError || !strings.Contains(out, "FAIL image: pull ") {
 		t.Errorf("registry down: code=%d out=%s", code, out)
+	}
+}
+
+// A disk size that is too small for the image is refused before the image is
+// downloaded, and an omitted one is shown as the size the guest will get.
+func TestDoctorConfigComparesADiskInTheRegistry(t *testing.T) {
+	srv := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+	defer srv.Close()
+	ref := strings.TrimPrefix(srv.URL, "http://") + "/team/base"
+	src := newFake().deps(t, image.Store{Root: t.TempDir()})
+	img := bundleOf(t, `{"schema":1,"arch":"amd64","disk":"d.qcow2","disk_format":"qcow2"}`, "d.qcow2")
+	for _, args := range [][]string{{"image", "import", img, "base:latest"}, {"image", "push", "base", ref + ":1.0"}} {
+		if code, _, e := execWith(t, src, args...); code != ExitOK {
+			t.Fatal(e)
+		}
+	}
+	store := image.Store{Root: filepath.Join(t.TempDir(), "images")}
+	d := newFake().deps(t, store)
+	d.Host = tuxHost{have: map[string]bool{"qemu-system-x86_64": true, "qemu-img": true}}
+	for _, tc := range []struct {
+		resources, want string
+		code            int
+	}{
+		{"", "ok   resources: the qemu backend accepts 2 CPU(s), 2GiB of memory and a 64GiB disk (the image's own size)", ExitOK},
+		{"resources: {disk: 20GiB}\n", "FAIL resources: resources.disk 20GiB is smaller than the image's disk (64GiB)", ExitError},
+	} {
+		cfg := writeConfig(t, "version: 1\nname: demo\nimage: {name: "+ref+", tag: \"1.0\"}\n"+tc.resources)
+		if code, out, errOut := execWith(t, d, "doctor", "-c", cfg); code != tc.code || !strings.Contains(out, tc.want) {
+			t.Errorf("%q: code=%d, want %d and %q in\n%s%s", tc.resources, code, tc.code, tc.want, out, errOut)
+		}
+	}
+	if _, err := os.Stat(store.Root); !os.IsNotExist(err) {
+		t.Errorf("doctor wrote to the image store: %v", err)
 	}
 }
 

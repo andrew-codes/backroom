@@ -21,11 +21,11 @@ const (
 	envE2ERequire = "BACKROOM_E2E_REQUIRE"
 )
 
-// TestE2EGuestLifecycle drives the real CLI against a real QEMU guest:
-// image import, up, status, list, exec, screenshot, down. It uses KVM when
-// /dev/kvm is usable and falls back to TCG, and skips when the image or QEMU
-// is missing (fails instead when BACKROOM_E2E_REQUIRE is set).
-func TestE2EGuestLifecycle(t *testing.T) {
+// minimalImage returns the path to the bundle of images/minimal/build.sh, and
+// logs which accelerator its guest gets. Without the bundle or QEMU the test
+// skips, or fails when BACKROOM_E2E_REQUIRE is set.
+func minimalImage(t *testing.T) string {
+	t.Helper()
 	unavailable := func(format string, args ...any) {
 		t.Helper()
 		if os.Getenv(envE2ERequire) != "" {
@@ -48,6 +48,15 @@ func TestE2EGuestLifecycle(t *testing.T) {
 	} else {
 		t.Logf("accelerator: tcg (/dev/kvm: %v)", err)
 	}
+	return img
+}
+
+// TestE2EGuestLifecycle drives the real CLI against a real QEMU guest:
+// image import, up, status, list, exec, screenshot, down. It uses KVM when
+// /dev/kvm is usable and falls back to TCG, and skips when the image or QEMU
+// is missing (fails instead when BACKROOM_E2E_REQUIRE is set).
+func TestE2EGuestLifecycle(t *testing.T) {
+	img := minimalImage(t)
 
 	// Unix socket paths are length limited, so keep the state dir short.
 	home, err := os.MkdirTemp("", "brk")
@@ -149,4 +158,104 @@ func TestE2EGuestLifecycle(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "vms", name)); !os.IsNotExist(err) {
 		t.Errorf("vm directory survived down: %v", err)
 	}
+}
+
+// TestE2EGuestGetsTheWholeImageDisk boots the minimal guest from a bundle that
+// also ships a 24 GiB disk, which is bigger than the 20 GiB a definition gets by
+// default. With no resources.disk the guest has to see all 24 GiB: a shorter disk
+// loses the end of the image, where Linux keeps the backup partition table and
+// Windows its files. A written size below the image's is refused by doctor and
+// by up in the same words, before a VM exists. The reason is in
+// agent-docs/decisions/0063-qemu-never-cuts-the-image-disk.md.
+func TestE2EGuestGetsTheWholeImageDisk(t *testing.T) {
+	img := minimalImage(t)
+	home, err := os.MkdirTemp("", "brk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BACKROOM_HOME", home)
+	t.Setenv(backend.EnvBootTimeout, "4m")
+	const name = "e2e-disk"
+	cfg := filepath.Join(home, "backroom.yaml")
+	t.Cleanup(func() {
+		Execute([]string{"-c", cfg, "down"}, &bytes.Buffer{}, &bytes.Buffer{})
+		_ = os.RemoveAll(home)
+	})
+	define := func(disk string) {
+		t.Helper()
+		yaml := "version: 1\nname: " + name + "\nbackend: qemu\nimage: {name: e2e-big, tag: test}\nresources: {cpus: 1, memory: 512MiB" + disk + "}\n"
+		if err := os.WriteFile(cfg, []byte(yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(args ...string) (code int, all string) {
+		t.Helper()
+		var o, e bytes.Buffer
+		code = Execute(append([]string{"-c", cfg}, args...), &o, &e)
+		t.Logf("backroom %s -> %d\n%s%s", strings.Join(args, " "), code, o.String(), e.String())
+		return code, o.String() + e.String()
+	}
+
+	define("")
+	if code, _ := run("image", "import", withDisk(t, img, "24G"), "e2e-big:test"); code != ExitOK {
+		t.Fatal("image import failed")
+	}
+	if _, out := run("doctor"); !strings.Contains(out, "a 24GiB disk (the image's own size)") {
+		t.Error("doctor does not report the size of the image's disk")
+	}
+	if code, _ := run("up"); code != ExitOK {
+		t.Fatal("up failed")
+	}
+	// 24 GiB in the 512 byte sectors the kernel counts in.
+	if code, out := run("exec", name, "--", "cat", "/sys/class/block/vda/size"); code != ExitOK || out != "50331648\n" {
+		t.Errorf("the guest's disk has %q sectors (exit %d), want 50331648", out, code)
+	}
+	if code, _ := run("down"); code != ExitOK {
+		t.Fatal("down failed")
+	}
+
+	define(", disk: 20GiB")
+	const refusal = "resources.disk 20GiB is smaller than the image's disk (24GiB)"
+	for _, command := range []string{"doctor", "up"} {
+		if code, out := run(command); code != ExitError || !strings.Contains(out, refusal) {
+			t.Errorf("%s: exit %d, want %d and %q", command, code, ExitError, refusal)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "vms", name)); !os.IsNotExist(err) {
+		t.Errorf("the refused up left a VM directory: %v", err)
+	}
+}
+
+// withDisk repacks a bundle that boots its own kernel with an empty qcow2 disk
+// of the given size beside it, and returns the new bundle's path.
+func withDisk(t *testing.T, img, size string) string {
+	t.Helper()
+	dir := t.TempDir()
+	tool := func(name string, args ...string) {
+		t.Helper()
+		if out, err := osexec.Command(name, args...).CombinedOutput(); err != nil {
+			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+		}
+	}
+	tool("tar", "-C", dir, "-xzf", img)
+	tool("qemu-img", "create", "-f", "qcow2", filepath.Join(dir, "disk.qcow2"), size)
+	path := filepath.Join(dir, "manifest.json")
+	var manifest map[string]any
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest["disk"], manifest["disk_format"] = "disk.qcow2", "qcow2"
+	if data, err = json.Marshal(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "bundle.tar.gz")
+	tool("tar", "-C", dir, "-czf", out, ".")
+	return out
 }

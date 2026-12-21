@@ -46,7 +46,7 @@ The config never contains image data, and this repository distributes no images.
 | `image` | Base image reference | required |
 | `resources.cpus` | Virtual CPUs, 1 to 256 | `2` |
 | `resources.memory` | Memory, such as `4GiB` (min `256MiB`) | `2GiB` |
-| `resources.disk` | Disk size, such as `20GiB` (min `1GiB`) | `20GiB` |
+| `resources.disk` | Disk size, such as `20GiB` (min `1GiB`) | `20GiB`; on `qemu`, the size of the [image's disk](../backends/index.md#linux-qemukvm) when that is bigger |
 | `mounts` | Host directories shared into or copied into the guest (`source` with `$VAR`, `target`, `mode`, `readonly`, `owner`) | none |
 | `ports` | Host to guest forwards (`host`, `guest`, `protocol` of `tcp` or `udp`) | none |
 | `network.mode` | `nat` (the guest reaches the outside world, the host reaches it through `ports`) or `none` (no network device at all) | `nat` |

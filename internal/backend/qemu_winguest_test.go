@@ -27,7 +27,7 @@ func windowsBundle(t *testing.T, withVars bool) string {
 		}
 	}
 	manifest += "}"
-	for name, body := range map[string]string{"manifest.json": manifest, "win.qcow2": "disk"} {
+	for name, body := range map[string]string{"manifest.json": manifest, "win.qcow2": qcow2Header(64 << 30)} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}

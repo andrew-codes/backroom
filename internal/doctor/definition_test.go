@@ -10,6 +10,7 @@ import (
 
 	"github.com/andrew-codes/backroom/internal/backend"
 	"github.com/andrew-codes/backroom/internal/config"
+	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
@@ -155,7 +156,7 @@ func TestDefinitionRefusedByUp(t *testing.T) {
 	withTPM := bundle("windows", "arm64", "qcow2", false)
 	withTPM.Manifest.TPM = &tpm
 	inRegistry := func(img ImageInfo, size uint64) ImageInfo {
-		img.Registry, img.DiskFileBytes = "reg.example/team/img:1", size
+		img.Registry, img.DiskBytes = "reg.example/team/img:1", size
 		return img
 	}
 	onHost := func(img ImageInfo) ImageInfo { img.Dir = "/images/x"; return img }
@@ -181,6 +182,12 @@ func TestDefinitionRefusedByUp(t *testing.T) {
 			func(c *config.Config) { c.Resources.Disk = 30 * config.GiB }, "resources", "qcow2 drives only"},
 		{"bigger raw disk on utm, image in a registry", utmHost(), "utm", inRegistry(bundle("", "arm64", "raw", false), 10<<30),
 			func(c *config.Config) { c.Resources.Disk = 30 * config.GiB }, "resources", "qcow2 drives only"},
+		{"smaller disk on qemu", sized(&fakeHost{os: "linux", arch: "amd64", tools: linux.tools}, 20<<30, nil), "", onHost(bundle("", "amd64", "qcow2", false)),
+			func(c *config.Config) { c.Resources.Disk = 10 * config.GiB }, "resources", "smaller than the image's disk (20GiB)"},
+		{"smaller disk on qemu, image in a registry", linux, "", inRegistry(bundle("", "amd64", "qcow2", false), 20<<30),
+			func(c *config.Config) { c.Resources.Disk = 10 * config.GiB }, "resources", "smaller than the image's disk (20GiB)"},
+		{"unreadable disk on qemu", sized(&fakeHost{os: "linux", arch: "amd64", tools: linux.tools}, 0, errors.New("not a qcow2 image")), "", onHost(bundle("", "amd64", "qcow2", false)),
+			nil, "resources", "not a qcow2 image"},
 		{"bigger disk on hyperv", sized(hypervHost(), 10<<30, nil), "", onHost(bundle("", "amd64", "vhdx", false)),
 			nil, "resources", "larger than the image's base disk"},
 		{"unreadable disk on hyperv", sized(hypervHost(), 0, errors.New("Get-VHD failed")), "", onHost(bundle("", "amd64", "vhdx", false)),
@@ -212,11 +219,28 @@ func TestDefinitionRefusedByUp(t *testing.T) {
 	}
 }
 
-// A vhdx keeps its size inside the file, so for one that is still in a registry
-// doctor says what it could not judge.
+// With no resources.disk the guest gets the image's own size when that is over
+// the default, and doctor names the size the guest will have.
+func TestOmittedDiskReportsTheImageSize(t *testing.T) {
+	img := bundle("windows", "amd64", "qcow2", false)
+	img.Dir = "/images/x"
+	c := cfgFor("")
+	c.Resources.DiskOmitted = true
+	h := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img", "swtpm"), uefi: true}
+	for size, want := range map[uint64]string{64 << 30: "a 64GiB disk (the image's own size)", 4 << 30: "a 20GiB disk"} {
+		h.diskSize = size
+		r := RunConfig(context.Background(), h, c, img)
+		if d := find(t, r.Backends[0], "resources"); !r.Ready || !strings.HasSuffix(d.Detail, want) {
+			t.Errorf("image of %d bytes: ready=%v resources = %+v, want %q", size, r.Ready, d, want)
+		}
+	}
+}
+
+// A vhdx or vmdk keeps its size deep inside the file, so for one that is still in
+// a registry doctor says what it could not judge.
 func TestDiskSizeUnknownUntilPulled(t *testing.T) {
 	img := bundle("", "amd64", "vhdx", false)
-	img.Registry, img.DiskFileBytes = "reg.example/team/img:1", 5<<30
+	img.Registry = "reg.example/team/img:1"
 	r := RunConfig(context.Background(), hypervHost(), cfgFor(""), img)
 	if c := find(t, r.Backends[0], "resources"); !r.Ready || !strings.Contains(c.Detail, "known only once `up` has pulled it") {
 		t.Errorf("ready=%v resources = %+v", r.Ready, c)
@@ -224,13 +248,22 @@ func TestDiskSizeUnknownUntilPulled(t *testing.T) {
 	if c := find(t, r.Backends[0], "image"); !strings.Contains(c.Detail, "`up` pulls it from reg.example/team/img:1") {
 		t.Errorf("image = %+v", c)
 	}
-	// No driver compares a qcow2 disk with resources.disk, so its size is no gap.
-	img = bundle("", "arm64", "qcow2", false)
-	img.Registry = "reg.example/team/img:1"
-	for _, driver := range []string{config.BackendUTM, config.BackendQEMU} {
-		r = RunConfig(context.Background(), &fakeHost{os: "darwin", arch: "arm64"}, cfgFor(driver), img)
-		if c := find(t, r.Backends[0], "resources"); strings.Contains(c.Detail, "known only") {
-			t.Errorf("%s resources = %+v", driver, c)
+	linux := &fakeHost{os: "linux", arch: "amd64", tools: tools("qemu-system-x86_64", "qemu-img")}
+	for _, tc := range []struct {
+		name string
+		img  ImageInfo
+		size uint64
+		gap  bool
+	}{
+		{"vmdk", bundle("", "amd64", "vmdk", false), 0, true},
+		{"qcow2", bundle("", "amd64", "qcow2", false), 5 << 30, false},
+		// A guest that boots a kernel with no image disk has no size to compare.
+		{"no disk", ImageInfo{Kind: ImageBundle, Manifest: &image.Manifest{Schema: 1, Arch: "amd64", Kernel: "vmlinuz"}}, 0, false},
+	} {
+		tc.img.Registry, tc.img.DiskBytes = "reg.example/team/img:1", tc.size
+		r = RunConfig(context.Background(), linux, cfgFor(""), tc.img)
+		if c := find(t, r.Backends[0], "resources"); c.Status != StatusOK || strings.Contains(c.Detail, "known only") != tc.gap {
+			t.Errorf("%s on qemu: resources = %+v, want the gap named: %t", tc.name, c, tc.gap)
 		}
 	}
 }

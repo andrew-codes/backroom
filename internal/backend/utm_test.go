@@ -3,7 +3,6 @@ package backend
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -338,10 +337,7 @@ func newTestUTM(t *testing.T) (*utmBackend, *fakeUTM, *fakeUTMHost) {
 func utmImage(t *testing.T, manifest string, virtualSize uint64) string {
 	t.Helper()
 	dir := t.TempDir()
-	hdr := make([]byte, 64)
-	copy(hdr, "QFI\xfb")
-	binary.BigEndian.PutUint64(hdr[24:], virtualSize)
-	files := map[string][]byte{"manifest.json": []byte(manifest), "disk.qcow2": hdr, "vmlinuz": []byte("k")}
+	files := map[string][]byte{"manifest.json": []byte(manifest), "disk.qcow2": []byte(qcow2Header(virtualSize)), "vmlinuz": []byte("k")}
 	for n, b := range files {
 		if err := os.WriteFile(filepath.Join(dir, n), b, 0o600); err != nil {
 			t.Fatal(err)
@@ -1059,15 +1055,15 @@ func TestDiskVirtualSize(t *testing.T) {
 	if err := os.WriteFile(raw, make([]byte, 4096), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := DiskVirtualSize(raw, "raw"); err != nil || n != 4096 {
+	if n, err := DiskVirtualSize(t.Context(), raw, "raw"); err != nil || n != 4096 {
 		t.Errorf("raw = %d, %v", n, err)
 	}
 	short := filepath.Join(dir, "short")
 	_ = os.WriteFile(short, []byte("QFI"), 0o600)
-	if _, err := DiskVirtualSize(short, "qcow2"); err == nil {
+	if _, err := DiskVirtualSize(t.Context(), short, "qcow2"); err == nil {
 		t.Error("short qcow2 accepted")
 	}
-	if _, err := DiskVirtualSize(filepath.Join(dir, "none"), "qcow2"); err == nil {
+	if _, err := DiskVirtualSize(t.Context(), filepath.Join(dir, "none"), "qcow2"); err == nil {
 		t.Error("missing disk accepted")
 	}
 }
