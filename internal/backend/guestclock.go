@@ -26,11 +26,6 @@ import (
 // alone took over 20 seconds to start in a Windows guest on a busy host.
 var clockStepTimeout = time.Minute
 
-// pausedAgentWait is how long the agent of a guest that was only paused may take
-// to answer before its clock is left alone. A command that was running when the
-// guest was paused still holds the agent channel, for as long as it runs.
-var pausedAgentWait = 5 * time.Second
-
 // guestClockNow is the host time stepGuestClock sets; tests replace it.
 var guestClockNow = time.Now
 
@@ -109,20 +104,6 @@ func execAnsweringTime(ctx context.Context, c guestExecer, cmd []string) (agent.
 	code, err := c.ExecStreamIO(ctx, cmd, nil, "", "", agent.StreamIO{Stdin: answer, Stdout: answer, Stderr: &stderr})
 	stdout := bytes.TrimPrefix(answer.out.Bytes(), []byte(clockAsk))
 	return agent.Response{ExitCode: code, Stdout: stdout, Stderr: stderr.Bytes()}, err
-}
-
-// stepPausedGuestClock is stepGuestClock for a Windows guest that was paused in
-// memory and runs again. Its clock does not count the pause, so it is behind by
-// the length of it.
-func stepPausedGuestClock(ctx context.Context, c agent.Client, vm, guestOS string) {
-	if guestOS != image.OSWindows {
-		return
-	}
-	if err := c.WaitReady(ctx, pausedAgentWait); err != nil {
-		guestClockWarn(fmt.Sprintf("%s: could not set the guest clock after the pause, so it runs behind real time until the guest corrects it (a command still running in the guest keeps the agent busy): %v", vm, err))
-		return
-	}
-	stepGuestClock(ctx, c, vm, guestOS)
 }
 
 // stepGuestClock sets the clock of the guest behind c to the host's, right after
