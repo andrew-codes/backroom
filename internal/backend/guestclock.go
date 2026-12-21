@@ -19,7 +19,7 @@ import (
 // its clock is behind real time by however long it stayed saved. stepGuestClock
 // sets it to the host's time through the guest agent. It is shared by the vz,
 // qemu and hyperv drivers; see agent-docs/decisions/0038-pause-to-disk.md and
-// 0062-windows-guest-asks-for-the-time.md.
+// 0066-windows-guest-asks-for-the-time.md.
 
 // clockStepTimeout bounds the one exec that sets the clock, so a guest that
 // accepted the connection but never answers cannot hold up Start. PowerShell

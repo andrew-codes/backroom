@@ -1,4 +1,4 @@
-# 0062 - A Windows guest asks for the time, a paused one on qemu gets its clock set too, and Hyper-V sets its own
+# 0066 - A Windows guest asks for the time, a paused one on qemu gets its clock set too, and Hyper-V sets its own
 
 Status: accepted (a Windows guest was 7 to 10 seconds behind after `pause --save` and `resume`, over the 5 seconds `scripts/verify-save-state.sh` allows). Replaces the Windows command and the 20 second limit in "Guest clock after a restore" of 0038, adds a step to the qemu `Resume` of 0029, and drops the Hyper-V step of 0038 for a Windows guest.
 

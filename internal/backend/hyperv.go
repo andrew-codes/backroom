@@ -327,7 +327,7 @@ func (b *hypervBackend) Start(ctx context.Context, id string) error {
 	if restoring {
 		// Hyper-V's time synchronization service sets a Windows guest's clock
 		// as soon as it runs again. The step only made the start wait for
-		// PowerShell, and timed out in 2 of 3 measured restores (decision 0062).
+		// PowerShell, and timed out in 2 of 3 measured restores (decision 0066).
 		if manifestErr == nil && guestOS != image.OSWindows {
 			stepGuestClock(ctx, b.agentClient(id), id, guestOS)
 		}
