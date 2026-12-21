@@ -295,9 +295,9 @@ func (m Machine) argsARM64() []string {
 // argsARM64Linux builds the command line of an arm64 Linux guest: machine
 // "virt", a virtio-gpu display (screendump works, and the kernel's virtio-gpu
 // driver gives a text console), the agent on a virtio-serial port (about as fast
-// as the guest can go; a UART manages around 100 KB/s, too slow for cp), virtio
-// disk and network, and either a direct kernel boot or, when there is no kernel,
-// UEFI from the disk.
+// as the guest can go; a UART costs an exit to QEMU per byte, too slow for cp),
+// virtio disk and network, and either a direct kernel boot or, when there is no
+// kernel, UEFI from the disk.
 func (m Machine) argsARM64Linux() []string {
 	cpu := "max"
 	if m.Accel == AccelHVF || m.Accel == AccelKVM {

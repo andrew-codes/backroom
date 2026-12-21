@@ -357,4 +357,4 @@ Each time is one run on this host, except the Linux disk build, whose first try 
 
 These failed in the verified run, so a pass needs them fixed or a different route. Each is an open defect, not part of this check:
 
-- `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out on both drivers.
+- `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out on both drivers. The copy itself passes. Every byte costs one or two exits from the guest to QEMU, which cost more on a host that is itself a VM.
