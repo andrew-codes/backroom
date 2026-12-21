@@ -2,6 +2,8 @@ package agent
 
 import (
 	"errors"
+	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"os"
@@ -64,7 +66,8 @@ func putChunk(staging string, req Request) error {
 }
 
 // get packs req.Path on the first chunk (offset 0) and returns the stream
-// from req.Offset on, req.Length bytes at a time.
+// from req.Offset on, req.Length bytes at a time. The last chunk ends the
+// transfer unless req.Keep asks to keep it for the host to check.
 func (t *transferTable) get(req Request) Response {
 	resp := Response{ID: req.ID}
 	fail := func(err error) Response {
@@ -86,15 +89,22 @@ func (t *transferTable) get(req Request) Response {
 		return fail(errEnded(req.Xfer))
 	}
 	data, end, err := getChunk(staging, req)
-	if err != nil || end {
+	if err != nil || (end && !req.Keep) {
 		tr.ended = true
 		_ = os.Remove(staging)
 	}
 	if err != nil {
 		return fail(err)
 	}
-	resp.Data, resp.Done = data, end
+	resp.Data, resp.Done, resp.Sum = data, end, chunkSum(data)
 	return resp
+}
+
+var castagnoli = crc32.MakeTable(crc32.Castagnoli)
+
+// chunkSum is the Sum of a get answer: the CRC-32C of data as 8 hex digits.
+func chunkSum(data []byte) string {
+	return fmt.Sprintf("%08x", crc32.Checksum(data, castagnoli))
 }
 
 // getChunk packs the tree into the staging file on the first chunk and reads

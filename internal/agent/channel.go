@@ -95,40 +95,103 @@ func requestLine(r Request) ([]byte, error) {
 // that are none.
 func (ch *channel) read() (Response, error) {
 	for {
-		line, err := ch.br.ReadBytes('\n')
-		if err != nil {
-			return Response{}, err
+		l, err := ch.next()
+		if err != nil || l.bad == nil {
+			return l.resp, err
 		}
-		answer := DropStale(line)
-		if n := len(line) - len(answer); n > 0 {
-			connDebugf(ch.conn, "skipped %dB of an earlier answer in front of a line", n)
-		}
-		var resp Response
-		if json.Unmarshal(answer, &resp) == nil {
-			return resp, nil
-		}
-		connDebugf(ch.conn, "ignored a line of %dB (noise)", len(answer))
+		connDebugf(ch.conn, "ignored a line of %dB (noise)", len(l.answer))
 	}
+}
+
+// answerLine is one line read from the channel.
+type answerLine struct {
+	text   []byte   // the whole line
+	answer []byte   // text without a piece of an earlier answer in front
+	resp   Response // what answer holds, when bad is nil
+	bad    error    // why answer does not parse
+}
+
+// next reads the next line.
+func (ch *channel) next() (answerLine, error) {
+	text, err := ch.br.ReadBytes('\n')
+	if err != nil {
+		return answerLine{}, err
+	}
+	l := answerLine{text: text, answer: DropStale(text)}
+	if n := len(text) - len(l.answer); n > 0 {
+		connDebugf(ch.conn, "skipped %dB of an earlier answer in front of a line", n)
+	}
+	l.bad = json.Unmarshal(l.answer, &l.resp)
+	return l, nil
 }
 
 // answerTo returns the next answer to request id. It fails with ErrAnswerLost
 // once that answer will not come: see watch.
 func (ch *channel) answerTo(ctx context.Context, id uint64) (Response, error) {
+	return ch.answerOf(ctx, id, nil)
+}
+
+// errDamaged marks an answer that reached the host damaged, and so will not
+// come whole: a Linux guest on Hyper-V loses runs of the bytes it sends over
+// COM1 (decision 0070). An error that wraps it wraps ErrAnswerLost too.
+var errDamaged = errors.New("it arrived damaged")
+
+// onlyAnswerTo is answerTo for req, a request with one answer. It also fails,
+// with an error that wraps errDamaged, once that answer arrived damaged:
+//   - A line holds its opening, {"id":<id>, but does not end with it whole.
+//     The line does not parse, or a later answer ends it because the newline
+//     was lost.
+//   - req is a get, and an answer with a chunk comes with another ID: the
+//     channel lost bytes of the ID, or of the ID and what follows it. The late
+//     answer to a get an earlier client left looks the same, and asking again
+//     only costs time.
+//   - The agent says it no longer holds req after a line that does not parse
+//     came. That is how an answer looks whose opening was lost.
+//
+// A stream's frames all have the request's ID, so answerTo cannot tell a
+// damaged frame by its opening from a whole one behind it.
+func (ch *channel) onlyAnswerTo(ctx context.Context, req Request) (Response, error) {
+	return ch.answerOf(ctx, req.ID, &req)
+}
+
+// answerOf is answerTo, and onlyAnswerTo for one when it is set.
+func (ch *channel) answerOf(ctx context.Context, id uint64, one *Request) (Response, error) {
+	var opening []byte
+	if one != nil {
+		opening = fmt.Appendf(nil, `{"id":%d,`, id)
+	}
+	var noise answerLine // the last line since the request that did not parse
 	for {
-		resp, err := ch.read()
+		l, err := ch.next()
 		switch {
 		case err != nil:
 			return Response{}, ch.failure(ctx, err)
-		case resp.ID == id:
-			return resp, nil
-		case resp.Unknown == id:
+		case l.bad == nil && l.resp.ID == id:
+			return l.resp, nil
+		case opening != nil && bytes.Contains(l.text, opening):
+			connDebugf(ch.conn, "the answer to id=%d arrived damaged in a line of %dB", id, len(l.text))
+			if l.bad != nil {
+				return Response{}, fmt.Errorf("%w: %w: %d bytes that do not parse (%w)", ErrAnswerLost, errDamaged, len(l.text), l.bad)
+			}
+			return Response{}, fmt.Errorf("%w: %w: %d bytes that end with the answer to another request", ErrAnswerLost, errDamaged, len(l.text))
+		case l.bad != nil:
+			noise = l
+			connDebugf(ch.conn, "ignored a line of %dB (noise)", len(l.answer))
+			continue
+		case one != nil && one.Op == OpGet && (l.resp.Data != nil || l.resp.Done || l.resp.Sum != ""):
+			connDebugf(ch.conn, "the answer to get id=%d arrived damaged, as one to id=%d", id, l.resp.ID)
+			return Response{}, fmt.Errorf("%w: %w: a chunk came with ID %d where the request's is %d", ErrAnswerLost, errDamaged, l.resp.ID, id)
+		case l.resp.Unknown == id:
 			connDebugf(ch.conn, "the agent does not hold request id=%d", id)
 			if err := ctx.Err(); err != nil {
 				return Response{}, err
 			}
+			if one != nil && noise.bad != nil {
+				return Response{}, fmt.Errorf("%w: %w: the agent sent it, and %d bytes that do not parse came (%w)", ErrAnswerLost, errDamaged, len(noise.text), noise.bad)
+			}
 			return Response{}, fmt.Errorf("%w: the agent does not know the request, so the guest or its agent restarted, or the request or its answer was lost on the way; the guest may have run it", ErrAnswerLost)
 		}
-		connDebugf(ch.conn, "ignored an answer to id=%d (another request's)", resp.ID)
+		connDebugf(ch.conn, "ignored an answer to id=%d (another request's)", l.resp.ID)
 	}
 }
 

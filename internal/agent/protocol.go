@@ -20,12 +20,13 @@ const (
 	OpPut   = "put"   // receive one chunk of a tar stream to unpack at Path
 	OpGet   = "get"   // send one chunk of a tar stream packed from Path
 	OpMount = "mount" // mount Source on Path (Linux guests only)
-	// OpAbort ends the put or get Xfer before its last chunk: the agent removes
-	// its staging file, and a chunk of it that arrives later fails. The host
-	// sends it when it stops a transfer the agent has not ended, such as on an
-	// interrupt or a failure on the host's side. Agents built before it answer
-	// "unknown op"; they keep the file, as an agent that never hears the abort
-	// does until the transfer has been idle for transferIdle.
+	// OpAbort ends the put or get Xfer the agent has not ended: the agent
+	// removes its staging file, and a chunk of it that arrives later fails. The
+	// host sends it when it stops a transfer early, such as on an interrupt or a
+	// failure on the host's side, and after a get it asked to keep (Keep).
+	// Agents built before it answer "unknown op"; they keep the file, as an
+	// agent that never hears the abort does until the transfer has been idle
+	// for transferIdle.
 	OpAbort = "abort"
 	// OpExecStream runs a command like OpExec but sends its output as it is
 	// produced. Guest agents built before it existed answer "unknown op", which
@@ -114,6 +115,13 @@ const COMChunk = 2 << 10
 // COMChunk's frame with room to spare, and under the 4096 byte serial buffer.
 const COMLineMax = 3800
 
+// COMGetChunk is how much one get asks for from a guest on a COM port. A Linux
+// guest on Hyper-V loses runs of the bytes it sends (decision 0070), and the
+// client asks again for a chunk that arrived damaged. At the 300 bytes a
+// second of that port a 16 KiB chunk takes about a minute, where ChunkSize
+// takes about fifteen.
+const COMGetChunk = 16 << 10
+
 // Request is a host to guest message.
 type Request struct {
 	ID      uint64            `json:"id"`
@@ -135,6 +143,10 @@ type Request struct {
 	Last   bool   `json:"last,omitempty"`
 	// Length is how many bytes a get wants from Offset.
 	Length int `json:"length,omitempty"`
+	// Keep on a get keeps the transfer after its last chunk, so the host can
+	// ask for any chunk of it again, until the host's OpAbort or the idle time
+	// ends it. Agents built before it end the transfer on the last chunk.
+	Keep bool `json:"keep,omitempty"`
 	// Source, FSType, Options and ReadOnly describe a mount.
 	Source   string `json:"source,omitempty"`
 	FSType   string `json:"fstype,omitempty"`
@@ -173,7 +185,9 @@ type Request struct {
 // and Error. Frames of the two streams are not ordered against each other
 // beyond the order they were read in the guest.
 type Response struct {
-	// ID comes first and is always written: DropStale finds an answer by it.
+	// ID comes first and is always written: DropStale finds an answer by it,
+	// and a client knows the damaged answer to its request by its opening
+	// {"id":<id>, (see channel.onlyAnswerTo).
 	ID       uint64 `json:"id"`
 	Error    string `json:"error,omitempty"`
 	ExitCode int    `json:"exit_code"`
@@ -181,8 +195,13 @@ type Response struct {
 	Stderr   []byte `json:"stderr,omitempty"`
 	Stream   string `json:"stream,omitempty"`
 	// Data is the chunk a get returns and Done marks the end of the stream.
+	// Sum is the CRC-32C of Data (chunkSum), for the host to check: a Linux
+	// guest on Hyper-V loses runs of the bytes it sends, and an answer with a
+	// run lost from its data can still parse (decision 0070). Agents built
+	// before it send none.
 	Data []byte `json:"data,omitempty"`
 	Done bool   `json:"done,omitempty"`
+	Sum  string `json:"sum,omitempty"`
 	// Features answers OpPing. Ack answers OpStdin: it counts stdin bytes the
 	// command has consumed, so the host may send that many more.
 	Features []string `json:"features,omitempty"`
