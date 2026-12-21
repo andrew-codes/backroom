@@ -1,4 +1,4 @@
-# 0063 - The qemu driver never cuts the image's disk
+# 0065 - The qemu driver never cuts the image's disk
 
 Status: accepted. Applies to the `qemu` driver and to `doctor --config` for it. Closes, for a qcow2 disk, the kind of registry gap that 0055 lists for `vhdx`.
 

@@ -61,7 +61,7 @@ const vmdkInfo = `{
 
 // The disk of a new VM is at least as big as its image's, and as big as the
 // definition asks for. Without that a Windows image does not boot, as
-// agent-docs/decisions/0063-qemu-never-cuts-the-image-disk.md records. The
+// agent-docs/decisions/0065-qemu-never-cuts-the-image-disk.md records. The
 // definitions go through config.Parse, because an omitted size and a written
 // 20GiB differ only there.
 func TestQEMUCreateNeverCutsTheImageDisk(t *testing.T) {

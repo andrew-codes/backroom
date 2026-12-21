@@ -159,7 +159,7 @@ func TestCheckDefinitionHints(t *testing.T) {
 	}
 }
 
-// The rule of agent-docs/decisions/0063-qemu-never-cuts-the-image-disk.md, for
+// The rule of agent-docs/decisions/0065-qemu-never-cuts-the-image-disk.md, for
 // every whole GiB up to 70 on both sides and the nearest sizes around each: the
 // guest's disk is never smaller than the image's nor than the size asked for, it
 // is no bigger than the larger of the two, and only a written size that is too

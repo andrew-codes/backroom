@@ -166,7 +166,7 @@ func TestE2EGuestLifecycle(t *testing.T) {
 // loses the end of the image, where Linux keeps the backup partition table and
 // Windows its files. A written size below the image's is refused by doctor and
 // by up in the same words, before a VM exists. The reason is in
-// agent-docs/decisions/0063-qemu-never-cuts-the-image-disk.md.
+// agent-docs/decisions/0065-qemu-never-cuts-the-image-disk.md.
 func TestE2EGuestGetsTheWholeImageDisk(t *testing.T) {
 	img := minimalImage(t)
 	home, err := os.MkdirTemp("", "brk")

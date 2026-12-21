@@ -657,7 +657,7 @@ func TestInspectReadsOnlyTheManifest(t *testing.T) {
 }
 
 // The size of a qcow2 is in its header, so doctor can refuse a definition that
-// asks for less before anybody downloads the disk (decision 0063).
+// asks for less before anybody downloads the disk (decision 0065).
 func TestInspectReadsTheSizeOfAQCOW2(t *testing.T) {
 	reg := newFakeRegistry(t)
 	push := func(tag, field, file, body string) string {
