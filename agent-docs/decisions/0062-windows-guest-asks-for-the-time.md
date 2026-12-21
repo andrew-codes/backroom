@@ -1,6 +1,6 @@
-# 0062 - A Windows guest asks for the time, and a paused one gets its clock set too
+# 0062 - A Windows guest asks for the time, a paused one on qemu gets its clock set too, and Hyper-V sets its own
 
-Status: accepted (a Windows guest was 7 to 10 seconds behind after `pause --save` and `resume`, over the 5 seconds `scripts/verify-save-state.sh` allows). Replaces the Windows command and the 20 second limit in "Guest clock after a restore" of 0038, and adds a step to the qemu `Resume` of 0029.
+Status: accepted (a Windows guest was 7 to 10 seconds behind after `pause --save` and `resume`, over the 5 seconds `scripts/verify-save-state.sh` allows). Replaces the Windows command and the 20 second limit in "Guest clock after a restore" of 0038, adds a step to the qemu `Resume` of 0029, and drops the Hyper-V step of 0038 for a Windows guest.
 
 - Cause: the host's time was on the command line of `Set-Date`, so it was as old as PowerShell's start by the time it was set. PowerShell took 3 to 20 seconds to start in a Windows 11 guest, more on a busy host. `date` on a Linux guest starts at once, so its command is unchanged.
 - Fix: `guestClockCommand` makes PowerShell print `ready` and read the time, in unix milliseconds, from standard input. `clockAnswer` in `internal/backend/guestclock.go` takes the host's time at that first output. `Get-Date` runs before `ready` because it loads the module `Set-Date` is in, which takes seconds too.
@@ -19,6 +19,11 @@ Status: accepted (a Windows guest was 7 to 10 seconds behind after `pause --save
 
   `resume` after a plain pause took 7, 11 and 23 s, and 0.01 s before. `scripts/verify-save-state.sh -g windows` failed its clock check before (off by 8 and 13 s). It passed every check with this change, at its default 5 seconds.
 
+- Hyper-V: a restored Windows guest gets no step. Hyper-V's Time Synchronization integration service, on by default, sets its clock as it runs again. Measured on a Windows 11 PC with Hyper-V, Windows 11 guest, seconds behind after `resume`:
+  - With a step that timed out, so with Hyper-V's service alone: 0.20 to 0.34 after `pause --save` (3 rounds). After a plain `pause` of 20 and 60 s, which has no step: 0.17 to 0.22 (4 rounds).
+  - The step of this record timed out at 1 minute in 2 of 3 restores, and `resume` took 80 and 91 s against 35 s. The old step timed out at 20 s in 1 of 3. The one step that worked left the guest 0.76 s behind. Why the step timed out is unknown: no agent trace was taken.
+  - A Linux guest on `hyperv` keeps its step, since `date` starts at once and its time service was not measured.
+  - A plain `pause` runs the same Hyper-V code as before. `resume` took 12 to 20 s there, before and after this record.
 - Rejected:
   - Adding the expected delay to the time. The start of PowerShell varied between 3 and over 20 seconds.
   - Two execs, one to warm PowerShell up. The second still starts a PowerShell, and it doubles the wait.
@@ -29,4 +34,4 @@ Status: accepted (a Windows guest was 7 to 10 seconds behind after `pause --save
 ## Not done
 
 - A Linux guest after a plain `pause` is behind by the length of the pause (20.4 s after 20 s on qemu). So are the guests of the other drivers that can pause, as far as known: vz and firecracker were not measured.
-- Hyper-V was not run. A restore uses the same helper. Hyper-V's own time synchronization service can correct the clock after `Resume-VM`, so its `Resume` has no step until a run shows that it needs one.
+- A Hyper-V host whose Time Synchronization service is off for the VM leaves a restored Windows guest behind. backroom does not turn the service off, and does not check it.

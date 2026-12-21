@@ -32,6 +32,7 @@ While a VM is paused, `exec`, `cp`, `input` and `up` fail at once with the `paus
 The guest's clock stands still while the VM is paused, so after `resume` it is behind real time by the length of the pause.
 
 - `qemu` with a Windows guest: `resume` sets the clock to the host's time through the guest agent. This takes several seconds, because PowerShell has to start in the guest. If a command that was running at the pause still holds the agent after 5 seconds, `resume` prints a warning and leaves the clock behind. Once that command ends, `pause` and `resume` the VM again to set the clock.
+- `hyperv` with a Windows guest: Hyper-V's time synchronization service sets the clock. After a pause of 20 or 60 seconds, a Windows 11 guest was at most 0.22 seconds behind.
 - Every other guest and driver: backroom leaves the clock alone, and it stays behind until the guest corrects it. On a Linux guest, `backroom exec <name> -- date -s "@$(date +%s)"` sets it.
 
 A VM that [`pause --save`](pause-to-disk.md#what-the-guest-sees) wrote to disk has its clock set on `qemu`, `vz` and `hyperv`.
