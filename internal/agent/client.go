@@ -31,6 +31,13 @@ var (
 	pingResend = 2 * time.Second
 )
 
+// redialFirst and redialMax bound the pause before a client with Redial set
+// dials again: it doubles from the first to the second.
+const (
+	redialFirst = 10 * time.Millisecond
+	redialMax   = 500 * time.Millisecond
+)
+
 // ErrUnanswered is the error of a request that was not sent because no guest
 // agent answered on the channel (see connect).
 var ErrUnanswered = errors.New("guest agent did not answer")
@@ -53,6 +60,12 @@ type Client struct {
 	// sets it, so a command outlives a pause of any length: a paused guest
 	// answers nothing, which otherwise ends the wait (see channel.watch).
 	Paused func(ctx context.Context) bool
+	// Redial is for a channel that takes one client at a time and closes the
+	// connection of any other instead of letting it wait. VirtualBox's serial
+	// socket does, also for a moment after the last client left. A connection
+	// that ends before anything came back is then dialed again, for up to
+	// readerWait.
+	Redial bool
 }
 
 // checkLine refuses a request a COM port guest would lose, before any
@@ -435,7 +448,36 @@ func pumpStdin(r io.Reader, size int, window *credit, send func(Request)) {
 // of any kind count as an answer for the wait: an agent still writing an
 // abandoned request's answer, which takes minutes over a COM port, answers the
 // ping after it.
+//
+// With Redial set, a connection the channel closes before anything came back
+// counts as nothing coming back too, and connect dials again.
 func (c Client) connect(ctx context.Context) (*channel, Response, error) {
+	start := time.Now()
+	for pause := redialFirst; ; pause = min(2*pause, redialMax) {
+		ch, pong, err := c.connectOnce(ctx)
+		if away := (turnedAwayError{}); !c.Redial || !errors.As(err, &away) {
+			return ch, pong, err
+		}
+		if time.Since(start) >= readerWait {
+			return nil, Response{}, fmt.Errorf("%w in %s, so the request was not sent; the guest's serial port takes one command at a time, and another may be using it", ErrUnanswered, readerWait)
+		}
+		Debugf("the channel closed the connection before anything came back: dialing again in %s", pause)
+		select {
+		case <-ctx.Done():
+			return nil, Response{}, ctx.Err()
+		case <-time.After(pause):
+		}
+	}
+}
+
+// turnedAwayError is the error of a connection that ended before anything came
+// back on it. Only pings went out, so dialing again repeats no request.
+type turnedAwayError struct{ error }
+
+func (e turnedAwayError) Unwrap() error { return e.error }
+
+// connectOnce is connect on one connection.
+func (c Client) connectOnce(ctx context.Context) (*channel, Response, error) {
 	conn, err := c.dial(ctx)
 	if err != nil {
 		return nil, Response{}, fmt.Errorf("connect to guest agent: %w", err)
@@ -443,6 +485,13 @@ func (c Client) connect(ctx context.Context) (*channel, Response, error) {
 	heard := &lastRead{r: conn, start: time.Now()}
 	ch := &channel{conn: conn, br: bufio.NewReader(heard), heard: heard}
 	closeConn := sync.OnceFunc(func() { _ = conn.Close() })
+	failed := func(err error) error {
+		closeConn()
+		if ctx.Err() == nil && !heard.any.Load() {
+			return turnedAwayError{ctxOr(ctx, err)}
+		}
+		return ctxOr(ctx, err)
+	}
 
 	var mu sync.Mutex
 	pings := map[uint64]bool{}
@@ -457,8 +506,7 @@ func (c Client) connect(ctx context.Context) (*channel, Response, error) {
 		return ch.write(Request{ID: id, Op: OpPing})
 	}
 	if err := ping(); err != nil {
-		closeConn()
-		return nil, Response{}, ctxOr(ctx, err)
+		return nil, Response{}, failed(err)
 	}
 
 	var gaveUp atomic.Bool
@@ -515,8 +563,7 @@ func (c Client) connect(ctx context.Context) (*channel, Response, error) {
 		return nil, Response{}, fmt.Errorf("%w in %s, so the request was not sent; the guest may be restarting, or its agent may have stopped", ErrUnanswered, readerWait)
 	}
 	if err != nil {
-		closeConn()
-		return nil, Response{}, ctxOr(ctx, err)
+		return nil, Response{}, failed(err)
 	}
 	return ch, pong, nil
 }
@@ -527,11 +574,13 @@ type lastRead struct {
 	r     io.Reader
 	start time.Time
 	last  atomic.Int64 // nanoseconds after start
+	any   atomic.Bool  // whether it ever returned bytes; last stays 0 for some that arrive in the first clock tick
 }
 
 func (l *lastRead) Read(p []byte) (int, error) {
 	n, err := l.r.Read(p)
 	if n > 0 {
+		l.any.Store(true)
 		l.touch()
 	}
 	return n, err

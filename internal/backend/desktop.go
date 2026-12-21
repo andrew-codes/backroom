@@ -129,12 +129,21 @@ func (b *desktopBackend) checkEndpoint(id, dir string) error {
 	return checkSocketPath(b.endpoint(id, dir), maxSocketPath)
 }
 
-func (b *desktopBackend) agentClient(id, dir string) agent.Client {
-	ep := b.endpoint(id, dir)
+// agentClient dials the VM's agent. Both tools wire it to the guest's first
+// serial port on every architecture, so a Windows guest has it on COM1, which
+// loses host to guest lines over about 4 KB (decision 0047): it gets small
+// chunks. VirtualBox's socket turns a client away while it still holds another,
+// so the client dials again (decision 0067); on the pipe a dial waits for its turn.
+func (b *desktopBackend) agentClient(rec *desktopRecord, dir string) agent.Client {
+	ep := b.endpoint(rec.ID, dir)
+	c := agent.Client{Socket: ep, Redial: true}
 	if b.pipes {
-		return agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) { return b.dial(ctx, ep) }}
+		c = agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) { return b.dial(ctx, ep) }}
 	}
-	return agent.Client{Socket: ep}
+	if rec.GuestOS == image.OSWindows {
+		c.Chunk = agent.COMChunk
+	}
+	return c
 }
 
 // Create defines the VM and its disk. It does not start it.
@@ -256,7 +265,7 @@ func (b *desktopBackend) Start(ctx context.Context, id string) error {
 			}
 		}
 	}()
-	client := b.agentClient(id, dir)
+	client := b.agentClient(rec, dir)
 	if err := client.WaitReady(waitCtx, bootTimeoutFor(rec.GuestOS)); err != nil {
 		_ = b.Stop(context.WithoutCancel(ctx), id)
 		return Booted(fmt.Errorf("guest did not become ready: %w\nthe image must run the backroom agent on the first serial port (COM1 or ttyS0); see docs/backends", err))
@@ -382,7 +391,7 @@ func (b *desktopBackend) Exec(ctx context.Context, id string, req ExecRequest) (
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return ExecResult{}, err
 	}
-	resp, err := b.agentClient(id, dir).Exec(ctx, req.Command, req.Env, req.Dir, req.User)
+	resp, err := b.agentClient(rec, dir).Exec(ctx, req.Command, req.Env, req.Dir, req.User)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -398,20 +407,20 @@ func (b *desktopBackend) ExecStream(ctx context.Context, id string, req ExecRequ
 	if req, err = applyExecDefaults(rec.Exec, req); err != nil {
 		return 0, err
 	}
-	return execStreamIO(ctx, b.agentClient(id, dir), req, stdout, stderr)
+	return execStreamIO(ctx, b.agentClient(rec, dir), req, stdout, stderr)
 }
 
 // Copy copies a file or directory between the host and a running guest through
 // the agent, with the rules of cp.
 func (b *desktopBackend) Copy(ctx context.Context, id string, req CopyRequest) error {
-	_, dir, err := b.requireRunning(ctx, id)
+	rec, dir, err := b.requireRunning(ctx, id)
 	if err != nil {
 		return err
 	}
 	if req.ToGuest {
-		return b.agentClient(id, dir).Put(ctx, req.HostPath, req.GuestPath)
+		return b.agentClient(rec, dir).Put(ctx, req.HostPath, req.GuestPath)
 	}
-	return b.agentClient(id, dir).Get(ctx, req.GuestPath, req.HostPath)
+	return b.agentClient(rec, dir).Get(ctx, req.GuestPath, req.HostPath)
 }
 
 // Status reports the VM's state, checking that a "running" VM still is.

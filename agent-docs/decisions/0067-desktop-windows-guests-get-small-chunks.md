@@ -1,0 +1,23 @@
+# 0067 - Desktop Windows guests get small chunks, and a client VirtualBox turns away dials again
+
+Status: accepted (from the review of 0061, which names the gap). Refines 0027 and 0054. Closes the `virtualbox` and `vmware` part of the gap 0061 names.
+
+- Symptom: `backroom cp` into a Windows guest on `virtualbox` passed for 1,000 bytes and hung from 64,000 bytes up. `up` with a copy mount of one 1,000 byte file hung too: the folder went out as one line of 4,207 bytes. An `exec` of 6,000 bytes hung. `exec` with piped input, which dials twice in a row, failed with `connection reset by peer`.
+- Cause of the hang: as in 0047 and 0061. `desktopBackend.agentClient` set no `Chunk`, so a file went out in lines of up to 256 KB, and COM1 loses what does not fit serial.sys' 4096 byte receive buffer. VirtualBox's serial emulation does not pace the line enough to hide it.
+- Cause of the reset: the agent client dials once per request. On Linux and macOS, VirtualBox accepts a second connection to the serial port's socket and closes it at once while it holds the first (`DrvNamedPipe`, `only single connection supported`), and it notices a few milliseconds late that the first one left. Small chunks alone made this worse: a 64,000 byte copy became 32 dials, and one of them met the port still held.
+- Fix, chunks: `agentClient` sets `agent.Client.Chunk = agent.COMChunk` for a Windows guest, for `cp`, copy mounts, exec stdin and the line check. A request over `COMLineMax` is refused before it is sent. The OS comes from the record. Linux guests keep `ChunkSize`.
+- Fix, dialing: `agent.Client.Redial`. A connection that ends before any byte came back is dialed again, after a pause that doubles from 10 ms to 500 ms, for up to `readerWait` (1 minute). Then the call fails with `ErrUnanswered` and says that another command may hold the port. Only pings went out on such a connection (0054), so no request runs twice. Once a byte came back, the error is returned as before.
+- `Redial` is set for every guest on a socket, Linux guests and `vmware` too. It does nothing on a socket that lets a second client wait. The named pipe on a Windows host does not need it: a dial to a busy pipe waits (`hyperv.DialPipe`).
+- One command at a time: a second `exec` or `cp` to a guest now waits for the first, up to a minute, and then fails unsent. It used to fail at once. The wait is not a queue, so a third client can go first.
+- Rejected: one held connection per copy, as `putClient` does on the remote drivers (0061). A dial costs nothing here, and it would leave `up`, exec with stdin and two commands in a row broken. Rejected: `Redial` for every driver. On the others an early end of the connection means the VM is gone, and the error would come a minute late.
+- Tests: `internal/agent/redial_test.go` runs the client against a socket that behaves as above. `TestRedialNeverRepeatsARequest` closes the connection after every byte count from 0 to 130, behind 0 to 3 connections that were turned away, and checks that the request is sent at most once and that nothing is dialed after a byte came back. `internal/backend/desktop_com_test.go` runs the driver, client and agent over a port that drops lines over 4096 bytes, with 300 seeded files. The fake guest of `internal/cli/e2e_desktop_test.go` turns clients away as VirtualBox does.
+- Measured on VirtualBox 7.2.24 on Linux with a Windows 11 guest, on a build that uses KVM in place of VirtualBox's kernel driver.
+  - Before: 1,000 bytes arrived in 1.3 s; 64,000 and 150,000 bytes had not arrived after 120 s. `up` with a copy mount of one 1,000 byte file had not finished after 7 minutes; the agent never answered its `put`.
+  - Small chunks without `Redial`: 20,000 bytes arrived; 64,000 bytes and the first `up` with a copy mount failed with `connection reset by peer`.
+  - After: 64,000 bytes arrived in 14 s and 150,000 in 29 s, and a copy mount of both sizes, and `up` with the 1,000 byte copy mount finished in 97 s, all with the SHA-256 they left with. 64,000 bytes came back out in 70 s, unchanged.
+  - After: an `exec` of 6,000 bytes was refused in 0.3 s. A `cp` stopped with Ctrl-C left no file, and the next `exec` answered in 0.3 s. A second `exec` waited for the first and then ran, 9 of 10 times; once the first held the port for over a minute and the second failed unsent, as described above.
+
+## Not done
+
+- Not run on VMware: it needs a licensed installer and kernel modules. How its pipe treats a second client is unknown. If it lets the client wait, `Redial` is never used; if it closes the connection, `Redial` covers it.
+- Not run on VirtualBox on macOS or Windows, or with VirtualBox's own kernel driver.

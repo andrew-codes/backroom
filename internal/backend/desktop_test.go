@@ -216,7 +216,10 @@ func newTestDesktop(t *testing.T, dial pipeDialer) (*desktopBackend, *fakeDeskto
 	return b, fake
 }
 
-const vmdkManifest = `{"schema":1,"arch":"amd64","disk":"base.vmdk","disk_format":"vmdk"}`
+const (
+	vmdkManifest    = `{"schema":1,"arch":"amd64","disk":"base.vmdk","disk_format":"vmdk"}`
+	winVMDKManifest = `{"schema":1,"arch":"amd64","os":"windows","disk":"base.vmdk","disk_format":"vmdk"}`
+)
 
 func vmdkImage(t *testing.T, manifest string) string {
 	t.Helper()
@@ -262,7 +265,7 @@ func TestDesktopEndpoint(t *testing.T) {
 	if got := b.endpoint("web", "/x"); got != filepath.Join("/x", "agent.sock") {
 		t.Errorf("socket endpoint = %q", got)
 	}
-	if b.agentClient("web", "/x").Socket == "" {
+	if b.agentClient(&desktopRecord{ID: "web"}, "/x").Socket == "" {
 		t.Error("a unix agent client dials the socket")
 	}
 }
@@ -459,12 +462,11 @@ func TestDesktopLifecycle(t *testing.T) {
 // The error of a guest that never answers names the wait it was given, so a
 // short deadline on the context shows the default without waiting it out.
 func TestDesktopStartWaitsLongerForAWindowsGuest(t *testing.T) {
-	const winManifest = `{"schema":1,"arch":"amd64","os":"windows","disk":"base.vmdk","disk_format":"vmdk"}`
 	t.Setenv(EnvBootTimeout, "")
 	for name, tc := range map[string]struct {
 		manifest, want string
 	}{
-		"windows": {winManifest, "not ready after 10m0s"},
+		"windows": {winVMDKManifest, "not ready after 10m0s"},
 		"linux":   {vmdkManifest, "not ready after 2m0s"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -485,7 +487,7 @@ func TestDesktopStartWaitsLongerForAWindowsGuest(t *testing.T) {
 		t.Setenv(EnvBootTimeout, "300ms")
 		b, _ := newTestDesktop(t, deadDial)
 		spec := dtSpec(t, "web")
-		spec.ImagePath = vmdkImage(t, winManifest)
+		spec.ImagePath = vmdkImage(t, winVMDKManifest)
 		if _, err := b.Create(context.Background(), spec); err != nil {
 			t.Fatal(err)
 		}

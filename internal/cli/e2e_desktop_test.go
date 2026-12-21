@@ -18,8 +18,10 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/backend"
@@ -47,18 +49,30 @@ func init() {
 	}
 }
 
+// fakeGuestMain serves the agent as VirtualBox serves a guest's serial port: it
+// closes a new connection at once while it holds another, and notices only a
+// moment later that its client left.
 func fakeGuestMain(sock string) {
 	l, err := net.Listen("unix", sock)
 	if err != nil {
 		os.Exit(1)
 	}
+	var held atomic.Bool
 	for {
 		c, err := l.Accept()
 		if err != nil {
 			return
 		}
-		_ = agent.Serve(context.Background(), c)
-		_ = c.Close()
+		if !held.CompareAndSwap(false, true) {
+			_ = c.Close()
+			continue
+		}
+		go func() {
+			_ = agent.Serve(context.Background(), c)
+			time.Sleep(5 * time.Millisecond)
+			_ = c.Close()
+			held.Store(false)
+		}()
 	}
 }
 
@@ -250,8 +264,16 @@ func TestE2EVirtualBoxDriverWithFakeTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := filepath.Join(home, "backroom.yaml")
+	shared := filepath.Join(home, "shared")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shared, "seed.txt"), []byte("seed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	yaml := "version: 1\nname: web\nbackend: virtualbox\nimage: {name: vb, tag: test}\nresources: {cpus: 1, memory: 512MiB, disk: 1GiB}\n" +
-		"ports:\n  - {host: 18080, guest: 80}\n"
+		"ports:\n  - {host: 18080, guest: 80}\n" +
+		"mounts:\n  - {source: " + shared + ", target: " + filepath.Join(home, "mounted") + ", mode: copy}\n"
 	if err := os.WriteFile(cfg, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -275,6 +297,9 @@ func TestE2EVirtualBoxDriverWithFakeTool(t *testing.T) {
 	if code, out, _ := run("-o", "json", "up"); code != ExitOK || !strings.Contains(out, `"running"`) {
 		t.Fatalf("up: code=%d out=%q", code, out)
 	}
+	if got, err := os.ReadFile(filepath.Join(home, "mounted", "seed.txt")); string(got) != "seed" {
+		t.Errorf("copy mount = %q, %v", got, err)
+	}
 	code, out, _ := run("-o", "json", "status")
 	var st backend.Status
 	if code != ExitOK || json.Unmarshal([]byte(out), &st) != nil || st.State != backend.StateRunning {
@@ -291,7 +316,8 @@ func TestE2EVirtualBoxDriverWithFakeTool(t *testing.T) {
 	}
 
 	src := filepath.Join(home, "payload.txt")
-	if err := os.WriteFile(src, []byte("payload"), 0o600); err != nil {
+	payload := bytes.Repeat([]byte("payload "), 3*agent.ChunkSize/8) // each piece is a connection of its own
+	if err := os.WriteFile(src, payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	guestFile := filepath.Join(home, "guest-payload.txt")
@@ -302,8 +328,8 @@ func TestE2EVirtualBoxDriverWithFakeTool(t *testing.T) {
 	if code, _, _ := run("cp", "web:"+guestFile, back); code != ExitOK {
 		t.Fatal("cp from the guest failed")
 	}
-	if got, _ := os.ReadFile(back); string(got) != "payload" {
-		t.Errorf("cp round trip = %q", got)
+	if got, _ := os.ReadFile(back); !bytes.Equal(got, payload) {
+		t.Errorf("cp round trip gave %d bytes that differ from the %d sent", len(got), len(payload))
 	}
 
 	shot := filepath.Join(home, "shot.png")
