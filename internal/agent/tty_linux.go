@@ -50,8 +50,27 @@ func (p *persistentPort) Read(b []byte) (int, error) {
 func (p *persistentPort) Write(b []byte) (int, error) { return p.f.Write(b) }
 func (p *persistentPort) Close() error                { return p.f.Close() }
 
+// openBlocking opens a device for blocking reads and writes only. os.OpenFile
+// would also put it in the runtime's epoll set, where it stays after Fd makes
+// it blocking again. Linux's virtio_console driver takes a request off its
+// queue inside poll, and then no interrupt wakes a read that was already
+// waiting: the agent slept on a request it had been sent until the host's next
+// one, and a copy never finished (decision 0064). os.NewFile polls only a
+// descriptor that is already non-blocking.
+func openBlocking(path string) (*os.File, error) {
+	for {
+		fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_NOCTTY|syscall.O_CLOEXEC, 0)
+		if err == nil {
+			return os.NewFile(uintptr(fd), path), nil //nolint:gosec // a descriptor is never negative here
+		}
+		if !errors.Is(err, syscall.EINTR) {
+			return nil, &os.PathError{Op: "open", Path: path, Err: err}
+		}
+	}
+}
+
 func openSerial(path string, allowNonTTY bool) (f *os.File, isTTY bool, err error) {
-	f, err = os.OpenFile(path, os.O_RDWR|syscall.O_NOCTTY, 0) //nolint:gosec // device chosen by the image
+	f, err = openBlocking(path)
 	if err != nil {
 		return nil, false, err
 	}
