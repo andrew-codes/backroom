@@ -284,9 +284,7 @@ scripts/verify-remote-guest.sh -k libvirt -i win11-amd64:1 -g windows -b bin/bac
 
 The Windows script names its guest with 22 characters, and swtpm's certificate field caps a libvirt guest name at 18. Until that is fixed, run the script from a copy whose guest name is 18 characters or fewer. `up` fails with the name too long otherwise.
 
-Pass: `verify-remote.sh` prints `all checks passed` for the kernel image.
-
-The disk image run is expected to fail at `FAIL restore did not bring back the snapshot` until the first-`exec` hang below is fixed. In the recorded run the boot, `exec`, stdin, `cp`, console and root-device checks passed before that line. The first `exec` after a boot is the one that hangs. The likelier cause of this line is that the restore check's first `exec` after the snapshot restore's boot returned empty output, so the script read the marker as not restored; the write itself is not what failed. The line stays FAIL until the first-`exec` hang is fixed.
+Pass: `verify-remote.sh` prints `all checks passed` for the kernel image and for the disk image.
 
 The shipped `scripts/verify-remote-guest.sh` does not finish the Windows check today. With a short guest name it passes `up` and the `exec` checks, then hangs at `cp: host to guest` with its 200,000-byte file (see below). It never reaches snapshot, restore, branch or down, and it has no screenshot, input or guest-state check. Until that is fixed, run the same checks by hand, with a 1,000-byte file (the size that passes). Keep this definition in its own folder as `win-check.yaml`:
 
@@ -351,13 +349,13 @@ Each time is one run on this host, except the Linux disk build, whose first try 
 | `verify-save-state.sh` on the disk image, qemu | Pass, 30 of 30 | 38 s |
 | CLI pass on qemu: `cp`, mounts, `provision`, `ports` | Pass | 6 min 26 s |
 | `verify-remote.sh` kernel image, libvirt | Pass | 14 s |
+| `verify-remote.sh` disk image, libvirt | Pass, 3 of 3 | 65 to 79 s |
 | Windows guest boot to a first answer, libvirt | Pass, 110 to 145 s over 6 boots | 110 to 145 s |
 
 ### Known failures on this host
 
 These failed in the verified run, so a pass needs them fixed or a different route. Each is an open defect, not part of this check:
 
-- On libvirt, the first `exec` after a Linux disk guest boots hung with no timeout (4 of 5 boots) in a run made before decision 0054, which makes a request the agent never reads fail after one minute. The kernel image does not show it.
 - `cp` to an amd64 Linux guest runs at about 10 KB/s in and 17 KB/s out on both drivers.
 - A Windows guest name over 18 characters cannot start on libvirt (see above).
 - `cp` from the host into a Windows guest over COM1 hangs or arrives short from 64 KB up. `cp` out and 1 KB in pass.
