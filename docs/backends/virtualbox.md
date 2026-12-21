@@ -7,7 +7,7 @@ order: 6
 
 The `virtualbox` backend runs guests on [VirtualBox](https://www.virtualbox.org/) through its `VBoxManage` command line. It is a fallback for hosts where the native hypervisor is not available: an older Intel Mac, Windows Home, or a Linux host without KVM. Pick it with `backend: virtualbox` in `backroom.yaml`; it is never a default.
 
-This backend was written against the `VBoxManage` documentation and a fake command runner. It has not been run against a live VirtualBox yet, see [Verifying on your host](#verifying-on-your-host).
+This backend was written against the `VBoxManage` documentation and a fake command runner. Only part of it has run on a live VirtualBox, see [Verifying on your host](#verifying-on-your-host).
 
 ## Requirements
 
@@ -48,10 +48,15 @@ This backend was written against the `VBoxManage` documentation and a fake comma
 - Pointer input has no `VBoxManage` command, and the alternatives would use the host's own pointer. `input click` and `input move` fail with exit code 1 and the code `not_supported`.
 - A `mode: share` mount needs Guest Additions in the image; use `mode: copy`.
 - No copy-on-write disk and no resize. Both are tracked as follow-up issues.
+- A Windows guest's COM1 loses a request over about 4 KB. backroom sends files to it in 2 KB pieces and waits for the guest to confirm each one, so `cp` and `mode: copy` mounts deliver files of any size, slowly: about 5 KB/s into a Windows 11 guest and 1 KB/s out of it, measured on a Linux host. Put large data in the image, or fetch it from inside the guest.
+- `exec` on a Windows guest refuses a request over about 3.8 KB (the command, its arguments and its environment together) with an error that names the limit. Put a long script in a file and `cp` it in.
+- A guest takes one command at a time. A second `exec` or `cp` to the same guest waits up to a minute for its turn, then fails with `guest agent did not answer in 1m0s, so the request was not sent`. Nothing ran, so you can run it again once the first command ends.
 
 ## Verifying on your host
 
-Nothing here has run against a real VirtualBox. With VirtualBox 7 installed and an image whose manifest has `disk_format` set to `vmdk` and the agent on `ttyS0`:
+`up` with a copy mount, `exec`, and `cp` in both directions ran on VirtualBox 7.2 on a Linux host, with a Windows 11 amd64 guest. That VirtualBox was a build that uses KVM in place of VirtualBox's own kernel driver. Everything else on this page, Linux guests and macOS and Windows hosts included, has run only against a fake `VBoxManage`.
+
+With VirtualBox 7 installed and an image whose manifest has `disk_format` set to `vmdk` and the agent on `ttyS0`:
 
 ```sh
 backroom doctor

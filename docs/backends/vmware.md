@@ -52,6 +52,11 @@ These are the reasons the unsupported operations fail:
 - `display`: backroom sets no screen size, so the guest's firmware and display driver pick it.
 - `mode: share` mounts need VMware Tools (`vmhgfs-fuse`) in the image.
 
+A Windows guest has two more limits, because its COM1 loses a request over about 4 KB:
+
+- backroom sends files to it in 2 KB pieces and waits for the guest to confirm each one, so `cp` and `mode: copy` mounts are slow. The speed on VMware has not been measured; [VirtualBox](virtualbox.md#limits) carries about 5 KB/s. Put large data in the image, or fetch it from inside the guest.
+- `exec` refuses a request over about 3.8 KB (the command, its arguments and its environment together) with an error that names the limit. Put a long script in a file and `cp` it in.
+
 A VNC based screenshot and input path is a follow-up issue. Use `virtualbox` or `qemu` when you need those.
 
 ## Verifying on your host
