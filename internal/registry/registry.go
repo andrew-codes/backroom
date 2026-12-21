@@ -270,11 +270,13 @@ func (c *Client) Inspect(ctx context.Context, ref string) (Inspection, error) {
 	if err != nil {
 		return Inspection{}, fmt.Errorf("pull %s: %w", ref, err)
 	}
-	size, err := c.diskSize(ctx, img, byTitle[m.Disk], m.DiskFormat)
-	if err != nil {
-		return Inspection{}, fmt.Errorf("pull %s: %s: %w", ref, m.Disk, err)
+	in := Inspection{Manifest: m}
+	if m.Disk != "" {
+		if in.DiskSize, err = c.diskSize(ctx, img, byTitle[m.Disk], m.DiskFormat); err != nil {
+			return Inspection{}, fmt.Errorf("pull %s: %s: %w", ref, m.Disk, err)
+		}
 	}
-	return Inspection{Manifest: m, DiskSize: size}, nil
+	return in, nil
 }
 
 // diskSize is Inspection.DiskSize for the disk f. The header of a qcow2 is read
