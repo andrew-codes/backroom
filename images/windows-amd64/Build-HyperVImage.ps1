@@ -447,6 +447,20 @@ function Dismount-VhdQuietly {
     catch { Write-Warning "could not detach ${Path}: $_" }
 }
 
+function Get-VMList {
+    # Every VM on the host, from one clean read. Hyper-V fails the whole listing
+    # (ObjectNotFound) when another VM is deleted while it reads, which other
+    # guests on the PC do at any time, so a failed read is tried again; only five
+    # failures in a row are the error.
+    for ($attempt = 1; ; $attempt++) {
+        try { return @(Get-VM -ErrorAction Stop) }
+        catch {
+            if ($attempt -ge 5) { throw }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
+
 function Get-WindowsPartitionRoot {
     # Mounts the finished disk read-only and returns the Windows volume's drive letter.
     param([string]$VhdPath)
@@ -616,7 +630,7 @@ function Invoke-BuildImage {
             catch { $leftovers.Add("the temporary VM ${vmName} could not be removed: $_") }
             # An unreadable list is not an empty one: only a clean read that lacks the VM proves it gone.
             try {
-                if (@(Get-VM -ErrorAction Stop | Where-Object { $_.Id -eq $vm.Id }).Count -gt 0) { $leftovers.Add("the temporary VM ${vmName} still exists") }
+                if (@(Get-VMList | Where-Object { $_.Id -eq $vm.Id }).Count -gt 0) { $leftovers.Add("the temporary VM ${vmName} still exists") }
             }
             catch { $leftovers.Add("could not check that the temporary VM ${vmName} is gone: $_") }
         }

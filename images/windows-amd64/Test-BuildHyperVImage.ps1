@@ -335,26 +335,111 @@ Test-Case 'a build with bad inputs is refused before anything is made' {
 }
 
 if (-not $script:CanRunLive) {
-    foreach ($n in '-Check with good inputs changes no disk, VM or mount', 'only the disk it made passes the disk gate', 'a failure after the VHDX is attached detaches it and leaves only the folder given', 'an unreadable ISO fails cleanly', 'a disk whose identity changes after it is initialized gets no partition', 'a drive letter that is not the partition this build made is refused', 'a boot volume that changes after bcdboot gets no fallback loader') {
+    foreach ($n in 'the leftover check names a VM and a disk this run left, and no other guest or disk', '-Check with good inputs changes no disk, VM or mount', 'only the disk it made passes the disk gate', 'a failure after the VHDX is attached detaches it and leaves only the folder given', 'an unreadable ISO fails cleanly', 'a disk whose identity changes after it is initialized gets no partition', 'a drive letter that is not the partition this build made is refused', 'a boot volume that changes after bcdboot gets no fallback loader') {
         Skip-Case $n 'needs an elevated Windows PowerShell on a host with Hyper-V'
     }
 }
 else {
-    function Get-HostState {
-        # Everything a build could leave behind or change, as one comparable string.
-        $disks = (Get-Disk | ForEach-Object { "$($_.Number):$($_.Location):$($_.PartitionStyle):$($_.Size)" }) -join ';'
-        $vms = (Get-VM | ForEach-Object { $_.Name }) -join ';'
-        $images = (Get-DiskImage -ImagePath $fakeIso -ErrorAction SilentlyContinue).Attached
-        return "$disks|$vms|$images"
+    # A build in this file writes only under $script:Work: the output folders,
+    # the VHDX and the temporary VM's files are there, and so is $fakeIso, the
+    # one ISO it can mount. The leftover checks read only those: other guests
+    # and other programs' disks on the PC come and go during a run, and
+    # comparing them would fail a test for something no build here did.
+    # A path is matched by the work folder's name, which is random per run,
+    # because TEMP can be an 8.3 path (C:\Users\RUNNER~1 on hosted runners) and
+    # a reported path can use either form.
+    $script:WorkSegment = '\' + (Split-Path -Leaf $script:Work) + '\'
+    function Test-InWork {
+        param([string]$Path)
+        return [bool]$Path -and $Path.IndexOf($script:WorkSegment, [StringComparison]::OrdinalIgnoreCase) -ge 0
+    }
+
+    function Read-HostList {
+        # Hyper-V fails a whole Get-VM listing with ObjectNotFound when another
+        # VM is deleted while it reads. Read again; only five failures in a row
+        # are an error, never an empty list.
+        param([scriptblock]$Read)
+        for ($attempt = 1; ; $attempt++) {
+            try { return @(& $Read) }
+            catch {
+                if ($attempt -ge 5) { throw }
+                Start-Sleep -Milliseconds 500
+            }
+        }
+    }
+
+    function Get-OwnHostState {
+        $own = @(Read-HostList { Get-Disk -ErrorAction Stop | Where-Object { Test-InWork $_.Location } | ForEach-Object { "attached disk $($_.Location)" } })
+        $own += @(Read-HostList { Get-VM -ErrorAction Stop | Where-Object { (Test-InWork $_.Path) -or (Test-InWork $_.ConfigurationLocation) } | ForEach-Object { "VM $($_.Name) at $($_.Path)" } })
+        if ((Get-DiskImage -ImagePath $fakeIso -ErrorAction SilentlyContinue).Attached) { $own += "mounted ISO $fakeIso" }
+        return @($own | Sort-Object)
+    }
+
+    function Assert-NothingLeftBehind {
+        param([string[]]$Before, [string]$Message)
+        $after = @(Get-OwnHostState)
+        $added = @($after | Where-Object { $Before -notcontains $_ })
+        $removed = @($Before | Where-Object { $after -notcontains $_ })
+        if ($added.Count -gt 0 -or $removed.Count -gt 0) {
+            $what = @($added) + @($removed | ForEach-Object { "no longer there: $_" })
+            throw "${Message}: $($what -join '; ')"
+        }
+    }
+
+    function Get-OtherDiskLayout {
+        # The partition style and count of every disk but the one given. A disk
+        # keeps its number and identity while attached, so one another program
+        # attaches or detaches meanwhile has another key in the other reading
+        # and is not compared.
+        param([string]$Except)
+        $layout = @{}
+        foreach ($d in (Read-HostList { Get-Disk -ErrorAction Stop })) {
+            if ($d.UniqueId -ne $Except) { $layout["disk $($d.Number) ($($d.UniqueId))"] = "$($d.PartitionStyle) with $(@($d | Get-Partition -ErrorAction SilentlyContinue).Count) partitions" }
+        }
+        return $layout
+    }
+
+    Test-Case 'the leftover check names a VM and a disk this run left, and no other guest or disk' {
+        $before = @(Get-OwnHostState)
+        $tag = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+        $elsewhere = Join-Path ([IO.Path]::GetTempPath()) "backroom-other-$tag"
+        $ownVhd = Join-Path $script:Work "left-$tag.vhdx"
+        $otherVhd = Join-Path $elsewhere 'other.vhdx'
+        $made = @()
+        try {
+            $null = New-Item -ItemType Directory -Path $elsewhere
+            $made += New-VM -Name "backroom-left-$tag" -Generation 2 -NoVHD -Path (Join-Path $script:Work 'left-vm')
+            $made += New-VM -Name "backroom-other-$tag" -Generation 2 -NoVHD -Path $elsewhere
+            foreach ($p in $ownVhd, $otherVhd) {
+                $null = New-VHD -Path $p -SizeBytes 64MB -Dynamic
+                $null = Mount-VHD -Path $p -NoDriveLetter
+            }
+            $message = $null
+            try { Assert-NothingLeftBehind -Before $before -Message 'left behind' } catch { $message = $_.Exception.Message }
+            Assert-True ($message -like "*VM backroom-left-$tag *") "this run's VM must be named: $message"
+            Assert-True ($message -like "*attached disk *left-$tag.vhdx*") "this run's attached disk must be named: $message"
+            Assert-True ($message -notlike "*other-$tag*") "another guest or disk must not count: $message"
+        }
+        finally {
+            foreach ($vm in $made) { Remove-VM -VM $vm -Force }
+            foreach ($p in $ownVhd, $otherVhd) {
+                if (Test-Path -LiteralPath $p) {
+                    if ((Get-VHD -Path $p).Attached) { Dismount-VHD -Path $p }
+                    Remove-Item -LiteralPath $p -Force
+                }
+            }
+            Remove-Item -LiteralPath $elsewhere -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Assert-NothingLeftBehind -Before $before -Message 'this test left something behind'
     }
 
     Test-Case '-Check with good inputs changes no disk, VM or mount' {
         $out = Join-Path $script:Work 'check-ok'
-        $before = Get-HostState
+        $before = @(Get-OwnHostState)
         $r = Invoke-Cli @('-Check', '-IsoPath', "`"$fakeIso`"", '-AgentPath', "`"$realExe`"", '-OutputDirectory', "`"$out`"", '-MinFreeGiB', '1')
         Assert-True ($r.Code -eq 0) "exit code $($r.Code): $($r.Out -join ' | ') $($r.Err -join ' | ')"
         Assert-LineHas $r.Out 'ok: the host and the inputs are ready'
-        Assert-True ((Get-HostState) -eq $before) 'the host changed during -Check'
+        Assert-NothingLeftBehind -Before $before -Message 'the host changed during -Check'
         Assert-True (-not (Test-Path $out)) '-Check must not create the output folder'
     }
 
@@ -395,9 +480,9 @@ else {
             try {
                 $null = Mount-VHD -Path $vhd -NoDriveLetter -PassThru
                 $number = (Get-VHD -Path $vhd).DiskNumber
-                $systemDisk = Get-Disk | Where-Object { $_.IsSystem } | Select-Object -First 1
-                $others = ((Get-Disk | Where-Object { $_.Number -ne $number } | ForEach-Object { "$($_.Number):$($_.PartitionStyle):$((@($_ | Get-Partition -ErrorAction SilentlyContinue)).Count)" }) -join ';')
+                $systemDisk = Read-HostList { Get-Disk -ErrorAction Stop | Where-Object { $_.IsSystem } } | Select-Object -First 1
                 $disk = Assert-OwnDisk -Number $number -VhdPath $vhd -Blank
+                $others = Get-OtherDiskLayout -Except $disk.UniqueId
                 $threw = $false
                 try { $null = Assert-OwnDisk -Number $number -VhdPath $vhd -UniqueId 'not-this-disk' } catch { $threw = $_.Exception.Message -like '*identity changed*' }
                 Assert-True $threw 'a disk whose identity differs from the one the gate returned must be refused'
@@ -410,8 +495,9 @@ else {
                     $diskOfLetter = (Get-Partition -DriveLetter $letter.Substring(0, 1)).DiskNumber
                     Assert-True ($diskOfLetter -eq $number) "drive $letter is on disk $diskOfLetter, not the VHDX's disk $number"
                 }
-                $after = ((Get-Disk | Where-Object { $_.Number -ne $number } | ForEach-Object { "$($_.Number):$($_.PartitionStyle):$((@($_ | Get-Partition -ErrorAction SilentlyContinue)).Count)" }) -join ';')
-                Assert-True ($after -eq $others) "another disk changed: before $others, after $after"
+                $after = Get-OtherDiskLayout -Except $disk.UniqueId
+                $changed = @($others.Keys | Where-Object { $after.ContainsKey($_) -and $after[$_] -ne $others[$_] } | ForEach-Object { "$_ went from $($others[$_]) to $($after[$_])" })
+                Assert-True ($changed.Count -eq 0) "another disk changed: $($changed -join '; ')"
                 Assert-True ($null -ne $systemDisk) 'this host has a system disk to compare against'
             }
             finally {
@@ -530,7 +616,7 @@ else {
                 throw 'injected failure after the VM exists'
             }
             $out = Join-Path $script:Work 'vm-fail-out'
-            $before = Get-HostState
+            $before = @(Get-OwnHostState)
             $message = $null
             try {
                 $null = Invoke-BuildImage -IsoPath $fakeIso -AgentPath $realExe -OutputDirectory $out -ArchiveName 'windows-amd64.tar.gz' `
@@ -539,7 +625,7 @@ else {
             catch { $message = $_.Exception.Message }
             Assert-True ($message -like '*injected failure after the VM exists*') "expected the injected failure, got: $message"
             Assert-True ($message -notlike '*cleanup is incomplete*') "cleanup should have completed: $message"
-            Assert-True ((Get-HostState) -eq $before) 'a disk, VM or mount was left behind'
+            Assert-NothingLeftBehind -Before $before -Message 'a disk, VM or mount was left behind'
             Assert-True ($script:layout.FinishInOwnFolder -and -not $script:layout.FinishBesideInstaller) 'the finisher must be staged apart from the scripts Install-Agent.ps1 copies into the guest'
             Assert-True ($script:layout.Installer -and $script:layout.Updates -and $script:layout.Display) 'the shared installer, update and display scripts are staged'
             Assert-True ($script:layout.SetupComplete -like '*C:\backroom-finish\Finish-Image.ps1*') 'SetupComplete.cmd starts the finisher'
@@ -562,7 +648,7 @@ else {
                 else { & $File @Arguments }
             }
             $out = Join-Path $script:Work 'esp-moved-out'
-            $before = Get-HostState
+            $before = @(Get-OwnHostState)
             $message = $null
             try {
                 $null = Invoke-BuildImage -IsoPath $fakeIso -AgentPath $realExe -OutputDirectory $out -ArchiveName 'windows-amd64.tar.gz' `
@@ -570,7 +656,7 @@ else {
             }
             catch { $message = $_.Exception.Message }
             Assert-True ($message -like 'refusing drive*no longer the partition this build made*') "expected the drive refusal, got: $message"
-            Assert-True ((Get-HostState) -eq $before) 'a disk, VM or mount was left behind'
+            Assert-NothingLeftBehind -Before $before -Message 'a disk, VM or mount was left behind'
         }
     }
 
@@ -610,7 +696,7 @@ else {
             function Find-Edition { return [pscustomobject]@{ Wim = 'X:\sources\install.wim'; Index = 1; Version = '10.0.26200' } }
             function Expand-WindowsImage { throw 'injected failure while applying the image' }
             $out = Join-Path $script:Work 'fail-out'
-            $before = Get-HostState
+            $before = @(Get-OwnHostState)
             $message = $null
             try {
                 $null = Invoke-BuildImage -IsoPath $fakeIso -AgentPath $realExe -OutputDirectory $out -ArchiveName 'windows-amd64.tar.gz' `
@@ -618,7 +704,7 @@ else {
             }
             catch { $message = $_.Exception.Message }
             Assert-True ($message -like '*injected failure*') "expected the injected failure, got: $message"
-            Assert-True ((Get-HostState) -eq $before) 'a disk, VM or mount was left behind'
+            Assert-NothingLeftBehind -Before $before -Message 'a disk, VM or mount was left behind'
             $left = @(Get-ChildItem -LiteralPath $out -Force -Recurse | Where-Object { $_.Name -like '*.vhdx' })
             Assert-True ($left.Count -eq 0) "a VHDX was left behind: $($left.FullName -join ', ')"
             Assert-True (-not (Get-ChildItem -LiteralPath $out -Directory -Filter 'build-*')) 'the work folder should be removed after a failure'
@@ -629,7 +715,7 @@ else {
         & {
             . $script:Build
             $out = Join-Path $script:Work 'bad-iso-out'
-            $before = Get-HostState
+            $before = @(Get-OwnHostState)
             $message = $null
             try {
                 $null = Invoke-BuildImage -IsoPath $fakeIso -AgentPath $realExe -OutputDirectory $out -ArchiveName 'windows-amd64.tar.gz' `
@@ -637,7 +723,7 @@ else {
             }
             catch { $message = $_.Exception.Message }
             Assert-True ($null -ne $message) 'a 1 KiB file is no ISO; the build must fail'
-            Assert-True ((Get-HostState) -eq $before) 'a disk, VM or mount was left behind'
+            Assert-NothingLeftBehind -Before $before -Message 'a disk, VM or mount was left behind'
             Assert-True (-not (Get-ChildItem -LiteralPath $out -Force -Recurse | Where-Object { $_.Name -like '*.vhdx' })) 'no VHDX may exist'
         }
     }
