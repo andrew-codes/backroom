@@ -907,7 +907,7 @@ func TestHyperVPauseAndResume(t *testing.T) {
 // Hyper-V's time synchronization service sets the guest's clock after a plain
 // pause, so backroom runs no step. A Linux guest was 0.1 seconds behind after a
 // 20 second pause, and a date -s step left it 0.2 to 0.6 seconds behind
-// (decision 0071). A Windows 11 guest was at most 0.22 seconds behind (decision
+// (decision 0072). A Windows 11 guest was at most 0.22 seconds behind (decision
 // 0066). The real agent answers a clock command with a failure, which warns.
 func TestHyperVResumeLeavesTheGuestClockToHyperV(t *testing.T) {
 	ctx := context.Background()

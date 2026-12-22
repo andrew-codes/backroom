@@ -21,7 +21,7 @@ func (b *qemuBackend) Pause(ctx context.Context, id string) error {
 // Resume continues a paused guest with the QMP cont command, then sets the
 // guest's clock. QEMU holds the guest's clock still from stop to cont, so the
 // guest does not count the pause: a Linux guest paused for 20 seconds was 20
-// seconds behind after cont (decision 0071).
+// seconds behind after cont (decision 0072).
 func (b *qemuBackend) Resume(ctx context.Context, id string) error {
 	rec, dir, err := b.load(id)
 	if err != nil {

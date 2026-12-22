@@ -12,7 +12,7 @@ import (
 // checkLinuxClockAfterPause pauses a running Linux guest, resumes it after
 // pause and checks that its clock is within clockSlack of the host's. A Linux
 // guest on qemu whose clock nobody set was 20.8 seconds behind after a 20
-// second pause (agent-docs/decisions/0071-a-linux-guest-clock-is-set-after-a-plain-pause.md).
+// second pause (agent-docs/decisions/0072-a-linux-guest-clock-is-set-after-a-plain-pause.md).
 func checkLinuxClockAfterPause(t *testing.T, run func(args ...string) (int, string, string), name string, pause time.Duration) {
 	t.Helper()
 	const clockSlack = 2 * time.Second
