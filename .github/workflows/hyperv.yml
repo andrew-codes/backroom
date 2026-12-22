@@ -19,6 +19,7 @@ on:
       - "internal/hyperv/**"
       - "internal/agent/**"
       - "internal/cli/e2e_hyperv*"
+      - "internal/cli/e2e_clock_test.go"
       - "internal/cli/commands.go"
       - "internal/image/**"
       - "cmd/backroom-agent/**"

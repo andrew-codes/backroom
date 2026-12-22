@@ -29,11 +29,13 @@ While a VM is paused, `exec`, `cp`, `input` and `up` fail at once with the `paus
 
 ### The guest clock after a pause
 
-The guest's clock stands still while the VM is paused, so after `resume` it is behind real time by the length of the pause.
+If the guest's clock stands still while the VM is paused, it is behind real time by the length of the pause after `resume`. What `resume` does about it depends on the driver and the guest:
 
-- `qemu` with a Windows guest: `resume` sets the clock to the host's time through the guest agent. This takes several seconds, because PowerShell has to start in the guest. If a command that was running at the pause still holds the agent after 5 seconds, `resume` prints a warning and leaves the clock behind. Once that command ends, `pause` and `resume` the VM again to set the clock.
-- `hyperv` with a Windows guest: Hyper-V's time synchronization service sets the clock. After a pause of 20 or 60 seconds, a Windows 11 guest was at most 0.22 seconds behind.
-- Every other guest and driver: backroom leaves the clock alone, and it stays behind until the guest corrects it. On a Linux guest, `backroom exec <name> -- date -s "@$(date +%s)"` sets it.
+- `qemu`: QEMU holds the guest's clock still, so `resume` sets it to the host's time through the guest agent. A Linux guest gets `date -s` with the host's time rounded to the nearest second, which leaves its clock within half a second of the host's and adds well under a second to `resume`. A Windows guest takes several seconds, because PowerShell has to start in the guest. If a command that was running at the pause still holds the agent after 5 seconds, `resume` prints a warning and leaves the clock behind. The command itself goes on. Once it ends, `pause` and `resume` the VM again to set the clock.
+- `vz` with a Linux guest: the Virtualization framework holds the guest's clock still too, so `resume` sets it the same way. After a pause of 20 or 60 seconds, the guest was at most 0.25 seconds off.
+- `hyperv`: Hyper-V's time synchronization service sets the guest's clock, so backroom leaves it alone. After a pause of 20 seconds, a Linux guest was about 0.1 seconds behind. After a pause of 20 or 60 seconds, a Windows 11 guest was at most 0.22 seconds behind.
+- `firecracker`: the guest's clock keeps running through the pause, so backroom leaves it alone. A Linux guest was 0.14 seconds behind the host before and after pauses of 20 and 60 seconds.
+- A macOS guest on `vz`: backroom leaves the clock alone.
 
 A VM that [`pause --save`](pause-to-disk.md#what-the-guest-sees) wrote to disk has its clock set on `qemu`, `vz` and `hyperv`.
 

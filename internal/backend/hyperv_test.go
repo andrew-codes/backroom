@@ -904,6 +904,38 @@ func TestHyperVPauseAndResume(t *testing.T) {
 	}
 }
 
+// Hyper-V's time synchronization service sets the guest's clock after a plain
+// pause, so backroom runs no step. A Linux guest was 0.1 seconds behind after a
+// 20 second pause, and a date -s step left it 0.2 to 0.6 seconds behind
+// (decision 0074). A Windows 11 guest was at most 0.22 seconds behind (decision
+// 0066). The real agent answers a clock command with a failure, which warns.
+func TestHyperVResumeLeavesTheGuestClockToHyperV(t *testing.T) {
+	ctx := context.Background()
+	failingClockCommand(t)
+	for guestOS, manifest := range map[string]string{
+		"linux":   vhdxManifest,
+		"windows": `{"schema":1,"arch":"amd64","os":"windows","disk":"base.vhdx","disk_format":"vhdx"}`,
+	} {
+		warns := clockWarnings(t)
+		b, _ := newTestHyperV(t, agentDial)
+		spec := hvSpec(t, "vm")
+		spec.ImagePath = vhdxImage(t, manifest)
+		hvCreate(t, b, spec)
+		if err := b.Start(ctx, "vm"); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Pause(ctx, "vm"); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Resume(ctx, "vm"); err != nil {
+			t.Fatal(err)
+		}
+		if len(*warns) != 0 {
+			t.Errorf("the resume of a %s guest ran the clock step: %v", guestOS, *warns)
+		}
+	}
+}
+
 func TestHyperVPauseFailures(t *testing.T) {
 	b, ctl := newTestHyperV(t, agentDial)
 	ctx := context.Background()
