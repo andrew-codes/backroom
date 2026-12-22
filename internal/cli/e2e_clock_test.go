@@ -1,3 +1,5 @@
+//go:build linux || (windows && hyperv_integration)
+
 package cli
 
 import (
