@@ -16,7 +16,7 @@ Status: accepted (a Windows 11 guest on qemu was 18,000 seconds behind its host 
   | America/New_York, UTC-5 | libvirt | 18,000.7 to 18,000.8 | 0.0 to 0.2 |
 
   With this change, `pause --save` of 20 s left the guest 0.3 to 0.5 s behind after `resume`, and a plain `pause` of 20 s 0.1 to 0.2 s.
-- Upgrade, measured the same way: a guest that main's backroom booted and saved with `pause --save` resumed with this change in 7.9 s, with the boot time it had before, 0.2 to 0.3 s behind. `up --fresh` then booted it with `-rtc base=utc`, 0.3 to 0.4 s behind.
+- Upgrade, measured the same way in two runs: a guest that main's backroom booted and saved with `pause --save` resumed with this change in 7.9 s and 15.8 s, with the boot time it had before, 0.2 to 0.4 s behind. `up --fresh` then booted it with `-rtc base=utc`, 0.3 to 0.7 s behind.
 - Rejected:
   - Setting the clock through the guest agent after boot, as after a restore (0066). The guest boots and runs with the wrong time until PowerShell starts, 3 to 20 seconds and more on a busy host, and `up` waits for it.
   - `RealTimeIsUniversal` in the image, which makes Windows read the RTC as UTC whatever its time zone. The images are already UTC, so the driver change alone fixes them, with no rebuild. The registry value would also change what an image does on the drivers that still give a local clock (Not done).

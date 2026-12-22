@@ -273,7 +273,7 @@ Measured on an Ubuntu 24.04 host with KVM, QEMU 11.1.2 and libvirt 12.8.0, with 
 | Asia/Kolkata, UTC+5:30 | `qemu` | not run | 0.5 s ahead |
 | America/New_York, UTC-5 | `libvirt` | 18,001 s behind | 0.1 s behind |
 
-A Windows guest that an earlier version saved to disk resumes, and `resume` sets its clock: 0.2 s behind after a save of 20 s. Its next fresh boot gets the UTC clock.
+A Windows guest that an earlier version saved to disk resumes, and `resume` sets its clock: 0.2 to 0.4 s behind after a save of 20 s. Its next fresh boot gets the UTC clock.
 
 ## Run it with the qemu driver
 
