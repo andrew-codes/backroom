@@ -141,7 +141,7 @@ func stepGuestClock(ctx context.Context, c guestExecer, vm, guestOS string) {
 // pausedAgentWait is how long the agent of a guest that was only paused may take
 // to answer before its clock is left alone. A command that was running when the
 // guest was paused still holds an agent channel that serves one client at a
-// time (a serial port or a named pipe), for as long as it runs.
+// time (qemu's serial or virtio-serial port), for as long as it runs.
 var pausedAgentWait = 5 * time.Second
 
 // stepPausedGuestClock is stepGuestClock for a guest that was paused in memory
