@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"maps"
 	"math/rand/v2"
 	"os/exec"
 	"strings"
@@ -264,9 +265,6 @@ func TestVMStates(t *testing.T) {
 	if err != nil || len(got) != 2 || got["a"] != "Running" || got["b"] != "Off" {
 		t.Errorf("VMStates = %v, %v", got, err)
 	}
-	if !strings.Contains(r.scripts[0], `-like 'backroom-*'`) {
-		t.Errorf("script: %s", r.scripts[0])
-	}
 	for in, n := range map[string]int{"": 0, "[]\r\n": 0, `{"name":"backroom-a","state":"Off"}`: 1} {
 		r.out = in
 		got, err := PowerShell{r}.VMStates(ctx)
@@ -281,6 +279,125 @@ func TestVMStates(t *testing.T) {
 	r.err = errors.New("denied")
 	if _, err := (PowerShell{r}).VMStates(ctx); err == nil {
 		t.Error("runner error should fail")
+	}
+}
+
+// TestVMStatesWhileVMsAreRemoved checks the rule that removing one VM never
+// makes the state query fail or misreport another VM. A command on one VM used
+// to fail with "the object was not found" while another VM was being removed:
+// Get-VM lists every VM, then reads each one, and writes an ObjectNotFound error
+// for a VM removed in between. The check runs the real script in PowerShell
+// against a stand-in Get-VM for every set of up to three VMs, each named as
+// backroom's or not, and each running, off, removed before Get-VM read it, or
+// refused. The stand-in matches names the way Get-VM -Name does and writes the
+// error id, category and message Hyper-V wrote on a Windows 11 host.
+// Expected: the query fails, with the refusal's message, exactly when one of
+// backroom's VMs was refused, and otherwise reports every running or off
+// backroom VM and nothing else.
+func TestVMStatesWhileVMsAreRemoved(t *testing.T) {
+	exe := powershell(t)
+	const (
+		gone   = "Hyper-V encountered an error trying to access an object on computer 'HV01' because the object was not found. The object might have been deleted. Verify that the Virtual Machine Management service on the computer is running."
+		denied = "You do not have the required permission to complete this task. Contact the administrator of the authorization policy for the computer 'HV01'."
+	)
+	outcomes := []string{"running", "off", "gone", "denied"}
+	type vm struct {
+		name, outcome string
+		ours          bool
+	}
+	var cases [][]vm
+	var grow func(c []vm)
+	grow = func(c []vm) {
+		cases = append(cases, c)
+		if len(c) == 3 {
+			return
+		}
+		for _, ours := range []bool{true, false} {
+			for _, o := range outcomes {
+				name := fmt.Sprintf("lab-%d", len(c)+1)
+				if ours {
+					name = HostName(fmt.Sprintf("vm%d", len(c)+1))
+				}
+				grow(append(append([]vm(nil), c...), vm{name, o, ours}))
+			}
+		}
+	}
+	grow(nil)
+
+	r := &recorder{}
+	_, _ = PowerShell{r}.VMStates(context.Background())
+	var lists []string
+	for _, c := range cases {
+		var parts []string
+		for _, v := range c {
+			parts = append(parts, v.name+"="+v.outcome)
+		}
+		lists = append(lists, quote(strings.Join(parts, ",")))
+	}
+	harness := `$script = ` + quote(r.scripts[0]) + `
+$gone = ` + quote(gone) + `
+$denied = ` + quote(denied) + `
+function Out64([string]$s) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s)) }
+foreach ($list in @(` + strings.Join(lists, ",") + `)) {
+  $vms = @($list -split ',' | Where-Object { $_ } | ForEach-Object { $n, $o = $_ -split '='; [pscustomobject]@{ Name = $n; Outcome = $o } })
+  & {
+    function Get-VM {
+      [CmdletBinding()] param([string[]]$Name)
+      foreach ($v in $vms) {
+        if ($Name -and -not @($Name | Where-Object { $v.Name -like $_ })) { continue }
+        switch ($v.Outcome) {
+          'running' { [pscustomobject]@{ Name = $v.Name; State = 'Running' } }
+          'off' { [pscustomobject]@{ Name = $v.Name; State = 'Off' } }
+          'gone' { $PSCmdlet.WriteError([Management.Automation.ErrorRecord]::new([Exception]::new($gone), 'ObjectNotFound', 'ObjectNotFound', $null)) }
+          'denied' { $PSCmdlet.WriteError([Management.Automation.ErrorRecord]::new([Exception]::new($denied), 'AccessDenied', 'PermissionDenied', $null)) }
+        }
+      }
+    }
+    $ErrorActionPreference = 'Stop'
+    try { 'ok:' + (Out64 ((. ([scriptblock]::Create($script))) -join '')) } catch { 'err:' + (Out64 $_.Exception.Message) }
+  }
+}`
+	out, err := ExecRunner{Exe: exe}.Run(context.Background(), harness)
+	if err != nil {
+		t.Fatalf("harness: %v", err)
+	}
+	lines := strings.Fields(string(out))
+	if len(lines) != len(cases) {
+		t.Fatalf("harness printed %d results for %d cases:\n%s", len(lines), len(cases), out)
+	}
+	for i, c := range cases {
+		want := map[string]string{}
+		refused := false
+		for _, v := range c {
+			if !v.ours {
+				continue
+			}
+			switch v.outcome {
+			case "running":
+				want[strings.TrimPrefix(v.name, Prefix)] = "Running"
+			case "off":
+				want[strings.TrimPrefix(v.name, Prefix)] = "Off"
+			case "denied":
+				refused = true
+			}
+		}
+		kind, payload, _ := strings.Cut(lines[i], ":")
+		text, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			t.Fatalf("case %d: bad result %q", i, lines[i])
+		}
+		switch {
+		case refused && (kind != "err" || string(text) != denied):
+			t.Errorf("%v: query gave %s %q, want the refusal", c, kind, text)
+		case refused:
+		case kind != "ok":
+			t.Errorf("%v: query failed with %q, want %v", c, text, want)
+		default:
+			got, err := parseStates(text)
+			if err != nil || !maps.Equal(got, want) {
+				t.Errorf("%v: query reported %v (%v), want %v", c, got, err, want)
+			}
+		}
 	}
 }
 
