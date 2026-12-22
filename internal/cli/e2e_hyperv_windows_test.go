@@ -149,7 +149,7 @@ func TestE2EHyperVGuestLifecycle(t *testing.T) {
 // agentPortIsPolled checks that a Linux guest's kernel polls ttyS0, the
 // agent's COM1, instead of taking its interrupt. On the interrupt, a long copy
 // held a CPU for tens of seconds at a time with soft lockups and RCU stalls,
-// and the agent stalled (decision 0074). The kernel shows a polled UART's IRQ
+// and the agent stalled (decision 0075). The kernel shows a polled UART's IRQ
 // as 0. A switch made on the descriptor the agent serves on leaves its reads
 // failing with EIO, and systemd then starts the agent again on every boot, so
 // the check also wants no restart.

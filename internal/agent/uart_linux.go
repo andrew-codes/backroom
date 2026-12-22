@@ -40,7 +40,7 @@ type serialInfo struct {
 }
 
 // pollHyperVUART has the kernel poll the agent's UART instead of taking its
-// interrupt when the guest runs on Hyper-V (decision 0074). Every access to a
+// interrupt when the guest runs on Hyper-V (decision 0075). Every access to a
 // register of Hyper-V's COM1 takes 1 to 3 ms, and the 8250 driver's interrupt
 // handler sends and receives in up to 512 passes with interrupts off, so a
 // long copy held one CPU for tens of seconds at a time: soft lockups, RCU

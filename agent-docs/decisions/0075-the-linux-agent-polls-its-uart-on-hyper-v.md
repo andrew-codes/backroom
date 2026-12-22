@@ -1,4 +1,4 @@
-# 0074 - The Linux agent has the kernel poll its UART on Hyper-V
+# 0075 - The Linux agent has the kernel poll its UART on Hyper-V
 
 Status: accepted (follow-up of the soft lockups that 0070's runs logged in a Linux guest on Hyper-V). Refines 0049.
 
