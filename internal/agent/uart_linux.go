@@ -3,7 +3,6 @@ package agent
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"syscall"
 	"unsafe"
@@ -12,10 +11,7 @@ import (
 // vmbusDir is where a Linux guest lists the devices on Hyper-V's VMBus. It
 // exists only in a guest of Hyper-V, whose disk and network sit on that bus,
 // so its driver is loaded before the root file system is mounted.
-var vmbusDir = "/sys/bus/vmbus"
-
-// noteOut receives the agent's one line about how it set up its UART.
-var noteOut io.Writer = os.Stderr
+const vmbusDir = "/sys/bus/vmbus"
 
 // serialInfo is struct serial_struct of <linux/serial.h>, which TIOCGSERIAL
 // fills and TIOCSSERIAL reads. uintptr stands for its pointer and unsigned
@@ -71,7 +67,7 @@ func pollHyperVUART(path string) {
 	var info serialInfo
 	if err := ioctl(f.Fd(), syscall.TIOCGSERIAL, unsafe.Pointer(&info)); err != nil { //nolint:gosec // ioctl argument
 		if !errors.Is(err, syscall.ENOTTY) && !errors.Is(err, syscall.EINVAL) {
-			_, _ = fmt.Fprintf(noteOut, "backroom-agent: %s: cannot read the UART's settings, so it keeps its interrupt: %v\n", path, err)
+			_, _ = fmt.Fprintf(os.Stderr, "backroom-agent: %s: cannot read the UART's settings, so it keeps its interrupt: %v\n", path, err)
 		}
 		return
 	}
@@ -81,8 +77,8 @@ func pollHyperVUART(path string) {
 	irq := info.irq
 	info.irq = 0
 	if err := ioctl(f.Fd(), syscall.TIOCSSERIAL, unsafe.Pointer(&info)); err != nil { //nolint:gosec // ioctl argument
-		_, _ = fmt.Fprintf(noteOut, "backroom-agent: %s: cannot switch the UART to polling, so it keeps IRQ %d and a long copy can stall the guest: %v\n", path, irq, err)
+		_, _ = fmt.Fprintf(os.Stderr, "backroom-agent: %s: cannot switch the UART to polling, so it keeps IRQ %d and a long copy can stall the guest: %v\n", path, irq, err)
 		return
 	}
-	_, _ = fmt.Fprintf(noteOut, "backroom-agent: %s: polling the UART instead of taking IRQ %d (Hyper-V)\n", path, irq)
+	_, _ = fmt.Fprintf(os.Stderr, "backroom-agent: %s: polling the UART instead of taking IRQ %d (Hyper-V)\n", path, irq)
 }
