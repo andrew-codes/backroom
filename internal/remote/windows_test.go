@@ -154,7 +154,7 @@ func TestLibvirtWindowsXML(t *testing.T) {
 		"<target dev='sda' bus='sata'/>", "<model type='e1000e'/>",
 		"<hyperv mode='custom'>", "<serial type='pty'><target port='0'/></serial>",
 		// A UTC clock, as the image's time zone is: a local one put the guest
-		// off by the host's UTC offset (decision 0071).
+		// off by the host's UTC offset (decision 0073).
 		"<clock offset='utc'/>",
 	} {
 		if !strings.Contains(x, want) {

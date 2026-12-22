@@ -1,4 +1,4 @@
-# 0071 - Windows guests on qemu and libvirt get a UTC clock
+# 0073 - Windows guests on qemu and libvirt get a UTC clock
 
 Status: accepted (a Windows 11 guest on qemu was 18,000 seconds behind its host right after `up`, on a host 5 hours behind UTC). Replaces `-rtc base=localtime` in the machine of 0047 and `<clock offset='localtime'>` in the libvirt Windows definition of 0036.
 

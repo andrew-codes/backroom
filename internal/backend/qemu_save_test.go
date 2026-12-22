@@ -638,7 +638,7 @@ func TestQEMUDeleteRemovesSavedState(t *testing.T) {
 	}
 }
 
-// Until decision 0071 a Windows amd64 guest ran with -rtc base=localtime, and a
+// Until decision 0073 a Windows amd64 guest ran with -rtc base=localtime, and a
 // saved state records the digest of the command line it was saved with. The
 // docs promise that a VM saved to disk survives an upgrade of backroom, so a
 // state saved with the local clock still resumes; any other change is stale.

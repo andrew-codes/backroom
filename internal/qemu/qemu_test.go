@@ -458,7 +458,7 @@ func TestArgsWindowsAMD64(t *testing.T) {
 		"-cpu host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff",
 		// Windows reads the RTC as the local time of its own time zone, UTC in
 		// backroom's images; a host-local RTC put a guest 5 hours behind on a
-		// host 5 hours behind UTC (decision 0071).
+		// host 5 hours behind UTC (decision 0073).
 		"-rtc base=utc",
 		// OVMF as two pflash units: code read-only, the VM's own variable store writable.
 		"-drive if=pflash,format=raw,unit=0,readonly=on,file=/fw/OVMF_CODE.fd",

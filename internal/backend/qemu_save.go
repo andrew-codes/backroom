@@ -109,7 +109,7 @@ func qemuSavedDeps(rec *vmRecord, dir string, manifest *image.Manifest) []string
 // counts as a different machine.
 //
 // A Windows amd64 guest's -rtc base=utc goes into the digest as base=localtime,
-// the value it had before decision 0071, so a state saved then still resumes.
+// the value it had before decision 0073, so a state saved then still resumes.
 // The RTC's base changes nothing the stream loads into: QEMU takes the RTC's
 // time from the stream, and the clock step after a restore sets the guest's
 // time.

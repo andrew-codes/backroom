@@ -356,7 +356,7 @@ func libvirtDomainXML(c libvirtDomainCfg) string {
 	}
 	if windows {
 		// UTC, as the guest's own time zone is in backroom's Windows images; a
-		// local clock put the guest off by the host's UTC offset (decision 0071).
+		// local clock put the guest off by the host's UTC offset (decision 0073).
 		b.WriteString("  <clock offset='utc'/>\n")
 	}
 	b.WriteString("  <on_poweroff>destroy</on_poweroff>\n  <on_reboot>restart</on_reboot>\n  <on_crash>destroy</on_crash>\n")
