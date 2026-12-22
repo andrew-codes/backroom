@@ -136,6 +136,34 @@ func TestQEMUResumeSetsTheClockOfAPausedWindowsGuest(t *testing.T) {
 	}
 }
 
+// A Linux guest on qemu with KVM that was paused for 20 seconds was 20.8 seconds
+// behind after `resume`, and 30 seconds later still was.
+func TestQEMUResumeSetsTheClockOfAPausedLinuxGuest(t *testing.T) {
+	ctx := context.Background()
+	realClockCommand(t)
+	fixedHostTime(t, 1700000999)
+	b := newTestBackend(t)
+	warns := clockWarnings(t)
+	guest := &fakeAgentGuest{answer: func(agent.Request) agent.Response { return agent.Response{Done: true} }}
+	go guest.serve(pausableGuest(t, b, "lin", testBundle(t)))
+
+	if err := b.Pause(ctx, "lin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, resume := range []string{"paused", "already running"} {
+		if err := b.Resume(ctx, "lin"); err != nil {
+			t.Fatal(err)
+		}
+		execs := guest.requests(agent.OpExec)
+		if len(execs) != 1 || strings.Join(execs[0].Command, " ") != "date -s @1700000999" {
+			t.Errorf("after the resume of a guest that was %s: exec requests %+v, want date -s @1700000999 once", resume, execs)
+		}
+	}
+	if len(*warns) != 0 {
+		t.Errorf("unexpected warnings %v", *warns)
+	}
+}
+
 // QEMU's agent socket serves one client at a time, so while a command that was
 // running at the pause goes on, a new connection opens and gets no answer.
 func TestQEMUResumeWarnsWhenACommandKeepsTheAgentBusy(t *testing.T) {

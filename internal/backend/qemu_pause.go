@@ -4,11 +4,8 @@ package backend
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
-	"time"
 
-	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/qemu"
 )
@@ -21,8 +18,10 @@ func (b *qemuBackend) Pause(ctx context.Context, id string) error {
 	return b.setPaused(ctx, id, true)
 }
 
-// Resume continues a paused guest with the QMP cont command, then sets the clock
-// of a Windows guest.
+// Resume continues a paused guest with the QMP cont command, then sets the
+// guest's clock. QEMU holds the guest's clock still from stop to cont, so the
+// guest does not count the pause: a Linux guest paused for 20 seconds was 20
+// seconds behind after cont (decision 0071).
 func (b *qemuBackend) Resume(ctx context.Context, id string) error {
 	rec, dir, err := b.load(id)
 	if err != nil {
@@ -65,23 +64,4 @@ func (b *qemuBackend) setPaused(ctx context.Context, id string, pause bool) erro
 	}
 	rec.State = want
 	return b.save(dir, rec)
-}
-
-// pausedAgentWait is how long the agent of a guest that was only paused may take
-// to answer before its clock is left alone. A command that was running when the
-// guest was paused still holds the agent channel, for as long as it runs.
-var pausedAgentWait = 5 * time.Second
-
-// stepPausedGuestClock is stepGuestClock for a Windows guest that was paused in
-// memory and runs again. Its clock does not count the pause, so it is behind by
-// the length of it.
-func stepPausedGuestClock(ctx context.Context, c agent.Client, vm, guestOS string) {
-	if guestOS != image.OSWindows {
-		return
-	}
-	if err := c.WaitReady(ctx, pausedAgentWait); err != nil {
-		guestClockWarn(fmt.Sprintf("%s: could not set the guest clock after the pause, so it runs behind real time until the guest corrects it (a command still running in the guest keeps the agent busy): %v", vm, err))
-		return
-	}
-	stepGuestClock(ctx, c, vm, guestOS)
 }

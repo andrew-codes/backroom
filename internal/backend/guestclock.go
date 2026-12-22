@@ -134,3 +134,22 @@ func stepGuestClock(ctx context.Context, c guestExecer, vm, guestOS string) {
 		guestClockWarn(fmt.Sprintf("%s: setting the guest clock failed (exit %d: %s), so it runs behind real time until the guest corrects it", vm, resp.ExitCode, detail))
 	}
 }
+
+// pausedAgentWait is how long the agent of a guest that was only paused may take
+// to answer before its clock is left alone. A command that was running when the
+// guest was paused still holds an agent channel that serves one client at a
+// time (a serial port or a named pipe), for as long as it runs.
+var pausedAgentWait = 5 * time.Second
+
+// stepPausedGuestClock is stepGuestClock for a guest that was paused in memory
+// and runs again, on a driver whose guest clock stands still while paused.
+func stepPausedGuestClock(ctx context.Context, c agent.Client, vm, guestOS string) {
+	if clockCommand(guestOS, guestClockNow()) == nil {
+		return
+	}
+	if err := c.WaitReady(ctx, pausedAgentWait); err != nil {
+		guestClockWarn(fmt.Sprintf("%s: could not set the guest clock after the pause, so it runs behind real time until the guest corrects it (a command still running in the guest keeps the agent busy): %v", vm, err))
+		return
+	}
+	stepGuestClock(ctx, c, vm, guestOS)
+}
