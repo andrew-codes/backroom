@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -278,8 +279,7 @@ func exitStatus(cmd *exec.Cmd, err error) (code int, msg string) {
 	ran := cmd.ProcessState != nil
 	switch {
 	case err == nil,
-		ran && (errors.Is(err, exec.ErrWaitDelay) ||
-			errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
+		ran && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
 		return cmd.ProcessState.ExitCode() & 0xff, ""
 	case errors.As(err, &exitErr):
 		if code = exitErr.ExitCode(); code < 0 { // killed by a signal
@@ -323,28 +323,68 @@ func failed(id uint64, err error) Response {
 // Write returns once the frames are on the wire, so a host that reads slowly
 // slows the command down instead of growing a buffer. A failed send means the
 // host is gone; it stops the command.
+//
+// Each frame carries the CRC-32C of its data, and sent counts the bytes sent
+// for the final frame. A Linux guest's COM1 under Hyper-V loses runs of the
+// bytes it sends, and with these the host tells a frame lost or damaged on the
+// way (decision 0071).
 type frameWriter struct {
 	id     uint64
 	stream string
 	send   func(Response) error
 	stop   context.CancelFunc
+	sent   int64
 }
 
-func (w frameWriter) Write(p []byte) (int, error) {
+func (w *frameWriter) Write(p []byte) (int, error) {
 	n := 0
 	for len(p) > 0 {
 		chunk := p
 		if len(chunk) > chunkSize {
 			chunk = chunk[:chunkSize]
 		}
-		if err := w.send(Response{ID: w.id, Stream: w.stream, Data: chunk}); err != nil {
+		if err := w.send(Response{ID: w.id, Stream: w.stream, Data: chunk, Sum: chunkSum(chunk)}); err != nil {
 			w.stop()
 			return n, err
 		}
+		w.sent += int64(len(chunk))
 		n += len(chunk)
 		p = p[len(chunk):]
 	}
 	return n, nil
+}
+
+// seal finishes the final frame of a stream: Sent says how many bytes each
+// output sent, and Sum covers the exit code, the error and Sent (doneSum), so
+// the host can tell a final frame the line damaged into another one that
+// parses. A stream with no output frame has no entry in Sent.
+func seal(final Response, outs ...*frameWriter) Response {
+	for _, w := range outs {
+		if w.sent == 0 {
+			continue
+		}
+		if final.Sent == nil {
+			final.Sent = map[string]int64{}
+		}
+		final.Sent[w.stream] = w.sent
+	}
+	final.Sum = doneSum(final)
+	return final
+}
+
+// doneSum is the CRC-32C of what a stream's final frame says: its exit code,
+// its error and, by stream name in order, the bytes each output sent.
+func doneSum(final Response) string {
+	b := fmt.Appendf(nil, "%d\n%s\n", final.ExitCode, final.Error)
+	names := make([]string, 0, len(final.Sent))
+	for name := range final.Sent {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		b = fmt.Appendf(b, "%s=%d\n", name, final.Sent[name])
+	}
+	return chunkSum(b)
 }
 
 // execStream is what the server keeps of a running OpExecStream request, so
@@ -480,41 +520,103 @@ func (p *stdinPump) run(w io.Writer, finish func(), ack func(int)) {
 // runExecStream runs an OpExecStream request and sends its output as frames,
 // ending with the Done frame. Cancelling the stream's context stops the
 // command; the output it produced up to then has already been sent.
+//
+// The Done frame comes after every byte the command wrote before it exited,
+// however long sending them takes (see copyOutput). When the agent had to stop
+// reading output that was still coming, the frame's Error says so.
 func runExecStream(ctx context.Context, st *execStream, req Request, send func(Response) error) {
 	final := Response{ID: req.ID, Done: true}
+	stdout := &frameWriter{id: req.ID, stream: StreamStdout, send: send, stop: st.cancel}
+	stderr := &frameWriter{id: req.ID, stream: StreamStderr, send: send, stop: st.cancel}
+	defer func() { _ = send(seal(final, stdout, stderr)) }()
 	if len(req.Command) == 0 {
 		final.Error = "exec: empty command"
-		_ = send(final)
 		return
 	}
 	cmd, err := command(ctx, req)
 	if err != nil {
 		final.Error, final.ExitCode = err.Error(), 127
-		_ = send(final)
 		return
 	}
 	ack := func(n int) { _ = send(Response{ID: req.ID, Ack: n}) }
-	stdout := frameWriter{id: req.ID, stream: StreamStdout, send: send, stop: st.cancel}
 	if req.TTY {
 		final.ExitCode, final.Error = runOnTerminal(ctx, cmd, st, req, stdout, ack)
-		_ = send(final)
 		return
 	}
 	stopOnCancel(cmd)
-	cmd.Stdout = stdout
-	cmd.Stderr = frameWriter{id: req.ID, stream: StreamStderr, send: send, stop: st.cancel}
 	if st.stdin != nil {
 		in, err := cmd.StdinPipe()
 		if err != nil {
 			final.Error, final.ExitCode = err.Error(), 127
-			_ = send(final)
 			return
 		}
 		defer st.stdin.close()
 		go st.stdin.run(in, func() { _ = in.Close() }, ack)
 	}
-	final.ExitCode, final.Error = exitStatus(cmd, cmd.Run())
-	_ = send(final)
+	final.ExitCode, final.Error = runPiped(cmd, stdout, stderr)
+}
+
+// runPiped runs cmd with its stdout and stderr on pipes of the agent's own and
+// copies them to stdout and stderr with copyOutput. It returns the exit code and
+// error text of the final frame once the command has exited and both copies
+// have ended.
+//
+// The pipes are the agent's, not the ones exec.Cmd makes for a writer, because
+// exec.Cmd bounds its copy with WaitDelay from the exit on, which counts the
+// time spent sending, so on a slow console it cuts the output (decision 0071).
+func runPiped(cmd *exec.Cmd, stdout, stderr io.Writer) (int, string) {
+	type output struct {
+		r, w *os.File
+		dst  io.Writer
+	}
+	outs := []*output{{dst: stdout}, {dst: stderr}}
+	for _, o := range outs {
+		var err error
+		if o.r, o.w, err = os.Pipe(); err != nil {
+			for _, o := range outs {
+				closeFiles(o.r, o.w)
+			}
+			return 127, err.Error()
+		}
+	}
+	cmd.Stdout, cmd.Stderr = outs[0].w, outs[1].w
+	err := cmd.Start()
+	for _, o := range outs {
+		closeFiles(o.w) // the command has its own copy
+	}
+	if err != nil {
+		for _, o := range outs {
+			closeFiles(o.r)
+		}
+		return exitStatus(cmd, err)
+	}
+	exited := make(chan struct{})
+	cuts := make(chan bool, len(outs))
+	for _, o := range outs {
+		go func() {
+			cut, _ := copyOutput(o.dst, o.r, func() { closeFiles(o.r) }, exited)
+			cuts <- cut
+		}()
+	}
+	code, msg := exitStatus(cmd, cmd.Wait())
+	close(exited)
+	cut := false
+	for range outs {
+		cut = <-cuts || cut
+	}
+	if cut && msg == "" {
+		msg = outputCut
+	}
+	return code, msg
+}
+
+// closeFiles closes each file that is not nil.
+func closeFiles(files ...*os.File) {
+	for _, f := range files {
+		if f != nil {
+			_ = f.Close()
+		}
+	}
 }
 
 // isUnknownOp reports whether an agent error says the op is not supported.

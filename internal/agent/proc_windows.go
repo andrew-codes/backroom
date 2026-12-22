@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
+// killGrace is how long a cancelled terminal command gets after Ctrl-C before
+// it is terminated (see runOnConsole).
 const killGrace = 3 * time.Second
 
-// stopOnCancel keeps the default of killing the command when the context ends,
-// and bounds the wait for output pipes a grandchild may still hold open.
-func stopOnCancel(cmd *exec.Cmd) {
-	cmd.WaitDelay = killGrace
-}
+// stopOnCancel keeps exec's default for a cancelled command: it is killed at
+// once. The wait for its output is copyOutput's.
+func stopOnCancel(*exec.Cmd) {}

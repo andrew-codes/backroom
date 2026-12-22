@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf16"
 )
@@ -250,22 +252,61 @@ func TestRunOnConsoleCancelTerminatesAStubbornCommand(t *testing.T) {
 	}
 }
 
-// A process that keeps the console open must not hold the final frame back.
-func TestRunOnConsoleDrainIsBounded(t *testing.T) {
-	old := ptyDrain
-	ptyDrain = 100 * time.Millisecond
-	t.Cleanup(func() { ptyDrain = old })
-	con, proc := newFakeConsole(), newFakeProcess()
-	con.holdOpen = true
-	var out syncBuf
-	st := &execStream{cancel: func() {}}
-	res := runFake(context.Background(), con, proc, st, &out, func(int) {})
-	_, _ = io.WriteString(con.screenW, "last words")
-	waitFor(t, func() bool { return out.String() == "last words" }, "output")
-	proc.exit(3)
-	if r := waitResult(t, res); r.code != 3 {
-		t.Errorf("result = %+v", r)
-	}
+// A process that keeps the console open without writing holds the final
+// frame back for outputGrace after the command exited, and no longer. The
+// session runs in a synctest bubble, so the grace passes on its clock.
+func TestRunOnConsoleEndsWhenAHeldConsoleStaysQuiet(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		con, proc := newFakeConsole(), newFakeProcess()
+		con.holdOpen = true
+		var out syncBuf
+		st := &execStream{cancel: func() {}}
+		res := runFake(context.Background(), con, proc, st, &out, func(int) {})
+		_, _ = io.WriteString(con.screenW, "last words")
+		proc.exit(3)
+		start := time.Now()
+		r := <-res
+		if r.code != 3 || r.msg != "" || out.String() != "last words" {
+			t.Errorf("result = %+v, out = %q", r, out.String())
+		}
+		if d := time.Since(start); d != outputGrace {
+			t.Errorf("the session ended %s after the exit, want %s", d, outputGrace)
+		}
+	})
+}
+
+// slowSink takes each write after a pause, like a host that reads a slow
+// console.
+type slowSink struct {
+	syncBuf
+	pause time.Duration
+}
+
+func (s *slowSink) Write(p []byte) (int, error) {
+	time.Sleep(s.pause)
+	return s.syncBuf.Write(p)
+}
+
+// The screen a terminal command leaves reaches the host whole, however long
+// the host takes for each part of it (decision 0071): a limit that counts the
+// time spent sending cuts it on a Windows guest's COM1.
+func TestRunOnConsoleDeliversTheWholeScreenToASlowHost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		con, proc := newFakeConsole(), newFakeProcess()
+		out := &slowSink{pause: 10 * time.Second}
+		st := &execStream{cancel: func() {}}
+		res := runFake(context.Background(), con, proc, st, out, func(int) {})
+		var want strings.Builder
+		for i := 1; i <= 3; i++ {
+			line := fmt.Sprintf("line %d of 3\r\n", i)
+			want.WriteString(line)
+			_, _ = io.WriteString(con.screenW, line)
+		}
+		proc.exit(0)
+		if r := <-res; r.code != 0 || r.msg != "" || out.String() != want.String() {
+			t.Errorf("result = %+v, out = %q", r, out.String())
+		}
+	})
 }
 
 func decodeEnv(block []uint16) []string {

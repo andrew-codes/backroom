@@ -15,11 +15,6 @@ import (
 // what CreateProcess wants. It builds on every OS so unit tests drive it with
 // fakes; pty_windows.go supplies the real console and process.
 
-// ptyDrain is how long the output of a finished terminal command is read for
-// after the command exited. A background process that kept the terminal open
-// cannot hold the final frame back longer.
-var ptyDrain = 2 * time.Second
-
 const (
 	// defaultRows and defaultCols are the size of a terminal whose request
 	// carried none.
@@ -63,8 +58,9 @@ type consoleProcess interface {
 }
 
 // runOnConsole runs one terminal session: it follows resizes, feeds stdin,
-// copies output to out until the console ends, and stops the command when ctx
-// ends. It returns the exit code and error text of the final frame.
+// copies output to out until the console ends (see copyOutput), and stops the
+// command when ctx ends. It returns the exit code and error text of the final
+// frame.
 func runOnConsole(ctx context.Context, con console, proc consoleProcess, st *execStream, out io.Writer, ack func(int)) (int, string) {
 	defer con.Close()
 	st.setResize(func(rows, cols uint16) { _ = con.Resize(rows, cols) })
@@ -72,10 +68,11 @@ func runOnConsole(ctx context.Context, con console, proc consoleProcess, st *exe
 		defer st.stdin.close()
 		go st.stdin.run(con, func() { _, _ = io.WriteString(con, consoleEOF) }, ack)
 	}
-	copied := make(chan struct{})
+	gone := make(chan struct{}) // closes once the command has exited
+	copied := make(chan bool, 1)
 	go func() {
-		defer close(copied)
-		_, _ = io.Copy(out, con)
+		cut, _ := copyOutput(out, con, con.Close, gone)
+		copied <- cut
 	}()
 
 	type result struct {
@@ -101,16 +98,16 @@ func runOnConsole(ctx context.Context, con console, proc consoleProcess, st *exe
 		}
 	}
 
-	// HangUp may wait for the output to be read, so it runs next to the copy.
+	// HangUp flushes the screen and ends the output, but may wait for that
+	// output to be read, so it runs next to the copy.
 	go con.HangUp()
-	select {
-	case <-copied:
-	case <-time.After(ptyDrain):
-		con.Close() // a process that kept the console open cannot hold the final frame
-		<-copied
-	}
-	if res.err != nil {
+	close(gone)
+	cut := <-copied
+	switch {
+	case res.err != nil:
 		return 127, res.err.Error()
+	case cut:
+		return res.code, outputCut
 	}
 	return res.code, ""
 }

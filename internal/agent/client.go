@@ -398,6 +398,7 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 		}()
 	}
 
+	check := newOutputCheck()
 	for {
 		resp, err := ch.answerTo(ctx, req.ID)
 		if err != nil {
@@ -408,11 +409,19 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 		}
 		switch {
 		case resp.Done:
+			if err := check.end(resp); err != nil {
+				connDebugf(ch.conn, "response id=%d: %v", resp.ID, err)
+				return resp.ExitCode, fmt.Errorf("guest exec: %w", err)
+			}
 			if resp.Error != "" {
 				return resp.ExitCode, fmt.Errorf("guest exec: %s", resp.Error)
 			}
 			return resp.ExitCode, ctx.Err()
 		case resp.Stream != "":
+			if !check.take(resp) {
+				connDebugf(ch.conn, "response id=%d: a %s frame of %dB arrived damaged", resp.ID, resp.Stream, len(resp.Data))
+				continue
+			}
 			w := sio.Stdout
 			if resp.Stream == StreamStderr {
 				w = sio.Stderr
@@ -429,6 +438,77 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 			return 0, fmt.Errorf("guest exec: %s", resp.Error)
 		}
 	}
+}
+
+// ErrOutputLost is the error of an exec whose output, or final answer, the
+// channel lost or damaged on the way from the guest: a Linux guest's COM1
+// under Hyper-V loses runs of the bytes it sends (decision 0071). The command
+// ran, but what it wrote did not all arrive. When the final answer is what
+// arrived damaged, the exit code that comes with the error is not the
+// command's.
+var ErrOutputLost = errors.New("some of the command's output was lost on the way from the guest")
+
+// outputCheck follows the output frames of one exec against the sums and
+// totals the agent sends with them. Frames from an agent built before those
+// carry no sum and pass unchecked.
+//
+// A run the line loses from a frame's data changes its sum, and one that takes
+// the frame's newline merges it into the next line, which then reads as that
+// next frame alone. The totals catch the second: a serial line keeps the order
+// of what it carries, so the bytes of a stream that arrive whole can only fall
+// short of what the agent sent.
+type outputCheck struct {
+	written map[string]int64 // bytes of each stream handed on
+	damaged int              // frames that arrived damaged
+	summed  bool             // a frame carried a sum
+}
+
+func newOutputCheck() *outputCheck {
+	return &outputCheck{written: map[string]int64{}}
+}
+
+// take reports whether frame arrived whole, so its data goes to the caller.
+func (c *outputCheck) take(frame Response) bool {
+	if frame.Sum == "" {
+		c.written[frame.Stream] += int64(len(frame.Data))
+		return true
+	}
+	c.summed = true
+	if chunkSum(frame.Data) != frame.Sum {
+		c.damaged++
+		return false
+	}
+	c.written[frame.Stream] += int64(len(frame.Data))
+	return true
+}
+
+// end checks the final frame against what came before it. The error wraps
+// ErrOutputLost.
+func (c *outputCheck) end(final Response) error {
+	if final.Sum == "" {
+		if c.summed {
+			return fmt.Errorf("%w: the command's final answer arrived without its sum, so it was damaged", ErrOutputLost)
+		}
+		return nil // an agent built before decision 0071
+	}
+	if sum := doneSum(final); sum != final.Sum {
+		return fmt.Errorf("%w: the command's final answer arrived damaged (CRC-32C %s where the agent sent %s), so its exit code is unknown", ErrOutputLost, sum, final.Sum)
+	}
+	// A frame whose stream name the line changed counts as missing from its
+	// own stream, and its bytes under another name as a difference too.
+	var missing, sent int64
+	short := false
+	for name, n := range final.Sent {
+		sent += n
+		missing += max(n-c.written[name], 0)
+	}
+	for name, n := range c.written {
+		short = short || n != final.Sent[name]
+	}
+	if !short && missing == 0 && c.damaged == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %d of the %d bytes it wrote did not arrive whole, and the command exited with %d", ErrOutputLost, missing, sent, final.ExitCode)
 }
 
 // pumpStdin copies r to the guest as stdin frames, never more than the window

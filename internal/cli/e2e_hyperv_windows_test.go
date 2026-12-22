@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"os"
 	osexec "os/exec"
@@ -92,15 +93,27 @@ func TestE2EHyperVGuestLifecycle(t *testing.T) {
 
 	echo := []string{"echo", "hello from the guest"}
 	fail := []string{"sh", "-c", "echo oops >&2; exit 3"}
+	long := []string{"sh", "-c", "seq 1 5000; exit 4"}
 	if os.Getenv(envHyperVGuest) == "windows" {
 		echo = []string{"cmd", "/c", "echo hello from the guest"}
 		fail = []string{"cmd", "/c", "echo oops 1>&2 & exit 3"}
+		long = []string{"cmd", "/c", "(for /l %i in (1,1,5000) do @echo %i) & exit /b 4"}
 	}
 	if code, out, _ := run(append([]string{"exec", name, "--"}, echo...)...); code != ExitOK || strings.TrimSpace(out) != "hello from the guest" {
 		t.Fatalf("exec echo: code=%d out=%q", code, out)
 	}
 	if code, _, errOut := run(append([]string{"exec", name, "--"}, fail...)...); code != 3 || !strings.Contains(errOut, "oops") {
 		t.Fatalf("exec exit code: code=%d err=%q", code, errOut)
+	}
+	// The whole output arrives before the exit code, however long COM1 takes
+	// to carry it (decision 0071). COM1 takes over 10 s for these 23,893
+	// bytes, so most of them leave the guest after the command exited.
+	var lines strings.Builder
+	for i := 1; i <= 5000; i++ {
+		fmt.Fprintf(&lines, "%d\n", i)
+	}
+	if code, out, _ := run(append([]string{"exec", name, "--"}, long...)...); code != 4 || strings.ReplaceAll(out, "\r\n", "\n") != lines.String() {
+		t.Fatalf("exec of 5000 lines: code=%d, got %d of %d bytes", code, len(strings.ReplaceAll(out, "\r\n", "\n")), lines.Len())
 	}
 	if os.Getenv(envHyperVGuest) != "windows" {
 		typeLongCommandAtConsole(t, run, name)
