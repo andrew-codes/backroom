@@ -1,4 +1,4 @@
-# 0072 - The Linux agent has the kernel poll its UART on Hyper-V
+# 0074 - The Linux agent has the kernel poll its UART on Hyper-V
 
 Status: accepted (follow-up of the soft lockups that 0070's runs logged in a Linux guest on Hyper-V). Refines 0049.
 
@@ -22,7 +22,7 @@ Status: accepted (follow-up of the soft lockups that 0070's runs logged in a Lin
 
   A polled copy is about 5 to 10% slower. On the interrupt, 200 KB took 810 s in and 703 s out in 0049, and 761 to 1,073 s out in 0070. In the 200 KB run, the median sample found CPU 0 88% idle.
 - One more 200 KB copy in, on an image whose agent still switched on its serving descriptor, failed after 860 s with `No process is on the other end of the pipe` while end-to-end runs made, used and removed other guests on the same host. The guest and its agent kept running. The same copy on the final image, with no other guest, passed. 0070 also saw a copy fail when another guest was being removed.
-- Only on Hyper-V. Under KVM (`qemu`, Proxmox, libvirt) a register access costs 50 to 100 microseconds, so the handler lets go of the CPU soon. Polled, a copy out would move at most 16 bytes per 8 ms poll, 2 KB/s, where the interrupt moved 17 KB/s on a nested KVM host. A guest is on Hyper-V when it has a VMBus: its disk and network are on that bus, so the driver is loaded before the root file system mounts.
+- Only on Hyper-V. Under KVM (`qemu`, Proxmox, libvirt) a register access costs 50 to 100 microseconds, so the handler lets go of the CPU soon on a host that is not starved. On a loaded host it can still hold the CPU, and 0072 moves the minimal amd64 image's agent to virtio-serial for that. Polled, a copy out would move at most 16 bytes per 8 ms poll, 2 KB/s, where the interrupt moved 17 KB/s on a nested KVM host. A guest is on Hyper-V when it has a VMBus: its disk and network are on that bus, so the driver is loaded before the root file system mounts.
 - Rejected:
   - Runtime power management off on the port in the image: the stalls stayed (above).
   - `threadirqs` on the kernel command line: a forced-threaded handler runs with interrupts off on a kernel without `PREEMPT_RT`, so the loop holds the CPU as before.

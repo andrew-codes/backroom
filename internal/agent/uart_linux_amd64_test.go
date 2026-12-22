@@ -52,7 +52,7 @@ func hyperVSettings(t *testing.T, irq byte) []byte {
 	return b
 }
 
-// The fix for the soft lockups of a long copy on Hyper-V (decision 0072): the
+// The fix for the soft lockups of a long copy on Hyper-V (decision 0074): the
 // agent asks for IRQ 0 and hands back every other setting as the kernel gave
 // it. A struct built afresh would reset the port's type and baud base, and the
 // port would stop carrying the agent's bytes.
@@ -73,7 +73,7 @@ func TestSwitchToPollingAsksForIRQ0AndKeepsEveryOtherSetting(t *testing.T) {
 	}
 }
 
-// systemd starts the agent again after it exits (decision 0072), and the port
+// systemd starts the agent again after it exits (decision 0074), and the port
 // is still polled from its last run. Switching it again would log a switch
 // from IRQ 0 on every restart.
 func TestSwitchToPollingLeavesAPolledPortAlone(t *testing.T) {
@@ -86,7 +86,7 @@ func TestSwitchToPollingLeavesAPolledPortAlone(t *testing.T) {
 }
 
 // A guest that refuses the switch keeps the interrupt, and the agent says why
-// in one line (decision 0072). The kernel answers EPERM to a caller without
+// in one line (decision 0074). The kernel answers EPERM to a caller without
 // CAP_SYS_ADMIN.
 func TestSwitchToPollingReportsARefusal(t *testing.T) {
 	uart := &kernelUART{settings: hyperVSettings(t, 4), refuse: syscall.EPERM}
