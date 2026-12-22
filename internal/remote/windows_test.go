@@ -152,7 +152,10 @@ func TestLibvirtWindowsXML(t *testing.T) {
 		"<feature enabled='no' name='secure-boot'/>",
 		"<tpm model='tpm-crb'><backend type='emulator' version='2.0'/></tpm>",
 		"<target dev='sda' bus='sata'/>", "<model type='e1000e'/>",
-		"<clock offset='localtime'/>", "<hyperv mode='custom'>", "<serial type='pty'><target port='0'/></serial>",
+		"<hyperv mode='custom'>", "<serial type='pty'><target port='0'/></serial>",
+		// A UTC clock, as the image's time zone is: a local one put the guest
+		// off by the host's UTC offset (decision 0071).
+		"<clock offset='utc'/>",
 	} {
 		if !strings.Contains(x, want) {
 			t.Errorf("windows xml lacks %q:\n%s", want, x)

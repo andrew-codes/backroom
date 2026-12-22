@@ -47,7 +47,7 @@ backroom image import D:\backroom-image\windows-amd64.tar.gz win11-amd64:1 --dig
 backroom image ls
 ```
 
-`-Edition` picks the image inside the ISO's `install.wim` (default `Windows 11 Pro`; the script lists the names the ISO has when the one you ask for is missing). `-Locale` (default `en-US`) and `-TimeZone` (default `UTC`) go into the answer file. `-ArchiveName` renames the archive. `-FinishTimeoutMinutes` (default 60) is how long the single boot may take. `-KeepOnFailure` keeps the work folder for debugging.
+`-Edition` picks the image inside the ISO's `install.wim` (default `Windows 11 Pro`; the script lists the names the ISO has when the one you ask for is missing). `-Locale` (default `en-US`) and `-TimeZone` (default `UTC`) go into the answer file. Keep the time zone `UTC`, see [Guest clock](#guest-clock). `-ArchiveName` renames the archive. `-FinishTimeoutMinutes` (default 60) is how long the single boot may take. `-KeepOnFailure` keeps the work folder for debugging.
 
 What it does, in order:
 
@@ -119,7 +119,7 @@ sh images/windows-amd64/build.sh --check         # tools, firmware and inputs, n
 sh images/windows-amd64/build.sh                 # packer init and build
 ```
 
-`windows_image_name` is an image name inside the ISO's `install.wim` (the generic install key is built in for `Windows 11 Home`, `Home N`, `Pro`, `Pro N`, `Enterprise`, `Education` and `Windows 11 Enterprise Evaluation`, which needs no key; any other name needs `PKR_VAR_windows_product_key`). The generic keys install but never activate Windows. The result is `images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2`, a sparse 64 GiB disk (`PKR_VAR_vm_disk_size`).
+`windows_image_name` is an image name inside the ISO's `install.wim` (the generic install key is built in for `Windows 11 Home`, `Home N`, `Pro`, `Pro N`, `Enterprise`, `Education` and `Windows 11 Enterprise Evaluation`, which needs no key; any other name needs `PKR_VAR_windows_product_key`). The generic keys install but never activate Windows. `PKR_VAR_windows_timezone` is the image's time zone, `UTC` by default; keep it, see [Guest clock](#guest-clock). The result is `images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2`, a sparse 64 GiB disk (`PKR_VAR_vm_disk_size`).
 
 `build.sh` picks the accelerator: `kvm` on a Linux host with `/dev/kvm`, `hvf` on an Intel Mac, otherwise `tcg`, software emulation. **On an Apple silicon Mac there is no x86 acceleration, so the install runs under emulation and takes hours.** `PKR_VAR_winrm_timeout` (default `8h`) is how long Packer waits for the finished install. On a machine with KVM the same build took 56 minutes on the Ubuntu 24.04 host in [Check 3 of the verification runbook](verification-runbook.md#check-3-ubuntu-2404-amd64-host-with-kvm).
 
@@ -156,6 +156,12 @@ If you cannot run the scripted build, you need a Windows 11 amd64 VM that boots 
    ```powershell
    powercfg /change monitor-timeout-ac 0
    powercfg /change monitor-timeout-dc 0
+   ```
+
+   Then set the time zone to UTC, so the guest's clock is right on every host (see [Guest clock](#guest-clock)):
+
+   ```powershell
+   Set-TimeZone -Id UTC
    ```
 
 3. The guest needs a COM1 for the agent to open. Give the VM a serial port: in Proxmox `qm set <vmid> --serial0 socket`, in libvirt a `<serial type='pty'>`, in Hyper-V `Set-VMComPort`. backroom adds it itself when it creates a guest from the finished image.
@@ -252,11 +258,28 @@ A guest from the scripted image keeps its display on, so a screenshot shows the 
 
 An image built before the scripts set this still has the timeout. Build the image again, or run the two commands in a `provision` step. If a guest's display is already off, send a key to turn it on: `backroom input key <name> escape`.
 
+## Guest clock
+
+A Windows guest on `qemu` or `libvirt` shows the same moment as its host, whatever time zone the host is in. Those drivers give the guest a hardware clock on UTC, and Windows reads that clock as the local time of its own time zone, which is UTC in the image. On a host 5 hours behind UTC, a guest booted by an earlier version of backroom was 5 hours behind, because its hardware clock was on the host's local time.
+
+Keep the image's time zone UTC. An image with another time zone reads the UTC clock as its own local time, so on `qemu` and `libvirt` it is off by that zone's UTC offset. On `hyperv`, Hyper-V's time synchronization service sets the clock: a Windows 11 guest was within 0.24 seconds of its host two minutes after `up`.
+
+Measured on an Ubuntu 24.04 host with KVM, QEMU 11.1.2 and libvirt 12.8.0, with a Windows 11 guest. Each row is the guest's clock against the host's right after `up`, with the host's time zone set by `TZ`:
+
+| Host time zone | Driver | Earlier version | This version |
+| --- | --- | --- | --- |
+| America/New_York, UTC-5 | `qemu` | 18,000 s behind | 0.1 s behind |
+| Asia/Tokyo, UTC+9 | `qemu` | 32,400 s ahead | 0.2 s behind |
+| Asia/Kolkata, UTC+5:30 | `qemu` | not run | 0.5 s ahead |
+| America/New_York, UTC-5 | `libvirt` | 18,001 s behind | 0.1 s behind |
+
+A Windows guest that an earlier version saved to disk resumes, and `resume` sets its clock: 0.2 s behind after a save of 20 s. Its next fresh boot gets the UTC clock.
+
 ## Run it with the qemu driver
 
 The `qemu` driver (the default on Linux, and `backend: qemu` anywhere else) boots a Windows 11 amd64 image on the local machine. It needs `qemu-system-x86_64` and `qemu-img`, OVMF (the x86-64 UEFI firmware) and `swtpm` on `PATH`. On Debian or Ubuntu: `sudo apt install qemu-system-x86 qemu-utils ovmf swtpm`. `backroom doctor --config` checks each of them and says what is missing. Use KVM (`/dev/kvm` readable) for a usable speed; under software emulation Windows takes far longer than the 10 minute boot wait.
 
-The VM is close to the machine the Proxmox and libvirt backends define: `q35`, OVMF with a TPM 2.0 (swtpm), the Hyper-V enlightenments libvirt sets (under KVM), a SATA disk and an e1000e network card, and the agent on COM1 (the first serial port, exposed as `agent.sock` in the VM's directory). Each VM gets its own copy of the UEFI variable store and its own TPM state, so branches and snapshots do not share them.
+The VM is close to the machine the Proxmox and libvirt backends define: `q35`, OVMF with a TPM 2.0 (swtpm), the Hyper-V enlightenments libvirt sets (under KVM), a SATA disk and an e1000e network card, a UTC clock (see [Guest clock](#guest-clock)), and the agent on COM1 (the first serial port, exposed as `agent.sock` in the VM's directory). Each VM gets its own copy of the UEFI variable store and its own TPM state, so branches and snapshots do not share them.
 
 - `backroom up` waits for the agent for 10 minutes (`BACKROOM_BOOT_TIMEOUT` changes it). The guest needs at least 2GiB of memory; Windows 11 wants 4GiB or more.
 - A command line, its arguments and environment together must stay under about 3.8 KB: the COM1 port loses longer lines, so `exec` refuses a longer request with an error that names the limit. Put a long script in a file and `cp` it in.

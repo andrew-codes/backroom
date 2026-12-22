@@ -67,7 +67,7 @@ The [Proxmox backend](proxmox.md#kernel-only-images) cannot do this, and says wh
 A bundle with `"os": "windows"` and `"arch": "amd64"` boots as a Windows 11 guest. See [Windows 11 amd64](../images/windows-amd64.md) for the image. The domain `up` defines has:
 
 - UEFI through libvirt's firmware autoselection (`<os firmware='efi'>`, Secure Boot off), a `q35` machine, and a virtual TPM 2.0 emulated by `swtpm` (`<tpm model='tpm-crb'>`).
-- A SATA boot disk and an e1000e network card by default, or virtio with `BACKROOM_LIBVIRT_WINDOWS_DISK=virtio` and `BACKROOM_LIBVIRT_WINDOWS_NIC=virtio`. A local clock (`offset='localtime'`, as Windows expects) and, under KVM, the Hyper-V enlightenments.
+- A SATA boot disk and an e1000e network card by default, or virtio with `BACKROOM_LIBVIRT_WINDOWS_DISK=virtio` and `BACKROOM_LIBVIRT_WINDOWS_NIC=virtio`. A UTC clock (`offset='utc'`, see [Guest clock](../images/windows-amd64.md#guest-clock)) and, under KVM, the Hyper-V enlightenments. A guest that an earlier version of backroom defined keeps the host's local time as its clock, which puts it off by the host's UTC offset; `down` and `up` define it again.
 - The first serial port, which Windows sees as COM1. The agent listens there and backroom reaches it with `virsh console`, as for a Linux guest's `ttyS0`.
 
 Known limit: `cp` is slow (see [Known limits](#known-limits)). The by-hand Windows check is in the [verification runbook](../images/verification-runbook.md#libvirt-commands).
