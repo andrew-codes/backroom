@@ -94,6 +94,31 @@ func TestVZResumeSetsTheClockOfAPausedLinuxGuest(t *testing.T) {
 	}
 }
 
+// A macOS guest has no clock command, so resume leaves its clock alone and does
+// not wait for its agent (decision 0071). Waiting on a guest whose agent does not
+// answer would hold the resume for 5 seconds and warn.
+func TestVZResumeLeavesAMacOSGuestClockAlone(t *testing.T) {
+	ctx := context.Background()
+	realClockCommand(t)
+	warns := clockWarnings(t)
+	v, _ := fixture(t, false)
+	if _, err := v.Create(ctx, spec("mac")); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Start(ctx, "mac"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Pause(ctx, "mac"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Resume(ctx, "mac"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*warns) != 0 {
+		t.Errorf("the resume of a macOS guest tried to set its clock: %v", *warns)
+	}
+}
+
 func TestVZPauseUnknownVM(t *testing.T) {
 	v, _ := fixture(t, true)
 	for _, fn := range []func(context.Context, string) error{v.Pause, v.Resume} {
