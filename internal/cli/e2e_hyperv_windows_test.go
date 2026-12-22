@@ -117,6 +117,7 @@ func TestE2EHyperVGuestLifecycle(t *testing.T) {
 	}
 	if os.Getenv(envHyperVGuest) != "windows" {
 		typeLongCommandAtConsole(t, run, name)
+		checkLinuxClockAfterPause(t, run, name, 8*time.Second)
 	}
 
 	shot := filepath.Join(home, "screen.png")

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andrew-codes/backroom/internal/backend"
 )
@@ -115,6 +116,7 @@ func TestE2EGuestLifecycle(t *testing.T) {
 	}
 
 	checkGuestFeatures(t, name, home, port, run)
+	checkLinuxClockAfterPause(t, run, name, 8*time.Second)
 
 	shot := filepath.Join(home, "screen.png")
 	if code, _, _ := run("screenshot", name, "--file", shot); code != ExitOK {
