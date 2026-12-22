@@ -1,4 +1,4 @@
-# 0072 - A Linux guest's clock is set after a plain pause, to the nearest second
+# 0074 - A Linux guest's clock is set after a plain pause, to the nearest second
 
 Status: accepted (a Linux guest on qemu was 20.4 seconds behind after a 20 second `pause` and `resume`, and stayed there). Extends the plain pause step of 0066 to Linux guests, on qemu and vz. Changes the Linux command of "Guest clock after a restore" in 0038 to round the host's time.
 

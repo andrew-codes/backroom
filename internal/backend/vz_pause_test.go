@@ -95,7 +95,7 @@ func TestVZResumeSetsTheClockOfAPausedLinuxGuest(t *testing.T) {
 }
 
 // A macOS guest has no clock command, so resume leaves its clock alone and does
-// not wait for its agent (decision 0072). Waiting on a guest whose agent does not
+// not wait for its agent (decision 0074). Waiting on a guest whose agent does not
 // answer would hold the resume for 5 seconds and warn.
 func TestVZResumeLeavesAMacOSGuestClockAlone(t *testing.T) {
 	ctx := context.Background()
