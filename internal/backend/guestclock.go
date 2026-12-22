@@ -59,7 +59,10 @@ const clockAsk = "ready"
 func guestClockCommand(guestOS string, now time.Time) []string {
 	switch guestOS {
 	case image.OSLinux:
-		return []string{"date", "-s", "@" + strconv.FormatInt(now.Unix(), 10)}
+		// date -s takes whole seconds, also busybox's. Truncated, the guest was
+		// 0.08 to 0.95 seconds behind after a resume; rounded, it is at most half
+		// a second off.
+		return []string{"date", "-s", "@" + strconv.FormatInt(now.Round(time.Second).Unix(), 10)}
 	case image.OSWindows:
 		return []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
 			"Get-Date | Out-Null; [Console]::Out.WriteLine('" + clockAsk + "'); $t = [Console]::In.ReadLine(); if (-not $t) { $t = '" + strconv.FormatInt(now.UnixMilli(), 10) + "' }; " +

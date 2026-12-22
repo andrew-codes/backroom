@@ -106,6 +106,13 @@ func TestGuestClockCommand(t *testing.T) {
 	if got := strings.Join(guestClockCommand("linux", now), " "); got != "date -s @1700000000" {
 		t.Errorf("linux: %q", got)
 	}
+	// date -s takes whole seconds, so the host's time is rounded to the nearest
+	// one: truncated, a Linux guest on qemu was up to 0.95 seconds behind.
+	for ms, want := range map[int64]string{400: "date -s @1700000000", 600: "date -s @1700000001"} {
+		if got := strings.Join(guestClockCommand("linux", now.Add(time.Duration(ms)*time.Millisecond)), " "); got != want {
+			t.Errorf("linux at +%d ms: %q, want %q", ms, got, want)
+		}
+	}
 	if got := guestClockCommand("macos", now); got != nil {
 		t.Errorf("macos has no clock step, got %q", got)
 	}
