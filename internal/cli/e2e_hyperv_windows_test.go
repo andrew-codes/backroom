@@ -116,6 +116,7 @@ func TestE2EHyperVGuestLifecycle(t *testing.T) {
 		t.Fatalf("exec of 5000 lines: code=%d, got %d of %d bytes", code, len(strings.ReplaceAll(out, "\r\n", "\n")), lines.Len())
 	}
 	if os.Getenv(envHyperVGuest) != "windows" {
+		agentPortIsPolled(t, run, name)
 		typeLongCommandAtConsole(t, run, name)
 		checkLinuxClockAfterPause(t, run, name, 8*time.Second)
 	}
@@ -142,6 +143,23 @@ func TestE2EHyperVGuestLifecycle(t *testing.T) {
 	if out, err := osexec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
 		"(Get-VM -Name 'backroom-"+name+"' -ErrorAction SilentlyContinue | Measure-Object).Count").Output(); err != nil || strings.TrimSpace(string(out)) != "0" {
 		t.Errorf("vm still defined in Hyper-V after down: %q, %v", out, err)
+	}
+}
+
+// agentPortIsPolled checks that a Linux guest's kernel polls ttyS0, the
+// agent's COM1, instead of taking its interrupt. On the interrupt, a long copy
+// held a CPU for tens of seconds at a time with soft lockups and RCU stalls,
+// and the agent stalled (decision 0075). The kernel shows a polled UART's IRQ
+// as 0. A switch made on the descriptor the agent serves on leaves its reads
+// failing with EIO, and systemd then starts the agent again on every boot, so
+// the check also wants no restart.
+func agentPortIsPolled(t *testing.T, run func(...string) (int, string, string), name string) {
+	t.Helper()
+	if code, out, _ := run("exec", name, "--", "cat", "/sys/class/tty/ttyS0/irq"); code != ExitOK || strings.TrimSpace(out) != "0" {
+		t.Errorf("ttyS0's IRQ is %q (exit %d), want 0: the agent's COM1 still takes its interrupt", strings.TrimSpace(out), code)
+	}
+	if code, out, _ := run("exec", name, "--", "systemctl", "show", "-p", "NRestarts", "--value", "backroom-agent"); code != ExitOK || strings.TrimSpace(out) != "0" {
+		t.Errorf("backroom-agent restarted %q times (exit %d), want 0: switching its UART to polling broke the port it serves on", strings.TrimSpace(out), code)
 	}
 }
 

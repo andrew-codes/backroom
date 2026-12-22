@@ -70,6 +70,7 @@ func openBlocking(path string) (*os.File, error) {
 }
 
 func openSerial(path string, allowNonTTY bool) (f *os.File, isTTY bool, err error) {
+	pollHyperVUART(path)
 	f, err = openBlocking(path)
 	if err != nil {
 		return nil, false, err
