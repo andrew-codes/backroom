@@ -1,8 +1,8 @@
 package agent
 
 import (
-	"errors"
 	"fmt"
+	"io"
 	"os"
 	"syscall"
 	"unsafe"
@@ -52,9 +52,6 @@ type serialInfo struct {
 // again to do so, which leaves every descriptor open on it failing with EIO
 // until the port is opened afresh. So the change goes through a descriptor of
 // its own, closed right after.
-//
-// A tty that is no UART, such as a pseudo terminal, is left as it is. A
-// failure is reported and the agent serves on the interrupt as before.
 func pollHyperVUART(path string) {
 	if _, err := os.Stat(vmbusDir); err != nil {
 		return
@@ -64,21 +61,42 @@ func pollHyperVUART(path string) {
 		return // openSerial reports it
 	}
 	defer func() { _ = f.Close() }()
+	switchToPolling(path, uartFile{f}, os.Stderr)
+}
+
+// uartSettings reads and writes a UART's settings, as TIOCGSERIAL and
+// TIOCSSERIAL do.
+type uartSettings interface {
+	get(info *serialInfo) error
+	set(info *serialInfo) error
+}
+
+type uartFile struct{ f *os.File }
+
+func (u uartFile) get(info *serialInfo) error {
+	return ioctl(u.f.Fd(), syscall.TIOCGSERIAL, unsafe.Pointer(info)) //nolint:gosec // ioctl argument
+}
+
+func (u uartFile) set(info *serialInfo) error {
+	return ioctl(u.f.Fd(), syscall.TIOCSSERIAL, unsafe.Pointer(info)) //nolint:gosec // ioctl argument
+}
+
+// switchToPolling sets the UART's IRQ to 0 and hands back every other setting
+// as the kernel gave it. A port already polled, such as one an agent before a
+// restart switched, is left as it is. A tty whose settings cannot be read,
+// such as a pseudo terminal, is left as it is too. A refused switch is
+// reported in one line to out, and the agent serves on the interrupt as
+// before.
+func switchToPolling(path string, uart uartSettings, out io.Writer) {
 	var info serialInfo
-	if err := ioctl(f.Fd(), syscall.TIOCGSERIAL, unsafe.Pointer(&info)); err != nil { //nolint:gosec // ioctl argument
-		if !errors.Is(err, syscall.ENOTTY) && !errors.Is(err, syscall.EINVAL) {
-			_, _ = fmt.Fprintf(os.Stderr, "backroom-agent: %s: cannot read the UART's settings, so it keeps its interrupt: %v\n", path, err)
-		}
-		return
-	}
-	if info.irq == 0 {
+	if err := uart.get(&info); err != nil || info.irq == 0 {
 		return
 	}
 	irq := info.irq
 	info.irq = 0
-	if err := ioctl(f.Fd(), syscall.TIOCSSERIAL, unsafe.Pointer(&info)); err != nil { //nolint:gosec // ioctl argument
-		_, _ = fmt.Fprintf(os.Stderr, "backroom-agent: %s: cannot switch the UART to polling, so it keeps IRQ %d and a long copy can stall the guest: %v\n", path, irq, err)
+	if err := uart.set(&info); err != nil {
+		_, _ = fmt.Fprintf(out, "backroom-agent: %s: cannot switch the UART to polling, so it keeps IRQ %d and a long copy can stall the guest: %v\n", path, irq, err)
 		return
 	}
-	_, _ = fmt.Fprintf(os.Stderr, "backroom-agent: %s: polling the UART instead of taking IRQ %d (Hyper-V)\n", path, irq)
+	_, _ = fmt.Fprintf(out, "backroom-agent: %s: polling the UART instead of taking IRQ %d (Hyper-V)\n", path, irq)
 }
