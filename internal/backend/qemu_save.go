@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,6 +107,12 @@ func qemuSavedDeps(rec *vmRecord, dir string, manifest *image.Manifest) []string
 // qemu version. QEMU refuses to load a stream into a different machine, and
 // across versions a machine type may change layout, so either difference
 // counts as a different machine.
+//
+// A Windows amd64 guest's -rtc base=utc goes into the digest as base=localtime,
+// the value it had before decision 0073, so a state saved then still resumes.
+// The RTC's base changes nothing the stream loads into: QEMU takes the RTC's
+// time from the stream, and the clock step after a restore sets the guest's
+// time.
 func (b *qemuBackend) qemuMachineDigest(ctx context.Context, id string, rec *vmRecord, dir string, manifest *image.Manifest, bin string) (string, error) {
 	m, err := b.buildMachine(ctx, id, rec, dir, manifest, bin, false)
 	if err != nil {
@@ -115,10 +122,15 @@ func (b *qemuBackend) qemuMachineDigest(ctx context.Context, id string, rec *vmR
 	if err != nil {
 		return "", err
 	}
+	args := m.Args()
+	if i := slices.Index(args, "-rtc"); m.OS == qemu.OSWindows && i >= 0 && i+1 < len(args) && args[i+1] == "base=utc" {
+		args = slices.Clone(args)
+		args[i+1] = "base=localtime"
+	}
 	return savedstate.Digest(struct {
 		Args    []string
 		Version string
-	}{m.Args(), ver})
+	}{args, ver})
 }
 
 // SaveState freezes the guest, has qemu write its memory and device state to

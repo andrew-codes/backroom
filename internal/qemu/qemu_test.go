@@ -456,7 +456,10 @@ func TestArgsWindowsAMD64(t *testing.T) {
 	for _, want := range []string{
 		"-machine q35,accel=kvm",
 		"-cpu host,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff",
-		"-rtc base=localtime",
+		// Windows reads the RTC as the local time of its own time zone, UTC in
+		// backroom's images; a host-local RTC put a guest 5 hours behind on a
+		// host 5 hours behind UTC (decision 0073).
+		"-rtc base=utc",
 		// OVMF as two pflash units: code read-only, the VM's own variable store writable.
 		"-drive if=pflash,format=raw,unit=0,readonly=on,file=/fw/OVMF_CODE.fd",
 		"-drive if=pflash,format=raw,unit=1,file=/vm/vars.fd",

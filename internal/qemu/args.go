@@ -164,7 +164,11 @@ func (m Machine) baseArgs() []string {
 // agent on COM1, a SATA disk and an e1000e NIC (both inbox drivers, so an image
 // without virtio-win boots; no other device is offered), the std VGA card (OVMF's GOP drives it with no
 // driver) and an optional swtpm-backed TPM 2.0, which Windows 11 requires.
-// The RTC runs on local time, as Windows expects.
+//
+// The RTC runs on UTC, not the host's local time. Windows reads the RTC as the
+// local time of its own time zone, and backroom's Windows images are set to
+// UTC, so a host-local RTC put the guest off by the host's UTC offset
+// (agent-docs/decisions/0073-windows-guests-get-a-utc-clock.md).
 func (m Machine) argsWindowsAMD64() []string {
 	cpu := "max"
 	if m.Accel == AccelKVM {
@@ -179,7 +183,7 @@ func (m Machine) argsWindowsAMD64() []string {
 		"-cpu", cpu,
 		"-smp", strconv.Itoa(m.CPUs),
 		"-m", strconv.FormatUint(m.MemoryMiB, 10),
-		"-rtc", "base=localtime",
+		"-rtc", "base=utc",
 		"-display", "none",
 		"-vga", "std",
 		"-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + escape(m.UEFICode),

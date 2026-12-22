@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
+	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/savedstate"
 )
@@ -634,6 +635,90 @@ func TestQEMUDeleteRemovesSavedState(t *testing.T) {
 	}
 	if _, err := os.Stat(b.vmDir("vm1")); !os.IsNotExist(err) {
 		t.Errorf("vm directory remains: %v", err)
+	}
+}
+
+// Until decision 0073 a Windows amd64 guest ran with -rtc base=localtime, and a
+// saved state records the digest of the command line it was saved with. The
+// docs promise that a VM saved to disk survives an upgrade of backroom, so a
+// state saved with the local clock still resumes; any other change is stale.
+func TestQEMURestoresAWindowsStateSavedWithALocalClock(t *testing.T) {
+	ctx := context.Background()
+	b := newTestBackend(t)
+	fastMigration(t)
+	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
+	fakeBin(t, "qemu-system-x86_64", `exit 0`)
+	fakeOVMF(t)
+	if _, err := b.Create(ctx, CreateSpec{Config: winAMD64Config("w", 4*config.GiB), ImagePath: windowsAMD64Bundle(t)}); err != nil {
+		t.Fatal(err)
+	}
+	rec, dir, err := b.load("w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := image.LoadManifest(rec.ImagePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, err := exec.LookPath("qemu-system-x86_64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := b.buildMachine(ctx, "w", rec, dir, manifest, bin, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := strings.Join(m.Args(), "\x00")
+	if !strings.Contains(earlier, "-rtc\x00base=utc") {
+		t.Fatalf("the machine has no -rtc base=utc to replace: %v", m.Args())
+	}
+	earlier = strings.Replace(earlier, "-rtc\x00base=utc", "-rtc\x00base=localtime", 1)
+	bigger := strings.Replace(earlier, "-m\x004096", "-m\x008192", 1)
+	if bigger == earlier {
+		t.Fatalf("the machine has no -m 4096 to replace: %v", m.Args())
+	}
+	saved := b.savedDir(dir)
+	for name, c := range map[string]struct {
+		args  string
+		stale bool
+	}{
+		"the local clock":                  {earlier, false},
+		"the local clock and other memory": {bigger, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The shape of what an earlier backroom recorded: its command line
+			// and the QEMU version fastMigration reports.
+			digest, err := savedstate.Digest(struct {
+				Args    []string
+				Version string
+			}{strings.Split(c.args, "\x00"), "QEMU emulator version 9.9.9"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(saved, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(saved, "state"), []byte("stream"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			files, err := savedstate.Fingerprint(dir, qemuSavedDeps(rec, dir, manifest))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := savedstate.Write(saved, savedstate.Manifest{
+				Driver: qemuDriverName, Created: time.Now().UTC(), Config: digest, Files: files,
+				State: "state", Extra: map[string]string{"method": "file"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			r, err := b.savedToRestore(ctx, "w", rec, dir, manifest, bin)
+			switch {
+			case c.stale && !errors.Is(err, ErrSavedStale):
+				t.Errorf("restore = %v, %v; want ErrSavedStale", r, err)
+			case !c.stale && (err != nil || r == nil):
+				t.Errorf("restore = %v, %v; want the saved state", r, err)
+			}
+		})
 	}
 }
 
