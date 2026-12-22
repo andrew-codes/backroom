@@ -352,22 +352,38 @@ const hypervPaused = "Paused"
 // Pause suspends the VM with Suspend-VM. The guest's memory stays in the host,
 // so Resume continues where it left off; nothing is written to disk.
 func (b *hypervBackend) Pause(ctx context.Context, id string) error {
-	return b.setPaused(ctx, id, true)
+	_, err := b.setPaused(ctx, id, true)
+	return err
 }
 
-// Resume continues a VM that Pause suspended.
+// Resume continues a VM that Pause suspended, then sets the clock of a Linux
+// guest. Hyper-V's time synchronization service sets a Windows guest's clock:
+// one was at most 0.22 seconds behind after a plain pause (decision 0066).
 func (b *hypervBackend) Resume(ctx context.Context, id string) error {
-	return b.setPaused(ctx, id, false)
-}
-
-func (b *hypervBackend) setPaused(ctx context.Context, id string, pause bool) error {
-	rec, dir, err := b.load(id)
+	rec, _, err := b.load(id)
 	if err != nil {
 		return err
 	}
+	resumed, err := b.setPaused(ctx, id, false)
+	if err != nil || !resumed {
+		return err
+	}
+	// The guest runs either way, so an unreadable image does not fail the resume.
+	if manifest, err := image.LoadManifest(rec.ImagePath); err == nil && manifest.GuestOS() != image.OSWindows {
+		stepPausedGuestClock(ctx, b.agentClient(id), id, manifest.GuestOS())
+	}
+	return nil
+}
+
+// setPaused reports whether it changed the VM's state.
+func (b *hypervBackend) setPaused(ctx context.Context, id string, pause bool) (bool, error) {
+	rec, dir, err := b.load(id)
+	if err != nil {
+		return false, err
+	}
 	state, err := b.hostState(ctx, id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	verb, from, to, run, want := "resume", hypervPaused, "Running", b.ctl.ResumeVM, StateRunning
 	if pause {
@@ -375,16 +391,16 @@ func (b *hypervBackend) setPaused(ctx context.Context, id string, pause bool) er
 	}
 	switch state {
 	case to:
-		return nil // already there
+		return false, nil // already there
 	case from:
 	default:
-		return fmt.Errorf("vm %q is not running", id)
+		return false, fmt.Errorf("vm %q is not running", id)
 	}
 	if err := run(ctx, id); err != nil {
-		return fmt.Errorf("%s vm: %w", verb, err)
+		return false, fmt.Errorf("%s vm: %w", verb, err)
 	}
 	rec.State = want
-	return b.save(dir, rec)
+	return true, b.save(dir, rec)
 }
 
 // hostState is the Hyper-V state of the VM, or "" when Hyper-V has no such VM.

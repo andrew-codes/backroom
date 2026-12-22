@@ -12,8 +12,18 @@ import (
 // driver, owns the machine, so the request goes over its control socket.
 func (v *vz) Pause(_ context.Context, id string) error { return v.setPaused(id, vzctl.OpPause) }
 
-// Resume continues a paused guest.
-func (v *vz) Resume(_ context.Context, id string) error { return v.setPaused(id, vzctl.OpResume) }
+// Resume continues a paused guest, then sets the clock of a Linux guest.
+func (v *vz) Resume(ctx context.Context, id string) error {
+	paused := v.paused(id)
+	if err := v.setPaused(id, vzctl.OpResume); err != nil || !paused {
+		return err
+	}
+	// The guest runs either way, so an unreadable spec does not fail the resume.
+	if sp, err := v.store.LoadSpec(id); err == nil {
+		stepPausedGuestClock(ctx, v.agent(id), sp.Name, vzGuestOS(sp))
+	}
+	return nil
+}
 
 func (v *vz) setPaused(id, op string) error {
 	if err := v.running(id); err != nil {

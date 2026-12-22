@@ -904,6 +904,50 @@ func TestHyperVPauseAndResume(t *testing.T) {
 	}
 }
 
+// A Linux guest's clock stands still while it is paused, as on qemu, so resume
+// sets it. The real agent answers the clock command with a failure, which warns.
+func TestHyperVResumeSetsTheClockOfAPausedLinuxGuest(t *testing.T) {
+	ctx := context.Background()
+	failingClockCommand(t)
+	warns := clockWarnings(t)
+	b, _ := startedHyperV(t, "web")
+	if err := b.Pause(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	for _, resume := range []string{"paused", "already running"} {
+		if err := b.Resume(ctx, "web"); err != nil {
+			t.Fatalf("a clock that cannot be set must not fail the resume: %v", err)
+		}
+		if len(*warns) != 1 || !strings.Contains((*warns)[0], "web") || !strings.Contains((*warns)[0], "no permission") {
+			t.Errorf("after the resume of a guest that was %s: warnings %v, want the one clock step's", resume, *warns)
+		}
+	}
+}
+
+// A Windows 11 guest on a Hyper-V PC was at most 0.22 seconds behind after a
+// plain pause of 20 or 60 seconds, with no step from backroom (decision 0066).
+func TestHyperVResumeLeavesAWindowsGuestClockToHyperV(t *testing.T) {
+	ctx := context.Background()
+	failingClockCommand(t)
+	warns := clockWarnings(t)
+	b, _ := newTestHyperV(t, agentDial)
+	spec := hvSpec(t, "win")
+	spec.ImagePath = vhdxImage(t, `{"schema":1,"arch":"amd64","os":"windows","disk":"base.vhdx","disk_format":"vhdx"}`)
+	hvCreate(t, b, spec)
+	if err := b.Start(ctx, "win"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Pause(ctx, "win"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Resume(ctx, "win"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*warns) != 0 {
+		t.Errorf("the resume ran the clock step: %v", *warns)
+	}
+}
+
 func TestHyperVPauseFailures(t *testing.T) {
 	b, ctl := newTestHyperV(t, agentDial)
 	ctx := context.Background()

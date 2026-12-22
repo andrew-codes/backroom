@@ -67,6 +67,33 @@ func TestVZPauseAndResume(t *testing.T) {
 	}
 }
 
+// A Linux guest's clock stands still while it is paused, as on qemu, so resume
+// sets it. The agent answers the clock command with a failure, which warns.
+func TestVZResumeSetsTheClockOfAPausedLinuxGuest(t *testing.T) {
+	ctx := context.Background()
+	failingClockCommand(t)
+	warns := clockWarnings(t)
+	v, _ := fixture(t, true)
+	dir := bundle(t, directManifest, map[string]string{"vmlinux": "K", "initrd.img": "I"})
+	if _, err := v.Create(ctx, linuxSpec("lx", dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Start(ctx, "lx"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Pause(ctx, "lx"); err != nil {
+		t.Fatal(err)
+	}
+	for _, resume := range []string{"paused", "already running"} {
+		if err := v.Resume(ctx, "lx"); err != nil {
+			t.Fatalf("a clock that cannot be set must not fail the resume: %v", err)
+		}
+		if len(*warns) != 1 || !strings.Contains((*warns)[0], "lx") || !strings.Contains((*warns)[0], "no permission") {
+			t.Errorf("after the resume of a guest that was %s: warnings %v, want the one clock step's", resume, *warns)
+		}
+	}
+}
+
 func TestVZPauseUnknownVM(t *testing.T) {
 	v, _ := fixture(t, true)
 	for _, fn := range []func(context.Context, string) error{v.Pause, v.Resume} {
