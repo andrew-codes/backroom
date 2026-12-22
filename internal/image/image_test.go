@@ -366,3 +366,21 @@ func TestManifestTPMOnlyForWindows(t *testing.T) {
 		t.Errorf("Linux tpm err = %v", err)
 	}
 }
+
+func TestManifestAgentChannel(t *testing.T) {
+	base := Manifest{Schema: 1, Arch: "amd64", Kernel: "k", Initrd: "i"}
+	good := base
+	good.AgentChannel = AgentVirtioSerial
+	if err := good.validate(anyFile); err != nil {
+		t.Errorf("amd64 Linux virtio-serial: %v", err)
+	}
+	for name, m := range map[string]Manifest{
+		"unknown channel": {Schema: 1, Arch: "amd64", Kernel: "k", Initrd: "i", AgentChannel: "vsock"},
+		"arm64":           {Schema: 1, Arch: "arm64", Kernel: "k", Initrd: "i", AgentChannel: AgentVirtioSerial},
+		"windows":         {Schema: 1, Arch: "amd64", OS: OSWindows, Disk: "d", DiskFormat: "qcow2", AgentChannel: AgentVirtioSerial},
+	} {
+		if err := m.validate(anyFile); err == nil || !strings.Contains(err.Error(), "agent_channel") {
+			t.Errorf("%s: err = %v, want an agent_channel error", name, err)
+		}
+	}
+}

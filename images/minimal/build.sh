@@ -137,6 +137,23 @@ mount -t devtmpfs devtmpfs /dev
 $insmods
 ip link set lo up
 ip link set eth0 up 2>/dev/null && udhcpc -i eth0 -q -n -s /usr/share/udhcpc/default.script >/dev/null 2>&1 &
+# The qemu driver puts the agent on a virtio-serial port and says so on the
+# command line: the UART costs a port I/O exit per byte, and a loaded guest
+# can spin in the kernel's 8250 interrupt handler. virtio_console is built into
+# the kernel, so the port shows up shortly after boot; find it by its name.
+case \$(cat /proc/cmdline) in
+*backroom.agent=virtio-serial*)
+	n=0
+	while [ \$n -lt 100 ]; do
+		for f in /sys/class/virtio-ports/*/name; do
+			[ -r "\$f" ] && [ "\$(cat \$f)" = org.backroom.agent.0 ] && exec /agent -dev "/dev/\$(basename \$(dirname \$f))"
+		done
+		n=\$((n+1))
+		sleep 0.1
+	done
+	echo "init: no agent port" >&2
+	;;
+esac
 exec /agent
 INIT
 chmod 0755 "$root/init"
@@ -153,7 +170,8 @@ cat >"$bundle/manifest.json" <<'JSON'
   "arch": "amd64",
   "kernel": "vmlinuz",
   "initrd": "initrd.img",
-  "cmdline": "console=tty0 rdinit=/init panic=-1 loglevel=4"
+  "cmdline": "console=tty0 rdinit=/init panic=-1 loglevel=4",
+  "agent_channel": "virtio-serial"
 }
 JSON
 tar -C "$bundle" -czf "$out" manifest.json vmlinuz initrd.img

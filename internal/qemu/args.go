@@ -58,6 +58,11 @@ type Machine struct {
 	// Direct kernel boot. When Kernel is empty the disk must boot itself.
 	Kernel, Initrd, Cmdline string
 
+	// AgentVirtio puts an amd64 Linux guest's agent on a virtio-serial port
+	// instead of the UART: each UART byte is a port I/O exit, and a loaded
+	// single-CPU guest can spin in the kernel's 8250 interrupt handler.
+	AgentVirtio bool
+
 	Disk, DiskFormat string
 
 	// UEFICode and UEFIVars are the pflash firmware images of an arm64 guest
@@ -142,10 +147,19 @@ func (m Machine) baseArgs() []string {
 		"-chardev", "socket,id=qmp,path=" + escape(m.QMPSocket) + ",server=on,wait=off",
 		"-mon", "chardev=qmp,mode=control",
 		"-chardev", "socket,id=agent,path=" + escape(m.AgentSocket) + ",server=on,wait=off",
-		"-serial", "chardev:agent",
+	}
+	if m.AgentVirtio {
+		args = append(args,
+			"-device", "virtio-serial-pci",
+			"-device", "virtserialport,chardev=agent,name="+AgentPortName,
+		)
+	} else {
+		args = append(args, "-serial", "chardev:agent")
+	}
+	args = append(args,
 		"-daemonize",
 		"-pidfile", m.PIDFile,
-	}
+	)
 	args = append(args, m.gpuArgs()...)
 	args = append(args, m.netArgs()...)
 	if m.Disk != "" {
