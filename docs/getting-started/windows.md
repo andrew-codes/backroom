@@ -177,6 +177,12 @@ backroom exec wsl-demo -- uname -a
 backroom -c wsl.yaml down
 ```
 
+WSL 2 and Docker Desktop keep a large share of the PC's memory after the image build, and Hyper-V then can fail to start a 4 GiB guest with `0x800705AA`. Stop WSL first, and quit Docker Desktop if it is still using memory:
+
+```powershell
+wsl --shutdown
+```
+
 Start the Linux Hyper-V guest and check both the shared file and the TCP forward. The provision step installs Python inside this disposable guest.
 
 ```powershell
@@ -218,5 +224,6 @@ This removes the downloaded archive, source, images, snapshots and screenshots i
 - **Doctor reports Hyper-V or WSL missing:** follow the Microsoft setup links above and restart when requested. Windows Home does not include the Hyper-V role.
 - **Access denied on a VHDX:** use an administrator PowerShell and ensure SYSTEM can access the state and image build folders. See [Hyper-V requirements](../backends/index.md#windows-hyper-v).
 - **Build cannot find the ISO edition:** pass its listed name with `-Edition`. A pre-mounted ISO is left mounted. See the [image builder's failure notes](../images/windows-amd64.md#if-it-fails).
+- **A guest fails with `0x800705AA` (not enough memory):** run `wsl --shutdown`, quit Docker Desktop, and lower `memory` in the definition if the PC is small.
 - **Port or share fails:** check that the Default Switch gives the guest an IPv4 address, the IP Helper service runs, and the host port is free. The Linux image needs `hv_kvp_daemon` and the kernel CIFS driver.
 - **Guest agent does not answer:** wait for boot or restart to finish and retry. `BACKROOM_BOOT_TIMEOUT` changes the boot wait, not the result of a failed guest command.
