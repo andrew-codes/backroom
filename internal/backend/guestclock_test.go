@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
@@ -18,7 +20,7 @@ import (
 // Every test starts with a command that touches nothing; the ones that look at
 // the real command put it back.
 func init() {
-	clockCommand = func(string, int64) []string { return []string{"true"} }
+	clockCommand = func(string, time.Time) []string { return []string{"true"} }
 }
 
 // clockWarnings collects what stepGuestClock warns about during the test.
@@ -45,7 +47,7 @@ func realClockCommand(t *testing.T) {
 func failingClockCommand(t *testing.T) {
 	t.Helper()
 	old := clockCommand
-	clockCommand = func(string, int64) []string { return []string{"sh", "-c", "echo no permission >&2; exit 3"} }
+	clockCommand = func(string, time.Time) []string { return []string{"sh", "-c", "echo no permission >&2; exit 3"} }
 	t.Cleanup(func() { clockCommand = old })
 }
 
@@ -59,6 +61,38 @@ func (f *fakeExecer) Exec(ctx context.Context, command []string, _ map[string]st
 	return f.run(ctx, command)
 }
 
+func (f *fakeExecer) ExecStreamIO(ctx context.Context, command []string, _ map[string]string, _, _ string, sio agent.StreamIO) (int, error) {
+	resp, err := f.Exec(ctx, command, nil, "", "")
+	_, _ = sio.Stdout.Write(resp.Stdout)
+	_, _ = sio.Stderr.Write(resp.Stderr)
+	return resp.ExitCode, err
+}
+
+// restoredWindows is a guest just restored from saved state, whose PowerShell
+// takes startup to get as far as asking for the time. Like the agent client, it
+// reads the command's input from the start.
+type restoredWindows struct {
+	guestExecer
+	startup time.Duration
+	given   string
+}
+
+func (g *restoredWindows) ExecStreamIO(ctx context.Context, _ []string, _ map[string]string, _, _ string, sio agent.StreamIO) (int, error) {
+	line := make(chan string, 1)
+	go func() {
+		s, _ := bufio.NewReader(sio.Stdin).ReadString('\n')
+		line <- s
+	}()
+	select {
+	case <-time.After(g.startup):
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+	_, _ = sio.Stdout.Write([]byte("ready\r\n"))
+	g.given = <-line
+	return 0, nil
+}
+
 func fixedHostTime(t *testing.T, unix int64) {
 	t.Helper()
 	old := guestClockNow
@@ -66,15 +100,13 @@ func fixedHostTime(t *testing.T, unix int64) {
 	t.Cleanup(func() { guestClockNow = old })
 }
 
+// The Windows command is run by TestWindowsClockCommand, which needs PowerShell.
 func TestGuestClockCommand(t *testing.T) {
-	if got := strings.Join(guestClockCommand("linux", 1700000000), " "); got != "date -s @1700000000" {
+	now := time.Unix(1700000000, 0)
+	if got := strings.Join(guestClockCommand("linux", now), " "); got != "date -s @1700000000" {
 		t.Errorf("linux: %q", got)
 	}
-	win := guestClockCommand("windows", 1700000000)
-	if len(win) == 0 || win[0] != "powershell.exe" || !strings.Contains(win[len(win)-1], "Set-Date") || !strings.Contains(win[len(win)-1], "FromUnixTimeSeconds(1700000000)") {
-		t.Errorf("windows: %q", win)
-	}
-	if got := guestClockCommand("macos", 1); got != nil {
+	if got := guestClockCommand("macos", now); got != nil {
 		t.Errorf("macos has no clock step, got %q", got)
 	}
 }
@@ -92,15 +124,38 @@ func TestStepGuestClockSetsTheHostTime(t *testing.T) {
 		t.Errorf("unexpected warnings %v", *warns)
 	}
 	f.cmds = nil
-	stepGuestClock(context.Background(), f, "vm1", "windows")
-	if len(f.cmds) != 1 || !strings.Contains(f.cmds[0][len(f.cmds[0])-1], "FromUnixTimeSeconds(1700000123)") {
-		t.Errorf("windows commands = %v", f.cmds)
-	}
-	f.cmds = nil
 	stepGuestClock(context.Background(), f, "vm1", "macos")
 	if len(f.cmds) != 0 || len(*warns) != 0 {
 		t.Errorf("a macOS guest is left alone: %v %v", f.cmds, *warns)
 	}
+}
+
+// PowerShell took 7 to 10 seconds to start in a restored Windows 11 guest, and
+// the clock was behind by that much when the time was read before it started.
+func TestStepGuestClockGivesWindowsTheTimeWhenItAsks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		warns := clockWarnings(t)
+		g := &restoredWindows{startup: 9 * time.Second}
+		stepGuestClock(context.Background(), g, "vm1", "windows")
+		// A synctest bubble starts at 2000-01-01T00:00:00Z, unix 946684800.
+		if g.given != "946684809000\n" {
+			t.Errorf("the guest was given %q, want the host's time 9 seconds in", g.given)
+		}
+		if len(*warns) != 0 {
+			t.Errorf("unexpected warnings %v", *warns)
+		}
+	})
+}
+
+// synctest fails the test if the goroutine reading the time is left behind.
+func TestStepGuestClockGivesUpOnAWindowsGuestThatNeverAsks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		warns := clockWarnings(t)
+		stepGuestClock(context.Background(), &restoredWindows{startup: time.Hour}, "vm1", "windows")
+		if len(*warns) != 1 || !strings.Contains((*warns)[0], "deadline exceeded") {
+			t.Errorf("warnings = %v", *warns)
+		}
+	})
 }
 
 func TestStepGuestClockWarnsWhenTheAgentNeverAnswers(t *testing.T) {
@@ -144,10 +199,10 @@ func TestStepGuestClockWarnsWhenExecFails(t *testing.T) {
 func TestStepGuestClockReportsStdoutWhenStderrIsEmpty(t *testing.T) {
 	warns := clockWarnings(t)
 	f := &fakeExecer{run: func(context.Context, []string) (agent.Response, error) {
-		return agent.Response{ExitCode: 2, Stdout: []byte("Set-Date : access denied\n")}, nil
+		return agent.Response{ExitCode: 2, Stdout: []byte("ready\r\nSet-Date : access denied\r\n")}, nil
 	}}
 	stepGuestClock(context.Background(), f, "vm1", "windows")
-	if len(*warns) != 1 || !strings.Contains((*warns)[0], "exit 2") || !strings.Contains((*warns)[0], "access denied") {
+	if len(*warns) != 1 || !strings.Contains((*warns)[0], "(exit 2: Set-Date : access denied)") {
 		t.Errorf("warnings = %v", *warns)
 	}
 }
