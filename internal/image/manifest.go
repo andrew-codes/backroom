@@ -48,6 +48,12 @@ type Manifest struct {
 	Kernel  string `json:"kernel,omitempty"`
 	Initrd  string `json:"initrd,omitempty"`
 	Cmdline string `json:"cmdline,omitempty"`
+	// AgentChannel says where the image's guest agent listens on the qemu
+	// driver: empty is the guest's first serial port, AgentVirtioSerial the
+	// virtio-serial port named agent.PortName. It matters for an amd64 Linux
+	// image, whose UART costs a port I/O exit per byte; an arm64 image always
+	// uses virtio-serial. Only the qemu driver reads it.
+	AgentChannel string `json:"agent_channel,omitempty"`
 	// Disk is an optional base disk; each VM gets a copy-on-write overlay.
 	// DiskFormat is qcow2 or raw for QEMU, vhdx for Hyper-V, rootfs for WSL2,
 	// vdi, vmdk or vhd for VirtualBox and vmdk for VMware. A rootfs disk is a
@@ -60,6 +66,10 @@ type Manifest struct {
 // desktopDiskFormats are the disk formats only the desktop hypervisor drivers
 // (virtualbox and vmware) boot.
 var desktopDiskFormats = map[string]bool{"vmdk": true, "vdi": true, "vhd": true}
+
+// AgentVirtioSerial is the agent_channel of an image whose agent serves on the
+// virtio-serial port.
+const AgentVirtioSerial = "virtio-serial"
 
 // DiskRootFS is the disk_format of a WSL2 root file system archive.
 const DiskRootFS = "rootfs"
@@ -118,6 +128,9 @@ func (m *Manifest) validate(has func(name string) bool) error {
 	}
 	if m.Disk != "" && m.DiskFormat == DiskRootFS && (m.GuestOS() != OSLinux || m.Kernel != "") {
 		return errors.New("a rootfs disk is a Linux root file system for WSL2; it has no kernel and is not a Windows image")
+	}
+	if m.AgentChannel != "" && (m.AgentChannel != AgentVirtioSerial || m.GuestOS() != OSLinux || m.Arch != "amd64") {
+		return fmt.Errorf("agent_channel must be %q, and only an amd64 Linux image sets it", AgentVirtioSerial)
 	}
 	if m.UEFIVars != "" && m.Arch != "arm64" && m.GuestOS() != OSWindows {
 		return errors.New("uefi_vars is only supported for arm64 and Windows images")

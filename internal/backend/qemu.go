@@ -347,6 +347,7 @@ func (b *qemuBackend) buildMachine(ctx context.Context, id string, rec *vmRecord
 		Width:       rec.Display.Width,
 		Height:      rec.Display.Height,
 		OS:          manifest.GuestOS(),
+		AgentVirtio: manifest.AgentChannel == image.AgentVirtioSerial,
 	}
 	for i, mt := range rec.Mounts {
 		if mt.isCopy() {
@@ -357,7 +358,7 @@ func (b *qemuBackend) buildMachine(ctx context.Context, id string, rec *vmRecord
 	if manifest.Kernel != "" {
 		m.Kernel = filepath.Join(rec.ImagePath, manifest.Kernel)
 		m.Cmdline = manifest.Cmdline
-		if manifest.Arch == qemu.ArchARM64 {
+		if manifest.Arch == qemu.ArchARM64 || manifest.AgentChannel == image.AgentVirtioSerial {
 			m.Cmdline = strings.TrimSpace(m.Cmdline + " " + qemu.AgentCmdlineArg)
 		}
 		if manifest.Initrd != "" {

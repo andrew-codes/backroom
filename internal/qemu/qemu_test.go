@@ -562,3 +562,32 @@ func TestFindOVMF(t *testing.T) {
 		t.Errorf("half an override must fail naming the variables, got %v", err)
 	}
 }
+
+// A direct-boot amd64 Linux guest whose image asks for it gets its agent on a
+// virtio-serial port and no UART (BACK-176: the UART's 8250 handler hung a
+// loaded single-CPU guest in a copy).
+func TestArgsAMD64LinuxAgentOnVirtioSerial(t *testing.T) {
+	m := Machine{
+		Name: "lx", Arch: ArchAMD64, OS: OSLinux, Accel: AccelKVM, CPUs: 1, MemoryMiB: 512,
+		Kernel: "/img/vmlinuz", Initrd: "/img/initrd.img", Cmdline: "console=tty0 " + AgentCmdlineArg,
+		QMPSocket: "/vm/qmp.sock", AgentSocket: "/vm/agent.sock", PIDFile: "/vm/qemu.pid",
+		AgentVirtio: true,
+	}
+	a := strings.Join(m.Args(), " ")
+	for _, want := range []string{
+		"-machine q35,accel=kvm", "-chardev socket,id=agent,path=/vm/agent.sock,server=on,wait=off",
+		"-device virtio-serial-pci", "-device virtserialport,chardev=agent,name=" + AgentPortName,
+		"-append console=tty0 backroom.agent=virtio-serial",
+	} {
+		if !strings.Contains(a, want) {
+			t.Errorf("args missing %q:\n%s", want, a)
+		}
+	}
+	if strings.Contains(a, " -serial ") {
+		t.Errorf("the agent is on virtio-serial, so no UART carries it:\n%s", a)
+	}
+	m.AgentVirtio = false
+	if a = strings.Join(m.Args(), " "); !strings.Contains(a, "-serial chardev:agent") || strings.Contains(a, "virtserialport") {
+		t.Errorf("an image that did not ask keeps the UART:\n%s", a)
+	}
+}
