@@ -29,13 +29,14 @@ func exists(t *testing.T, p string) bool {
 const (
 	stepChunk   = 'H' // the agent handles the host's next chunk; its answer is still being written
 	stepAnswer  = 'W' // the oldest answer still being written is on the wire
+	stepDamaged = 'D' // the oldest answer still being written is on the wire and reaches the host damaged
 	stepAbort   = 'A' // the host's abort arrives
 	stepShort   = 'S' // half the idle time passes and a sweep runs
 	stepLong    = 'L' // the idle time passes and a sweep runs
 	stepRestart = 'R' // the agent restarts: answers being written are lost, and it adopts what the temp folder holds
 )
 
-const orderSteps = "HWASLR"
+const orderSteps = "HWDASLR"
 
 // orderBound is the longest run of steps the order check tries.
 const orderBound = 5
@@ -52,7 +53,7 @@ type orderFixture struct {
 func (fx orderFixture) request(xfer string, k int, dst string) Request {
 	off := k * fx.size
 	if fx.kind == "get" {
-		return Request{Op: OpGet, Path: fx.src, Xfer: xfer, Offset: int64(off), Length: fx.size}
+		return Request{Op: OpGet, Path: fx.src, Xfer: xfer, Offset: int64(off), Length: fx.size, Keep: true}
 	}
 	end := min(off+fx.size, len(fx.stream))
 	return Request{Op: OpPut, Path: dst, Xfer: xfer, Data: fx.stream[min(off, end):end], Offset: int64(off), Last: end == len(fx.stream)}
@@ -74,8 +75,9 @@ var errUnreachable = errors.New("no host causes this order")
 
 // answer is a chunk's answer still being written, and what it tells the host.
 type answer struct {
-	done  func()
-	final bool // the chunk failed or was the last: the host sends no more
+	done   func()
+	failed bool // the agent failed the chunk and ended the transfer
+	last   bool // the chunk ends the stream
 }
 
 // checkOrder runs steps against a fresh table in dir and returns the first
@@ -86,13 +88,19 @@ type answer struct {
 // failed one. It may give up at any time before that and send an abort, after
 // which it sends no chunk, though the one it had in flight may still be
 // handled. A restart while an answer is being written breaks the host's
-// connection, so the host stops.
+// connection.
+//
+// A put stops on a damaged answer or a broken connection, and aborts. A get
+// asks for the chunk again, getTries times in all (getChunk), and aborts once
+// it has the last chunk, which the agent keeps for it (Keep), or once it gives
+// up, as after a failed chunk it had asked for again. A get asks for its first
+// chunk again under a new transfer, so for this one it aborts.
 //
 // The rule: a staging file exists exactly while its transfer is live, that is
-// started and not yet ended by its last chunk, a failed chunk, an abort or the
-// idle time, which counts only while no answer is being written; a chunk fails
-// exactly when its transfer ended; and once every answer is written and the
-// idle time has passed, nothing is left.
+// started and not yet ended by a put's last chunk, a failed chunk, an abort or
+// the idle time, which counts only while no answer is being written; a chunk
+// fails exactly when its transfer ended; and once every answer is written and
+// the idle time has passed, nothing is left.
 func checkOrder(dir string, fx orderFixture, steps string, dst string) error {
 	const idle = time.Minute
 	const xfer = "00112233445566778899aabb"
@@ -101,8 +109,20 @@ func checkOrder(dir string, fx orderFixture, steps string, dst string) error {
 	now := func() time.Time { return clock }
 	tab := newTransferTable(dir, idle, 0, now)
 
-	// The host.
-	next, inFlight, finished, stopped, aborted := 0, true, false, false, false
+	// The host. tries counts the asks for chunk next.
+	next, tries, inFlight, finished, stopped, aborted := 0, 1, true, false, false, false
+	// askAgain is the host losing the answer to chunk next, to damage or a
+	// broken connection.
+	askAgain := func() {
+		switch {
+		case stopped:
+		case fx.kind == "put" || next == 0 || tries == getTries:
+			stopped = true
+		default:
+			tries++
+			inFlight = true
+		}
+	}
 	var answering []answer
 	// read is the hold of the chunk in flight once the agent has read it.
 	// Requests reach the agent in the order the host sent them, so a chunk in
@@ -132,12 +152,11 @@ func checkOrder(dir string, fx orderFixture, steps string, dst string) error {
 			if err == nil && ended {
 				return fmt.Errorf("step %d: chunk %d of an ended transfer succeeded", i, next)
 			}
-			final := ended || req.Last || (fx.kind == "get" && next == 2)
 			if !ended {
 				started = true
-				ended = final
+				ended = req.Last
 			}
-			answering = append(answering, answer{done: done, final: final})
+			answering = append(answering, answer{done: done, failed: err != nil, last: req.Last || (fx.kind == "get" && next == 2)})
 			last = clock
 		case stepAnswer:
 			if len(answering) == 0 {
@@ -148,12 +167,27 @@ func checkOrder(dir string, fx orderFixture, steps string, dst string) error {
 			a.done()
 			last = clock
 			switch {
-			case a.final:
+			case stopped:
+			case a.failed && tries > 1:
+				stopped = true // a get that asked again reports the failure and aborts
+			case a.failed || (a.last && fx.kind == "put"):
 				finished = true
-			case !stopped:
+			case a.last:
+				stopped = true
+			default:
 				next++
+				tries = 1
 				inFlight = true
 			}
+		case stepDamaged:
+			if len(answering) == 0 {
+				return errUnreachable
+			}
+			a := answering[0]
+			answering = answering[1:]
+			a.done()
+			last = clock
+			askAgain()
 		case stepAbort:
 			if aborted || finished {
 				return errUnreachable
@@ -178,11 +212,12 @@ func checkOrder(dir string, fx orderFixture, steps string, dst string) error {
 				ended = ended || started
 			}
 		case stepRestart:
-			// The old agent took what it had read with it; the host's
-			// connection breaks and it stops.
+			// The old agent took what it had read with it, and the host's
+			// connection breaks.
 			if len(answering) > 0 || read != nil {
 				answering, read = nil, nil
-				inFlight, stopped = false, true
+				inFlight = false
+				askAgain()
 			}
 			tab = newTransferTable(dir, idle, 0, now)
 			tab.adopt()
@@ -229,10 +264,10 @@ func orderFixtures(t *testing.T) []orderFixture {
 }
 
 // For every order of up to orderBound steps of one put or get - its chunks,
-// their answers, the host's abort, waits and an agent restart - a staging file
-// exists exactly while the transfer is live, and none is left once the idle
-// time passes. This is the guest side of "a cp that stops before its last
-// chunk, in either direction, leaves no staging file".
+// their answers whole or damaged, the host's abort, waits and an agent
+// restart - a staging file exists exactly while the transfer is live, and none
+// is left once the idle time passes. This is the guest side of "a cp that
+// stops before its last chunk, in either direction, leaves no staging file".
 func TestEveryOrderOfStepsLeavesNoStaging(t *testing.T) {
 	for _, fx := range orderFixtures(t) {
 		t.Run(fx.kind, func(t *testing.T) {

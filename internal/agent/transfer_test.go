@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -320,10 +321,11 @@ func (d *cutConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// dialCutting makes c's nth connection to the agent end after keep bytes of
-// the answer, and returns every connection c opens, in order. With n of 0 no
-// connection ends early. Every connection carries one request.
-func dialCutting(c *Client, n, keep int) *[]*cutConn {
+// dialCutting makes c's connections to the agent for which cut is true end
+// after keep bytes of the answer, and returns every connection c opens, in
+// order. cut gets the number of the connection, from 1. Every connection
+// carries one request.
+func dialCutting(c *Client, cut func(n int) bool, keep int) *[]*cutConn {
 	sock := c.Socket
 	var conns []*cutConn
 	c.Dial = func(ctx context.Context) (io.ReadWriteCloser, error) {
@@ -334,7 +336,7 @@ func dialCutting(c *Client, n, keep int) *[]*cutConn {
 		}
 		cc := &cutConn{Conn: conn, left: -1}
 		conns = append(conns, cc)
-		if len(conns) == n {
+		if cut(len(conns)) {
 			cc.left = keep
 		}
 		return cc, nil
@@ -392,12 +394,19 @@ func treeDiff(src, dst string) string {
 // has every file of the source whole or fails with an error that names the
 // lost connection. On a Windows Hyper-V guest a drop during the first chunk was
 // reported as "empty archive", and a drop between two files of a folder ended
-// as a success with only the files before it.
+// as a success with only the files before it. A get asks for a chunk again
+// after a drop (decision 0070), so one drop leaves the copy whole, and only a
+// drop on every ask fails it.
 //
-// The check is bounded: for each source below it cuts every get answer of the
-// copy, the closing empty one included, after 0 bytes, 1 byte, half of it and
-// all but its last 32 bytes.
+// The check is bounded: for each source below it cuts every answer of the
+// copy, the closing empty one and the abort that ends the transfer included,
+// after 0 bytes, 1 byte, half of it and all but its last 32 bytes, once, and
+// on that connection and every one after it.
 func TestGetEitherCopiesWholeOrNamesTheLostConnection(t *testing.T) {
+	// The agent's socket goes in the temp folder before agentTemp moves it:
+	// a Unix socket's path is short.
+	c := serveOn(t)
+	agentTemp(t)
 	work := t.TempDir()
 	big := filepath.Join(work, "big.bin")
 	randomFile(t, big, 2*ChunkSize+12345)
@@ -430,25 +439,47 @@ func TestGetEitherCopiesWholeOrNamesTheLostConnection(t *testing.T) {
 	ctx := context.Background()
 	for _, src := range []string{big, edge, empty, small, tree} {
 		t.Run(filepath.Base(src), func(t *testing.T) {
-			c := serveOn(t)
 			whole := c
-			answers := dialCutting(&whole, 0, 0)
+			answers := dialCutting(&whole, func(int) bool { return false }, 0)
 			if err := whole.Get(ctx, src, filepath.Join(t.TempDir(), "copy")); err != nil {
 				t.Fatalf("Get with no drop: %v", err)
 			}
+			// The first answers carry the stream. What follows them, the
+			// closing empty chunk and the abort that ends the transfer, the
+			// copy does not need: the stream ends with its own end blocks,
+			// and Get does not report a failed abort.
+			var stream bytes.Buffer
+			if err := packTar(&stream, src, ""); err != nil {
+				t.Fatal(err)
+			}
+			carrying := (stream.Len() + ChunkSize - 1) / ChunkSize
 			for i, answer := range *answers {
+				needed := i < carrying
 				for _, keep := range []int{0, 1, answer.read / 2, answer.read - 32} {
-					cut := c
-					dialCutting(&cut, i+1, keep)
-					dst := filepath.Join(t.TempDir(), "copy")
-					err := cut.Get(ctx, src, dst)
-					switch {
-					case err == nil:
-						if diff := treeDiff(src, dst); diff != "" {
-							t.Errorf("get %d of %d cut after %d bytes: Get succeeded, but %s", i+1, len(*answers), keep, diff)
+					dropped := keep >= 0 && keep < answer.read
+					for _, every := range []bool{false, true} {
+						cut := c
+						dialCutting(&cut, func(n int) bool { return n == i+1 || (every && n > i+1) }, keep)
+						dst := filepath.Join(t.TempDir(), "copy")
+						err := cut.Get(ctx, src, dst)
+						what := fmt.Sprintf("answer %d of %d cut after %d bytes", i+1, len(*answers), keep)
+						if every {
+							what += ", and every answer after it"
 						}
-					case !strings.Contains(err.Error(), "lost the connection to the guest agent"):
-						t.Errorf("get %d of %d cut after %d bytes: Get failed with %q, which does not name the lost connection", i+1, len(*answers), keep, err)
+						switch {
+						case err == nil && every && needed && dropped:
+							t.Errorf("%s: Get succeeded, though the stream never came whole after the cut", what)
+						case err == nil:
+							if diff := treeDiff(src, dst); diff != "" {
+								t.Errorf("%s: Get succeeded, but %s", what, diff)
+							}
+						case !every:
+							t.Errorf("%s: Get failed with %q, though a chunk is asked for again after one drop", what, err)
+						case !needed:
+							t.Errorf("%s: Get failed with %q, though the copy had the whole stream before the cut", what, err)
+						case !strings.Contains(err.Error(), "lost the connection to the guest agent"):
+							t.Errorf("%s: Get failed with %q, which does not name the lost connection", what, err)
+						}
 					}
 				}
 			}

@@ -1,0 +1,47 @@
+# 0070 - A copy out of a guest checks each chunk and asks again for a damaged one
+
+Status: accepted (follow-up of a `scripts/verify-hyperv.ps1 -Guest linux` run whose 200 KB `cp` out of the guest failed after 616 s with `lost the connection to the guest agent (guest agent: EOF)`). Refines 0049 and 0052.
+
+- Symptom, worse than the report: a `cp` out of a Linux guest on Hyper-V can exit 0 and write a file of the right size with the wrong bytes. On a Windows 11 host with Hyper-V nested in a VM, `main`'s build copied the same random 200 KB file out of one guest four times:
+  - Round 1 exited 0 after 906 s with wrong bytes: everything from byte 129,304 to the end of the first 192 KiB chunk was off (66,519 bytes differ).
+  - Round 2 came back byte for byte (913 s).
+  - Round 3 exited 0 after 943 s with wrong bytes from byte 80,959 to the end of the same chunk (114,647 bytes differ).
+  - Round 4 never ended: the answer to its second chunk stopped after about 815 bytes, and the client waited with no limit while the guest's CPU 0 sat in a soft lockup for 399 s.
+  - The reported EOF did not come back in these runs or in four more traced copies.
+- Cause: COM1 loses runs of the bytes a Linux guest sends, as it did for a Windows guest's long writes (0046). Round 1 lost 4 base64 characters of one get answer, round 3 lost 12, that is 3 and 9 bytes of the chunk. A run that is a multiple of 4 characters still decodes, so the client took a short chunk, moved its offset on by the short length and asked for the rest: the file kept its size, and every byte after the loss shifted. A run of another length leaves a line that does not parse, which the client skipped as noise and then waited forever for an answer that had already come. A lost newline does the same. Where the bytes go (the guest's serial driver, Hyper-V's UART or the pipe) is not known: two raw reads of 27,000 bytes in short lines through the same pipe lost nothing, and the losses were in answers of 262 KB on one line. The guest's kernel also logged soft lockups in `serial_port_runtime_resume`.
+- Where 0049 was wrong: "byte for byte" there was one copy each way. A get was never checked, and 0047's "`get` needs no limit" held only while nothing was lost.
+- Fix, on the host, with help from the agent:
+  1. Check each chunk. The agent sends `Response.Sum`, the CRC-32C (Castagnoli) of the chunk's data. The client checks it, and checks that every chunk but the last is as long as it asked for (`checkChunk`).
+  2. Tell a damaged answer from noise. `channel.onlyAnswerTo`, which `Client.do` uses for every request with one answer, fails with `errDamaged` in three more cases:
+     - A line holds the opening of the answer, `{"id":<id>,`, but does not end with it whole. The line does not parse, or a later answer ends it because the newline was lost. `Response.ID` stays the first field for that, as 0060 needs too.
+     - A get's chunk comes with another ID. A run lost inside the ID still parses, and so does one that takes the end of the ID and `"exit_code":`, whose `0` then ends the ID.
+     - The agent says it no longer holds the request (`Response.Unknown`, 0060) after a line that does not parse came. That is how an answer looks whose opening was lost.
+
+     A lost newline or opening leaves nothing to tell until the watch of 0060 pings, so it costs 15 to 30 s. An `errDamaged` error is an `ErrAnswerLost` too.
+  3. Ask again. `getChunk` asks for a damaged chunk again, and for one whose connection dropped, up to `getTries` (4) times in all, then fails the copy with `did not arrive whole in 4 tries`. Any other lost answer ends the copy as 0060 says: the agent restarted, or nothing came back for 5 minutes. Nothing reaches the tar reader before it passed the check.
+  4. Keep the stream. The client sets `Request.Keep` on a get, so the agent keeps the transfer after its last chunk and the last chunk can be asked for again too. `Get` ends the transfer with `OpAbort` once it has the whole stream; the idle time of 0052 still ends one whose host never sent that abort.
+  5. A new transfer for the first chunk. The agent packs the stream on any first chunk, even one of a transfer it has dropped, so asking for chunk 0 again under the same id could stage a transfer that had ended. `getChunk` asks again for chunk 0 under a new transfer id and aborts the old one.
+  6. Smaller chunks over COM. With `Client.Chunk` set, a get asks for `COMGetChunk` (16 KiB) at a time, not `ChunkSize` (192 KiB): a chunk asked for again costs about a minute at the 300 bytes a second of that port, where a 192 KiB one costs about fifteen. This covers every guest on a COM port: Hyper-V, a Windows amd64 guest on `qemu`, a remote Windows guest (0061) and a Windows guest on `virtualbox` or `vmware` (0067). Of these, only Hyper-V ran live with this change. A broker's client sees an answer only once its line is whole, so a small chunk also stays far inside the 5 minutes of quiet that end a request (0060).
+- Old and new together:
+  - A new `backroom` with a guest image built before this change: the agent sends no sum and ignores `Keep`. Every chunk but the last is still checked by its length and asked for again. A run lost from the last chunk makes the copy fail, with `unexpected EOF` from the tar reader or `could not be asked for again` when the line did not parse, instead of exiting 0. The closing abort reaches a transfer the agent already ended, which it answers without an error (an agent before 0052 answers `unknown op`, which the client ignores). An agent before 0060 never says it no longer holds a request, so an answer whose opening was lost leaves the copy waiting, as it did before this change.
+  - An old `backroom` with a new image: it sends no `Keep`, so the agent ends a get on its last chunk as before, and it ignores `sum`. It copies as it did, wrong bytes included: the check is on the host, so the fix needs both a new `backroom` and, for the last chunk, a new image.
+- Rejected:
+  - Pacing the Linux agent's writes, as 0046 does on Windows: the loss was not reproduced in short writes, so there is no measure of what pace would stop it, and it would slow every answer. Checking catches a loss whatever its cause, on any guest and channel.
+  - One sum over the whole stream: it catches the damage, but only after the whole copy, and can only fail it.
+  - A length check alone: the last chunk's length is not known ahead.
+  - A limit on how long a get's answer can pause once it began: the watch of 0060 already ends that wait, and an agent before 0060 answers the watch's pings, which would keep such a limit from ever firing.
+  - A cryptographic hash: the channel is local and trusted, and CRC-32C catches every run lost from a chunk (it changes the length) and every burst error of up to 32 bits.
+- Checked live on the same host, with a guest image built from this change, first on top of 0059, again on top of 0060 and 0061, and a third time on top of 0064 and 0067:
+  - `scripts/verify-hyperv.ps1 -Guest linux` passed all 19 checks all three times. Its 200 KB copy out came back byte for byte in 761 s, 904 s and 810 s.
+  - Eight more copies of a random 200 KB file out of one guest came back byte for byte, in 763 to 1,073 s. In two of them an answer arrived as about 21,910 bytes that do not parse, at offsets 163,840 and 114,688, and the client asked for that chunk again. One more failed in its first 7 s, before any request, when Hyper-V answered that an object was not found while another guest was being removed.
+  - A new `backroom` with `main`'s image copied five times byte for byte, and `main`'s `backroom` with the new image twice, on top of 0059. The second ran side by side with four of the copies above, with 192 KiB chunks, in 756 to 774 s: 16 KiB chunks cost about as much time.
+  - Two copies of 48 KB left no `backroom-xfer-*` staging file in the guest.
+  - A get runs no command in the guest, so the 3 s that `exec` gives a command's output after the command ends do not apply to it.
+- Not covered: `exec` output and a `put` have no such check. The exec right after round 1's bad copy lost most of its output and still exited 0. A long soft lockup fails a copy rather than waiting for the guest: after `readerWait` when it comes before a chunk's connection is answered, and after the 5 minutes of quiet of 0060 when it comes in the middle of an answer.
+- Tests (`internal/agent`):
+  - `TestGetCopiesWholeWhenAnAnswerLosesARun` loses the runs the live copies lost, a run that leaves the line unreadable, the newline, the opening and the end of the stream; each copy must come back byte for byte with no staging file left.
+  - `TestEveryRunLostFromAGetAnswerIsCaught` loses every run of 1 to 16 bytes at every offset of a first, a middle and a last chunk, with and without a sum, and checks that the client never takes damaged data as whole. Its first run on top of 0060 found the runs that cut into the ID (fix 2).
+  - Both run in `synctest` bubbles, so the watch of 0060 pings on its real clock, with a transfer table of the test's own that has no sweeper.
+  - `TestGetAsksForAFirstChunkAgainUnderANewTransfer`, `TestGetFailsWhenAChunkArrivesDamagedEveryTime` and `TestChunkSumIsCRC32C` cover the first chunk, the limit and the sum.
+  - `TestEveryOrderOfStepsLeavesNoStaging` (0052) has a damaged answer as a new step, and its get asks with `Keep`.
+  - `TestGetEitherCopiesWholeOrNamesTheLostConnection` now expects one drop to leave the copy whole.

@@ -53,8 +53,8 @@ type Client struct {
 	Poll time.Duration
 	// Chunk is the most bytes of a put stream, of stdin or of a tunnel that one
 	// request carries; zero means ChunkSize (and stdinChunk for stdin and
-	// tunnels). A guest on a COM port sets COMChunk. A get is not limited: the
-	// guest to host direction already writes in small pieces.
+	// tunnels). A guest on a COM port sets COMChunk. Set, it also makes a get
+	// ask for COMGetChunk at a time instead of ChunkSize (see getSize).
 	Chunk int
 	// Paused reports whether the VM is paused. A driver that can pause a VM
 	// sets it, so a command outlives a pause of any length: a paused guest
@@ -623,6 +623,9 @@ func newID() (uint64, error) {
 	return binary.BigEndian.Uint64(b[:]), nil
 }
 
+// do sends req on a new connection and returns the agent's one answer to it.
+// An answer that arrived damaged fails with an error that wraps errDamaged
+// (see channel.onlyAnswerTo).
 func (c Client) do(ctx context.Context, req Request) (Response, error) {
 	if err := c.checkLine(req); err != nil {
 		return Response{}, err
@@ -657,7 +660,7 @@ func (c Client) do(ctx context.Context, req Request) (Response, error) {
 	if err := ch.write(req); err != nil {
 		return Response{}, ch.failure(ctx, err)
 	}
-	resp, err := ch.answerTo(ctx, req.ID)
+	resp, err := ch.onlyAnswerTo(ctx, req)
 	if err != nil {
 		return Response{}, err
 	}
