@@ -45,6 +45,13 @@ type Dialer func(ctx context.Context) (io.ReadWriteCloser, error)
 
 // Broker shares one upstream connection. The zero value is not usable; use New.
 type Broker struct {
+	// Unread is the most bytes the broker lets wait unread in the guest, over
+	// all its clients together (see pace). Zero means no limit. A guest on a COM
+	// port needs agent.COMLineMax: the rest of the port's receive buffer is room
+	// for the pings that ask how far the agent has read. Set it before the first
+	// Dial or Serve.
+	Unread int
+
 	dial Dialer
 	idle time.Duration
 
@@ -73,20 +80,6 @@ func New(dial Dialer, idle time.Duration) *Broker {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	return &Broker{dial: dial, idle: idle, ctx: ctx, stop: stop, routes: map[uint64]*route{}, clients: map[*client]struct{}{}}
-}
-
-type upstream struct {
-	conn io.ReadWriteCloser
-	wmu  sync.Mutex
-}
-
-func (u *upstream) write(line []byte) error {
-	u.wmu.Lock()
-	defer u.wmu.Unlock()
-	// The leading newline ends any partial line left in the guest's buffer.
-	buf := append(append([]byte{'\n'}, line...), '\n')
-	_, err := u.conn.Write(buf)
-	return err
 }
 
 // route is one request whose answers are still expected.
@@ -200,7 +193,7 @@ func (b *Broker) Close() {
 	}
 	b.mu.Unlock()
 	if up != nil {
-		_ = up.conn.Close()
+		up.close()
 	}
 	for _, c := range cls {
 		c.close()
@@ -223,12 +216,15 @@ func (b *Broker) Connected() bool {
 }
 
 // header is the part of a line the broker reads: it routes on ID, and on Op,
-// Done and Error to know when a request has ended.
+// Done and Error to know when a request has ended. Data and Ack tell how much of
+// a stream the agent has read (see pace).
 type header struct {
 	ID    uint64 `json:"id"`
 	Op    string `json:"op"`
 	Done  bool   `json:"done"`
 	Error string `json:"error"`
+	Data  []byte `json:"data"`
+	Ack   int    `json:"ack"`
 }
 
 // A line with one of these ops continues a request that is already routed: it
@@ -270,7 +266,7 @@ func (b *Broker) request(cl *client, h header, line []byte) {
 		if r == nil || r.cl != cl {
 			return // it ended, or it is not this client's
 		}
-		if err := r.up.write(line); err != nil {
+		if err := r.up.write(h, line); err != nil {
 			b.dropUpstream(r.up, err)
 		}
 		return
@@ -303,7 +299,7 @@ func (b *Broker) request(cl *client, h header, line []byte) {
 			b.timer.Stop()
 		}
 		b.mu.Unlock()
-		if err := up.write(line); err != nil {
+		if err := up.write(h, line); err != nil {
 			b.dropUpstream(up, err)
 		}
 		return
@@ -335,7 +331,7 @@ func (b *Broker) ensureUpstream() (*upstream, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connect to guest agent: %w", err)
 	}
-	up = &upstream{conn: conn}
+	up = newUpstream(conn, b.Unread)
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
@@ -359,6 +355,9 @@ func (b *Broker) readUpstream(up *upstream) {
 		if t := agent.DropStale(bytes.TrimSpace(line)); len(t) > 0 {
 			var h header
 			if json.Unmarshal(t, &h) == nil {
+				if up.pace != nil {
+					up.pace.heard(h)
+				}
 				b.answer(h, append(t, '\n'))
 			}
 		}
@@ -388,6 +387,9 @@ func (b *Broker) answer(h header, line []byte) {
 func (b *Broker) forget(id uint64, r *route) {
 	delete(b.routes, id)
 	delete(r.cl.ids, id)
+	if r.up.pace != nil {
+		r.up.pace.forget(id)
+	}
 	if len(b.routes) == 0 && b.up != nil && b.idle > 0 && !b.closed {
 		up := b.up
 		if b.timer != nil {
@@ -406,14 +408,14 @@ func (b *Broker) release(up *upstream) {
 	}
 	b.up = nil
 	b.mu.Unlock()
-	_ = up.conn.Close()
+	up.close()
 }
 
 // dropUpstream discards a failed upstream. Requests that were waiting on it end
 // with an error, so their clients do not wait for answers that cannot come; the
 // next request opens a new connection.
 func (b *Broker) dropUpstream(up *upstream, cause error) {
-	_ = up.conn.Close()
+	up.close()
 	b.mu.Lock()
 	if b.up == up {
 		b.up = nil
@@ -463,7 +465,7 @@ func (b *Broker) dropClient(cl *client) {
 	b.mu.Unlock()
 	for _, c := range cancels {
 		data, _ := json.Marshal(agent.Request{ID: c.id, Op: agent.OpCancel})
-		if err := c.up.write(data); err != nil {
+		if err := c.up.write(header{ID: c.id, Op: agent.OpCancel}, data); err != nil {
 			b.dropUpstream(c.up, err)
 		}
 	}

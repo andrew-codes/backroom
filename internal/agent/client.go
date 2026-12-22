@@ -51,10 +51,10 @@ type Client struct {
 	// Poll is the pause between pings in WaitReady; zero means 250ms. A driver
 	// whose guest is up in well under a second sets it lower.
 	Poll time.Duration
-	// Chunk is the most bytes of a put stream or of stdin that one request
-	// carries; zero means ChunkSize (and stdinChunk for stdin). A guest on a
-	// COM port sets COMChunk. A get is not limited: the guest to host
-	// direction already writes in small pieces.
+	// Chunk is the most bytes of a put stream, of stdin or of a tunnel that one
+	// request carries; zero means ChunkSize (and stdinChunk for stdin and
+	// tunnels). A guest on a COM port sets COMChunk. A get is not limited: the
+	// guest to host direction already writes in small pieces.
 	Chunk int
 	// Paused reports whether the VM is paused. A driver that can pause a VM
 	// sets it, so a command outlives a pause of any length: a paused guest
@@ -94,7 +94,8 @@ func (c Client) chunk() int {
 	return ChunkSize
 }
 
-// stdinSize is the most stdin one frame carries: Chunk, else stdinChunk.
+// stdinSize is the most stdin or tunnel data one frame carries: Chunk, else
+// stdinChunk.
 func (c Client) stdinSize() int {
 	if c.Chunk > 0 && c.Chunk < stdinChunk {
 		return c.Chunk
@@ -268,7 +269,7 @@ func writeAll(w io.Writer, p []byte) error {
 	return err
 }
 
-// stdinChunk is the most stdin bytes one frame carries.
+// stdinChunk is the most stdin or tunnel bytes one frame carries.
 const stdinChunk = 32 * 1024
 
 // credit is the sender's side of a window: it lets the sender have at most
@@ -307,6 +308,23 @@ func (c *credit) release(n int) {
 	c.used -= n
 	c.mu.Unlock()
 	c.cond.Broadcast()
+}
+
+// drain waits until everything sent is acknowledged. It reports false once the
+// credit is closed with some of it still outstanding.
+func (c *credit) drain() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for !c.closed && c.used > 0 {
+		c.cond.Wait()
+	}
+	return c.used == 0
+}
+
+func (c *credit) outstanding() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.used > 0
 }
 
 func (c *credit) close() {

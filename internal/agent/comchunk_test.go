@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,8 @@ func (m maxWrite) Write(p []byte) (int, error) {
 
 // serial.sys loses a host to guest line over about 4096 bytes (decision 0046),
 // so a client with Chunk set to COMChunk must never send a longer request.
-func TestCOMChunkKeepsPutAndStdinLinesUnder4KB(t *testing.T) {
+// Decision 0069 adds tunnels to put and stdin.
+func TestCOMChunkKeepsPutStdinAndTunnelLinesUnder4KB(t *testing.T) {
 	skipWindows(t)
 	c := serveOn(t)
 	c.Chunk = COMChunk
@@ -67,6 +69,48 @@ func TestCOMChunkKeepsPutAndStdinLinesUnder4KB(t *testing.T) {
 	}
 	if longest >= 4096 {
 		t.Errorf("longest stdin request was %d bytes, serial.sys drops anything over 4096", longest)
+	}
+
+	longest = 0
+	tn, err := c.Tunnel(context.Background(), echoTCP(t), "tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tn.Close() }()
+	if _, err := tn.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := tn.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(tn); err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("the tunnel echoed %d of %d bytes (%v)", len(got), len(payload), err)
+	}
+	if longest >= 4096 {
+		t.Errorf("longest tunnel request was %d bytes, serial.sys drops anything over 4096", longest)
+	}
+}
+
+// A datagram cannot be cut into pieces, so one whose request line a COM port
+// would lose is refused with the limit (decision 0069).
+func TestCOMTunnelRefusesALongDatagram(t *testing.T) {
+	c := serveOn(t)
+	c.Chunk = COMChunk
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pc.Close() }()
+	tn, err := c.Tunnel(context.Background(), pc.LocalAddr().(*net.UDPAddr).Port, "udp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tn.Close() }()
+	if _, err := tn.Write(make([]byte, 2700)); err != nil {
+		t.Errorf("a datagram of 2700 bytes: %v", err)
+	}
+	if _, err := tn.Write(make([]byte, 2900)); err == nil || !strings.Contains(err.Error(), "3800") {
+		t.Errorf("a datagram of 2900 bytes: %v, want the 3800 byte limit", err)
 	}
 }
 

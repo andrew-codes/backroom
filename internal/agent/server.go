@@ -136,7 +136,7 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 					}
 				case OpStdin, OpTunnelData:
 					if st, ok := streams.Load(req.ID); ok && st.(*execStream).stdin != nil {
-						st.(*execStream).stdin.push(req.Data, req.EOF)
+						st.(*execStream).take(req)
 					}
 				case OpResize:
 					if st, ok := streams.Load(req.ID); ok {
@@ -188,6 +188,9 @@ func Serve(ctx context.Context, rw io.ReadWriter) (serveErr error) {
 						if _, ok := held.Load(req.Of); !ok {
 							unknown = req.Of
 							tracef("serve#%d: ping id=%d asks about id=%d, which is not held", sid, req.ID, req.Of)
+						} else if st, ok := streams.Load(req.Of); ok && st.(*execStream).received < req.Offset {
+							unknown = req.Of
+							tracef("serve#%d: ping id=%d asks about id=%d, which got %dB of %dB", sid, req.ID, req.Of, st.(*execStream).received, req.Offset)
 						}
 					}
 					wg.Add(1)
@@ -351,8 +354,24 @@ type execStream struct {
 	stdin  *stdinPump // nil unless the request announced stdin
 	credit *credit    // the tunnel's output window; nil for a command
 
+	received int64       // bytes of its input so far; only the request loop uses it
+	lost     atomic.Bool // some of its input did not arrive
+
 	mu     sync.Mutex
 	resize func(rows, cols uint16) // set once the pseudo-terminal exists
+}
+
+// take passes on one frame of the host's input. A frame that does not end where
+// the host says it does follows a loss, which ends the stream before the
+// service sees bytes that do not belong together.
+func (s *execStream) take(req Request) {
+	s.received += int64(len(req.Data))
+	if req.Offset != 0 && req.Offset != s.received {
+		s.lost.Store(true)
+		s.cancel()
+		return
+	}
+	s.stdin.push(req.Data, req.EOF)
 }
 
 func (s *execStream) setResize(f func(rows, cols uint16)) {
@@ -411,6 +430,30 @@ func (p *stdinPump) close() {
 	p.cond.Broadcast()
 }
 
+// next waits for the next chunk. more is false once there is none: the end
+// marker came after the last one, or the pump was closed.
+func (p *stdinPump) next() (chunk []byte, more bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for len(p.queue) == 0 && !p.eof && !p.closed {
+		p.cond.Wait()
+	}
+	if p.closed || len(p.queue) == 0 {
+		return nil, false
+	}
+	chunk = p.queue[0]
+	p.queue = p.queue[1:]
+	return chunk, true
+}
+
+// left says what is there once next has no more: chunks that were still queued
+// when the pump was closed, or else whether the end marker had come.
+func (p *stdinPump) left() (chunks, ended bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.queue) > 0, p.eof && len(p.queue) == 0
+}
+
 // run writes the queued chunks to w and calls ack with the size of each one
 // once w took it. After the end marker and the last chunk it calls finish. A
 // failing w (the command closed its stdin) makes run discard the rest, still
@@ -418,22 +461,13 @@ func (p *stdinPump) close() {
 func (p *stdinPump) run(w io.Writer, finish func(), ack func(int)) {
 	broken := false
 	for {
-		p.mu.Lock()
-		for len(p.queue) == 0 && !p.eof && !p.closed {
-			p.cond.Wait()
-		}
-		if p.closed {
-			p.mu.Unlock()
+		chunk, more := p.next()
+		if !more {
+			if _, ended := p.left(); ended {
+				finish()
+			}
 			return
 		}
-		if len(p.queue) == 0 { // the end marker, everything before it written
-			p.mu.Unlock()
-			finish()
-			return
-		}
-		chunk := p.queue[0]
-		p.queue = p.queue[1:]
-		p.mu.Unlock()
 		if !broken {
 			if _, err := w.Write(chunk); err != nil {
 				broken = true

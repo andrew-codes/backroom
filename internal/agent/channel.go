@@ -72,7 +72,9 @@ func (ch *channel) write(r Request) error {
 
 // writeLine sends an encoded request; the caller holds wmu.
 func (ch *channel) writeLine(r Request, line []byte) error {
-	if r.Op != OpStdin { // a line per stdin chunk would drown the rest
+	switch r.Op {
+	case OpStdin, OpTunnelData, OpTunnelAck: // a line per chunk would drown the rest
+	default:
 		connDebugf(ch.conn, "request id=%d op=%s bytes=%d", r.ID, r.Op, len(line))
 	}
 	_, err := ch.conn.Write(line)
@@ -144,19 +146,33 @@ func (ch *channel) deliver(f func() error) error {
 // failure words the error of a read or write on the channel.
 func (ch *channel) failure(ctx context.Context, err error) error {
 	if ctx.Err() == nil && ch.silent.Load() {
-		return fmt.Errorf("%w: nothing came back in %s, so the guest or its agent may have stopped; the guest may still be running the request", ErrAnswerLost, watchSilent*watchPing)
+		return silenceError()
 	}
 	return ctxOr(ctx, err)
 }
 
+// silenceError is the error of a channel that the watch closed because nothing
+// came back (see watchFor).
+func silenceError() error {
+	return fmt.Errorf("%w: nothing came back in %s, so the guest or its agent may have stopped; the guest may still be running the request", ErrAnswerLost, watchSilent*watchPing)
+}
+
 // watch makes sure that waiting for the answer to request id ends, however long
 // a command runs: it starts before the request is written and runs until stop
-// is called.
+// is called. See watchFor.
+func (ch *channel) watch(ctx context.Context, id uint64, paused func(context.Context) bool) (stop func()) {
+	return ch.watchFor(ctx, id, func() (int64, bool) { return 0, true }, paused)
+}
+
+// watchFor makes sure that waiting for what the agent owes request id ends.
+// awaited says whether the agent owes anything now, and how many bytes of the
+// request's stream it should have received (see Request.Of).
 //
 // Each time the channel was quiet for a whole watchPing it sends a ping that
-// names the request. An agent that restarted, or lost the request or its
-// answer, says it does not hold it, which ends the wait in answerTo. An agent
-// built before Request.Of just answers, so with it only silence ends the wait.
+// names the request. An agent that restarted, or lost the request, its data or
+// its answer, says so, which ends the wait in whoever reads the answers. An
+// agent built before Request.Of just answers, so with it only silence ends the
+// wait.
 //
 // Once watchSilent pings in a row brought no byte back it closes the
 // connection, which also ends a write the guest does not take. Pings are
@@ -164,7 +180,7 @@ func (ch *channel) failure(ctx context.Context, err error) error {
 // While paused reports that the VM is paused no ping counts and none is sent;
 // it is only asked when a ping went unanswered, since asking can cost a
 // PowerShell start.
-func (ch *channel) watch(ctx context.Context, id uint64, paused func(context.Context) bool) (stop func()) {
+func (ch *channel) watchFor(ctx context.Context, id uint64, awaited func() (offset int64, ok bool), paused func(context.Context) bool) (stop func()) {
 	ctx, stop = context.WithCancel(context.WithoutCancel(ctx))
 	last := ch.heard.at()
 	go func() {
@@ -176,7 +192,8 @@ func (ch *channel) watch(ctx context.Context, id uint64, paused func(context.Con
 				return
 			case <-tick.C:
 			}
-			if now := ch.heard.at(); now != last || ch.delivering.Load() {
+			offset, waiting := awaited()
+			if now := ch.heard.at(); now != last || !waiting || ch.delivering.Load() {
 				last, unanswered = now, 0
 				continue
 			}
@@ -192,7 +209,7 @@ func (ch *channel) watch(ctx context.Context, id uint64, paused func(context.Con
 				return
 			}
 			unanswered++
-			ch.pingAbout(id)
+			ch.pingAbout(id, offset)
 		}
 	}()
 	return stop
@@ -204,11 +221,12 @@ func isPaused(ctx context.Context, paused func(context.Context) bool) bool {
 	return paused(ctx)
 }
 
-// pingAbout asks the agent whether it still holds request id. It never blocks:
-// a write to a guest that takes no bytes does not return, and the watch must
-// go on to end the wait. With another write under way it sends nothing.
-func (ch *channel) pingAbout(id uint64) {
-	ping := Request{Op: OpPing, Of: id}
+// pingAbout asks the agent whether it still holds request id, and got the first
+// offset bytes of its stream. It never blocks: a write to a guest that
+// takes no bytes does not return, and the watch must go on to end the wait. With
+// another write under way it sends nothing.
+func (ch *channel) pingAbout(id uint64, offset int64) {
+	ping := Request{Op: OpPing, Of: id, Offset: offset}
 	var err error
 	if ping.ID, err = newID(); err != nil {
 		return

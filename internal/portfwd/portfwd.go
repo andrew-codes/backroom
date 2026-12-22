@@ -12,6 +12,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -158,35 +159,94 @@ func (f *Forwarder) listenTCP(fw Forward) error {
 	return nil
 }
 
+// relayed is one client's connection and the one to the guest behind it.
+type relayed struct{ client, guest io.Closer }
+
+// Close makes both ends see a broken connection. An orderly end would tell them
+// that they have everything the other one sent.
+func (r *relayed) Close() error {
+	reset(r.client)
+	reset(r.guest)
+	return nil
+}
+
+// reset closes c. A TCP peer sees a reset rather than the end of the stream; a
+// connection of another kind has its own way to tell its peer.
+func reset(c io.Closer) {
+	if l, ok := c.(interface{ SetLinger(sec int) error }); ok {
+		_ = l.SetLinger(0)
+	}
+	_ = c.Close()
+}
+
+// relayTCP passes each side's stream and its end on to the other side. What
+// cannot be passed on whole ends in a reset, not in an orderly end: a client
+// that uploads to a guest would otherwise take a cut stream for a complete one.
 func (f *Forwarder) relayTCP(c net.Conn, guestPort int) {
-	defer func() { _ = c.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), tunnelOpenTimeout)
 	g, err := f.dial(ctx, "tcp", guestPort)
 	cancel()
 	if err != nil {
+		reset(c)
 		return
 	}
-	defer func() { _ = g.Close() }()
-	if !f.track(c) {
+	both := &relayed{client: c, guest: g}
+	if !f.track(both) {
+		_ = both.Close()
 		return
 	}
-	defer f.untrack(c)
-	if !f.track(g) {
-		return
-	}
-	defer f.untrack(g)
-	done := make(chan struct{}, 2)
-	pipe := func(dst io.Writer, src io.Reader) {
-		_, _ = io.Copy(dst, src)
-		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
+	defer f.untrack(both)
+
+	var lost atomic.Bool // the guest did not take everything the client sent
+	up := make(chan struct{})
+	go func() {
+		defer close(up)
+		client := &failingReader{r: c}
+		_, err := io.Copy(g, client)
+		if err == nil {
+			err = endStream(g)
 		}
-		done <- struct{}{}
+		if err != nil {
+			lost.Store(true)
+		}
+		if client.err != nil {
+			_ = both.Close()
+		}
+		// With a guest that takes no more, the answer it gave may still be on its
+		// way to the client.
+	}()
+	if _, err := io.Copy(c, g); err != nil || lost.Load() || endStream(c) != nil {
+		_ = both.Close()
 	}
-	go pipe(g, c)
-	go pipe(c, g)
-	<-done
-	<-done
+	<-up
+	if lost.Load() {
+		_ = both.Close()
+	}
+	_ = g.Close()
+	_ = c.Close()
+}
+
+// endStream tells w's peer that everything was sent.
+func endStream(w io.Writer) error {
+	if cw, ok := w.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
+
+// failingReader remembers the error that ended r, so a copy that failed can
+// tell which of its two sides did.
+type failingReader struct {
+	r   io.Reader
+	err error
+}
+
+func (f *failingReader) Read(p []byte) (int, error) {
+	n, err := f.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		f.err = err
+	}
+	return n, err
 }
 
 func (f *Forwarder) listenUDP(fw Forward) error {

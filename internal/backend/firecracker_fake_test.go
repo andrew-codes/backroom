@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
+	"github.com/andrew-codes/backroom/internal/comtest"
 	"github.com/andrew-codes/backroom/internal/firecracker"
 	"github.com/andrew-codes/backroom/internal/image"
 	"github.com/andrew-codes/backroom/internal/portfwd"
@@ -36,7 +37,8 @@ const (
 	envFakeFC      = "BACKROOM_FAKE_FIRECRACKER"
 	envFakePortfwd = "BACKROOM_TEST_PORTFWD"
 	// envFakeRemoteChan makes this binary run the remote channel helper against
-	// a fake hypervisor whose guest runs the real agent.
+	// a fake hypervisor whose guest runs the real agent, behind a COM1 port when
+	// the value is "com1".
 	envFakeRemoteChan = "BACKROOM_TEST_REMOTECHAN"
 	// Behaviours of the fake, set by the tests.
 	envFakeFail    = "BACKROOM_FAKE_FC_FAIL"    // API path that answers 400
@@ -63,6 +65,9 @@ func TestMain(m *testing.M) {
 		err := runRemoteChannel(ctx, os.Args[2:], os.Stderr, func(_, name string) (remote.Host, error) {
 			h := newFakeRemoteHost()
 			h.guests[name] = &remote.Guest{Name: name, State: remote.StateRunning}
+			if os.Getenv(envFakeRemoteChan) == "com1" {
+				return &windowsGuest{fakeRemoteHost: h, com: comtest.New()}, nil
+			}
 			return h, nil
 		})
 		if err != nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,30 @@ func freePort(t *testing.T) int {
 	}
 	defer func() { _ = l.Close() }()
 	return l.Addr().(*net.TCPAddr).Port
+}
+
+// broken reports whether err ended a connection that failed: not the orderly
+// end of its stream, and not a peer that is silent. A reset has another error
+// on Windows than elsewhere.
+func broken(err error) bool {
+	return err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrDeadlineExceeded)
+}
+
+// wantBrokenDial connects to a forward that cannot reach its guest port. The
+// connection must fail (decision 0069): ended in order it looks like a service
+// that took what was sent and had no answer. The reset can arrive while the
+// client still connects.
+func wantBrokenDial(t *testing.T, port int) {
+	t.Helper()
+	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		return
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); !broken(err) {
+		t.Errorf("the client read %v, want a broken connection", err)
+	}
 }
 
 func fixedIP(ip string) Resolver { return func() (string, error) { return ip, nil } }
@@ -70,15 +95,7 @@ func TestTCPResolveAndDialFailuresCloseTheClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(host))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = c.Close() }()
-	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
-		t.Errorf("want EOF, got %v", err)
-	}
+	wantBrokenDial(t, host)
 	if calls.Load() != 1 {
 		t.Errorf("resolve calls = %d", calls.Load())
 	}
@@ -90,15 +107,7 @@ func TestTCPResolveAndDialFailuresCloseTheClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f2.Close()
-	c2, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(host2))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = c2.Close() }()
-	_ = c2.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, err := c2.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
-		t.Errorf("dead guest port: want EOF, got %v", err)
-	}
+	wantBrokenDial(t, host2)
 }
 
 func TestStartFailsOnBusyPortAndBindsNothing(t *testing.T) {
@@ -217,8 +226,8 @@ func TestCloseEndsRelayedConnections(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	f.Close() // must not hang on the open connection
 	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, err := c.Read(make([]byte, 1)); err == nil {
-		t.Error("the client connection survived Close")
+	if _, err := c.Read(make([]byte, 1)); !broken(err) {
+		t.Errorf("the client read %v after Close, want a broken connection", err)
 	}
 }
 
@@ -327,13 +336,118 @@ func TestStartDialFailureClosesTheClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
+	wantBrokenDial(t, host)
+}
+
+// Intent: a client that uploads through a forwarded port, and the guest's
+// service, can tell a connection that failed from one that ended (decision
+// 0069). Each case breaks one side after some bytes; the other side must not
+// see the stream end in order.
+func TestTCPPassesAFailureOnToTheOtherSide(t *testing.T) {
+	// connect returns both ends of one forwarded connection.
+	connect := func(t *testing.T) (client, service *net.TCPConn) {
+		t.Helper()
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		host := freePort(t)
+		f, err := Start([]Forward{{Host: host, Guest: l.Addr().(*net.TCPAddr).Port}}, fixedIP("127.0.0.1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(f.Close)
+		c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(host))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		s, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return c.(*net.TCPConn), s.(*net.TCPConn)
+	}
+	for name, tc := range map[string]struct{ clientBreaks bool }{
+		"the client breaks":  {true},
+		"the service breaks": {false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, service := connect(t)
+			breaks, sees := service, client
+			if tc.clientBreaks {
+				breaks, sees = client, service
+			}
+			if _, err := breaks.Write([]byte("half an upl")); err != nil {
+				t.Fatal(err)
+			}
+			_ = sees.SetReadDeadline(time.Now().Add(5 * time.Second))
+			if _, err := io.ReadFull(sees, make([]byte, 11)); err != nil {
+				t.Fatal(err)
+			}
+			_ = breaks.SetLinger(0) // closing resets the connection
+			_ = breaks.Close()
+			if _, err := sees.Read(make([]byte, 1)); !broken(err) {
+				t.Errorf("the other side read %v, want a broken connection", err)
+			}
+		})
+	}
+}
+
+// lossyTunnel is a tunnel whose guest side answers and does not take what the
+// client sends. It ends in order after that, as when the service left early.
+type lossyTunnel struct {
+	answer io.Reader
+	lost   chan struct{}
+	once   sync.Once
+}
+
+func (l *lossyTunnel) Read(p []byte) (int, error) {
+	if n, _ := l.answer.Read(p); n > 0 {
+		return n, nil
+	}
+	<-l.lost
+	time.Sleep(50 * time.Millisecond) // the forward learns of the loss first
+	return 0, io.EOF
+}
+
+func (l *lossyTunnel) Write([]byte) (int, error) {
+	l.once.Do(func() { close(l.lost) })
+	return 0, errors.New("bytes were lost")
+}
+
+func (l *lossyTunnel) Close() error {
+	l.once.Do(func() { close(l.lost) })
+	return nil
+}
+
+// Intent: an answer that was already on its way arrives, and then the client
+// learns that its upload did not (decision 0069).
+func TestStartDialFailsAClientWhoseBytesWereLost(t *testing.T) {
+	host := freePort(t)
+	f, err := StartDial([]Forward{{Host: host, Guest: 80}}, func(context.Context, string, int) (io.ReadWriteCloser, error) {
+		return &lossyTunnel{answer: strings.NewReader("HTTP/1.1 100 Continue"), lost: make(chan struct{})}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
 	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(host))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = c.Close() }()
-	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if _, err := c.Read(make([]byte, 1)); err == nil {
-		t.Error("a failed dial must close the client")
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write([]byte("an upload")); err != nil {
+		t.Fatal(err)
+	}
+	answer := make([]byte, len("HTTP/1.1 100 Continue"))
+	if _, err := io.ReadFull(c, answer); err != nil || string(answer) != "HTTP/1.1 100 Continue" {
+		t.Fatalf("the client read %q, %v", answer, err)
+	}
+	if _, err := c.Read(make([]byte, 1)); !broken(err) {
+		t.Errorf("the client read %v after the answer, want a broken connection", err)
 	}
 }

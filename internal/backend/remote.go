@@ -208,10 +208,24 @@ func (b *remoteBackend) putClient(rec *remoteRecord) (agent.Client, func()) {
 	if c.Chunk == 0 {
 		return c, func() {}
 	}
-	br := agentmux.New(c.Dial, -1)
-	c.Dial = br.Dial
+	c, br := shareConsole(c, -1)
 	return c, br.Close
 }
+
+// shareConsole puts a broker between c and its console, so that many requests
+// share one connection. A COM port drops what its guest has not read when more
+// arrives (see agentmux.Broker.Unread), so there the broker holds requests back.
+func shareConsole(c agent.Client, idle time.Duration) (agent.Client, *agentmux.Broker) {
+	br := agentmux.New(c.Dial, idle)
+	if c.Chunk > 0 {
+		br.Unread = agent.COMLineMax
+	}
+	c.Dial = br.Dial
+	return c, br
+}
+
+// channelGuest is the guest a port forwarding helper serves.
+type channelGuest struct{ kind, name, os string }
 
 // kernelBoot is nil when the host can boot a bare kernel and initramfs, and
 // else the typed not-supported error that says why.
@@ -438,7 +452,7 @@ func (b *remoteBackend) forwardPorts(ctx context.Context, rec *remoteRecord) err
 	if len(forwards) == 0 || channelAlive(b.dir(rec.ID)) {
 		return nil
 	}
-	if _, err := b.chans.Start(ctx, b.dir(rec.ID), b.kind, rec.ID, forwards); err != nil {
+	if _, err := b.chans.Start(ctx, b.dir(rec.ID), channelGuest{kind: b.kind, name: rec.ID, os: rec.GuestOS}, forwards); err != nil {
 		return fmt.Errorf("port forwards: %w", err)
 	}
 	return nil
