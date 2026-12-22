@@ -108,37 +108,25 @@ func qemuSavedDeps(rec *vmRecord, dir string, manifest *image.Manifest) []string
 // across versions a machine type may change layout, so either difference
 // counts as a different machine.
 //
-// earlier is the digest an earlier backroom recorded for the same machine, or
-// "" if it recorded the same one. Before decision 0071 a Windows amd64 guest
-// ran with -rtc base=localtime. A state saved then still loads: QEMU takes the
-// RTC's time from the stream, and the clock step after a restore sets the
-// guest's time anyway, so only the recorded digest differs.
-func (b *qemuBackend) qemuMachineDigest(ctx context.Context, id string, rec *vmRecord, dir string, manifest *image.Manifest, bin string) (digest, earlier string, err error) {
+// A Windows amd64 guest's -rtc base=utc goes into the digest as base=localtime,
+// the value it had before decision 0071, so a state saved then still resumes.
+// The RTC's base changes nothing the stream loads into: QEMU takes the RTC's
+// time from the stream, and the clock step after a restore sets the guest's
+// time.
+func (b *qemuBackend) qemuMachineDigest(ctx context.Context, id string, rec *vmRecord, dir string, manifest *image.Manifest, bin string) (string, error) {
 	m, err := b.buildMachine(ctx, id, rec, dir, manifest, bin, false)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	ver, err := qemuVersion(bin)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	args := m.Args()
-	if digest, err = qemuArgsDigest(args, ver); err != nil {
-		return "", "", err
+	if i := slices.Index(args, "-rtc"); m.OS == qemu.OSWindows && i >= 0 && i+1 < len(args) && args[i+1] == "base=utc" {
+		args = slices.Clone(args)
+		args[i+1] = "base=localtime"
 	}
-	if i := slices.Index(args, "-rtc"); i >= 0 && i+1 < len(args) && args[i+1] == "base=utc" && m.OS == qemu.OSWindows {
-		old := slices.Clone(args)
-		old[i+1] = "base=localtime"
-		if earlier, err = qemuArgsDigest(old, ver); err != nil {
-			return "", "", err
-		}
-	}
-	return digest, earlier, nil
-}
-
-// qemuArgsDigest is the digest a saved state records for its machine. Its
-// shape is part of every saved state on disk: changing it makes them stale.
-func qemuArgsDigest(args []string, ver string) (string, error) {
 	return savedstate.Digest(struct {
 		Args    []string
 		Version string
@@ -170,7 +158,7 @@ func (b *qemuBackend) SaveState(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("%s not found on PATH", qemu.BinaryFor(manifest.Arch))
 	}
-	digest, _, err := b.qemuMachineDigest(ctx, id, rec, dir, manifest, bin)
+	digest, err := b.qemuMachineDigest(ctx, id, rec, dir, manifest, bin)
 	if err != nil {
 		return err
 	}
@@ -329,12 +317,9 @@ func (b *qemuBackend) savedToRestore(ctx context.Context, id string, rec *vmReco
 	if !ok {
 		return nil, savedstate.Discard(saved)
 	}
-	digest, earlier, err := b.qemuMachineDigest(ctx, id, rec, dir, manifest, bin)
+	digest, err := b.qemuMachineDigest(ctx, id, rec, dir, manifest, bin)
 	if err != nil {
 		return nil, err
-	}
-	if earlier != "" && m.Config == earlier {
-		digest = earlier
 	}
 	why, err := m.Verify(qemuDriverName, digest, dir)
 	if err != nil {
