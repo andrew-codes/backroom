@@ -177,11 +177,13 @@ backroom exec wsl-demo -- uname -a
 backroom -c wsl.yaml down
 ```
 
-WSL 2 and Docker Desktop keep a large share of the PC's memory after the image build, and Hyper-V then can fail to start a 4 GiB guest with `0x800705AA`. Stop WSL first, and quit Docker Desktop if it is still using memory:
+Each demo guest asks Hyper-V for 4 GiB of memory, and WSL 2 and Docker Desktop can hold a large share of the PC's memory after the image build. Check free memory before you start each Hyper-V guest:
 
 ```powershell
-wsl --shutdown
+Get-CimInstance Win32_OperatingSystem | Select-Object @{ n = 'FreeGiB'; e = { [math]::Round($_.FreePhysicalMemory / 1MB, 1) } }
 ```
+
+If it shows less than about 5 GiB, stop only workloads you started and can safely interrupt, such as a WSL distribution you created for this guide (`wsl --terminate <name>`), then check again.
 
 Start the Linux Hyper-V guest and check both the shared file and the TCP forward. The provision step installs Python inside this disposable guest.
 
@@ -224,6 +226,6 @@ This removes the downloaded archive, source, images, snapshots and screenshots i
 - **Doctor reports Hyper-V or WSL missing:** follow the Microsoft setup links above and restart when requested. Windows Home does not include the Hyper-V role.
 - **Access denied on a VHDX:** use an administrator PowerShell and ensure SYSTEM can access the state and image build folders. See [Hyper-V requirements](../backends/index.md#windows-hyper-v).
 - **Build cannot find the ISO edition:** pass its listed name with `-Edition`. A pre-mounted ISO is left mounted. See the [image builder's failure notes](../images/windows-amd64.md#if-it-fails).
-- **A guest fails with `0x800705AA` (not enough memory):** run `wsl --shutdown`, quit Docker Desktop, and lower `memory` in the definition if the PC is small.
+- **A guest fails with `0x800705AA`:** Hyper-V could not allocate its memory. Free memory by stopping workloads you can safely interrupt, as described before the Linux guest, and try again. You can lower `memory` for the Linux demo guest; keep the Windows 11 guest at 4 GiB or more.
 - **Port or share fails:** check that the Default Switch gives the guest an IPv4 address, the IP Helper service runs, and the host port is free. The Linux image needs `hv_kvp_daemon` and the kernel CIFS driver.
 - **Guest agent does not answer:** wait for boot or restart to finish and retry. `BACKROOM_BOOT_TIMEOUT` changes the boot wait, not the result of a failed guest command.
