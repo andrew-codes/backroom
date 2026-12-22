@@ -7,7 +7,6 @@ import (
 	"io"
 	"os/exec"
 	"syscall"
-	"time"
 
 	"github.com/creack/pty"
 )
@@ -46,17 +45,17 @@ func runOnTerminal(_ context.Context, cmd *exec.Cmd, st *execStream, req Request
 		defer st.stdin.close()
 		go st.stdin.run(ptmx, func() { _, _ = ptmx.Write([]byte{endOfFile}) }, ack)
 	}
-	copied := make(chan struct{})
+	// The copy ends with EIO once every holder of the terminal is gone.
+	exited := make(chan struct{})
+	copied := make(chan bool, 1)
 	go func() {
-		defer close(copied)
-		_, _ = io.Copy(out, ptmx) // ends with EIO once every holder of the terminal is gone
+		cut, _ := copyOutput(out, ptmx, func() { _ = ptmx.Close() }, exited)
+		copied <- cut
 	}()
 	code, msg := exitStatus(cmd, cmd.Wait())
-	select {
-	case <-copied:
-	case <-time.After(ptyDrain):
-		_ = ptmx.Close()
-		<-copied
+	close(exited)
+	if <-copied && msg == "" {
+		msg = outputCut
 	}
 	return code, msg
 }

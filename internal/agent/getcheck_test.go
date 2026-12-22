@@ -22,14 +22,17 @@ import (
 // lossyAnswers is the host end of a channel to the agent that loses a run of
 // the agent's bytes on the way to the host, as Hyper-V's COM1 does from a
 // Linux guest (decision 0070). Each connection carries the ping's answer, then
-// the answer to one request; lose, when set, changes that second line. seen,
-// when set, is told each request but the ping on its way to the agent.
+// the answers to one request; lose, when set, changes the first of those, or
+// the first which picks when which is set. seen, when set, is told each
+// request but the ping on its way to the agent.
 type lossyAnswers struct {
 	net.Conn
 	br      *bufio.Reader
 	lines   int
+	picked  bool
 	pending []byte
 	lose    func(answer []byte) []byte
+	which   func(answer []byte) bool
 	seen    func(req Request)
 }
 
@@ -39,7 +42,7 @@ func (c *lossyAnswers) Read(p []byte) (int, error) {
 		if len(line) == 0 {
 			return 0, err
 		}
-		if c.lines++; c.lines == 2 && c.lose != nil {
+		if c.lines++; c.lose != nil && c.picks(line) {
 			line = c.lose(line)
 		}
 		c.pending = line
@@ -47,6 +50,15 @@ func (c *lossyAnswers) Read(p []byte) (int, error) {
 	n := copy(p, c.pending)
 	c.pending = c.pending[n:]
 	return n, nil
+}
+
+// picks reports whether lose changes line, the lines-th on the connection.
+func (c *lossyAnswers) picks(line []byte) bool {
+	if c.lines < 2 || c.picked || (c.which != nil && !c.which(line)) {
+		return false
+	}
+	c.picked = true
+	return true
 }
 
 // Write passes p on; the client writes each request in one call.

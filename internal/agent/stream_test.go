@@ -272,18 +272,30 @@ func TestServeCancelOfAnUnknownIDIsIgnored(t *testing.T) {
 	}
 }
 
+// Each frame carries the CRC-32C of its data, and the writer counts what it
+// sent for the final frame, so the host tells a frame the line lost or damaged
+// (decision 0071).
 func TestFrameWriterSplitsLargeWritesAndStopsOnSendError(t *testing.T) {
 	var frames []Response
-	w := frameWriter{id: 1, stream: StreamStdout, send: func(r Response) error {
+	w := &frameWriter{id: 1, stream: StreamStdout, send: func(r Response) error {
 		frames = append(frames, r)
 		return nil
 	}}
-	n, err := w.Write(make([]byte, 2*chunkSize+5))
+	data := []byte(strings.Repeat("abcdefg", (2*chunkSize+5)/7+1))[:2*chunkSize+5]
+	n, err := w.Write(data)
 	if err != nil || n != 2*chunkSize+5 || len(frames) != 3 || len(frames[2].Data) != 5 {
-		t.Errorf("n=%d err=%v frames=%d", n, err, len(frames))
+		t.Fatalf("n=%d err=%v frames=%d", n, err, len(frames))
+	}
+	for i, f := range frames {
+		if want := data[i*chunkSize : min((i+1)*chunkSize, len(data))]; f.Sum != chunkSum(want) || !bytes.Equal(f.Data, want) {
+			t.Errorf("frame %d: %d bytes with sum %s, want the %d bytes from %d with sum %s", i, len(f.Data), f.Sum, len(want), i*chunkSize, chunkSum(want))
+		}
+	}
+	if w.sent != 2*chunkSize+5 {
+		t.Errorf("sent = %d", w.sent)
 	}
 	stopped := false
-	w = frameWriter{id: 1, stream: StreamStderr, stop: func() { stopped = true }, send: func(Response) error { return errors.New("gone") }}
+	w = &frameWriter{id: 1, stream: StreamStderr, stop: func() { stopped = true }, send: func(Response) error { return errors.New("gone") }}
 	if _, err := w.Write([]byte("x")); err == nil || !stopped {
 		t.Errorf("err=%v stopped=%v", err, stopped)
 	}

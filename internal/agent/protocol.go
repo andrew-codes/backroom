@@ -183,7 +183,9 @@ type Request struct {
 // OpExecStream answers with output frames (Stream and Data set) in the order
 // the guest produced them, then one frame with Done set that carries ExitCode
 // and Error. Frames of the two streams are not ordered against each other
-// beyond the order they were read in the guest.
+// beyond the order they were read in the guest. The Done frame comes after all
+// the output the command wrote before it exited; when the agent stopped reading
+// output that was still coming, its Error says so (decision 0071).
 type Response struct {
 	// ID comes first and is always written: DropStale finds an answer by it,
 	// and a client knows the damaged answer to its request by its opening
@@ -197,11 +199,16 @@ type Response struct {
 	// Data is the chunk a get returns and Done marks the end of the stream.
 	// Sum is the CRC-32C of Data (chunkSum), for the host to check: a Linux
 	// guest on Hyper-V loses runs of the bytes it sends, and an answer with a
-	// run lost from its data can still parse (decision 0070). Agents built
-	// before it send none.
+	// run lost from its data can still parse (decision 0070). An exec's output
+	// frames carry it too, and its Done frame carries doneSum (decision 0071).
+	// Agents built before those send none.
 	Data []byte `json:"data,omitempty"`
 	Done bool   `json:"done,omitempty"`
 	Sum  string `json:"sum,omitempty"`
+	// Sent on an exec's Done frame is how many bytes each output sent, by
+	// stream name, and leaves out one that sent none. With it the host tells
+	// that the line lost a whole frame (decision 0071).
+	Sent map[string]int64 `json:"sent,omitempty"`
 	// Features answers OpPing. Ack answers OpStdin: it counts stdin bytes the
 	// command has consumed, so the host may send that many more.
 	Features []string `json:"features,omitempty"`
