@@ -153,7 +153,18 @@ Check each definition you use with `backroom -c win.yaml config validate` and `b
 
 ## 5. Run it (every time)
 
-In a new PowerShell, first set `$demo`, `PATH`, `BACKROOM_HOME` and `BACKROOM_BOOT_TIMEOUT` again, as in steps 1 and 2. Then go to the demo folder. Skip the commands for a guest you did not build.
+Start here each time, in Windows PowerShell run as administrator. These lines set up a new PowerShell, and do no harm in the one you already have:
+
+```powershell
+$demo = Join-Path $env:USERPROFILE 'backroom-demo'
+$exe = Get-ChildItem "$demo\bin" -Filter backroom.exe -Recurse | Select-Object -First 1
+$env:PATH = "$($exe.Directory.FullName);$env:PATH"
+$env:BACKROOM_HOME = Join-Path $demo 'state'
+$env:BACKROOM_BOOT_TIMEOUT = '10m'
+Set-Location $demo
+```
+
+Skip the commands for a guest you did not build.
 
 Each demo guest asks Hyper-V for 4 GiB of memory, and WSL 2 and Docker Desktop can hold a large share of the PC's memory after the image build. Check free memory before you start the first Hyper-V guest, and again before the Linux one:
 
@@ -213,12 +224,19 @@ backroom -c linux.yaml snapshot ls
 backroom -c linux.yaml snapshot rm first
 ```
 
-## Clean up
+### Stop the Linux guest
 
-Delete the disposable Linux Hyper-V guest, then list what is left:
+Delete the guest when you are done. The next run starts a new one from the image:
 
 ```powershell
 backroom -c linux.yaml down
+```
+
+## Clean up
+
+Step 5 deletes each demo guest. List what is left:
+
+```powershell
 backroom ls
 wsl --list --verbose
 ```

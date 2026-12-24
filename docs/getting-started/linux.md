@@ -62,12 +62,12 @@ sha256sum --ignore-missing -c checksums.txt
 Go on only if it prints `OK` for the archive. Then extract it and put the folder on your `PATH`:
 
 ```sh
-tar -xzf "backroom_${VERSION}_linux_amd64.tar.gz"
-export PATH="$PWD/backroom_${VERSION}_linux_amd64:$PATH"
+mkdir -p bin && tar -xzf "backroom_${VERSION}_linux_amd64.tar.gz" --strip-components=1 -C bin
+export PATH="$HOME/backroom-release/bin:$PATH"
 backroom --output toon version
 ```
 
-A new shell needs the `export` again.
+[Step 5](#5-run-it-every-time) sets the `PATH` again in a new shell.
 
 ### Get the matching source
 
@@ -139,6 +139,7 @@ The `provision` step runs once, on the first boot, with the guest's busybox shel
 Check the file, and check that this host can run it:
 
 ```sh
+cd ~/backroom-demo
 backroom config validate
 backroom doctor --config backroom.yaml
 ```
@@ -169,7 +170,15 @@ resources: {cpus: 4, memory: 8GiB, disk: 64GiB}
 
 ## 5. Run it (every time)
 
-In a new shell, first set `PATH` (after an archive install) and `BACKROOM_HOME` again, then `cd ~/backroom-demo`.
+Start here each time. These lines set up a new shell, and do no harm in the shell you already have. The `PATH` line is for an archive install and changes nothing after a Homebrew install:
+
+```sh
+export PATH="$HOME/backroom-release/bin:$PATH"
+export BACKROOM_HOME="$HOME/backroom-demo/state"
+cd ~/backroom-demo
+```
+
+Then start the guest:
 
 ```sh
 backroom up

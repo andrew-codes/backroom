@@ -112,16 +112,14 @@ The build disk is SATA with an e1000e network card, both of which Windows has dr
 
 You need `qemu` (`qemu-system-x86_64` and `qemu-img`), Packer, and two files on a local disk:
 
+On a Mac only:
+
 ```sh
 brew install qemu
 brew tap hashicorp/tap && brew install hashicorp/tap/packer
 ```
 
-On Debian or Ubuntu, install QEMU, the UEFI firmware and the ISO tool Packer's answer disc needs (`build.sh --check` stops without xorriso), then Packer from HashiCorp's release:
-
-```sh
-sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xorriso
-```
+On Debian or Ubuntu, install the tools as in [Build on Linux](#build-on-linux).
 
 - The Windows 11 x64 ISO you are licensed to use. QEMU locks the ISO while it runs, which a network share refuses (`Failed to lock byte 100`), so copy it to a local disk first. The build only reads it.
 - Optionally the virtio-win ISO.
@@ -148,14 +146,19 @@ Like the arm64 image, this one is not sysprepped, and the build account is rando
 
 ## Build on Linux
 
-These are the steps of the [Linux getting-started guide](../getting-started/linux.md), in the folder its step 1 makes. A Windows guest also needs the UEFI firmware and `swtpm`:
+These are the steps of the [Linux getting-started guide](../getting-started/linux.md), in the folder its step 1 makes. Install QEMU, the UEFI firmware, `swtpm`, `make` and the ISO tool that Packer's answer disc needs (`build.sh --check` stops without `xorriso`):
 
 ```sh
-sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm xorriso
+sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm xorriso make
+```
+
+Install Packer from [HashiCorp's release](https://developer.hashicorp.com/packer/install). Then go to the clone:
+
+```sh
 cd ~/backroom-demo/backroom
 ```
 
-In that folder, follow [Build the disk from your ISO](#build-the-disk-from-your-iso). Then wrap the disk and import it:
+In that folder, follow [Build the disk from your ISO](#build-the-disk-from-your-iso), and skip its Mac commands. Then wrap the disk and import it:
 
 ```sh
 sh images/windows-amd64/make-bundle.sh images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2 win11-amd64.tar.gz

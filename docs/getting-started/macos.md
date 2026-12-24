@@ -57,12 +57,12 @@ shasum -a 256 --ignore-missing -c checksums.txt
 Go on only if it prints `OK` for the archive. Then extract it and put the folder on your `PATH`:
 
 ```sh
-tar -xzf "backroom_${VERSION}_darwin_arm64.tar.gz"
-export PATH="$PWD/backroom_${VERSION}_darwin_arm64:$PATH"
+mkdir -p bin && tar -xzf "backroom_${VERSION}_darwin_arm64.tar.gz" --strip-components=1 -C bin
+export PATH="$HOME/backroom-release/bin:$PATH"
 backroom version
 ```
 
-A new shell needs the `export` again. The archive's programs are not notarized. `curl` downloads run without a prompt; for a browser download, see [troubleshooting](#troubleshooting).
+[Step 5](#5-run-it-every-time) sets the `PATH` again in a new shell. The archive's programs are not notarized. `curl` downloads run without a prompt; for a browser download, see [troubleshooting](#troubleshooting).
 
 ### Get the matching source
 
@@ -89,7 +89,7 @@ Run the `export` in every shell you use for this guide. A new shell without it u
 
 `doctor` only reads the Mac and changes nothing. Look for these lines:
 
-- `vz` is ready. This is the default backend on a Mac. If it is not ready, run `brew reinstall backroom`, which installs the signed `backroom-vzhost` that the Homebrew `backroom` looks for. Only in the clone's own build, `make build` signs `bin/backroom-vzhost` with the virtualization entitlement.
+- `vz` is ready. This is the default backend on a Mac. If it is not ready, run `brew reinstall backroom`, which installs the signed `backroom-vzhost` that the Homebrew `backroom` looks for. With the release archive, extract it again as in [step 1](#from-the-release-archive), and keep `backroom-vzhost` beside `backroom`. Only in the clone's own build, `make build` signs `bin/backroom-vzhost` with the virtualization entitlement.
 - `qemu` is not ready yet unless you already have QEMU. It needs `qemu-system-aarch64`, which the Windows guest build installs. Leave it for now.
 - `utm`, `container`, `virtualbox` and `vmware` are optional. Each may read NOT READY with install suggestions. You can ignore them; this guide uses only `vz` and `qemu`.
 
@@ -173,7 +173,15 @@ mounts:
 
 ## 5. Run it (every time)
 
-Run these from `~/backroom-guests`. A guest runs headless: it never takes focus or moves the pointer on your Mac. The first start of each guest uses `-c` with its definition file. Later starts use the guest's name, such as `backroom up lx1`.
+A guest runs headless: it never takes focus or moves the pointer on your Mac. The first start of each guest uses `-c` with its definition file. Later starts use the guest's name, such as `backroom up lx1`.
+
+Start here each time. These lines set up a new shell, and do no harm in the shell you already have. The `PATH` line is for an archive install and changes nothing after a Homebrew install:
+
+```sh
+export PATH="$HOME/backroom-release/bin:$PATH"
+export BACKROOM_HOME="$HOME/backroom-lab"
+cd ~/backroom-guests
+```
 
 ### A Linux guest
 
@@ -296,7 +304,7 @@ Stop and delete every guest first (`backroom ls`, then `backroom down` for each)
 ## Troubleshooting
 
 - **`backroom-vzhost not found`.** Run `brew reinstall backroom`. With the release archive, keep `backroom-vzhost` in the same folder as `backroom`. If you run the clone's own build, run `make build` in the clone and keep the binary next to `backroom`, or set `BACKROOM_VZHOST`.
-- **`The process doesn't have the com.apple.security.virtualization entitlement`.** The helper lost its signature. Run `brew reinstall backroom`. If you run the clone's own build, run `make build-vz` in the clone.
+- **`The process doesn't have the com.apple.security.virtualization entitlement`.** The helper lost its signature. Run `brew reinstall backroom`. With the release archive, extract it again and keep `backroom-vzhost` beside `backroom`. If you run the clone's own build, run `make build-vz` in the clone.
 - **macOS refuses to open a file from a browser download.** A browser adds the quarantine attribute, and the archive's programs are not notarized. Run `xattr -dr com.apple.quarantine <extracted folder>`.
 - **`guest agent did not answer`.** The image has no agent. For macOS, run `prepare-image.sh` again, as in [the macOS build](../backends/macos.md#build-on-a-mac), and do the agent install in the guest.
 - **`not_found` on `up`.** The image was never imported under the name the file uses. Check `backroom image ls`.
