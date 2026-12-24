@@ -4,7 +4,7 @@
 
 ## Agent guides (use backroom)
 
-- [Start here](installable_skills/README.md): table of tasks, supported hosts and guests, install
+- [Start here](installable_skills/README.md): table of tasks and install
 - [Test a desktop app](installable_skills/test-desktop-app/SKILL.md): boot, drive the display with screenshot and input, no host focus
 - [Run guests in parallel](installable_skills/parallel-guests/SKILL.md): run, snapshot and branch fan-out
 - [Tear down](installable_skills/teardown/SKILL.md): delete guests and snapshots without leaks
@@ -13,6 +13,7 @@
 ## Reference
 
 - [CLI reference](docs/cli/index.md): commands, flags, exit codes
+- [What works today](docs/status/index.md): supported and verified hosts, guests and backends, known limits
 - [Backends](docs/backends/index.md): what works on each host
 - [Linux guests on a Mac](docs/backends/linux-on-macos.md)
 - [Linux guests with Apple's container tool](docs/backends/container.md)
