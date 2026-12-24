@@ -29,6 +29,8 @@ backroom is early. **Supported** means the combination is built and covered by a
 | [`hyperv`](../backends/index.md#windows-hyper-v)\* | x86-64 Linux | Yes | 2026-12-22, commit [`41dc902`](https://github.com/andrew-codes/backroom/commit/41dc90201511a80c83e7cdc02d0be1194e281eae): the `hyperv` CI workflow boots a guest on a Windows runner. `ports` and share `mounts` ran once, on 2026-12-20 on a Windows 11 PC. The Linux steps of the Windows guide have not been run as written from start to finish |
 | [`wsl2`](../backends/wsl2.md) | Linux of the host's architecture, no display | Yes | 2026-12-20, release 1.3.0: the Windows guide's WSL 2 steps (`up`, `exec`, `down`). 2026-12-16, release 1.2.1 at commit [`0f30f71`](https://github.com/andrew-codes/backroom/commit/0f30f71d2e71d1087e7507a04a44d0bdfc1546bc): the WSL 2 documentation steps and `ports` |
 
+Installing from the [Chocolatey community repository](https://community.chocolatey.org/packages/backroom) (`choco install backroom`) was run on 2026-12-24, release 1.3.0, on a GitHub-hosted Windows runner with an administrator account: `choco install backroom` from the public source, `backroom version` (printed 1.3.0), `choco uninstall backroom`, then a check that no `backroom` command, shim or `PATH` entry was left. The guide's Chocolatey lines have not been run as written on a Windows PC.
+
 ## Linux, x64 with KVM
 
 | Backend | Guest | Supported | Verified |
