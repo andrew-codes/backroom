@@ -83,6 +83,25 @@ The archive is 7.44 GiB (7,986,849,788 bytes). An earlier build measured the VHD
 - A failed build prints the reason, removes its work folder and keeps a log named after the run (`<id>-backroom-finish.log` from the guest, `<id>-dism.log`) in the output folder. `-KeepOnFailure` keeps the whole work folder, detached, so you can mount the VHDX and read `Windows\Temp\backroom-finish.log`.
 - The script says which edition names the ISO has when `-Edition` does not match one.
 
+### Build on a Windows PC
+
+These are the steps of the [Windows getting-started guide](../getting-started/windows.md), in the demo folder it creates.
+
+Download the ISO yourself, then set `$iso` to its local path. The builder defaults to Windows 11 Pro; use `-Edition` if your ISO names another edition. It prints the available names when the requested edition is absent. The output folder must be a new or empty folder on a local fixed drive.
+
+```powershell
+$iso = 'C:\path\to\Win11_x64.iso'
+Set-Location "$demo\source"
+powershell -ExecutionPolicy Bypass -File images\windows-amd64\Build-HyperVImage.ps1 -IsoPath $iso -AgentPath bin\backroom-agent-amd64.exe -OutputDirectory "$demo\windows-image" -Check
+powershell -ExecutionPolicy Bypass -File images\windows-amd64\Build-HyperVImage.ps1 -IsoPath $iso -AgentPath bin\backroom-agent-amd64.exe -OutputDirectory "$demo\windows-image"
+Set-Location $demo
+backroom image import .\windows-image\windows-amd64.tar.gz win11:1
+```
+
+The image builder uses a temporary VM and deletes it after the build. It turns off automatic Windows updates in the image; maintain and rebuild the image as described in [Windows Update](#windows-update). For build options, failures and cleanup, see [the full recipe](#build-the-image-on-a-windows-pc-with-hyper-v).
+
+Then go back to [step 4 of the Windows guide](../getting-started/windows.md#4-define-a-guest-once-per-project).
+
 ## Build the disk from your ISO
 
 This section builds the disk on a Mac or Linux host with `build.sh`. To build on a Windows PC instead, use the [native Hyper-V recipe](#build-the-image-on-a-windows-pc-with-hyper-v) above.
@@ -93,16 +112,14 @@ The build disk is SATA with an e1000e network card, both of which Windows has dr
 
 You need `qemu` (`qemu-system-x86_64` and `qemu-img`), Packer, and two files on a local disk:
 
+On a Mac only:
+
 ```sh
 brew install qemu
 brew tap hashicorp/tap && brew install hashicorp/tap/packer
 ```
 
-On Debian or Ubuntu, install QEMU, the UEFI firmware and the ISO tool Packer's answer disc needs (`build.sh --check` stops without xorriso), then Packer from HashiCorp's release:
-
-```sh
-sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xorriso
-```
+On Debian or Ubuntu, install the tools as in [Build on Linux](#build-on-linux).
 
 - The Windows 11 x64 ISO you are licensed to use. QEMU locks the ISO while it runs, which a network share refuses (`Failed to lock byte 100`), so copy it to a local disk first. The build only reads it.
 - Optionally the virtio-win ISO.
@@ -126,6 +143,29 @@ sh images/windows-amd64/build.sh                 # packer init and build
 `build.sh --debug` keeps the VM when the build fails and serves its screen on `vnc://127.0.0.1:5999` (macOS: Finder, Go, Connect to Server); it waits 25 minutes for WinRM unless `PKR_VAR_winrm_timeout` is set. Stop a kept VM with `pkill -f windows-amd64.qcow2`. Set `PACKER_LOG=1` to print the exact QEMU command line.
 
 Like the arm64 image, this one is not sysprepped, and the build account is randomized and disabled before the VM powers off, with WinRM closed again. Automatic updates are off, see [Windows Update](#windows-update), and the display stays on, see [Idle display](#idle-display). The build fails if the image lacks the agent or its scheduled task, if automatic updates are still on, or if the display timeout is not 0.
+
+## Build on Linux
+
+These are the steps of the [Linux getting-started guide](../getting-started/linux.md), in the folder its step 1 makes. Install QEMU, the UEFI firmware, `swtpm`, `make` and the ISO tool that Packer's answer disc needs (`build.sh --check` stops without `xorriso`):
+
+```sh
+sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm xorriso make
+```
+
+Install Packer from [HashiCorp's release](https://developer.hashicorp.com/packer/install). Then go to the clone:
+
+```sh
+cd ~/backroom-demo/backroom
+```
+
+In that folder, follow [Build the disk from your ISO](#build-the-disk-from-your-iso), and skip its Mac commands. Then wrap the disk and import it:
+
+```sh
+sh images/windows-amd64/make-bundle.sh images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2 win11-amd64.tar.gz
+backroom image import win11-amd64.tar.gz win11-amd64:1
+```
+
+Then go back to [step 4 of the Linux guide](../getting-started/linux.md#4-define-a-guest-once-per-project).
 
 ## Prepare the disk from a Windows 11 guest you already have
 

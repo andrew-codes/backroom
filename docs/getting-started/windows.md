@@ -5,7 +5,21 @@ order: 3
 
 # Getting started on Windows
 
-This guide builds images for Windows 11 and Linux, runs guests with Hyper-V and WSL 2, and removes the guests and their files. Run one guest at a time. Hyper-V is the default backend; WSL 2 is an alternative for Linux without a display.
+This guide installs backroom on a Windows PC, builds images, and runs Windows 11 and Linux guests with Hyper-V and WSL 2. Hyper-V is the default backend. WSL 2 is an alternative for Linux without a display. Run one guest at a time.
+
+## At a glance
+
+You do steps 1 to 4 once. After that, only step 5 repeats.
+
+| Step | How often | Rough time and size |
+| --- | --- | --- |
+| [1. Install](#1-install-once-per-computer) | Once per computer | A 4 MB archive, then a source clone and an agent build |
+| [2. Check the host](#2-check-the-host-once-per-computer) | Once per computer | Under a minute |
+| [3. Build or import an image](#3-build-or-import-an-image-once-per-image) | Once per image | Windows 11: about 20 minutes and a 7.4 GiB archive. Linux: several minutes |
+| [4. Define a guest](#4-define-a-guest-once-per-project) | Once per project | A few minutes of editing |
+| [5. Run it](#5-run-it-every-time) | Every time | A Windows 11 guest starts in about a minute |
+
+Plan for about 10 GB of downloads and 120 GB of free disk if you follow every guest.
 
 ## What you need
 
@@ -17,7 +31,7 @@ This guide builds images for Windows 11 and Linux, runs guests with Hyper-V and 
 
 The commands below use a new `backroom-demo` folder in your profile. Do not use an existing folder: cleanup removes it. Keep this PowerShell open throughout.
 
-## Install
+## 1. Install (once per computer)
 
 Download the Windows x64 archive and checksums from the [release page](https://github.com/andrew-codes/backroom/releases/tag/v1.3.0). The executable is unsigned, so Windows may show a warning. Check the checksum before extracting it. Use a newer release only with its matching source and checksum file.
 
@@ -54,7 +68,7 @@ Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED
 Set-Location $demo
 ```
 
-## Check the PC
+## 2. Check the host (once per computer)
 
 ```powershell
 git --version
@@ -75,51 +89,30 @@ icacls $env:BACKROOM_HOME /grant '*S-1-5-18:(OI)(CI)F'
 $env:BACKROOM_BOOT_TIMEOUT = '10m'
 ```
 
-## Windows 11 image
+The environment variables last only as long as this PowerShell.
 
-Download the ISO yourself, then set `$iso` to its local path. The builder defaults to Windows 11 Pro; use `-Edition` if your ISO names another edition. It prints the available names when the requested edition is absent. The output folder must be a new or empty folder on a local fixed drive.
+## 3. Build or import an image (once per image)
 
-```powershell
-$iso = 'C:\path\to\Win11_x64.iso'
-Set-Location "$demo\source"
-powershell -ExecutionPolicy Bypass -File images\windows-amd64\Build-HyperVImage.ps1 -IsoPath $iso -AgentPath bin\backroom-agent-amd64.exe -OutputDirectory "$demo\windows-image" -Check
-powershell -ExecutionPolicy Bypass -File images\windows-amd64\Build-HyperVImage.ps1 -IsoPath $iso -AgentPath bin\backroom-agent-amd64.exe -OutputDirectory "$demo\windows-image"
-Set-Location $demo
-backroom image import .\windows-image\windows-amd64.tar.gz win11:1
-```
+> [!NOTE]
+> Each guest has its own build steps. Follow only the ones you need, in the same PowerShell. Each page brings you back to step 4.
+>
+> - [Windows 11 on Hyper-V](../images/windows-amd64.md#build-on-a-windows-pc)
+> - [Linux on Hyper-V](../images/linux-amd64-disk.md#build-on-a-windows-pc) (untested from start to finish)
+> - [Linux on WSL 2](../backends/wsl2.md#build-on-a-windows-pc)
 
-The image builder uses a temporary VM and deletes it after the build. It turns off automatic Windows updates in the image; maintain and rebuild the image as described in [Windows Update](../images/windows-amd64.md#windows-update). For build options, failures and cleanup, see [the Windows image guide](../images/windows-amd64.md#build-the-image-on-a-windows-pc-with-hyper-v).
-
-## Linux image for WSL 2
-
-Ubuntu publishes a root filesystem archive; this route does not need Docker. The outer archive contains the root filesystem and the manifest backroom expects.
+An image stays in the local store after you delete its guests, so you build it once. If you already have an image bundle, import it:
 
 ```powershell
-New-Item -ItemType Directory wsl-image | Out-Null
-Invoke-WebRequest 'https://cloud-images.ubuntu.com/wsl/releases/noble/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz' -OutFile wsl-image\rootfs.tar.gz
-'{"schema":1,"arch":"amd64","os":"linux","disk":"rootfs.tar.gz","disk_format":"rootfs"}' | Set-Content -Encoding Ascii wsl-image\manifest.json
-tar -czf wsl-ubuntu.tar.gz -C wsl-image manifest.json rootfs.tar.gz
-backroom image import .\wsl-ubuntu.tar.gz ubuntu:wsl
+backroom image import <archive> <name>:<tag>
 ```
 
-WSL shares a kernel and network with other distros. It is not a security boundary for untrusted code, and it has no backroom screenshot or input device. See [Linux guests on Windows](../backends/wsl2.md).
-
-## Linux image for Hyper-V
-
-> **Untested:** the steps for the Linux guest on Hyper-V, from building the image to removing the guest, have not been run from start to finish. The Windows 11 and WSL 2 parts of this guide are not affected. Expect to adjust the Linux steps.
-
-The Debian disk builder runs in a privileged Linux container, then `qemu-img` converts the disk to VHDX. Its image includes Hyper-V integration daemons and the kernel CIFS driver for ports and shares. The image recipe is in the current source, not the v1.3.0 archive. Obtain the current source separately:
+List the images you have:
 
 ```powershell
-git clone --config core.autocrlf=false https://github.com/andrew-codes/backroom.git linux-source
-wsl -d Ubuntu -- bash -lc 'sudo apt-get update && sudo apt-get install -y make qemu-utils golang-go'
-wsl -d Ubuntu --cd "$demo\linux-source" -- make linux-amd64-hyperv-image
-backroom image import .\linux-source\bin\linux-amd64-hyperv-image.tar.gz debian:hyperv
+backroom image ls
 ```
 
-Use your distribution's name instead of `Ubuntu` if `wsl --list --verbose` shows a different name. Install the Go version required by `linux-source/go.mod` if the distribution's package is older. The build needs Docker available to that WSL distribution. The command downloads Debian packages and can take several minutes.
-
-## Define and run guests
+## 4. Define a guest (once per project)
 
 Create a definition for each guest in the demo folder. These examples use names `win-demo`, `wsl-demo` and `linux-demo`; choose unused names if another backroom guest has one. Do not start the next guest until you have stopped the previous one.
 
@@ -156,6 +149,23 @@ provision:
 '@ | Set-Content -Encoding Ascii linux.yaml
 ```
 
+Check each definition you use with `backroom -c win.yaml config validate` and `backroom -c win.yaml doctor`, substituting the other filenames.
+
+## 5. Run it (every time)
+
+Start here each time, in Windows PowerShell run as administrator. These lines set up a new PowerShell, and do no harm in the one you already have:
+
+```powershell
+$demo = Join-Path $env:USERPROFILE 'backroom-demo'
+$exe = Get-ChildItem "$demo\bin" -Filter backroom.exe -Recurse | Select-Object -First 1
+$env:PATH = "$($exe.Directory.FullName);$env:PATH"
+$env:BACKROOM_HOME = Join-Path $demo 'state'
+$env:BACKROOM_BOOT_TIMEOUT = '10m'
+Set-Location $demo
+```
+
+Skip the commands for a guest you did not build.
+
 Each demo guest asks Hyper-V for 4 GiB of memory, and WSL 2 and Docker Desktop can hold a large share of the PC's memory after the image build. Check free memory before you start the first Hyper-V guest, and again before the Linux one:
 
 ```powershell
@@ -164,7 +174,7 @@ Get-CimInstance Win32_OperatingSystem | Select-Object @{ n = 'FreeGiB'; e = { [m
 
 If it shows less than about 5 GiB, stop only workloads you started and can safely interrupt, such as a WSL distribution you created for this guide (`wsl --terminate <name>`), then check again.
 
-Check each definition with `backroom -c win.yaml config validate` and `backroom -c win.yaml doctor`, substituting the other filenames. Then start Windows:
+Start the Windows 11 guest:
 
 ```powershell
 backroom -c win.yaml up
@@ -204,15 +214,29 @@ backroom input key linux-demo enter
 
 The response should be `hello from the host`. A share exposes the host folder to the guest; do not put secrets in it. Hyper-V creates a temporary share user, firewall rule and port proxy, and removes them with `down`.
 
-## Snapshot and clean up
+### Take a snapshot
 
-A snapshot holds disk state, not memory. `--stop` powers off the guest. The current Hyper-V backend can fail to restart that same VM after a snapshot with an access error; see [Hyper-V snapshots](../backends/index.md#windows-hyper-v). Delete the disposable guest when finished.
+A snapshot holds disk state, not memory. `--stop` powers off the guest. The current Hyper-V backend can fail to restart that same VM after a snapshot with an access error; see [Hyper-V snapshots](../backends/index.md#windows-hyper-v).
 
 ```powershell
 backroom -c linux.yaml snapshot create first --stop
 backroom -c linux.yaml snapshot ls
 backroom -c linux.yaml snapshot rm first
+```
+
+### Stop the Linux guest
+
+Delete the guest when you are done. The next run starts a new one from the image:
+
+```powershell
 backroom -c linux.yaml down
+```
+
+## Clean up
+
+Step 5 deletes each demo guest. List what is left:
+
+```powershell
 backroom ls
 wsl --list --verbose
 ```
@@ -232,6 +256,6 @@ This removes the downloaded archive, source, images, snapshots and screenshots i
 - **Doctor reports Hyper-V or WSL missing:** follow the Microsoft setup links above and restart when requested. Windows Home does not include the Hyper-V role.
 - **Access denied on a VHDX:** use an administrator PowerShell and ensure SYSTEM can access the state and image build folders. See [Hyper-V requirements](../backends/index.md#windows-hyper-v).
 - **Build cannot find the ISO edition:** pass its listed name with `-Edition`. A pre-mounted ISO is left mounted. See the [image builder's failure notes](../images/windows-amd64.md#if-it-fails).
-- **A guest fails with "Unable to allocate ... MB of RAM" (`0x800705AA`):** Free memory by stopping workloads you can safely interrupt, as described before the Linux guest, and try again. You can lower `memory` for the Linux demo guest; keep the Windows 11 guest at 4 GiB or more.
+- **A guest fails with "Unable to allocate ... MB of RAM" (`0x800705AA`):** Free memory by stopping workloads you can safely interrupt, as described in [step 5](#5-run-it-every-time), and try again. You can lower `memory` for the Linux demo guest; keep the Windows 11 guest at 4 GiB or more.
 - **Port or share fails:** check that the Default Switch gives the guest an IPv4 address, the IP Helper service runs, and the host port is free. The Linux image needs `hv_kvp_daemon` and the kernel CIFS driver.
 - **Guest agent does not answer:** wait for boot or restart to finish and retry. `BACKROOM_BOOT_TIMEOUT` changes the boot wait, not the result of a failed guest command.

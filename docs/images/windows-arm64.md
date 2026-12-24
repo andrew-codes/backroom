@@ -62,6 +62,61 @@ Packer boots the ISO under QEMU with `hvf`, installs Windows unattended with an 
 
 The image is not sysprepped. backroom VMs are ephemeral copy-on-write copies that are never joined to a domain, so skipping generalize keeps boot fast and avoids first-boot setup screens. Every VM from one image therefore shares the same machine SID and computer name.
 
+## Build on a Mac
+
+These are the steps of the [macOS getting-started guide](../getting-started/macos.md), in the clone its step 1 makes.
+
+Windows runs on QEMU with the Hypervisor framework (`hvf`), not on `vz`, because Apple's framework cannot run Windows. backroom does not ship or download Windows. You need a Windows 11 ARM64 ISO that you are licensed to use, and the virtio-win ISO for its ARM64 drivers.
+
+Install the host tools. `swtpm` is installed because the build script checks for it; a Mac guest runs without a TPM (see [no TPM on a Mac](#no-tpm-on-a-mac)):
+
+```sh
+brew install qemu swtpm
+brew tap hashicorp/tap && brew install hashicorp/tap/packer
+```
+
+Get the two ISOs. Download the Windows 11 ARM64 ISO from Microsoft's Windows 11 download page, choosing the ARM64 edition, and the virtio-win ISO from the [Fedora virtio-win page](https://fedoraproject.org/wiki/Windows_Virtio_Drivers). Save them in `~/isos` under these exact names: `Win11_ARM64.iso` and `virtio-win.iso`.
+
+Print the Windows ISO's SHA-256 and compare it with the checksum Microsoft publishes for that ISO. Do not build with a file whose hash does not match:
+
+```sh
+shasum -a 256 ~/isos/Win11_ARM64.iso
+```
+
+Check the tools, then build from the clone. The build runs unattended. Packer waits up to 90 minutes for Windows to answer over WinRM before it gives up, so expect a long run. The build takes the ISO checksum from the file you have, and Packer checks the ISO against it:
+
+```sh
+cd ~/backroom-src
+sh images/windows-arm64/build.sh --check
+make agent-windows-arm64
+export PKR_VAR_windows_iso_path="$HOME/isos/Win11_ARM64.iso"
+export PKR_VAR_windows_iso_checksum="sha256:$(shasum -a 256 "$HOME/isos/Win11_ARM64.iso" | awk '{print $1}')"
+export PKR_VAR_virtio_iso_path="$HOME/isos/virtio-win.iso"
+export PKR_VAR_agent_binary="$PWD/bin/backroom-agent.exe"
+export PKR_VAR_windows_image_name="Windows 11 Pro"
+export PKR_VAR_build_password="$(openssl rand -base64 24)"
+sh images/windows-arm64/build.sh
+```
+
+`build.sh --check` only verifies that `qemu-system-aarch64`, `qemu-img`, `swtpm` and `packer` are on `PATH`, and prints the install command for any that is missing.
+
+The finished disk is written to **`images/windows-arm64/packer/output/windows-arm64/windows-arm64.qcow2`**, inside your clone. The path is relative to the repository root, not to the `output` folder the script uses internally.
+
+Wrap the disk into a bundle and import it. The bundle's digest is the SHA-256 of the bundle file itself, which the command computes:
+
+```sh
+sh images/windows-arm64/make-bundle.sh "$PWD/images/windows-arm64/packer/output/windows-arm64/windows-arm64.qcow2" "$HOME/backroom-guests/win11-arm64.tar.gz"
+backroom image import "$HOME/backroom-guests/win11-arm64.tar.gz" win11-arm64:1 --digest "sha256:$(shasum -a 256 "$HOME/backroom-guests/win11-arm64.tar.gz" | awk '{print $1}')"
+```
+
+If the build stops, see the diagnostics on this page: [a build that waits for WinRM](#if-the-build-stops-at-waiting-for-winrm), [a shutdown that fails with 401](#if-the-build-ends-at-failed-to-send-shutdown-command-401), and [a boot that stops at the UEFI shell](#collect-the-evidence-when-a-build-ends-in-the-shell).
+
+Each Windows guest needs its own Windows licence. backroom does not supply one, and the build installs a generic key that installs Windows but does not activate it.
+
+Once `qemu-system-aarch64` is installed, `backroom doctor` reports `qemu` as ready.
+
+Then go back to [step 4 of the macOS guide](../getting-started/macos.md#4-define-a-guest-once-per-project).
+
 ## If the build stops at "Waiting for WinRM"
 
 Packer waits up to `winrm_timeout` (90 minutes by default) for the guest to answer WinRM on the forwarded port, then deletes the output directory. To see why, run the short diagnostic build:

@@ -18,6 +18,18 @@ bin/backroom image import bin/linux-amd64-disk-image.tar.gz linuxdisk:amd64
 
 The build prints the archive's `sha256:` digest. Packages come from a pinned `snapshot.debian.org` date, so a rebuild installs the same package versions. The archive stays out of git and expands to a 4 GiB sparse raw disk. Override the build with `DEBIAN_MIRROR`, `DEBIAN_SUITE`, `DISK_SIZE`, `AGENT` and `BASE_IMAGE` (see the header of `images/linux-amd64-disk/build.sh`).
 
+## Build on Linux
+
+These are the steps of the [Linux getting-started guide](../getting-started/linux.md), in the folder its step 1 makes. You need Docker and `make` as well.
+
+```sh
+cd ~/backroom-demo/backroom
+make linux-amd64-disk-image
+backroom image import bin/linux-amd64-disk-image.tar.gz linuxdisk:amd64
+```
+
+Then go back to [step 4 of the Linux guide](../getting-started/linux.md#4-define-a-guest-once-per-project).
+
 ## What is in it
 
 - A GPT disk with a 1 MiB BIOS boot partition, a 64 MiB EFI system partition and an ext4 root labelled `root`. GRUB is installed for both firmware paths, so the same disk boots under SeaBIOS (the Proxmox and libvirt default) and under UEFI (`BACKROOM_PROXMOX_BIOS=ovmf`). It needs neither setting and no particular machine type: leave `BACKROOM_PROXMOX_BIOS` unset and the default `i440fx` machine works.
@@ -38,6 +50,25 @@ make linux-amd64-hyperv-image                                       # prints sha
 ```
 
 Copy the archive to the Windows host and import it there. The disk boots on a generation 2 VM, with Secure Boot off, through the standalone loader at `\EFI\BOOT\BOOTX64.EFI`, and the agent serves on `ttyS0`, which Hyper-V exposes as the named pipe backroom reads. The VHDX is 4 GiB, and Hyper-V cannot grow a differencing disk, so use `resources.disk: 4GiB` or less (build a bigger base with `DISK_SIZE`). `mode: share` mounts and `ports` need the guest's address, which `hv_kvp_daemon` from the image's `hyperv-daemons` reports to Hyper-V. The agent mounts the share through the kernel's CIFS driver, so it does not need `cifs-utils`. One run on a Windows 11 PC with Hyper-V (2026-12-20) showed both working with this image, and `snapshot create --stop`, `snapshot ls` and `snapshot rm` worked on it; CI does not exercise ports or shares. `exec`, `screenshot`, `snapshot`, `restore` and `branch` do not need the daemon. See the [verification runbook](verification-runbook.md).
+
+## Build on a Windows PC
+
+These are the steps of the [Windows getting-started guide](../getting-started/windows.md), in the demo folder it creates.
+
+> **Untested:** the steps for the Linux guest on Hyper-V, from building the image to removing the guest, have not been run from start to finish.
+
+The Debian disk builder runs in a privileged Linux container, then `qemu-img` converts the disk to VHDX. Its image includes Hyper-V integration daemons and the kernel CIFS driver for ports and shares. The image recipe is in the current source, not the v1.3.0 archive. Obtain the current source separately:
+
+```powershell
+git clone --config core.autocrlf=false https://github.com/andrew-codes/backroom.git linux-source
+wsl -d Ubuntu -- bash -lc 'sudo apt-get update && sudo apt-get install -y make qemu-utils golang-go'
+wsl -d Ubuntu --cd "$demo\linux-source" -- make linux-amd64-hyperv-image
+backroom image import .\linux-source\bin\linux-amd64-hyperv-image.tar.gz debian:hyperv
+```
+
+Use your distribution's name instead of `Ubuntu` if `wsl --list --verbose` shows a different name. Install the Go version required by `linux-source/go.mod` if the distribution's package is older. The build needs Docker available to that WSL distribution. The command downloads Debian packages and can take several minutes.
+
+Then go back to [step 4 of the Windows guide](../getting-started/windows.md#4-define-a-guest-once-per-project).
 
 ## Run it
 

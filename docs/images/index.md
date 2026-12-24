@@ -82,6 +82,27 @@ For an amd64 Linux guest with a bootable disk, which the [Proxmox](../backends/p
 
 For the amd64 Linux and Windows images for the Proxmox and Hyper-V verifications on a Mac, for the Ubuntu 24.04 KVM host check, and the commands that hand them over, see [Images for the Proxmox, Hyper-V and Linux host verifications](verification-runbook.md).
 
+### Build on Linux
+
+These are the steps of the [Linux getting-started guide](../getting-started/linux.md), in the folder its step 1 makes.
+
+The minimal guest is a Linux kernel with an initramfs whose `/init` is the backroom guest agent, plus busybox for a shell. The script fetches the kernel, busybox and kernel modules from Ubuntu packages, so run it on an Ubuntu amd64 machine. On Debian, set `KERNEL` and `KMODULES` yourself as [described above](#build-the-minimal-image):
+
+```sh
+cd ~/backroom-demo
+sh backroom/images/minimal/build.sh minimal.tar.gz
+```
+
+It prints the bundle's sha256 digest when it finishes.
+
+Name the bundle in the local image store. The name is the one your definition will use:
+
+```sh
+backroom image import minimal.tar.gz minimal:1.0
+```
+
+Then go back to [step 4 of the Linux guide](../getting-started/linux.md#4-define-a-guest-once-per-project).
+
 ## Import and use it
 
 To share a bundle through an OCI registry instead of a file, see [Registry images](registry.md).

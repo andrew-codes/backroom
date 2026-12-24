@@ -59,6 +59,11 @@
 4. `images/wsl2/build.sh <out.tar.gz>` builds the rootfs bundle (needs Docker).
 5. Anything new that depends on how `wsl.exe` behaves (quoting, exit codes, output encoding) is an assumption until run on Windows: say so in the PR and add it to the verify list in the docs.
 
+## Change a getting-started guide
+
+1. The host guides under `docs/getting-started/` share one shape: an At a glance table, numbered steps that each say how often they run, then Clean up and Troubleshooting.
+2. A guest's build commands do not live in the guide. They live under a `Build on ...` heading on the guest's page, listed in the aside of step 3, and end with a link back to step 4.
+
 ## Pin a GitHub Action
 
 Use the full commit SHA with a trailing `# vX.Y.Z` comment. Look it up with `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`. Dependabot keeps them current.

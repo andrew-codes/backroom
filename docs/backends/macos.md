@@ -57,6 +57,48 @@ All steps run on the Mac. The base image is built once and reused by every VM.
 
 You only repeat this to update the guest's macOS or to change what is baked in.
 
+## Build on a Mac
+
+These are the steps of the [macOS getting-started guide](../getting-started/macos.md), in the clone its step 1 makes.
+
+Two commands make a macOS base image. The first downloads Apple's latest restore image, about 25 GB, verifies it and installs macOS headless into a local image. It takes a few minutes after the download. Run it from the clone, so the `backroom` it uses matches the helpers you built in step 1 of the guide:
+
+```sh
+cd ~/backroom-src
+bin/backroom image pull macos:latest
+```
+
+Apple publishes no SHA-256 for restore images, so the digest is recorded on the first download and checked on later uses. To use a restore image you already have, add `--source ~/Downloads/restore.ipsw`, and `--sha256 <hex>` to pin its digest.
+
+The second command finishes the image. It is the by-hand setup, because Apple requires a person to accept the macOS license and create the first account:
+
+```sh
+scripts/vz/prepare-image.sh macos:latest
+```
+
+A window opens with the guest. Do the following in it:
+
+1. Click through Setup Assistant. Create a user with a password you choose. Skip the Apple Account and the other optional steps.
+2. Open Terminal in the guest and run:
+
+   ```sh
+   sudo "/Volumes/My Shared Files/agent/guest-install.sh"
+   ```
+
+   This installs `backroom-agent` as a system LaunchDaemon, so it starts at every boot before anyone logs in, and turns off sleep.
+3. Shut the guest down from the Apple menu.
+
+Then press Return in the terminal that runs the script. The script boots the image once, checks that the agent answers, and marks the image ready. It prints `image macos:latest is ready` when it has done so.
+
+Optional: turn on automatic login in System Settings, so screenshots show a desktop instead of the login window.
+
+Two notes on this step:
+
+- The Setup Assistant clicks are the by-hand setup. It stays the way to make an image for macOS 26 and older. A no-click path for macOS 27 is planned but is not in this release, so expect the clicks on every macOS version today.
+- A macOS guest on the default `vz` backend needs the image to be ready. The base image is a sparse 64 GiB disk, and each VM is a copy-on-write clone that costs space only as the guest writes.
+
+Then go back to [step 4 of the macOS guide](../getting-started/macos.md#4-define-a-guest-once-per-project).
+
 ## Use it
 
 ```yaml
