@@ -57,10 +57,10 @@ These are the steps of the [Windows getting-started guide](../getting-started/wi
 
 > **Untested:** the steps for the Linux guest on Hyper-V, from building the image to removing the guest, have not been run from start to finish.
 
-The Debian disk builder runs in a privileged Linux container, then `qemu-img` converts the disk to VHDX. Its image includes Hyper-V integration daemons and the kernel CIFS driver for ports and shares. The image recipe is in the current source, not the v1.3.0 archive. Obtain the current source separately:
+The Debian disk builder runs in a privileged Linux container, then `qemu-img` converts the disk to VHDX. Its image includes Hyper-V integration daemons and the kernel CIFS driver for ports and shares. The image recipe is in the source, not the archive. Get the source at the v1.3.1 tag:
 
 ```powershell
-git clone --config core.autocrlf=false https://github.com/andrew-codes/backroom.git linux-source
+git clone --config core.autocrlf=false --depth 1 --branch v1.3.1 https://github.com/andrew-codes/backroom.git linux-source
 wsl -d Ubuntu -- bash -lc 'sudo apt-get update && sudo apt-get install -y make qemu-utils golang-go'
 wsl -d Ubuntu --cd "$demo\linux-source" -- make linux-amd64-hyperv-image
 backroom image import .\linux-source\bin\linux-amd64-hyperv-image.tar.gz debian:hyperv
