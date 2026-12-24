@@ -28,6 +28,7 @@ Plan for about 10 GB of downloads and 120 GB of free disk if you follow every gu
 - A local disk with at least 120 GB free for this walkthrough, including 60 GB of working space and 60 GB left free. Downloads are about 10 GB, excluding build packages.
 - A Windows 11 x64 ISO from [Microsoft](https://www.microsoft.com/software-download/windows11). Each Windows guest needs its own Windows licence. Do not publish Windows images.
 - Windows PowerShell 5.1 started with **Run as administrator**. The Windows image build, Hyper-V ports and shared folders need administrator rights. Hyper-V Administrators alone is not enough for shares.
+- [Chocolatey](https://chocolatey.org/install), only if you install backroom with it in step 1.
 
 The commands below use a new `backroom-demo` folder in your profile. Do not use an existing folder: cleanup removes it. Keep this PowerShell open throughout.
 
@@ -274,7 +275,7 @@ Remove-Item -Recurse -Force $demo
 Remove-Item Env:BACKROOM_HOME, Env:BACKROOM_BOOT_TIMEOUT
 ```
 
-This removes the downloaded archive, source, images, snapshots and screenshots in the demo folder. It does not uninstall the prerequisites, delete your ISO, or remove Windows event logs. Close this PowerShell to discard its temporary PATH change.
+This removes the downloaded archive (if you used it), source, images, snapshots and screenshots in the demo folder. It does not uninstall the prerequisites, delete your ISO, or remove Windows event logs. If you installed from the release archive, close this PowerShell to discard its temporary PATH change. If you installed with Chocolatey, remove backroom with `choco uninstall backroom`.
 
 ## Troubleshooting
 
