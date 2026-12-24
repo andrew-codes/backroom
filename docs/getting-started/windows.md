@@ -106,6 +106,8 @@ WSL shares a kernel and network with other distros. It is not a security boundar
 
 ## Linux image for Hyper-V
 
+> **Untested:** the steps for the Linux guest on Hyper-V, from building the image to removing the guest, have not been run from start to finish. The Windows 11 and WSL 2 parts of this guide are not affected. Expect to adjust the Linux steps.
+
 The Debian disk builder runs in a privileged Linux container, then `qemu-img` converts the disk to VHDX. Its image includes Hyper-V integration daemons and the kernel CIFS driver for ports and shares. The image recipe is in the current source, not the v1.3.0 archive. Obtain the current source separately:
 
 ```powershell
@@ -186,6 +188,8 @@ backroom -c wsl.yaml down
 ```
 
 Check free memory again before the Linux Hyper-V guest, as described before the Windows guest.
+
+> **Untested:** this Linux Hyper-V guest step has not been run from start to finish.
 
 Start the Linux Hyper-V guest and check both the shared file and the TCP forward. The provision step installs Python inside this disposable guest.
 
