@@ -13,10 +13,11 @@ backroom is early. **Supported** means the combination is built and covered by a
 
 | Backend | Guest | Supported | Verified |
 | --- | --- | --- | --- |
-| [`vz`](../backends/linux-on-macos.md)\* | arm64 Linux | Yes | 2026-12-19, commit [`0adf070`](https://github.com/andrew-codes/backroom/commit/0adf0701526afd0d50e1454182cccb5521b4e3aa): `make test-vz-linux-integration` on macOS 27.3 |
-| [`vz`](../backends/macos.md)\* | macOS | Yes | No run on record |
+| [`vz`](../backends/linux-on-macos.md)\* | arm64 Linux | Yes | 2026-12-18, commit [`0adf070`](https://github.com/andrew-codes/backroom/commit/0adf0701526afd0d50e1454182cccb5521b4e3aa): `make test-vz-linux-integration` on macOS 27.3 |
+| [`vz`](../backends/macos.md)\* | macOS | Yes | 2026-11-29 (commit not recorded): `scripts/vz/verify-local.sh`, covering `up`, `status`, `ls`, `exec`, `screenshot`, the two-guest limit and `down` ([result](https://github.com/andrew-codes/backroom/issues/16)) |
 | [`qemu`](../images/windows-arm64.md) | Windows 11 ARM64 | Yes | 2026-12-02, commit [`5ad3ca0`](https://github.com/andrew-codes/backroom/commit/5ad3ca06e68046345c5c413e62395538519f680d) (release not recorded): `scripts/verify-guides-windows.sh` against a real guest, with the skipped steps listed under [Verified on](../../installable_skills/README.md#verified-on) |
-| [`qemu`](../backends/index.md) | arm64 Linux | Yes | No full run on record. Only the display size setting was checked, on 2026-11-29 at commit [`c7286f2`](https://github.com/andrew-codes/backroom/commit/c7286f23e5fffcbec46a99e0e38c706536240523) |
+| [`qemu`](../backends/index.md) | arm64 Linux | Yes | 2026-12-02 (commit not recorded): `scripts/verify-save-state.sh` on QEMU 11.1.3 ([record](../backends/pause-to-disk.md#what-was-verified)). 2026-11-29, pull request [#100](https://github.com/andrew-codes/backroom/pull/100): `TestE2EArm64DiskImageStateOnQEMU`, covering `up`, `exec`, snapshot, restore and branch |
+| [`libvirt`](../backends/libvirt.md) | arm64 Linux | Yes | 2026-11-29, commit [`fb2de01`](https://github.com/andrew-codes/backroom/commit/fb2de0135c405182e439b37d6f327eccdeff7804): `scripts/verify-remote-guest.sh` on a local libvirt session with libvirt 12.9 |
 | [`utm`](../backends/utm.md) | Linux that boots its disk under UEFI | Yes | 2026-12-04, pull request [#159](https://github.com/andrew-codes/backroom/pull/159): `scripts/verify-utm.sh` on UTM 5.0.9 ([result](https://github.com/andrew-codes/backroom/issues/103)). Growing a qcow2 drive is not verified |
 | [`container`](../backends/container.md) | Linux from an OCI image | Yes | No run on record |
 
@@ -44,7 +45,8 @@ These are supported and have no run on record.
 
 | Host | Backend | Guest | Supported | Verified |
 | --- | --- | --- | --- | --- |
-| Linux or macOS | [`libvirt`](../backends/libvirt.md) on a host over the network, or for arm64 Linux | amd64 and arm64 Linux, Windows 11 amd64 | Yes | No run on record |
+| Linux or macOS | [`libvirt`](../backends/libvirt.md) on a host over the network | amd64 and arm64 Linux, Windows 11 amd64 | Yes | No run on record |
+| Linux | [`libvirt`](../backends/libvirt.md) | arm64 Linux | Yes | No run on record |
 | Linux | [`qemu`](../backends/index.md#linux-qemukvm) | arm64 Linux | Yes | No run on record |
 | Any | [`proxmox`](../backends/proxmox.md) | amd64 Linux, Windows 11 amd64 | Yes | No run on a Proxmox node |
 | Any | [`virtualbox`](../backends/virtualbox.md) on macOS or Windows, or with a Linux guest | Guests from a vdi, vmdk or vhd image | Yes | No run on record |

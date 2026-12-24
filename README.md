@@ -12,7 +12,7 @@ backroom is early. It runs real VMs from macOS, Windows and Linux hosts, but not
 
 | Host | Linux guest | Windows guest | macOS guest |
 | --- | --- | --- | --- |
-| macOS (Apple silicon) | Verified: `vz`\*, `utm`. Supported: `qemu`, `container` | Verified: `qemu` | Supported: `vz`\* |
+| macOS (Apple silicon) | Verified: `vz`\*, `utm`, `qemu`, `libvirt`. Supported: `container` | Verified: `qemu` | Verified: `vz`\* |
 | Windows (x64) | Verified: `hyperv`\*, `wsl2` | Verified: `hyperv`\* | Not possible |
 | Linux (x64 with KVM) | Verified: `qemu`\*, `libvirt`. Supported: `firecracker` | Verified: `qemu`\*, `libvirt`, `virtualbox` | Not possible |
 | Any host | Supported: `proxmox`, `libvirt`, `virtualbox`, `vmware` | Supported: `proxmox`, `libvirt`, `virtualbox`, `vmware` | Not possible |
