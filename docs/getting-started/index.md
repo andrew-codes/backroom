@@ -11,7 +11,7 @@ Getting a first guest running takes five stages. Only the last one repeats: once
 | --- | --- | --- |
 | 1. Install | Install backroom | Once per computer, then only to upgrade |
 | 2. Check the host | Check that the hypervisor is ready, for example with `backroom doctor` | Once per computer |
-| 3. Get an image | Build a base image, or import one you have | Once per image |
+| 3. Build or import an image | Build a base image, or import one you have | Once per image |
 | 4. Define a guest | Write a `backroom.yaml` that names the image | Once per project, then when its needs change |
 | 5. Run it | Start the guest, work in it and delete it | Every time |
 

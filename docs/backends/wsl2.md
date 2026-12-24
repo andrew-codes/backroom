@@ -71,6 +71,24 @@ backroom image import wsl2-debian.tar.gz debian:wsl2 --digest sha256:<digest the
 
 Any file system works as long as it has `/bin/sh`, `tar`, `mount`, `mkdir`, and `script` from util-linux if you want `exec -t`. Systemd is optional: add `[boot]` / `systemd=true` to the image's `/etc/wsl.conf` to run it.
 
+## Build on a Windows PC
+
+These are the steps of the [Windows getting-started guide](../getting-started/windows.md), in the demo folder it creates.
+
+Ubuntu publishes a root filesystem archive; this route does not need Docker. The outer archive contains the root filesystem and the manifest backroom expects.
+
+```powershell
+New-Item -ItemType Directory wsl-image | Out-Null
+Invoke-WebRequest 'https://cloud-images.ubuntu.com/wsl/releases/noble/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz' -OutFile wsl-image\rootfs.tar.gz
+'{"schema":1,"arch":"amd64","os":"linux","disk":"rootfs.tar.gz","disk_format":"rootfs"}' | Set-Content -Encoding Ascii wsl-image\manifest.json
+tar -czf wsl-ubuntu.tar.gz -C wsl-image manifest.json rootfs.tar.gz
+backroom image import .\wsl-ubuntu.tar.gz ubuntu:wsl
+```
+
+WSL shares a kernel and network with other distros. It is not a security boundary for untrusted code, and it has no backroom screenshot or input device. See [what is different from a VM](#what-is-different-from-a-vm).
+
+Then go back to [step 4 of the Windows guide](../getting-started/windows.md#4-define-a-guest-once-per-project).
+
 ## Use it
 
 ```yaml

@@ -25,6 +25,26 @@ bin/backroom image import bin/linux-arm64-image.tar.gz linux:arm64
 
 `make linux-arm64-image` downloads the current Debian arm64 kernel and busybox, checks each against the SHA-256 in Debian's package index, and packs them with `backroom-agent` into a bundle. The guest boots the kernel and an initramfs directly: it loads the virtio modules, configures the network, starts a shell on the display and runs the agent. It has no persistent disk, so snapshot, restore and branch run but keep no guest state; for that and for a desktop, build the [disk-backed image](../images/linux-arm64-disk.md) instead. It prints the archive's `sha256:` digest.
 
+## Build on a Mac
+
+These are the steps of the [macOS getting-started guide](../getting-started/macos.md), in the clone its step 1 makes.
+
+```sh
+cd ~/backroom-src
+make linux-arm64-image
+```
+
+`make linux-arm64-image` downloads the Debian packages, checks each against the SHA-256 in Debian's package index, and writes `bin/linux-arm64-image.tar.gz`. It prints the archive's digest, a line that starts with `sha256:`. Import the bundle:
+
+```sh
+backroom image import bin/linux-arm64-image.tar.gz linux:arm64
+backroom image ls
+```
+
+The image has no persistent disk. For a disk-backed Linux image with a desktop, see [Disk-backed arm64 Linux](../images/linux-arm64-disk.md).
+
+Then go back to [step 4 of the macOS guide](../getting-started/macos.md#4-define-a-guest-once-per-project).
+
 ## Use it
 
 ```yaml

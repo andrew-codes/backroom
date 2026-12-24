@@ -19,7 +19,7 @@ The tool and the way you customize a VM are separate from the VM image. Your rep
 - [How getting started works](getting-started/index.md): the five stages and how often each one runs
 - [macOS](getting-started/macos.md): Apple silicon Macs, with Linux, macOS and Windows 11 ARM guests
 - [Windows](getting-started/windows.md): Windows 11 and Linux guests on Hyper-V and WSL 2
-- [Linux](getting-started/linux.md): a first Linux guest on QEMU with KVM
+- [Linux](getting-started/linux.md): Linux and Windows 11 guests on QEMU with KVM
 
 ## Learn
 
