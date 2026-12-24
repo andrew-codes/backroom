@@ -11,19 +11,30 @@ It is a single Go binary and talks directly to the platform hypervisor: Apple Vi
 
 The tool and the way you customize a VM are separate from the VM image. Your repository holds a small `backroom.yaml`. The image is built or fetched on its own.
 
-> **Status:** early. The Linux, Windows and macOS backends run real VMs. On macOS, Windows 11 ARM64 guests run on QEMU. The default Apple Virtualization backend runs macOS and arm64 Linux guests headless. The optional `utm` backend runs Linux guests through UTM; it was run against UTM 5.0.9 on Apple silicon on 2026-12-04, and growing a qcow2 drive is not yet verified.
+> [!NOTE]
+> [What works today](status/index.md) lists which hosts, guests and backends are supported, which have been run on a real host, and the known limits.
 
-## Contents
+## Get started
 
-- [Getting started](getting-started/index.md)
-- [Getting started on a Mac](getting-started/macos.md): Homebrew install, the Linux, macOS and Windows images, and running guests
-- [Getting started on Windows](getting-started/windows.md): install, build images and run Windows and Linux guests
+- [How getting started works](getting-started/index.md): the five stages and how often each one runs
+- [macOS](getting-started/macos.md): Apple silicon Macs, with Linux, macOS and Windows 11 ARM guests
+- [Windows](getting-started/windows.md): Windows 11 and Linux guests on Hyper-V and WSL 2
+- [Linux](getting-started/linux.md): a first Linux guest on QEMU with KVM
+
+## Learn
+
 - [Concepts](concepts/index.md), including [config versus image](concepts/config-versus-image.md)
-- [CLI reference](cli/index.md)
 - [Images](images/index.md)
+
+## Reference
+
+- [CLI reference](cli/index.md)
 - [Backends](backends/index.md)
-- [Contributing](contributing/index.md)
 - [CI runners](runners/index.md)
+
+## Contribute
+
+- [Contributing](contributing/index.md)
 
 ## License
 
