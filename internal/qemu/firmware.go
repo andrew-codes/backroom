@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Environment overrides for the UEFI firmware of arm64 guests, for QEMU
@@ -14,11 +15,13 @@ const (
 	EnvUEFIVars = "BACKROOM_UEFI_VARS"
 )
 
-// Firmware file names shipped with QEMU's edk2 build.
-const (
-	uefiCodeName = "edk2-aarch64-code.fd"
-	uefiVarsName = "edk2-arm-vars.fd"
-)
+// uefiCodeName is the arm64 code image shipped with QEMU's edk2 build.
+const uefiCodeName = "edk2-aarch64-code.fd"
+
+// uefiVarsNames are the names of the arm64 variable store template shipped with
+// it. QEMU 11.2 renamed edk2-arm-vars.fd and left its content as it was, so the
+// two are interchangeable.
+var uefiVarsNames = []string{"edk2-aarch64-vars.fd", "edk2-arm-vars.fd"}
 
 // Environment overrides for the OVMF firmware of Windows amd64 guests.
 const (
@@ -78,15 +81,18 @@ func FindUEFI(qemuBin string) (code, vars string, err error) {
 	}
 	dirs = append(dirs, "/opt/homebrew/share/qemu", "/usr/local/share/qemu", "/usr/share/qemu", "/usr/share/AAVMF")
 	code = firstExisting(os.Getenv(EnvUEFICode), dirs, uefiCodeName)
-	vars = firstExisting(os.Getenv(EnvUEFIVars), dirs, uefiVarsName)
+	vars = firstExisting(os.Getenv(EnvUEFIVars), dirs, uefiVarsNames...)
 	if code == "" || vars == "" {
-		return "", "", errors.New("arm64 UEFI firmware not found (" + uefiCodeName + ", " + uefiVarsName +
+		return "", "", errors.New("arm64 UEFI firmware not found (" + uefiCodeName + ", " + strings.Join(uefiVarsNames, " or ") +
 			"); install QEMU with its edk2 firmware or set " + EnvUEFICode + " and " + EnvUEFIVars)
 	}
 	return code, vars, nil
 }
 
-func firstExisting(override string, dirs []string, name string) string {
+// firstExisting returns the override, or the first directory's file that has one
+// of names. Directories go before names, so an install with an older name is not
+// passed over for a newer one further down the list.
+func firstExisting(override string, dirs []string, names ...string) string {
 	if override != "" {
 		if fileExists(override) {
 			return override
@@ -94,8 +100,10 @@ func firstExisting(override string, dirs []string, name string) string {
 		return ""
 	}
 	for _, d := range dirs {
-		if p := filepath.Join(d, name); fileExists(p) {
-			return filepath.Clean(p)
+		for _, name := range names {
+			if p := filepath.Join(d, name); fileExists(p) {
+				return filepath.Clean(p)
+			}
 		}
 	}
 	return ""

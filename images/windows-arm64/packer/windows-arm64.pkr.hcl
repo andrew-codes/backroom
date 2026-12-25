@@ -31,6 +31,11 @@ locals {
   }
   product_key = var.windows_product_key != "" ? var.windows_product_key : local.generic_product_keys[var.windows_image_name]
 
+  // QEMU 11.2 renamed edk2-arm-vars.fd to edk2-aarch64-vars.fd and left its content as it was.
+  homebrew_vars_before_11_2 = "/opt/homebrew/share/qemu/edk2-arm-vars.fd"
+  homebrew_vars             = fileexists(local.homebrew_vars_before_11_2) ? local.homebrew_vars_before_11_2 : "/opt/homebrew/share/qemu/edk2-aarch64-vars.fd"
+  efi_firmware_vars         = var.efi_firmware_vars != "" ? var.efi_firmware_vars : local.homebrew_vars
+
   // Rendered in memory and attached as a throwaway ISO. Never written to the repo.
   autounattend = templatefile(abspath("${path.root}/answer/autounattend.xml.pkrtpl"), {
     image_name     = var.windows_image_name
@@ -53,7 +58,7 @@ source "qemu" "windows_arm64" {
 
   efi_boot          = true
   efi_firmware_code = var.efi_firmware_code
-  efi_firmware_vars = var.efi_firmware_vars
+  efi_firmware_vars = local.efi_firmware_vars
 
   disk_size      = var.vm_disk_size
   format         = "qcow2"

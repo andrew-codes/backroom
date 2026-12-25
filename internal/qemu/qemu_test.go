@@ -328,30 +328,54 @@ func TestBinaryFor(t *testing.T) {
 	}
 }
 
-func TestFindUEFI(t *testing.T) {
-	root := t.TempDir()
+// qemuInstall lays out a QEMU install that ships the given firmware files and
+// returns its root and its qemu-system-aarch64.
+func qemuInstall(t *testing.T, firmware ...string) (root, qbin string) {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir()) // FindUEFI answers with resolved paths
+	if err != nil {
+		t.Fatal(err)
+	}
 	share := filepath.Join(root, "share", "qemu")
-	bin := filepath.Join(root, "bin")
-	for _, d := range []string{share, bin} {
+	qbin = filepath.Join(root, "bin", "qemu-system-aarch64")
+	for _, d := range []string{share, filepath.Dir(qbin)} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, f := range []string{uefiCodeName, uefiVarsName} {
+	for _, f := range firmware {
 		if err := os.WriteFile(filepath.Join(share, f), []byte("fw"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	qbin := filepath.Join(bin, "qemu-system-aarch64")
 	if err := os.WriteFile(qbin, nil, 0o700); err != nil { //nolint:gosec // test stand-in
 		t.Fatal(err)
 	}
+	return root, qbin
+}
+
+func TestFindUEFINamesOfEachQEMU(t *testing.T) {
 	t.Setenv(EnvUEFICode, "")
 	t.Setenv(EnvUEFIVars, "")
-	code, vars, err := FindUEFI(qbin)
-	if err != nil || filepath.Base(code) != uefiCodeName || filepath.Base(vars) != uefiVarsName {
-		t.Fatalf("FindUEFI = %q %q %v", code, vars, err)
+	for version, varsName := range map[string]string{
+		"11.2":        "edk2-aarch64-vars.fd",
+		"before 11.2": "edk2-arm-vars.fd",
+	} {
+		t.Run(version, func(t *testing.T) {
+			root, qbin := qemuInstall(t, "edk2-aarch64-code.fd", varsName)
+			share := filepath.Join(root, "share", "qemu")
+			code, vars, err := FindUEFI(qbin)
+			if err != nil || code != filepath.Join(share, "edk2-aarch64-code.fd") || vars != filepath.Join(share, varsName) {
+				t.Fatalf("FindUEFI = %q %q %v, want both files from %s", code, vars, err, share)
+			}
+		})
 	}
+}
+
+func TestFindUEFIOverrides(t *testing.T) {
+	root, qbin := qemuInstall(t, "edk2-aarch64-code.fd", "edk2-aarch64-vars.fd")
+	t.Setenv(EnvUEFICode, "")
+	t.Setenv(EnvUEFIVars, "")
 
 	custom := filepath.Join(root, "custom.fd")
 	if err := os.WriteFile(custom, []byte("x"), 0o600); err != nil {
