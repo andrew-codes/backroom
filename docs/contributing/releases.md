@@ -76,11 +76,13 @@ For version `X.Y.Z`:
 
 | Asset | Contents |
 | --- | --- |
-| `backroom_X.Y.Z_linux_amd64.tar.gz`, `backroom_X.Y.Z_linux_arm64.tar.gz` | `backroom`, `LICENSE`, `README.md` |
-| `backroom_X.Y.Z_darwin_amd64.tar.gz` | `backroom`, `LICENSE`, `README.md` |
-| `backroom_X.Y.Z_darwin_arm64.tar.gz` | `backroom`, `backroom-vzhost`, `backroom-agent`, `LICENSE`, `README.md` |
-| `backroom_X.Y.Z_windows_amd64.zip`, `backroom_X.Y.Z_windows_arm64.zip` | `backroom.exe`, `LICENSE`, `README.md` |
+| `backroom_X.Y.Z_linux_amd64.tar.gz`, `backroom_X.Y.Z_linux_arm64.tar.gz` | `backroom`, `LICENSE`, `NOTICE`, `README.md` |
+| `backroom_X.Y.Z_darwin_amd64.tar.gz` | `backroom`, `LICENSE`, `NOTICE`, `README.md` |
+| `backroom_X.Y.Z_darwin_arm64.tar.gz` | `backroom`, `backroom-vzhost`, `backroom-agent`, `LICENSE`, `NOTICE`, `README.md` |
+| `backroom_X.Y.Z_windows_amd64.zip`, `backroom_X.Y.Z_windows_arm64.zip` | `backroom.exe`, `LICENSE`, `NOTICE`, `README.md` |
 | `checksums.txt` | SHA-256 of every archive. Check with `shasum -a 256 -c checksums.txt` or `sha256sum -c checksums.txt` |
+
+`NOTICE` holds the license of the files from other projects that are kept in this repository. When you add such a file, add its source, copyright lines and license to `NOTICE`.
 
 Each archive also has a GitHub artifact attestation (keyless build provenance, no secrets). Check one with `gh attestation verify <archive> --repo andrew-codes/backroom`.
 

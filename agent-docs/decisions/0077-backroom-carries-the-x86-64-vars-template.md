@@ -9,6 +9,7 @@ Status: accepted. Supersedes the firmware part of 0047: "`qemu.FindOVMF` finds a
 - The embedded template goes with `edk2-x86_64-code.fd` only. `OVMF_CODE.fd` can be a 2M build, whose variable store has another size, so it needs its own template.
 - `images/windows-amd64/build.sh` uses the same order. The Packer template looks beside `efi_firmware_code`, then uses the same file from this repository. Change the three together.
 - `share` beside the program is searched too: QEMU's Windows installer puts its firmware there. backroom does not offer the qemu driver on a Windows host, so no command uses this path yet. A test covers it.
+- The file is EDK II's, under BSD-2-Clause-Patent, which asks for its notice in every binary distribution. `NOTICE` at the root holds it, and `scripts/package-release.sh` puts `NOTICE` in every archive. `LICENSE` stays the plain MIT text, so license detection keeps working. The name is `NOTICE` because Homebrew copies a file of that name into the installed package without a formula change.
 
 ## Not chosen
 

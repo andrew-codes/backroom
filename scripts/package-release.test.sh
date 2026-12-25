@@ -61,11 +61,27 @@ fi
 
 # Contents stay what the stores' manifests expect: one folder, backroom.exe inside.
 unzip -Z1 "$work/first/backroom_1.2.3_windows_amd64.zip" | sort >"$work/zip-list.txt"
-want=$(printf 'backroom_1.2.3_windows_amd64/LICENSE\nbackroom_1.2.3_windows_amd64/README.md\nbackroom_1.2.3_windows_amd64/backroom.exe\n' | sort)
+want=$(printf 'backroom_1.2.3_windows_amd64/LICENSE\nbackroom_1.2.3_windows_amd64/NOTICE\nbackroom_1.2.3_windows_amd64/README.md\nbackroom_1.2.3_windows_amd64/backroom.exe\n' | sort)
 if [ "$(cat "$work/zip-list.txt")" = "$want" ]; then
-	echo "ok   the windows zip holds backroom.exe, LICENSE and README.md in one folder"
+	echo "ok   the windows zip holds backroom.exe, LICENSE, NOTICE and README.md in one folder"
 else
 	echo "FAIL zip entries: $(cat "$work/zip-list.txt")" >&2
 	fail=1
 fi
+
+# backroom embeds a file from EDK II, whose license asks for its notice in every
+# binary distribution, so an archive without NOTICE breaks that license.
+for archive in "$work"/first/backroom_*; do
+	base=$(basename "$archive")
+	case $base in
+	*.zip) unzip -p "$archive" "${base%.zip}/NOTICE" >"$work/notice" 2>/dev/null || : >"$work/notice" ;;
+	*) tar -xzOf "$archive" "${base%.tar.gz}/NOTICE" >"$work/notice" 2>/dev/null || : >"$work/notice" ;;
+	esac
+	if cmp -s "$here/../NOTICE" "$work/notice"; then
+		echo "ok   $base holds NOTICE"
+	else
+		echo "FAIL $base does not hold NOTICE" >&2
+		fail=1
+	fi
+done
 exit $fail
