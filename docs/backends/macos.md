@@ -45,7 +45,7 @@ All steps run on the Mac. The base image is built once and reused by every VM.
     | macOS 26 or older | any | [By hand](#by-hand-macos-26-and-older) |
     | any | macOS 26 or older | [By hand](#by-hand-macos-26-and-older) |
 
-    Run `scripts/vz/prepare-image.sh` from a clone of this repository at the release tag you installed, with `BACKROOM_BIN_DIR` set to the folder that holds the installed `backroom` (after a source build, leave it unset so the clone's `bin/` is used). Its first line says which way it runs, and why when that is by hand. Either way it ends by booting the image once, checking that the agent answers, and marking the image ready.
+    Run `scripts/vz/prepare-image.sh` from a clone of this repository at the release tag you installed, with `BACKROOM_BIN_DIR` set to the folder that holds the installed `backroom` (after a source build, leave it unset so the clone's `bin/` is used). Its first line says which way it runs, and why when that is by hand. Either way it ends by booting the image once, checking that the agent answers, and marking the image ready. Without clicks it also checks that the desktop starts.
 
 ### Without clicks (macOS 27)
 
@@ -73,7 +73,7 @@ A window opens with the guest. Click through Setup Assistant, create a user (the
 sudo "/Volumes/My Shared Files/agent/guest-install.sh"
 ```
 
-That installs `backroom-agent` as a system LaunchDaemon, so it starts at every boot before anyone logs in, and turns off sleep. Shut the guest down from the Apple menu, then press Return in the terminal running the script.
+That installs `backroom-agent` as a system LaunchDaemon, so it starts at every boot before anyone logs in, and turns off sleep. It also renames your login keychain to `login.keychain-db.from-image`, because a VM made from the image cannot unlock it and would stop at a prompt. Each VM makes a new one at first login, so do not save passwords in the image. Shut the guest down from the Apple menu, then press Return in the terminal running the script.
 
 Optional: turn on automatic login in System Settings so screenshots show a desktop instead of the login window.
 
@@ -158,6 +158,7 @@ make test-vz-integration            # the same flow as a Go test
 - `guest agent did not answer`: the image has no agent. Repeat step 2. For an image that was already started, add `--by-hand` and do the agent install in the guest, or pull the image again.
 - `gave up waiting for Remote Login` or `the guest's network address`: macOS did not create the account, which happens when the image was started before. Remove the image folder and pull it again. A firewall or VPN that blocks the NAT network does the same.
 - `No route to host` while waiting for Remote Login: macOS Local Network privacy is blocking the program that runs the script. Run it from Terminal or over SSH, or allow that app in System Settings > Privacy & Security > Local Network. Then remove the image folder and pull it again.
+- A new VM shows no desktop and Finder never starts: the image still has the login keychain made while it was set up, so macOS stops at a prompt. Remove the image folder, pull it again and repeat step 2.
 - A black screenshot means the guest is still booting or its display went to sleep. Try again in a few seconds.
 - `This Mac's screen must be unlocked`: macOS withholds the key to a saved VM while the screen is locked, so `pause --save` and `resume` fail. Unlock the screen, then run the command again. See [A locked Mac](pause-to-disk.md#a-locked-mac).
 - `host.log` in the VM directory holds the host process output.

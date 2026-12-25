@@ -172,6 +172,17 @@ no-clicks) set_up_without_clicks ;;
 *) set_up_by_hand ;;
 esac
 
+# The account made without clicks logs in by itself, so a VM where Finder never
+# starts is stuck at login. By hand, automatic login is the person's choice.
+desktop_started() {
+	[ "$way" = no-clicks ] || return 0
+	deadline=$(($(date +%s) + 180))
+	until "$bin/backroom" exec prepare-check -- pgrep -x Finder >/dev/null 2>&1; do
+		[ "$(date +%s)" -lt "$deadline" ] || { echo "the guest's desktop did not start" >&2; return 1; }
+		sleep 3
+	done
+}
+
 # Mark the image ready, then prove it by booting a throwaway VM and running a command.
 sed -i '' 's/"agent_ready": false/"agent_ready": true/' "$image/image.json"
 cfg="$stage/verify.yaml"
@@ -182,10 +193,10 @@ image: {name: $name, tag: $tag}
 resources: {cpus: 2, memory: 4GiB, disk: 64GiB}
 YAML
 export BACKROOM_HOME="$home"
-if "$bin/backroom" -c "$cfg" up && "$bin/backroom" exec prepare-check -- sw_vers; then
+if "$bin/backroom" -c "$cfg" up && "$bin/backroom" exec prepare-check -- sw_vers && desktop_started; then
 	echo "image $name:$tag is ready"
 else
 	sed -i '' 's/"agent_ready": true/"agent_ready": false/' "$image/image.json"
-	echo "the agent did not answer; image left not-ready. See docs/backends/macos.md" >&2
+	echo "the check VM failed; image left not-ready. See docs/backends/macos.md" >&2
 	exit 1
 fi
