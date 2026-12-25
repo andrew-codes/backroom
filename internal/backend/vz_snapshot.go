@@ -272,11 +272,7 @@ func (v *vz) Clone(ctx context.Context, id, name string) (VM, error) {
 			return VM{}, fmt.Errorf("new machine identifier: %w", err)
 		}
 	}
-	mac, err := newMAC()
-	if err != nil {
-		return VM{}, err
-	}
-	sp.ID, sp.Name, sp.MAC, sp.Ports = newID, name, mac, nil
+	sp.ID, sp.Name, sp.MAC, sp.Ports = newID, name, newMAC(), nil
 	if err := vzstore.WriteJSON(filepath.Join(dir, vzstore.SpecFile), sp); err != nil {
 		return VM{}, err
 	}
