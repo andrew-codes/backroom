@@ -70,7 +70,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 mkdir "$stage/agent"
-cp "$bin/backroom-agent" "$root/scripts/vz/guest-install.sh" "$stage/agent/"
+cp "$bin/backroom-agent" "$root/scripts/vz/guest-install.sh" "$root/scripts/vz/guest-keychain.sh" "$stage/agent/"
 
 fail() {
 	echo "$1" >&2

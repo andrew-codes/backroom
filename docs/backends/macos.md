@@ -77,7 +77,7 @@ That installs `backroom-agent` as a system LaunchDaemon, so it starts at every b
 
 Optional: turn on automatic login in System Settings so screenshots show a desktop instead of the login window.
 
-`--by-hand` runs this on macOS 27 too, for example to change what is baked into an image that was already set up.
+`--by-hand` runs this on macOS 27 too, for example to change what is baked into an image that was already set up. Run `guest-install.sh` again before you shut down: starting the guest made a new login keychain.
 
 You only repeat this to update the guest's macOS or to change what is baked in.
 
