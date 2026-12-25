@@ -42,7 +42,7 @@ func qemuAptPackage(arch string) string {
 }
 
 // seedUEFIVars gives the VM its own writable UEFI variable store, taken from
-// the image bundle when it ships one, else from QEMU's empty template.
+// the image bundle when it ships one, else from the firmware's empty template.
 func (b *qemuBackend) seedUEFIVars(dir, imagePath string, m *image.Manifest) error {
 	dst := filepath.Join(dir, uefiVarsFile)
 	if m.UEFIVars != "" {
@@ -57,11 +57,12 @@ func (b *qemuBackend) seedUEFIVars(dir, imagePath string, m *image.Manifest) err
 	if err != nil {
 		return err
 	}
-	return qemu.CopyFile(tmpl, dst)
+	return qemu.WriteVars(tmpl, dst)
 }
 
 // findFirmware locates the UEFI code image and the empty variable store
-// template for a guest architecture: edk2 for arm64, OVMF for amd64.
+// template for a guest architecture: edk2 for arm64, OVMF for amd64. An empty
+// vars means the embedded OVMF template, which qemu.WriteVars writes.
 func findFirmware(arch, bin string) (code, vars string, err error) {
 	if arch == qemu.ArchARM64 {
 		return qemu.FindUEFI(bin)

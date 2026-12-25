@@ -3,7 +3,9 @@ package qemu
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"net"
 	"os"
@@ -539,37 +541,126 @@ func TestArgsAMD64LinuxIsUnchangedByWindowsSupport(t *testing.T) {
 	}
 }
 
-func TestFindOVMF(t *testing.T) {
-	root := t.TempDir()
-	bin := filepath.Join(root, "bin", "qemu-system-x86_64")
-	share := filepath.Join(root, "share", "qemu")
-	for _, d := range []string{filepath.Dir(bin), share} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
+// firmwareDir is a folder that holds the given firmware files.
+func firmwareDir(t *testing.T, files ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(f), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(bin, nil, 0o700); err != nil { //nolint:gosec // test stand-in
-		t.Fatal(err)
+	return dir
+}
+
+func TestFindOVMFFilesOfEachQEMU(t *testing.T) {
+	for version, tc := range map[string]struct {
+		files []string
+		vars  string // empty: the embedded template
+	}{
+		"before 11.2":           {[]string{"edk2-x86_64-code.fd", "edk2-i386-vars.fd"}, "edk2-i386-vars.fd"},
+		"11.2":                  {[]string{"edk2-x86_64-code.fd"}, ""},
+		"with the fix for 11.2": {[]string{"edk2-x86_64-code.fd", "edk2-x86_64-vars.fd"}, "edk2-x86_64-vars.fd"},
+		"Debian's ovmf package": {[]string{"OVMF_CODE_4M.fd", "OVMF_VARS_4M.fd"}, "OVMF_VARS_4M.fd"},
+		"Fedora's layout":       {[]string{"OVMF_CODE.4m.fd", "OVMF_VARS.4m.fd"}, "OVMF_VARS.4m.fd"},
+	} {
+		t.Run(version, func(t *testing.T) {
+			dir := firmwareDir(t, tc.files...)
+			wantVars := ""
+			if tc.vars != "" {
+				wantVars = filepath.Join(dir, tc.vars)
+			}
+			code, vars, err := findOVMF([]string{t.TempDir(), dir})
+			if err != nil || code != filepath.Join(dir, tc.files[0]) || vars != wantVars {
+				t.Fatalf("findOVMF = %q %q %v, want %s with vars %q", code, vars, err, tc.files[0], wantVars)
+			}
+		})
 	}
+}
+
+// An upgrade to QEMU 11.2 takes the template away from QEMU's own code image. A
+// host that also has a distribution's OVMF then uses that pair, not the template
+// this package embeds.
+func TestFindOVMFTakesAnInstalledPairBeforeTheEmbeddedTemplate(t *testing.T) {
+	qemu112 := firmwareDir(t, "edk2-x86_64-code.fd")
+	distro := firmwareDir(t, "OVMF_CODE_4M.fd", "OVMF_VARS_4M.fd")
+	code, vars, err := findOVMF([]string{qemu112, distro})
+	if err != nil || code != filepath.Join(distro, "OVMF_CODE_4M.fd") || vars != filepath.Join(distro, "OVMF_VARS_4M.fd") {
+		t.Fatalf("findOVMF = %q %q %v, want the pair in %s", code, vars, err, distro)
+	}
+}
+
+// The embedded template fits QEMU's own code image only: another build's code
+// image can have a variable store of another size.
+func TestFindOVMFNeedsTheTemplateOfAnyOtherBuild(t *testing.T) {
+	if _, _, err := findOVMF([]string{firmwareDir(t, "OVMF_CODE.fd")}); err == nil || !strings.Contains(err.Error(), "OVMF") {
+		t.Fatalf("OVMF_CODE.fd without its template: err = %v", err)
+	}
+}
+
+func TestFindOVMFInQEMUsOwnShareFolder(t *testing.T) {
 	t.Setenv(EnvOVMFCode, "")
 	t.Setenv(EnvOVMFVars, "")
+	for layout, dirs := range map[string]struct{ bin, share string }{
+		"Homebrew and Linux":       {"bin", "share/qemu"},
+		"QEMU's Windows installer": {".", "share"},
+	} {
+		t.Run(layout, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir()) // FindOVMF answers with resolved paths
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin, share := filepath.Join(root, dirs.bin), filepath.Join(root, filepath.FromSlash(dirs.share))
+			for _, d := range []string{bin, share} {
+				if err := os.MkdirAll(d, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			qemuBin := filepath.Join(bin, "qemu-system-x86_64")
+			want := [2]string{filepath.Join(share, "edk2-x86_64-code.fd"), filepath.Join(share, "edk2-i386-vars.fd")}
+			for _, f := range []string{qemuBin, want[0], want[1]} {
+				if err := os.WriteFile(f, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code, vars, err := FindOVMF(qemuBin)
+			if err != nil || code != want[0] || vars != want[1] {
+				t.Fatalf("FindOVMF = %q %q %v, want %q", code, vars, err, want)
+			}
+		})
+	}
+}
 
-	// A lone code image is not enough: the variable store must come from the same build.
-	if err := os.WriteFile(filepath.Join(share, "edk2-x86_64-code.fd"), []byte("c"), 0o600); err != nil {
+// QEMU's x86-64 code image maps a variable store of exactly this content and
+// size; a changed byte or a line ending conversion breaks every new VM on 11.2.
+func TestWriteVarsEmbeddedTemplateIsQEMUs(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "vars.fd")
+	if err := WriteVars("", dst); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := FindOVMF(bin); err == nil || !strings.Contains(err.Error(), "OVMF") {
-		t.Fatalf("code without vars: err = %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(share, "edk2-i386-vars.fd"), []byte("v"), 0o600); err != nil {
+	data, err := os.ReadFile(dst)
+	if err != nil {
 		t.Fatal(err)
 	}
-	code, vars, err := FindOVMF(bin)
-	if err != nil || filepath.Base(code) != "edk2-x86_64-code.fd" || filepath.Base(vars) != "edk2-i386-vars.fd" {
-		t.Fatalf("FindOVMF = %q %q %v", code, vars, err)
+	const upstream = "5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
+	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != upstream {
+		t.Errorf("sha256 = %s (%d bytes), want %s", got, len(data), upstream)
 	}
+}
 
-	// The env pair wins, and must be a pair.
+func TestWriteVarsCopiesAnInstalledTemplate(t *testing.T) {
+	src := filepath.Join(firmwareDir(t, "OVMF_VARS_4M.fd"), "OVMF_VARS_4M.fd")
+	dst := filepath.Join(t.TempDir(), "vars.fd")
+	if err := WriteVars(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != "OVMF_VARS_4M.fd" {
+		t.Errorf("vars = %q, want the installed template's content", got)
+	}
+}
+
+func TestFindOVMFOverrides(t *testing.T) {
+	root, bin := qemuInstall(t, "edk2-x86_64-code.fd", "edk2-i386-vars.fd")
 	c, v := filepath.Join(root, "c.fd"), filepath.Join(root, "v.fd")
 	for _, p := range []string{c, v} {
 		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {

@@ -26,7 +26,8 @@ func needTools(t *testing.T) {
 	}
 }
 
-func run(t *testing.T, env []string, script string, args ...string) string {
+// output runs script and returns everything it printed.
+func output(t *testing.T, env []string, script string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("sh", append([]string{script}, args...)...)
 	cmd.Env = append(os.Environ(), env...)
@@ -34,7 +35,13 @@ func run(t *testing.T, env []string, script string, args ...string) string {
 	if err != nil {
 		t.Fatalf("%s %v: %v\n%s", script, args, err, out)
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(string(out))
+}
+
+// run returns the last line that script printed.
+func run(t *testing.T, env []string, script string, args ...string) string {
+	t.Helper()
+	lines := strings.Split(output(t, env, script, args...), "\n")
 	return lines[len(lines)-1]
 }
 
