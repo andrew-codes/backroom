@@ -64,6 +64,7 @@ if [ -z "${PKR_VAR_efi_firmware_code:-}" ] || [ -z "${PKR_VAR_efi_firmware_vars:
       found=1
     fi
   }
+  repo=$(cd "$here/../.." && pwd)
   bin=$(dirname "$(command -v qemu-system-x86_64)")
   prefix_share=$(dirname "$bin")/share/qemu
   for share in "$prefix_share" "$bin/share"; do
@@ -72,7 +73,7 @@ if [ -z "${PKR_VAR_efi_firmware_code:-}" ] || [ -z "${PKR_VAR_efi_firmware_vars:
   done
   use_pair /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd
   for share in "$prefix_share" "$bin/share"; do
-    use_pair "$share/edk2-x86_64-code.fd" "$here/../../internal/qemu/firmware/edk2-x86_64-vars.fd"
+    use_pair "$share/edk2-x86_64-code.fd" "$repo/internal/qemu/firmware/edk2-x86_64-vars.fd"
   done
 fi
 for v in PKR_VAR_efi_firmware_code PKR_VAR_efi_firmware_vars; do

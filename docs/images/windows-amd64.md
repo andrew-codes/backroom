@@ -138,6 +138,8 @@ sh images/windows-amd64/build.sh                 # packer init and build
 
 `windows_image_name` is an image name inside the ISO's `install.wim` (the generic install key is built in for `Windows 11 Home`, `Home N`, `Pro`, `Pro N`, `Enterprise`, `Education` and `Windows 11 Enterprise Evaluation`, which needs no key; any other name needs `PKR_VAR_windows_product_key`). The generic keys install but never activate Windows. `PKR_VAR_windows_timezone` is the image's time zone, `UTC` by default; keep it, see [Guest clock](#guest-clock). The result is `images/windows-amd64/packer/output/windows-amd64/windows-amd64.qcow2`, a sparse 64 GiB disk (`PKR_VAR_vm_disk_size`).
 
+`build.sh` also finds the UEFI firmware, and `--check` prints the two files it chose. QEMU 11.2 has the x86-64 code image but no variable store template for it, so the build then uses the copy in this repository. To use other files, set both `PKR_VAR_efi_firmware_code` and `PKR_VAR_efi_firmware_vars`.
+
 `build.sh` picks the accelerator: `kvm` on a Linux host with `/dev/kvm`, `hvf` on an Intel Mac, otherwise `tcg`, software emulation. **On an Apple silicon Mac there is no x86 acceleration, so the install runs under emulation and takes hours.** `PKR_VAR_winrm_timeout` (default `8h`) is how long Packer waits for the finished install. On a machine with KVM the same build took 56 minutes on the Ubuntu 24.04 host in [Check 3 of the verification runbook](verification-runbook.md#check-3-ubuntu-2404-amd64-host-with-kvm).
 
 `build.sh --debug` keeps the VM when the build fails and serves its screen on `vnc://127.0.0.1:5999` (macOS: Finder, Go, Connect to Server); it waits 25 minutes for WinRM unless `PKR_VAR_winrm_timeout` is set. Stop a kept VM with `pkill -f windows-amd64.qcow2`. Set `PACKER_LOG=1` to print the exact QEMU command line.
@@ -327,7 +329,8 @@ The VM is close to the machine the Proxmox and libvirt backends define: `q35`, O
 - `cp` is slow: about 1 KB/s from the guest and a few KB/s into it, because the COM1 serial port has no flow control. Copy small files; put large data in the image or fetch it from inside the guest.
 - `exec`, `cp`, `snapshot`, `restore`, `branch`, `pause --save` and `resume` work as on any other qemu guest. `mounts` need `mode: copy` (no 9p driver in Windows). `display.width` and `display.height` are refused: backroom neither sets nor verifies a screen size for this guest, and Windows' basic display driver keeps the mode the firmware picks.
 - The disk is always SATA and the network card an e1000e, which Windows has drivers for. The qemu driver has no virtio setting.
-- `BACKROOM_OVMF_CODE` and `BACKROOM_OVMF_VARS` point at the OVMF code and variable-store files when they are not where QEMU or the distribution installs them.
+- `BACKROOM_OVMF_CODE` and `BACKROOM_OVMF_VARS` point at the OVMF code and variable-store files when they are not where QEMU or the distribution installs them. Set both or neither.
+- QEMU 11.2 has the x86-64 UEFI code image but no variable store template for it. backroom then uses the template it carries, which has the same content as the one in older QEMU versions, so you do not need an override.
 - A Windows amd64 guest on an Apple silicon Mac runs under software emulation, which is too slow to use.
 
 The decision is recorded in `agent-docs/decisions/0047-qemu-runs-windows-amd64.md`.
