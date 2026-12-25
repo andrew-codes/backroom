@@ -124,7 +124,7 @@ func (framework) Boot(dir string, sp vzstore.Spec, from string, commit func() er
 func newMachine(vm *vz.VirtualMachine, cfg *vz.VirtualMachineConfiguration, sp vzstore.Spec) (*machine, error) {
 	m := &machine{vm: vm, cfg: cfg, spec: sp, stopped: make(chan struct{})}
 	if err := m.watch(); err != nil {
-		return nil, errors.Join(err, vm.Stop())
+		return nil, errors.Join(vzhost.ErrStartedThenFailed, err, vm.Stop())
 	}
 	return m, nil
 }

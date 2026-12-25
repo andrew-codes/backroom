@@ -40,7 +40,7 @@ func TestProvisioningStartsOnlyWhenEveryConditionHolds(t *testing.T) {
 		for _, started := range flags {
 			dir := imageDir(t, guestVersion)
 			if started {
-				if err := markBooted(dir); err != nil {
+				if err := setBooted(dir, true); err != nil {
 					t.Fatal(err)
 				}
 			}

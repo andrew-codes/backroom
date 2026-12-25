@@ -155,7 +155,7 @@ make test-vz-integration            # the same flow as a Go test
 
 - `backroom-vzhost not found`: run `make build`, and keep the binary next to `backroom`.
 - `The process doesn't have the com.apple.security.virtualization entitlement`: the helper lost its signature. Run `make build-vz`.
-- `guest agent did not answer`: the image has no agent. Repeat step 2.
+- `guest agent did not answer`: the image has no agent. Repeat step 2. For an image that was already started, add `--by-hand` and do the agent install in the guest, or pull the image again.
 - `gave up waiting for Remote Login` or `the guest's network address`: macOS did not create the account, which happens when the image was started before. Remove the image folder and pull it again. A firewall or VPN that blocks the NAT network does the same.
 - `No route to host` while waiting for Remote Login: macOS Local Network privacy is blocking the program that runs the script. Run it from Terminal or over SSH, or allow that app in System Settings > Privacy & Security > Local Network. Then remove the image folder and pull it again.
 - A black screenshot means the guest is still booting or its display went to sleep. Try again in a few seconds.

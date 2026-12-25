@@ -75,11 +75,12 @@ func (f *fakeFW) Boot(_ string, _ vzstore.Spec, from string, commit func() error
 }
 func (f *fakeFW) HostVersion() (string, error) { return f.host, nil }
 func (f *fakeFW) BootProvisioned(dir string, sp vzstore.Spec, a Account) (Machine, error) {
-	m, err := f.Boot(dir, sp, "", nil)
-	if err == nil {
+	if f.bootErr == nil {
+		f.mu.Lock()
 		f.account, f.provisioned = &a, sp
+		f.mu.Unlock()
 	}
-	return m, err
+	return f.Boot(dir, sp, "", nil)
 }
 func (f *fakeFW) Loop(m Machine, _ vzstore.Spec, gui bool) error {
 	f.gui = gui

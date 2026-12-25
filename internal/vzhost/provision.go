@@ -82,15 +82,43 @@ func readImage(dir string) (img vzstore.Image, err error) {
 	return img, err
 }
 
-// markBooted records that the base image has been started, which spends its
-// only chance of being provisioned.
-func markBooted(dir string) error {
+// ErrStartedThenFailed marks a boot error that came after the guest started.
+var ErrStartedThenFailed = errors.New("the guest started and was powered off")
+
+func setBooted(dir string, booted bool) error {
 	img, err := readImage(dir)
 	if err != nil {
 		return err
 	}
-	img.Booted = true
+	img.Booted = booted
 	return vzstore.WriteJSON(filepath.Join(dir, vzstore.ImageFile), img)
+}
+
+type bootFunc = func(dir string, sp vzstore.Spec) (Machine, error)
+
+// recordingStart records that the base image in dir has been started, which
+// spends its only chance of being provisioned. The record is written before the
+// start, so that a crash in between cannot leave a started image looking new,
+// and is taken back only when the guest did not start.
+func recordingStart(boot bootFunc) bootFunc {
+	return func(dir string, sp vzstore.Spec) (Machine, error) {
+		img, err := readImage(dir)
+		// An image directory without image.json has nothing to record.
+		if errors.Is(err, os.ErrNotExist) {
+			return boot(dir, sp)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := setBooted(dir, true); err != nil {
+			return nil, err
+		}
+		m, err := boot(dir, sp)
+		if err != nil && !img.Booted && !errors.Is(err, ErrStartedThenFailed) {
+			err = errors.Join(err, setBooted(dir, false))
+		}
+		return m, err
+	}
 }
 
 // cmdSetupWay prints which way the image at --image is set up on this Mac, and
@@ -188,17 +216,14 @@ func cmdProvision(fw Framework, env Env, args []string) error {
 	}
 	defer func() { _ = os.Remove(specPath) }()
 	return run(fw, env, guest{
-		dir:    *image,
-		remove: []string{specPath},
+		dir:        *image,
+		firstStart: true,
+		remove:     []string{specPath},
 		boot: func(dir string, sp vzstore.Spec) (Machine, error) {
 			return fw.BootProvisioned(dir, sp, account)
 		},
-		started: func(m Machine) error {
-			if err := markBooted(*image); err != nil {
-				return err
-			}
+		started: func(m Machine) {
 			go printAddress(env, LeaseResolver(env.leaseFile(), sp.MAC), m.Stopped())
-			return nil
 		},
 	})
 }

@@ -101,7 +101,7 @@ func TestNoClicksRefusesWithoutTheLicenseFlag(t *testing.T) {
 func TestNoClicksRefusesAnImageThatAlreadyStarted(t *testing.T) {
 	env, _, errb, _, _ := testEnv()
 	dir := imageDir(t, "27.2.0")
-	if err := markBooted(dir); err != nil {
+	if err := setBooted(dir, true); err != nil {
 		t.Fatal(err)
 	}
 	code := Main(&fakeFW{host: "27.3"}, env, []string{"setup-way", "--image", dir, "--accept-macos-license"})
@@ -139,14 +139,14 @@ func TestProvisionCreatesTheAccountAndPrintsTheAddress(t *testing.T) {
 	done := make(chan int)
 	go func() { done <- Main(fw, env, provisionArgs(dir, "backroom", "Backroom Guest")) }()
 	fw.waitMachine(t)
-	// waitMachine returns as soon as the machine exists; the record of the
-	// start is written after it.
-	waitFor(t, "the image record", func() bool { img, err := readImage(dir); return err == nil && img.Booted })
+	fw.mu.Lock()
+	account, provisioned := fw.account, fw.provisioned
+	fw.mu.Unlock()
 
-	if fw.account == nil || *fw.account != (Account{FullName: "Backroom Guest", User: "backroom", Password: "s3cretpassw0rd"}) {
-		t.Fatalf("account %+v", fw.account)
+	if account == nil || *account != (Account{FullName: "Backroom Guest", User: "backroom", Password: "s3cretpassw0rd"}) {
+		t.Fatalf("account %+v", account)
 	}
-	hw, err := net.ParseMAC(fw.provisioned.MAC)
+	hw, err := net.ParseMAC(provisioned.MAC)
 	if err != nil {
 		t.Fatalf("the guest needs a known network address: %v", err)
 	}
@@ -207,5 +207,61 @@ func TestProvisionThatFailsToStartKeepsTheFirstStart(t *testing.T) {
 	}
 	if booted(t, dir) {
 		t.Error("a guest that never started must still be provisionable")
+	}
+}
+
+// startSpy reads the image record at the moment the guest is started, which is
+// what a crash during the start leaves behind, then fails the start with err.
+type startSpy struct {
+	*fakeFW
+	t        *testing.T
+	err      error
+	recorded bool
+}
+
+func (s *startSpy) Boot(dir string, _ vzstore.Spec, _ string, _ func() error) (Machine, error) {
+	s.recorded = booted(s.t, dir)
+	return nil, s.err
+}
+
+func (s *startSpy) BootProvisioned(dir string, sp vzstore.Spec, _ Account) (Machine, error) {
+	return s.Boot(dir, sp, "", nil)
+}
+
+func TestTheStartIsRecordedBeforeTheGuestStarts(t *testing.T) {
+	notStarted := errors.New("no room for another guest")
+	startedThenFailed := errors.Join(ErrStartedThenFailed, errors.New("no state events"))
+	for _, c := range []struct {
+		name, command string
+		before        bool
+		err           error
+		after         bool
+	}{
+		{"provision, guest did not start", "provision", false, notStarted, false},
+		{"provision, guest started", "provision", false, startedThenFailed, true},
+		{"by hand, guest did not start", "prepare", false, notStarted, false},
+		{"by hand, guest started", "prepare", false, startedThenFailed, true},
+		{"by hand again, guest did not start", "prepare", true, notStarted, true},
+	} {
+		env, _, errb, _, _ := testEnv()
+		env.Getenv = func(string) string { return "s3cretpassw0rd" }
+		dir := imageDir(t, "27.2.0")
+		if err := setBooted(dir, c.before); err != nil {
+			t.Fatal(err)
+		}
+		args := provisionArgs(dir, "backroom", "Backroom Guest")
+		if c.command == "prepare" {
+			args = []string{"prepare", "--image", dir, "--share", t.TempDir()}
+		}
+		fw := &startSpy{fakeFW: &fakeFW{host: "27.3"}, t: t, err: c.err}
+		if code := Main(fw, env, args); code != 1 {
+			t.Errorf("%s: code %d, err %q", c.name, code, errb.String())
+		}
+		if !fw.recorded {
+			t.Errorf("%s: the guest was started before the record was written", c.name)
+		}
+		if got := booted(t, dir); got != c.after {
+			t.Errorf("%s: recorded as started %v, want %v", c.name, got, c.after)
+		}
 	}
 }

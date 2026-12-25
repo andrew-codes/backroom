@@ -267,13 +267,7 @@ func cmdPrepare(fw Framework, env Env, args []string) error {
 	defer func() { _ = os.Remove(specPath) }()
 	return run(fw, env, guest{
 		dir: *image, gui: true, remove: []string{specPath},
-		started: func(Machine) error {
-			// An image directory without image.json has nothing to record.
-			if err := markBooted(*image); !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			return nil
-		},
+		firstStart: true,
 	})
 }
 
@@ -313,8 +307,10 @@ type guest struct {
 	remove  []string // files to delete when the guest stops
 	// boot replaces Framework.Boot when set.
 	boot func(dir string, sp vzstore.Spec) (Machine, error)
-	// started is called once the guest has started; an error powers it off.
-	started func(Machine) error
+	// firstStart marks dir as a base image, whose first start can happen once.
+	firstStart bool
+	// started is called once the guest has started.
+	started func(Machine)
 }
 
 // run boots the VM of g and serves its control socket until the guest stops.
@@ -373,17 +369,16 @@ func run(fw Framework, env Env, g guest) error {
 	if boot == nil {
 		boot = func(dir string, sp vzstore.Spec) (Machine, error) { return fw.Boot(dir, sp, restore, commit) }
 	}
+	if g.firstStart {
+		boot = recordingStart(boot)
+	}
 	m, err := boot(dir, sp)
 	if err != nil {
 		cleanup()
 		return fmt.Errorf("start: %w", err)
 	}
 	if g.started != nil {
-		if err := g.started(m); err != nil {
-			err = errors.Join(err, m.ForceStop())
-			cleanup()
-			return err
-		}
+		g.started(m)
 	}
 	if restore != "" {
 		// The guest runs again; the state it came from is spent.
