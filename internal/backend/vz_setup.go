@@ -90,22 +90,17 @@ func applyVZDefinition(sp *vzstore.Spec, c config.Config) error {
 	for _, f := range c.Forwards() {
 		sp.Ports = append(sp.Ports, vzstore.Forward{Host: f.Host, Guest: f.Guest, Protocol: f.Protocol})
 	}
-	mac, err := newMAC()
-	if err != nil {
-		return err
-	}
-	sp.MAC = mac
+	sp.MAC = newMAC()
 	return nil
 }
 
-// newMAC returns a random unicast, locally administered MAC address.
-func newMAC() (string, error) {
+// newMAC returns a random unicast, locally administered MAC address. It has no
+// error to return: rand.Read ends the program when the system has no randomness.
+func newMAC() string {
 	b := make([]byte, 6)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("mac address: %w", err)
-	}
+	_, _ = rand.Read(b)
 	b[0] = b[0]&^1 | 2
-	return net.HardwareAddr(b).String(), nil
+	return net.HardwareAddr(b).String()
 }
 
 // setup does the first-boot work once the guest agent answers: copy the copy

@@ -242,7 +242,7 @@ backroom up ci-1
 
 `restore` takes the same `--stop` if the guest is running.
 
-`branch` makes a new VM from a copy-on-write copy of another. Do not branch a guest that forwards ports. On `vz` a branch is meant to start with no port forwards of its own, but this release does not yet do that. Branch guests without `ports` until it does.
+`branch` makes a new VM from a copy-on-write copy of another. The branch has no port forwards, so it can run beside its source. In backroom 1.3.1 and older, a branch on `vz` keeps the source's forwards and MAC address, so branch only guests without `ports` there, and do not run the two at the same time.
 
 ### Stop the guests
 
