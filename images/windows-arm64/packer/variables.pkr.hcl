@@ -60,8 +60,8 @@ variable "efi_firmware_code" {
 
 variable "efi_firmware_vars" {
   type        = string
-  default     = "/opt/homebrew/share/qemu/edk2-arm-vars.fd"
-  description = "QEMU edk2 ARM UEFI variable store template."
+  default     = ""
+  description = "QEMU edk2 ARM UEFI variable store template. Leave empty to use the one Homebrew's QEMU ships."
 }
 
 variable "vm_cpus" {

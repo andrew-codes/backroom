@@ -33,7 +33,7 @@ brew install qemu swtpm
 qemu-system-aarch64 --version && qemu-img --version && swtpm --version
 ```
 
-If the UEFI firmware is not found (`edk2-aarch64-code.fd` and `edk2-arm-vars.fd` under the QEMU share directory), point backroom at it with `BACKROOM_UEFI_CODE` and `BACKROOM_UEFI_VARS`.
+If the UEFI firmware is not found (`edk2-aarch64-code.fd` and `edk2-aarch64-vars.fd` under the QEMU share directory; before QEMU 11.2 the second file is named `edk2-arm-vars.fd`), point backroom at it with `BACKROOM_UEFI_CODE` and `BACKROOM_UEFI_VARS`.
 
 ## Build the image from your ISO
 
@@ -222,7 +222,7 @@ Check with `sh images/windows-arm64/uefi-evidence.sh` after a debug build (`buil
 
 ### Why the boot entry is missing
 
-The UEFI variable store is a 64 MiB writable `if=pflash,unit=1` copy of `edk2-arm-vars.fd` that Packer's QEMU plugin makes in the output directory (`efivars.fd`) for every build. It is the right size and format for `edk2-aarch64-code.fd`, firmware writes reach it, and it persists across guest restarts within one build.
+The UEFI variable store is a 64 MiB writable `if=pflash,unit=1` copy of `edk2-aarch64-vars.fd` (`edk2-arm-vars.fd` before QEMU 11.2) that Packer's QEMU plugin makes in the output directory (`efivars.fd`) for every build. It is the right size and format for `edk2-aarch64-code.fd`, firmware writes reach it, and it persists across guest restarts within one build.
 
 The cause of the missing entry was the `bootindex=1` that an earlier template put on the Windows ISO device. A `bootindex` makes QEMU hand a boot order to the firmware in the `bootorder` fw_cfg file. edk2 reads it on every boot (`SetBootOrderFromQemu` in `QemuBootOrderLib`, called from `PlatformBootManagerLibLight`), rewrites `BootOrder` to the listed devices, and then keeps only the entries it does not list that do not start with `PciRoot()` or `HD()`. It also deletes the `Boot####` variables of the entries it dropped. The `Windows Boot Manager` entry that Setup writes is an `HD()` entry on the virtio system disk, so it was removed at the next boot. That matches the evidence from real runs: `efivars.fd` still held the strings `Boot0003`, `Windows Boot Manager` and `\EFI\Microsoft\Boot\bootmgfw.efi` (a deleted flash variable keeps its bytes), `Boot0003` was not in `BootOrder`, and only the ISO's USB entry, `UiApp` and the shell were left. With a `bootindex` edk2 also connects only the devices in the list, so the `BKSTARTUP` disk and the system disk have no `FS` mapping in the shell and `startup.nsh` is not found there either.
 
