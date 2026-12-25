@@ -310,7 +310,7 @@ Disk-level copies, copy-on-write on most backends; see [Snapshots and branches](
 - `snapshot create` fails with code `exists` if the name is taken. Names are letters, digits, `.`, `_` and `-`, up to 63 characters.
 - `snapshot ls` prints name and creation time; `--output toon` and `--output json` print `{"vm", "snapshots": [{"id", "name", "created"}]}`. `snapshot rm` works on a running VM.
 - `restore` discards every write since the snapshot and keeps the snapshot, so it can be restored again. The VM is left stopped.
-- `branch` creates the new VM stopped, with the source's resources, mounts and exec defaults, and none of its snapshots. Every backend except `vz` also drops the source's host port forwards, so a branch does not bind the same host ports as its source; `vz` keeps them, a known defect. Start it with `backroom up <new-vm>`.
+- `branch` creates the new VM stopped, with the source's resources, mounts and exec defaults, and none of its snapshots. A branch gets none of the source's host port forwards either, so both can run at the same time. Start it with `backroom up <new-vm>`.
 
 ### input
 

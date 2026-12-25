@@ -5,11 +5,14 @@ package backend
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/andrew-codes/backroom/internal/config"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
@@ -312,5 +315,45 @@ func TestVZBranchLinux(t *testing.T) {
 	}
 	if fileExists(vzFile(t, v, "lx2", vzstore.MachineIDFile)) {
 		t.Error("a Linux branch got a machine id")
+	}
+}
+
+func TestVZBranchGetsItsOwnNetworkIdentity(t *testing.T) {
+	ctx := context.Background()
+	v, _ := fixture(t, true)
+	bundleDir := bundle(t, directManifest, map[string]string{"vmlinux": "K", "initrd.img": "I"})
+	for src, cs := range map[string]CreateSpec{"mac": spec("mac"), "lx": linuxSpec("lx", bundleDir)} {
+		cs = smallDisk(cs)
+		cs.Config.Ports = []config.Port{{Host: config.PortRange{Start: 8000, End: 8000}, Guest: config.PortRange{Start: 80, End: 80}}}
+		if _, err := v.Create(ctx, cs); err != nil {
+			t.Fatal(err)
+		}
+		before, err := v.store.LoadSpec(src)
+		if err != nil || len(before.Ports) != 1 {
+			t.Fatalf("%s: source spec = %+v, %v", src, before, err)
+		}
+		seen := map[string]string{before.MAC: src}
+		for _, kid := range []string{src + "-kid1", src + "-kid2"} {
+			if _, err := v.Clone(ctx, src, kid); err != nil {
+				t.Fatal(err)
+			}
+			sp, err := v.store.LoadSpec(kid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(sp.Ports) != 0 {
+				t.Errorf("%s inherited port forwards: %+v", kid, sp.Ports)
+			}
+			if hw, err := net.ParseMAC(sp.MAC); err != nil || hw[0]&3 != 2 {
+				t.Errorf("%s: mac %q is not locally administered unicast (%v)", kid, sp.MAC, err)
+			}
+			if other, dup := seen[sp.MAC]; dup {
+				t.Errorf("%s has the MAC address of %s: %s", kid, other, sp.MAC)
+			}
+			seen[sp.MAC] = kid
+		}
+		if after, err := v.store.LoadSpec(src); err != nil || !reflect.DeepEqual(after, before) {
+			t.Errorf("branching changed the source: %+v, want %+v (%v)", after, before, err)
+		}
 	}
 }

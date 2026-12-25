@@ -223,7 +223,10 @@ func (v *vz) DeleteSnapshot(_ context.Context, id, name string) error {
 
 // Clone branches the VM: the new VM name gets APFS clones of the disk state and
 // boot files of id, the hardware model, and for a macOS guest a fresh machine
-// identifier. The source must be stopped. Snapshots are not carried over.
+// identifier. The source must be stopped. Snapshots are not carried over, and
+// neither is what only one running VM can hold: the source's port forwards,
+// which the host process binds, and its MAC address, which decides the address
+// the NAT network leases to the guest.
 func (v *vz) Clone(ctx context.Context, id, name string) (VM, error) {
 	sp, err := v.load(id)
 	if err != nil {
@@ -269,7 +272,11 @@ func (v *vz) Clone(ctx context.Context, id, name string) (VM, error) {
 			return VM{}, fmt.Errorf("new machine identifier: %w", err)
 		}
 	}
-	sp.ID, sp.Name = newID, name
+	mac, err := newMAC()
+	if err != nil {
+		return VM{}, err
+	}
+	sp.ID, sp.Name, sp.MAC, sp.Ports = newID, name, mac, nil
 	if err := vzstore.WriteJSON(filepath.Join(dir, vzstore.SpecFile), sp); err != nil {
 		return VM{}, err
 	}
