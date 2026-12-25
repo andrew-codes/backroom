@@ -631,6 +631,29 @@ func TestFindOVMFInQEMUsOwnShareFolder(t *testing.T) {
 	}
 }
 
+// Without QEMU, doctor looks for the firmware with an empty program name. That name
+// resolves to the working directory, whose files must never count as firmware.
+func TestFindOVMFIgnoresTheWorkingDirectoryWithoutQEMU(t *testing.T) {
+	root := t.TempDir()
+	for _, share := range []string{"share/qemu", "bin/share"} {
+		dir := filepath.Join(root, filepath.FromSlash(share))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "edk2-x86_64-code.fd"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(filepath.Join(root, "bin"))
+	for name, qemuBin := range map[string]string{"no program": "", "a program that is gone": "qemu-system-x86_64"} {
+		t.Run(name, func(t *testing.T) {
+			if code, vars, err := findOVMF(qemuShareDirs(qemuBin)); err == nil {
+				t.Fatalf("findOVMF = %q %q, want no firmware", code, vars)
+			}
+		})
+	}
+}
+
 // QEMU's x86-64 code image maps a variable store of exactly this content and
 // size; a changed byte or a line ending conversion breaks every new VM on 11.2.
 func TestWriteVarsEmbeddedTemplateIsQEMUs(t *testing.T) {
