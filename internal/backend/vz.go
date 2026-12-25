@@ -261,7 +261,8 @@ func (v *vz) Start(ctx context.Context, id string) error {
 
 	if err := v.waitHost(ctx, id, exited); err != nil {
 		if restore != "" {
-			return Booted(fmt.Errorf("start %s from its saved state: %w%s%s", sp.Name, err, v.logTail(id), restoreHint(id)))
+			hostLog := v.logTail(id)
+			return Booted(fmt.Errorf("start %s from its saved state: %w%s%s", sp.Name, err, hostLog, vzRestoreHint(id, hostLog)))
 		}
 		return Booted(fmt.Errorf("start %s: %w%s", sp.Name, err, v.logTail(id)))
 	}

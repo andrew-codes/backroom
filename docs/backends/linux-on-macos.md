@@ -114,5 +114,6 @@ make test-vz-linux-integration           # the same flow as a Go test, in a priv
 
 - `the guest agent did not answer in time`: the image does not run `backroom-agent -vsock-port 1024`, or its kernel lacks virtio vsock. The error ends with the guest console; `console.log` in the VM directory has all of it.
 - A screenshot shows only the guest's own output, and is black until the guest draws something. A guest with no virtio GPU driver always shows black.
+- `This Mac's screen must be unlocked`: macOS withholds the key to a saved VM while the screen is locked, so `pause --save` and `resume` fail. Unlock the screen, then run the command again. See [A locked Mac](pause-to-disk.md#a-locked-mac).
 - `backroom-vzhost not found`, and signing errors: see [macOS guests](macos.md#troubleshooting).
 - State lives under `$BACKROOM_HOME/vz` (default `~/Library/Application Support/backroom/vz`); a Linux VM's directory has `host.log` and `console.log`.

@@ -103,25 +103,47 @@ func TestVZSaveRefusals(t *testing.T) {
 	}
 }
 
+// vzSaveRefusal is the framework's error for a failed save, as read on macOS 27.
+func vzSaveRefusal(reason string) error {
+	return errors.New(`Error Domain=VZErrorDomain Code=11 Description="An error occurred while saving the virtual machine. ` + reason + `"`)
+}
+
+// A failed save keeps the VM running, and its advice fits the cause. On a locked
+// Mac a save failed with Secure Enclave error -25308 and backroom said only
+// "permission denied", which a folder that cannot be written says too.
 func TestVZSaveFailureKeepsTheVMRunning(t *testing.T) {
-	ctx := context.Background()
-	v, fs := fixture(t, true)
-	fs.saveErr = errors.New("configuration not savable")
-	if _, err := v.Create(ctx, spec("s3")); err != nil {
-		t.Fatal(err)
-	}
-	if err := v.Start(ctx, "s3"); err != nil {
-		t.Fatal(err)
-	}
-	err := v.SaveState(ctx, "s3")
-	if err == nil || !strings.Contains(err.Error(), "not savable") {
-		t.Fatalf("got %v", err)
-	}
-	if st, _ := v.Status(ctx, "s3"); st.State != StateRunning {
-		t.Errorf("state after a failed save = %s, want running", st.State)
-	}
-	if _, statErr := os.Stat(v.savedDir("s3")); !os.IsNotExist(statErr) {
-		t.Errorf("the half-made saved state must be removed: %v", statErr)
+	const unlock = "screen must be unlocked"
+	for _, c := range []struct {
+		name, reason string
+		wantUnlock   bool
+	}{
+		{"screen locked", "The virtual machine failed to save with error “permission denied”.", true},
+		{"folder not writable", "The save file could not be created at URL file:///vms/s3/saved/state.tmp. Creating the file failed with error “Permission denied”.", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			v, fs := fixture(t, true)
+			fs.saveErr = vzSaveRefusal(c.reason)
+			if _, err := v.Create(ctx, spec("s3")); err != nil {
+				t.Fatal(err)
+			}
+			if err := v.Start(ctx, "s3"); err != nil {
+				t.Fatal(err)
+			}
+			err := v.SaveState(ctx, "s3")
+			if err == nil || !strings.Contains(err.Error(), c.reason) {
+				t.Fatalf("save = %v, want the framework's reason", err)
+			}
+			if got := strings.Contains(err.Error(), unlock); got != c.wantUnlock {
+				t.Errorf("message says %q: %v, want %v: %v", unlock, got, c.wantUnlock, err)
+			}
+			if st, _ := v.Status(ctx, "s3"); st.State != StateRunning {
+				t.Errorf("state after a failed save = %s, want running", st.State)
+			}
+			if _, statErr := os.Stat(v.savedDir("s3")); !os.IsNotExist(statErr) {
+				t.Errorf("the half-made saved state must be removed: %v", statErr)
+			}
+		})
 	}
 }
 
@@ -205,23 +227,58 @@ func TestVZStaleSavedStateIsRefused(t *testing.T) {
 	}
 }
 
+// vzRefusal is the host log of a restore the framework refused, as
+// backroom-vzhost writes it on macOS 27.
+func vzRefusal(reason string) string {
+	return `backroom-vzhost: start: restore the saved state: Error Domain=VZErrorDomain Code=12 Description="An error occurred while restoring the virtual machine. The virtual machine failed to restore with error “` + reason + `”." UserInfo={
+    NSLocalizedFailure = "An error occurred while restoring the virtual machine.";
+    NSLocalizedFailureReason = "The virtual machine failed to restore with error \U201c` + reason + `\U201d.";
+}
+`
+}
+
+// A failed restore keeps the state, and its advice fits the cause. On a locked
+// Mac a restore failed with Secure Enclave error -25308 and backroom said only
+// to retry, which fails until the screen is unlocked.
 func TestVZRestoreFailureKeepsTheStateAndReportsIt(t *testing.T) {
-	ctx := context.Background()
-	v, fs := started(t, "s5")
-	if err := v.SaveState(ctx, "s5"); err != nil {
-		t.Fatal(err)
-	}
-	fs.restoreFail = true
-	err := v.Start(ctx, "s5")
-	if err == nil || !strings.Contains(err.Error(), "from its saved state") || !strings.Contains(err.Error(), "up --fresh s5") {
-		t.Fatalf("got %v", err)
-	}
-	if st, _ := v.Status(ctx, "s5"); st.State != StateSaved {
-		t.Errorf("a failed restore must leave the VM saved, got %s", st.State)
-	}
-	fs.restoreFail = false
-	if err := v.Start(ctx, "s5"); err != nil {
-		t.Errorf("retry: %v", err)
+	const unlock, otherMac, retry = "screen must be unlocked", "another macOS version", "Retry `backroom resume s5`"
+	for _, c := range []struct {
+		name, hostLog string
+		want, wantNot []string
+	}{
+		{"screen locked", vzRefusal("permission denied"), []string{unlock, "run `backroom resume s5`"}, []string{otherMac, retry}},
+		{"state damaged or from another Mac", vzRefusal("invalid argument"), []string{otherMac, retry}, []string{unlock}},
+		{"port taken", "backroom-vzhost: forward 127.0.0.1:18099 to guest port 80: listen tcp 127.0.0.1:18099: bind: address already in use\n", []string{retry}, []string{unlock, otherMac}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			v, fs := started(t, "s5")
+			if err := v.SaveState(ctx, "s5"); err != nil {
+				t.Fatal(err)
+			}
+			fs.restoreFail = c.hostLog
+			err := v.Start(ctx, "s5")
+			if err == nil {
+				t.Fatal("start succeeded, want the restore failure")
+			}
+			for _, w := range append(c.want, "from its saved state", "up --fresh s5") {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("message lacks %q: %v", w, err)
+				}
+			}
+			for _, w := range c.wantNot {
+				if strings.Contains(err.Error(), w) {
+					t.Errorf("message must not say %q: %v", w, err)
+				}
+			}
+			if st, _ := v.Status(ctx, "s5"); st.State != StateSaved {
+				t.Errorf("a failed restore must leave the VM saved, got %s", st.State)
+			}
+			fs.restoreFail = ""
+			if err := v.Start(ctx, "s5"); err != nil {
+				t.Errorf("start once the cause is gone: %v", err)
+			}
+		})
 	}
 }
 

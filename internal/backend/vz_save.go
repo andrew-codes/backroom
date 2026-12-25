@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/savedstate"
@@ -79,7 +80,7 @@ func (v *vz) SaveState(ctx context.Context, id string) error {
 	}
 	if err != nil {
 		_ = savedstate.Discard(dir)
-		return fmt.Errorf("save %s to disk: %w", sp.Name, err)
+		return fmt.Errorf("save %s to disk: %w%s", sp.Name, err, vzSaveHint(err))
 	}
 	if err := v.waitGone(ctx, id); err != nil {
 		_ = savedstate.Discard(dir)
@@ -154,4 +155,43 @@ func (v *vz) savedToRestore(sp vzstore.Spec) (string, error) {
 		return "", staleErr(sp.ID, []string{"its state file is missing"})
 	}
 	return file, nil
+}
+
+// What the framework answers when it refuses to write or read a saved state.
+//
+// The key texts mean macOS withheld the Secure Enclave key the state is
+// encrypted with, as it does while the screen is locked. The cause,
+// errSecInteractionNotAllowed (-25308), reaches only the system log. Match the
+// whole phrase: a folder that cannot be written also says "Permission denied",
+// after "Creating the file failed", and a state that is damaged or from another
+// machine says "invalid argument". The text is English on every Mac, because
+// backroom-vzhost has no app bundle to localize for.
+const (
+	vzSaveKeyRefused    = "failed to save with error “permission denied”"
+	vzRestoreRefused    = "failed to restore with error"
+	vzRestoreKeyRefused = vzRestoreRefused + " “permission denied”"
+)
+
+const vzUnlockScreen = "\nThis Mac's screen must be unlocked: macOS withholds the key to a saved state while the screen is locked. "
+
+// vzSaveHint is the advice after a failed save, or "" when the error says it all.
+func vzSaveHint(err error) string {
+	if !strings.Contains(err.Error(), vzSaveKeyRefused) {
+		return ""
+	}
+	return vzUnlockScreen + "Unlock it, then save again. The VM was not stopped."
+}
+
+// vzRestoreHint is the advice after a failed start from saved state. A start
+// can also fail before the framework reads the state, such as on a taken port,
+// so only a refused state is put down to the screen or to another machine.
+func vzRestoreHint(id, hostLog string) string {
+	switch {
+	case strings.Contains(hostLog, vzRestoreKeyRefused):
+		return vzUnlockScreen + fmt.Sprintf("Unlock it, then run `backroom resume %s`. The saved state is kept; `backroom up --fresh %s` discards it and boots from the disk.", id, id)
+	case strings.Contains(hostLog, vzRestoreRefused):
+		return "\nThe saved state may come from another macOS version or machine setup." + restoreHint(id)
+	default:
+		return restoreHint(id)
+	}
 }

@@ -99,9 +99,10 @@ type fakeSys struct {
 	stuck     bool
 	cloneErr  error
 	// saveErr makes the next guest fail SaveState; restoreFail makes a spawn
-	// with a saved state exit early, like a framework that refuses the state.
+	// with a saved state log that text and exit early, like a real host process
+	// that could not restore it.
 	saveErr     error
-	restoreFail bool
+	restoreFail string
 	// restored lists the state files spawns were asked to continue from.
 	restored []string
 }
@@ -128,7 +129,7 @@ func (f *fakeSys) HostBinary() (string, error) {
 	return "fake-host", nil
 }
 
-func (f *fakeSys) Spawn(_, dir, restore string, _ *os.File) (<-chan error, error) {
+func (f *fakeSys) Spawn(_, dir, restore string, log *os.File) (<-chan error, error) {
 	if f.spawnErr != nil {
 		return nil, f.spawnErr
 	}
@@ -144,7 +145,10 @@ func (f *fakeSys) Spawn(_, dir, restore string, _ *os.File) (<-chan error, error
 		f.mu.Lock()
 		f.restored = append(f.restored, restore)
 		f.mu.Unlock()
-		if f.restoreFail {
+		if f.restoreFail != "" {
+			if _, err := log.WriteString(f.restoreFail); err != nil {
+				return nil, err
+			}
 			exited <- errors.New("exit status 1")
 			return exited, nil
 		}
