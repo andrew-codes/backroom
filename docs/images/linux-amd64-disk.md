@@ -55,7 +55,7 @@ Copy the archive to the Windows host and import it there. The disk boots on a ge
 
 These are the steps of the [Windows getting-started guide](../getting-started/windows.md), in the demo folder it creates.
 
-> **Untested:** the steps for the Linux guest on Hyper-V, from building the image to removing the guest, have not been run from start to finish.
+These steps were run from start to finish on 2026-12-25 on Windows 11 Pro (25H2) with nested virtualization, from the image build to removing the guest.
 
 The Debian disk builder runs in a privileged Linux container, then `qemu-img` converts the disk to VHDX. Its image includes Hyper-V integration daemons and the kernel CIFS driver for ports and shares. The image recipe is in the source, not the archive. Get the source at the v1.3.1 tag:
 
