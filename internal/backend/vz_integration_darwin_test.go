@@ -17,9 +17,8 @@ import (
 // TestVZIntegration boots real macOS guests. It is skipped unless
 // BACKROOM_VZ_INTEGRATION=1 on darwin/arm64, and needs a prepared base image
 // (BACKROOM_VZ_IMAGE, default macos:latest) and a signed backroom-vzhost
-// (BACKROOM_VZHOST). Run it with `make test-vz-integration`. The self-hosted
-// Mac runner runs it from .github/workflows/vz-integration.yml; it must never
-// run for fork pull requests.
+// (BACKROOM_VZHOST). Run it with `make test-vz-integration` on an Apple silicon
+// Mac; CI cannot run it, so the pull request reports its result.
 func TestVZIntegration(t *testing.T) {
 	if os.Getenv("BACKROOM_VZ_INTEGRATION") != "1" {
 		t.Skip("set BACKROOM_VZ_INTEGRATION=1 to boot real macOS guests")

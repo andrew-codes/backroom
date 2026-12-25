@@ -37,7 +37,7 @@ except ImportError:  # pragma: no cover - exercised only on a bare interpreter
 SAFE_TRIGGERS = frozenset({"push", "workflow_dispatch", "schedule"})
 
 # Labels that identify backroom's own runners, in addition to `self-hosted`.
-SELF_HOSTED_LABELS = ("self-hosted", "backroom-windows-hyperv", "backroom-linux-kvm", "backroom-macos-applevz")
+SELF_HOSTED_LABELS = ("self-hosted", "backroom-windows-hyperv", "backroom-linux-kvm")
 
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
 MATRIX_REFERENCE = re.compile(r"^\$\{\{\s*matrix\.([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}$")

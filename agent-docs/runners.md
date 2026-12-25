@@ -13,10 +13,10 @@ Hyper-V tests run on GitHub-hosted `windows-2025` (decision 0048); the custom ru
 
 - Never commit an ISO, image, product key, password, token, rendered answer file or JIT config. Secrets come from `PKR_VAR_*` or an untracked `*.auto.pkrvars.hcl`. Do not give them defaults.
 - No runner registration, token or URL is baked into an image.
-- A workflow with a self-hosted job may only use the triggers `push`, `workflow_dispatch` and `schedule`. `make runners-policy` fails otherwise. Add new runner labels to `SELF_HOSTED_LABELS` in the checker. Today only `vz-integration.yml` has a self-hosted job, and it starts by `workflow_dispatch` alone until a Mac runner exists.
+- A workflow with a self-hosted job may only use the triggers `push`, `workflow_dispatch` and `schedule`. `make runners-policy` fails otherwise. Add new runner labels to `SELF_HOSTED_LABELS` in the checker. Today no workflow has a self-hosted job.
 - `hyperv.yml` has no self-hosted job and may run on `pull_request`. It holds no secrets, and the only artifact it makes is the Linux test image. Never upload a Windows image there.
 - Keep PowerShell compatible with Windows PowerShell 5.1.
-- Ephemeral controller, Linux and macOS runners are later phases.
+- Ephemeral controller and Linux runners are later phases. The Apple Virtualization tests run by hand on an Apple silicon Mac, not on a runner (`agent-docs/workflows.md`).
 
 ## Validate a runner change
 

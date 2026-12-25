@@ -8,4 +8,4 @@ Status: accepted (captain intent, BACK-18 plan). Supersedes the CI line of 0007,
 - Only the Linux test image becomes an artifact, with one day of retention. A Windows image is never uploaded (`docs/runners/security.md`). Windows guests are not covered by this job; they run by hand on a Windows machine.
 - Risk: GitHub lists Hyper-V in the image but does not promise nested guests. If the test cannot start a guest there, the answer is to diagnose and ask, not to fall back silently to a self-hosted machine.
 - The Proxmox recipe under `runners/windows/` stays as an unused option. Its label stays in `SELF_HOSTED_LABELS`, so a future workflow that uses it is still held to the fork rule.
-- `vz-integration.yml` starts by `workflow_dispatch` only until a Mac runner exists, so a push no longer queues a run that nobody picks up.
+- The Apple Virtualization tests are not in CI and never were: GitHub's macOS runners cannot start virtual Macs. They run by hand on an Apple silicon Mac (`agent-docs/workflows.md`).
