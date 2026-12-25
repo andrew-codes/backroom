@@ -140,7 +140,7 @@ func (framework) Loop(m vzhost.Machine, sp vzstore.Spec, gui bool) error {
 // guest can write to its disk again.
 func restoreSaved(vm *vz.VirtualMachine, file string, commit func() error) error {
 	if err := vm.RestoreMachineStateFromURL(file); err != nil {
-		return fmt.Errorf("restore the saved state (it may come from another macOS version or machine setup): %w", err)
+		return fmt.Errorf("restore the saved state: %w", err)
 	}
 	if !vm.CanResume() {
 		return errors.New("the virtualization framework cannot resume the restored guest")

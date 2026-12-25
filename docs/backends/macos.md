@@ -148,4 +148,5 @@ make test-vz-integration            # the same flow as a Go test
 - `The process doesn't have the com.apple.security.virtualization entitlement`: the helper lost its signature. Run `make build-vz`.
 - `guest agent did not answer`: the image has no agent. Repeat step 2.
 - A black screenshot means the guest is still booting or its display went to sleep. Try again in a few seconds.
+- `This Mac's screen must be unlocked`: macOS withholds the key to a saved VM while the screen is locked, so `pause --save` and `resume` fail. Unlock the screen, then run the command again. See [A locked Mac](pause-to-disk.md#a-locked-mac).
 - `host.log` in the VM directory holds the host process output.

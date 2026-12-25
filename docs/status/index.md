@@ -63,6 +63,7 @@ Each release also has archives for Intel Macs, Windows on ARM and arm64 Linux. N
 - backroom ships no images (you build or import them).
 - `cp` works on every backend except `vz`, and is slow on `hyperv` (a few hundred bytes per second).
 - At most two macOS guests run at once.
+- On `vz`, [`pause --save` and `resume`](../backends/pause-to-disk.md#a-locked-mac) of a saved VM need the Mac's screen unlocked.
 - Hyper-V pointer input is not in CI and was checked live on a Windows 11 guest's sign-in screen.
 - Hyper-V keyboard input is tested in CI.
 - Hyper-V snapshots passed 20 of 20 steps on a real Windows host, without reading the data back after a restore.

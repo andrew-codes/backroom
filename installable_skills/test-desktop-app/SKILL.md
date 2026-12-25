@@ -143,6 +143,7 @@ For a single one-off check, `backroom run -- <cmd>` creates a VM, runs one comma
 | `exec`, `input` or `cp` fails with code `paused` | the VM was paused: `backroom resume <name>` |
 | `exec`, `input` or `cp` fails with code `saved` | the VM was saved to disk with `pause --save`: `backroom resume <name>` |
 | `resume` or `up` fails with code `saved_stale` | the VM changed since it was saved; `backroom up --fresh <name>` discards the saved memory and boots from the disk |
+| `pause --save`, `resume` or `up` on a Mac fails with `This Mac's screen must be unlocked` | macOS withholds the key to a saved VM while the screen is locked, so a retry fails too. Ask the person to unlock the screen, then run the command again. `backroom up --fresh <name>` works on a locked screen but discards the saved memory |
 | screenshot is black | guest has not drawn yet, or has no virtio GPU driver; wait and retry. A Windows guest from an older image turns its display off after 5 idle minutes: press a key (`backroom input key <name> escape`), or run `powercfg /change monitor-timeout-ac 0` in the guest to keep it on |
 | `input` does nothing | guest kernel needs USB HID (`xhci_pci`, `usbhid`). A `qemu` VM created before input existed needs `down` then `up` |
 | `backroom-vzhost not found` on a Mac | run `make build` from the backroom repo and keep `backroom-vzhost` next to `backroom` |

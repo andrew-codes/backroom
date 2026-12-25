@@ -83,9 +83,22 @@ error: saved state does not match the vm: "demo": disk.qcow2 changed since it wa
 | The state file is missing, or its manifest is damaged or from another driver | `saved_stale` (`vz`, `qemu`, `hyperv`) |
 | A state left by a save that was interrupted, or a missing manifest (`vz` and `qemu`) | ignored and removed; the VM boots from its disk |
 
-On `vz`, a state that the macOS framework itself refuses to restore (another macOS version) fails the start with the framework's error and keeps the state. On `hyperv`, a `Saved` VM that backroom did not save (`Save-VM` by hand, or Hyper-V Manager) is refused the same way, since backroom cannot tell its disk is unchanged.
+On `vz`, a state that the macOS framework itself refuses to restore (another macOS version) fails the start with the framework's error and keeps the state. A locked screen fails it too; see [A locked Mac](#a-locked-mac). On `hyperv`, a `Saved` VM that backroom did not save (`Save-VM` by hand, or Hyper-V Manager) is refused the same way, since backroom cannot tell its disk is unchanged.
 
 Once a state is restored it is spent: the manifest is removed before the guest runs again, so no state ever points at a disk the guest has since written to.
+
+### A locked Mac
+
+On `vz`, the Mac's screen must be unlocked when you save a VM and when you start it again. macOS encrypts a saved state with a key in the Secure Enclave, and withholds that key while the screen is locked. backroom then tells you to unlock the screen. The Secure Enclave's own error, `-25308`, appears only in the Mac's system log.
+
+| Command | Error on a locked Mac | What backroom keeps |
+| --- | --- | --- |
+| `pause --save`, `down --keep` | `failed to save with error “permission denied”` | The VM, still running |
+| `resume`, `up` on a saved VM | `failed to restore with error “permission denied”` | The saved state |
+
+If you see one of these errors, unlock the screen, then run the command again. A retry fails the same way until the screen is unlocked. On one Mac the save worked with the screen locked, and only `resume` failed. A Mac that runs unattended, such as a CI runner, must stay unlocked while it saves and resumes guests.
+
+A damaged state, or one from another machine setup, fails with `failed to restore with error “invalid argument”` instead. Unlocking the screen does not help there; `backroom up --fresh` boots the VM from its disk.
 
 ## What the guest sees
 
@@ -98,6 +111,7 @@ Once a state is restored it is spent: the manifest is removed before the guest r
 
 - `qemu`: a host folder (share mode `mounts`) that the guest has mounted blocks the migration. QEMU says so, `pause --save` fails with a hint, and the guest keeps running. Use a copy mode mount, or `pause` without `--save`.
 - `vz`: a virtio-fs share (a Linux guest's share mode `mounts`) that the guest had mounted may show stale directory entries after `resume`, because the host side of the share is made again. Unmount and mount it again in the guest (`umount /mnt/share; mount -t virtiofs backroom /mnt/share`).
+- `vz`: saving a VM and starting it again both need the Mac's screen unlocked. See [A locked Mac](#a-locked-mac).
 - `hyperv`: a VM with share mode `mounts` cannot be saved (`not_supported`): the guest mounted them with a throwaway password that backroom never keeps, so they would not work after a restore.
 - `vz` and `qemu` on macOS cannot restore a state saved by a different macOS or QEMU version; the state is refused or the framework fails the start, and `up --fresh` boots the disk.
 - A saved VM keeps its memory file on disk until `resume`, `up --fresh` or `down`.
