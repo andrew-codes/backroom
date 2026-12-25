@@ -19,9 +19,8 @@ import (
 // TestVZLinuxIntegration boots real arm64 Linux guests. It is skipped unless
 // BACKROOM_VZ_LINUX_IMAGE names an image bundle archive (see
 // images/linux-arm64/build.sh) on darwin/arm64, and needs a signed
-// backroom-vzhost (BACKROOM_VZHOST). Run it with `make test-vz-linux-integration`.
-// The self-hosted Mac runner runs it from .github/workflows/vz-integration.yml;
-// it must never run for fork pull requests.
+// backroom-vzhost (BACKROOM_VZHOST). Run it with `make test-vz-linux-integration`
+// on an Apple silicon Mac; CI cannot run it, so the pull request reports its result.
 func TestVZLinuxIntegration(t *testing.T) {
 	archive := os.Getenv("BACKROOM_VZ_LINUX_IMAGE")
 	if archive == "" {

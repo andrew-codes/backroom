@@ -5,7 +5,7 @@ order: 2
 
 # Runner security rules
 
-The Hyper-V test needs no self-hosted runner. It runs on GitHub-hosted `windows-2025`, so it may run on pull requests, with no secrets and `contents: read`. Its Linux job passes the Linux test image to the Windows job as a workflow artifact; that is the only artifact it may make. The rules below apply to any self-hosted runner, such as the Proxmox option in [windows.md](windows.md#self-hosted-option-hyper-v-in-a-proxmox-vm) or a future Mac runner.
+The Hyper-V test needs no self-hosted runner. It runs on GitHub-hosted `windows-2025`, so it may run on pull requests, with no secrets and `contents: read`. Its Linux job passes the Linux test image to the Windows job as a workflow artifact; that is the only artifact it may make. The rules below apply to any self-hosted runner, such as the Proxmox option in [windows.md](windows.md#self-hosted-option-hyper-v-in-a-proxmox-vm).
 
 Backroom is a public repository. GitHub says self-hosted runners should almost never be used on public repositories, because anyone who can fork the repo and open a pull request may be able to run code on the runner. We keep the repo public, so these rules are what make self-hosted runners safe enough.
 

@@ -18,6 +18,8 @@ If you changed Go code, also run `make codeql` to see CodeQL results before CI d
 
 `make e2e` builds the minimal guest image and boots a real VM through the CLI. It needs Linux with QEMU, `apt-get`, `cpio` and `zstd` (see [Images](docs/images/index.md)), and uses KVM when `/dev/kvm` is usable. Plain `make test` skips that test when the image or QEMU is missing.
 
+A change to the Apple Virtualization backend is also tested on an Apple silicon Mac with `make test-vz-integration` and `make test-vz-linux-integration`, because CI cannot run them. Your pull request says what each one showed. See [agent-docs/workflows.md](agent-docs/workflows.md) for the details.
+
 `make cover` runs the tests with the race detector and writes `coverage.out`. `make vuln` runs govulncheck. `make build-all` proves the binary cross-compiles. Run `make help` for the list.
 
 ## Pull requests
