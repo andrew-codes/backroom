@@ -33,6 +33,10 @@ type fakeFW struct {
 
 	restoredFrom string
 	restoreErr   error
+
+	host        string // macOS version this Mac runs
+	account     *Account
+	provisioned vzstore.Spec
 }
 
 func (f *fakeFW) LatestRestoreURL() (string, error) { return f.latest, f.latestErr }
@@ -69,6 +73,14 @@ func (f *fakeFW) Boot(_ string, _ vzstore.Spec, from string, commit func() error
 	f.mu.Unlock()
 	return f.machine, nil
 }
+func (f *fakeFW) HostVersion() (string, error) { return f.host, nil }
+func (f *fakeFW) BootProvisioned(dir string, sp vzstore.Spec, a Account) (Machine, error) {
+	m, err := f.Boot(dir, sp, "", nil)
+	if err == nil {
+		f.account, f.provisioned = &a, sp
+	}
+	return m, err
+}
 func (f *fakeFW) Loop(m Machine, _ vzstore.Spec, gui bool) error {
 	f.gui = gui
 	if f.loopWait {
@@ -90,7 +102,8 @@ func testEnv() (Env, *bytes.Buffer, *bytes.Buffer, chan os.Signal, *exits) {
 	sig := make(chan os.Signal, 1)
 	ex := &exits{}
 	env := Env{Stdout: &out, Stderr: &errb, Signals: sig, Grace: time.Second, Poll: time.Millisecond, ProgressEvery: 0,
-		Exit: func(int) { ex.mu.Lock(); ex.n++; ex.mu.Unlock() }}
+		Exit:   func(int) { ex.mu.Lock(); ex.n++; ex.mu.Unlock() },
+		Getenv: func(string) string { return "" }}
 	return env, &out, &errb, sig, ex
 }
 
@@ -171,7 +184,7 @@ func TestMainInstall(t *testing.T) {
 		t.Errorf("disk size %d", st.Size())
 	}
 	var img vzstore.Image
-	if err := vzstore.ReadJSON(filepath.Join(out, vzstore.ImageFile), &img); err != nil || img.Build != "B1" || img.DiskBytes != 2<<30 {
+	if err := vzstore.ReadJSON(filepath.Join(out, vzstore.ImageFile), &img); err != nil || img.Build != "B1" || img.OSVersion != "27.2" || img.DiskBytes != 2<<30 {
 		t.Errorf("image.json %+v %v", img, err)
 	}
 	if !strings.Contains(errb.String(), "install: 50.0%") || !strings.Contains(errb.String(), "done (macOS 27.2, build B1)") {

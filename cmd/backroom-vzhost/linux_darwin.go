@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Code-Hex/vz/v3"
+	"github.com/Code-Hex/vz/v4"
 
 	"github.com/andrew-codes/backroom/internal/vzhost"
 	"github.com/andrew-codes/backroom/internal/vzstore"
