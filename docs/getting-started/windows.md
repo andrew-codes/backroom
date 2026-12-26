@@ -123,7 +123,7 @@ The environment variables last only as long as this PowerShell.
 > Each guest has its own build steps. Follow only the ones you need, in the same PowerShell. Each page brings you back to step 4.
 >
 > - [Windows 11 on Hyper-V](../images/windows-amd64.md#build-on-a-windows-pc)
-> - [Linux on Hyper-V](../images/linux-amd64-disk.md#build-on-a-windows-pc) (untested from start to finish)
+> - [Linux on Hyper-V](../images/linux-amd64-disk.md#build-on-a-windows-pc)
 > - [Linux on WSL 2](../backends/wsl2.md#build-on-a-windows-pc)
 
 An image stays in the local store after you delete its guests, so you build it once. If you already have an image bundle, import it:
@@ -224,8 +224,6 @@ backroom -c wsl.yaml down
 ```
 
 Check free memory again before the Linux Hyper-V guest, as described before the Windows guest.
-
-> **Untested:** this Linux Hyper-V guest step has not been run from start to finish.
 
 Start the Linux Hyper-V guest and check both the shared file and the TCP forward. The provision step installs Python inside this disposable guest.
 

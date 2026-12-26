@@ -19,10 +19,12 @@ out=$2
 command -v qemu-img >/dev/null || { echo "qemu-img not found (brew install qemu)" >&2; exit 1; }
 case "$out" in /*) ;; *) out=$PWD/$out ;; esac
 
-work=$(mktemp -d)
+# The work folder holds a copy of root.img (4 GiB), so it goes beside the output, not in TMPDIR:
+# WSL mounts /tmp as a 4 GB tmpfs, and a full tmpfs made the extraction below fail.
+work=$(mktemp -d "$(dirname "$out")/.hyperv-bundle.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/in" "$work/out"
-tar -C "$work/in" -xf "$src" manifest.json root.img 2>/dev/null || { echo "$src is not an amd64 Linux disk bundle (manifest.json and root.img expected)" >&2; exit 1; }
+tar -C "$work/in" -xf "$src" manifest.json root.img || { echo "could not extract manifest.json and root.img from $src (the archive needs both, and the folder beside the output needs room for root.img)" >&2; exit 1; }
 if ! grep -q '"disk_format": *"raw"' "$work/in/manifest.json" || ! grep -q '"arch": *"amd64"' "$work/in/manifest.json"; then
   echo "$src is not an amd64 raw disk bundle" >&2
   exit 1
