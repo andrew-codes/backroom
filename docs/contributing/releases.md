@@ -82,7 +82,7 @@ For version `X.Y.Z`:
 | `backroom_X.Y.Z_windows_amd64.zip`, `backroom_X.Y.Z_windows_arm64.zip` | `backroom.exe`, `LICENSE`, `NOTICE`, `README.md` |
 | `checksums.txt` | SHA-256 of every archive. Check with `shasum -a 256 -c checksums.txt` or `sha256sum -c checksums.txt` |
 
-`NOTICE` holds the license of the files from other projects that are kept in this repository. When you add such a file, add its source, copyright lines and license to `NOTICE`.
+`NOTICE` holds the license texts and copyright notices for that archive. It includes the repository's `NOTICE`, Go's own notices and the upstream notices for the Go modules linked into the archived programs. The packaging script uses the module versions that Go records in each binary when it builds from `go.mod`, including the two macOS helpers. When you add a file from another project to this repository, add its source, copyright lines and license to the repository's `NOTICE`.
 
 Each archive also has a GitHub artifact attestation (keyless build provenance, no secrets). Check one with `gh attestation verify <archive> --repo andrew-codes/backroom`.
 
@@ -183,4 +183,4 @@ The workflows cannot run in full before they are merged. After changing them:
 5. Check that the `Release` workflow succeeds and the release has the six archives and `checksums.txt`, and that `backroom version` from an archive prints the release version.
 6. Check that the tap has a new commit for the release and that `brew update && brew upgrade backroom` installs it.
 
-You can run the `Release` workflow by hand from the Actions tab. It builds and packages everything and attaches the archives to the run as an artifact, and it never touches a release. Locally, `make test-release-scripts` (also part of `make test` and run in CI) tests the version resolution, and `make build-all build-vz VERSION=0.0.0-test` followed by `sh scripts/package-release.sh 0.0.0-test bin dist` builds the same archives on an Apple silicon Mac.
+You can run the `Release` workflow by hand from the Actions tab. It builds and packages everything and attaches the archives to the run as an artifact, and it never touches a release. Locally, `make test-release-scripts` (also part of `make test` and run in CI) checks version resolution, archive reproducibility and notices. On an Apple silicon Mac, run `make build-all build-vz VERSION=0.0.0-test`, then `sh scripts/package-release.sh 0.0.0-test bin dist` to build the same archives. Packaging needs Python 3 and the same Go toolchain that built the binaries.

@@ -2,7 +2,7 @@
 # Tests that scripts/package-release.sh builds the same archives every time.
 # winget and Chocolatey pin each Windows zip by hash, so a published version's
 # archives must not change when the release workflow runs again.
-# Run: sh scripts/package-release.test.sh   (needs zip)
+# Run: sh scripts/package-release.test.sh   (needs zip and Python 3)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 if ! command -v zip >/dev/null 2>&1; then
@@ -18,20 +18,26 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fail=0
 
+root=$(cd "$here/.." && pwd)
 bin="$work/bin"
-mkdir "$bin"
-for t in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do printf 'binary %s\n' "$t" >"$bin/backroom-$t"; done
-for t in windows-amd64 windows-arm64; do printf 'binary %s\n' "$t" >"$bin/backroom-$t.exe"; done
-printf 'vzhost\n' >"$bin/backroom-vzhost"
-printf 'agent\n' >"$bin/backroom-agent"
+cgo=0
+if [ "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = darwin/arm64 ]; then
+	cgo=1
+fi
+(
+	cd "$root"
+	make build-all BIN_DIR="$bin" VERSION=1.2.3 DATE=2026-12-18T00:00:00Z
+	# An Apple silicon runner builds the real helpers. Elsewhere these same
+	# packages build their portable stubs without the Apple SDK.
+	CGO_ENABLED=$cgo GOOS=darwin GOARCH=arm64 go build -trimpath -o "$bin/" ./cmd/backroom-vzhost ./cmd/backroom-agent
+)
 
 export SOURCE_DATE_EPOCH=1797534872
 sh "$here/package-release.sh" 1.2.3 "$bin" "$work/first" >/dev/null
 
 # A later run: files touched afterwards, another working directory and another
 # time zone, as a re-run on another day would have.
-sleep 2
-touch "$bin"/*
+touch -t 202612190000 "$bin"/*
 (
 	cd "$work"
 	TZ=Asia/Tokyo TMPDIR="$work" sh "$here/package-release.sh" 1.2.3 "$bin" "$work/second" >/dev/null
@@ -69,19 +75,5 @@ else
 	fail=1
 fi
 
-# backroom embeds a file from EDK II, whose license asks for its notice in every
-# binary distribution, so an archive without NOTICE breaks that license.
-for archive in "$work"/first/backroom_*; do
-	base=$(basename "$archive")
-	case $base in
-	*.zip) unzip -p "$archive" "${base%.zip}/NOTICE" >"$work/notice" 2>/dev/null || : >"$work/notice" ;;
-	*) tar -xzOf "$archive" "${base%.tar.gz}/NOTICE" >"$work/notice" 2>/dev/null || : >"$work/notice" ;;
-	esac
-	if cmp -s "$here/../NOTICE" "$work/notice"; then
-		echo "ok   $base holds NOTICE"
-	else
-		echo "FAIL $base does not hold NOTICE" >&2
-		fail=1
-	fi
-done
+python3 "$here/package-release-notice.test.py" "$work/first" 1.2.3 "$work" || fail=1
 exit $fail
