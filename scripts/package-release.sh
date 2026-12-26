@@ -50,7 +50,7 @@ for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 wi
 	mkdir -p "$dir"
 	cp "$src" "$dir/backroom$ext"
 	chmod 755 "$dir/backroom$ext"
-	cp "$root/LICENSE" "$root/README.md" "$dir/"
+	cp "$root/LICENSE" "$root/NOTICE" "$root/README.md" "$dir/"
 	if [ "$target" = darwin/arm64 ]; then
 		# The vz driver needs backroom-vzhost next to backroom.
 		for helper in backroom-vzhost backroom-agent; do

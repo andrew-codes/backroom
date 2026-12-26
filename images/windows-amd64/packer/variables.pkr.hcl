@@ -78,8 +78,8 @@ variable "efi_firmware_code" {
 
 variable "efi_firmware_vars" {
   type        = string
-  default     = "/opt/homebrew/share/qemu/edk2-i386-vars.fd"
-  description = "QEMU edk2 UEFI variable store template for x86_64."
+  default     = ""
+  description = "UEFI variable store template that belongs to efi_firmware_code. Leave empty for QEMU's own code image; set it with a code image from elsewhere."
 }
 
 variable "vm_cpus" {

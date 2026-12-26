@@ -35,6 +35,15 @@ locals {
   }
   product_key = var.windows_product_key != "" ? var.windows_product_key : local.generic_product_keys[var.windows_image_name]
 
+  // QEMU keeps the variable store template beside its code image: edk2-i386-vars.fd
+  // before 11.2, edk2-x86_64-vars.fd in the fix for 11.2, which has none. The copy
+  // in this repository has the same content and stands in for it.
+  firmware_dir = dirname(var.efi_firmware_code)
+  efi_firmware_vars = var.efi_firmware_vars != "" ? var.efi_firmware_vars : concat(
+    [for name in ["edk2-x86_64-vars.fd", "edk2-i386-vars.fd"] : "${local.firmware_dir}/${name}" if fileexists("${local.firmware_dir}/${name}")],
+    [abspath("${path.root}/../../../internal/qemu/firmware/edk2-x86_64-vars.fd")]
+  )[0]
+
   // The CPU model: the host's own under a hardware accelerator, the configured
   // model under software emulation.
   cpu_model = contains(["kvm", "hvf"], var.accelerator) ? "host" : var.vm_cpu
@@ -68,7 +77,7 @@ source "qemu" "windows_amd64" {
 
   efi_boot          = true
   efi_firmware_code = var.efi_firmware_code
-  efi_firmware_vars = var.efi_firmware_vars
+  efi_firmware_vars = local.efi_firmware_vars
 
   disk_size = var.vm_disk_size
   format    = "qcow2"

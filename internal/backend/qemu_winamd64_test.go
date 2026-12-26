@@ -3,6 +3,7 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -122,6 +123,43 @@ func TestQEMUCreatesWindowsAMD64WithItsOwnVarsCopy(t *testing.T) {
 	}
 	if _, err := os.Stat(b.vmDir("w5")); !os.IsNotExist(err) {
 		t.Error("a refused Create must leave no VM directory")
+	}
+}
+
+// QEMU 11.2 installs its x86-64 code image and no variable store template.
+func TestQEMUCreatesWindowsAMD64WhenQEMUHasNoVarsTemplate(t *testing.T) {
+	b := newTestBackend(t)
+	fakeBin(t, "qemu-img", `shift $(($#-2)); : > "$1"`)
+	prefix := t.TempDir()
+	bin, share := filepath.Join(prefix, "bin"), filepath.Join(prefix, "share", "qemu")
+	for _, d := range []string{bin, share} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emulator := filepath.Join(bin, "qemu-system-x86_64")
+	if err := os.WriteFile(emulator, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // test stand-in
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(share, "edk2-x86_64-code.fd"), []byte("code"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv(qemu.EnvOVMFCode, "")
+	t.Setenv(qemu.EnvOVMFVars, "")
+	if _, vars, err := qemu.FindOVMF(emulator); err == nil && vars != "" {
+		t.Skipf("this host has an OVMF template of its own (%s), which goes first", vars)
+	}
+
+	if _, err := b.Create(context.Background(), CreateSpec{Config: winAMD64Config("w", 4*config.GiB), ImagePath: windowsAMD64Bundle(t)}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	want, err := os.ReadFile(filepath.Join("..", "qemu", "firmware", "edk2-x86_64-vars.fd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(b.vmDir("w"), uefiVarsFile)); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("vars.fd has %d bytes (err %v), want the %d of the embedded template", len(got), err, len(want))
 	}
 }
 

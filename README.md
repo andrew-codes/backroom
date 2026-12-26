@@ -31,4 +31,4 @@ backroom is early. It runs real VMs from macOS, Windows and Linux hosts, but not
 
 ## License
 
-[MIT](LICENSE) © 2026 Andrew Smith.
+[MIT](LICENSE) © 2026 Andrew Smith. [NOTICE](NOTICE) covers the files from other projects.

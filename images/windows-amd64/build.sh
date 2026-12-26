@@ -50,17 +50,31 @@ if [ -z "${PKR_VAR_accelerator:-}" ]; then
   export PKR_VAR_accelerator
 fi
 
-# The UEFI firmware: Homebrew's QEMU keeps it under its share directory, Debian
-# and Ubuntu ship OVMF in /usr/share. Only set the variables when the caller did not.
+# The UEFI firmware: Homebrew's QEMU keeps it under its share directory (QEMU's
+# Windows installer in share beside the programs), Debian and Ubuntu ship OVMF in
+# /usr/share. Only set the variables when the caller did not. QEMU 11.2 has the
+# code image but no variable-store template for it, so the last choice is the copy
+# of the template in this repository. internal/qemu/firmware.go uses the same order.
 if [ -z "${PKR_VAR_efi_firmware_code:-}" ] || [ -z "${PKR_VAR_efi_firmware_vars:-}" ]; then
-  share=$(dirname "$(dirname "$(command -v qemu-system-x86_64)")")/share/qemu
-  if [ -f "$share/edk2-x86_64-code.fd" ] && [ -f "$share/edk2-i386-vars.fd" ]; then
-    : "${PKR_VAR_efi_firmware_code:=$share/edk2-x86_64-code.fd}"
-    : "${PKR_VAR_efi_firmware_vars:=$share/edk2-i386-vars.fd}"
-  elif [ -f /usr/share/OVMF/OVMF_CODE_4M.fd ] && [ -f /usr/share/OVMF/OVMF_VARS_4M.fd ]; then
-    : "${PKR_VAR_efi_firmware_code:=/usr/share/OVMF/OVMF_CODE_4M.fd}"
-    : "${PKR_VAR_efi_firmware_vars:=/usr/share/OVMF/OVMF_VARS_4M.fd}"
-  fi
+  found=0
+  use_pair() { # code vars: takes the first pair that exists
+    if [ "$found" -eq 0 ] && [ -f "$1" ] && [ -f "$2" ]; then
+      : "${PKR_VAR_efi_firmware_code:=$1}"
+      : "${PKR_VAR_efi_firmware_vars:=$2}"
+      found=1
+    fi
+  }
+  repo=$(cd "$here/../.." && pwd)
+  bin=$(dirname "$(command -v qemu-system-x86_64)")
+  prefix_share=$(dirname "$bin")/share/qemu
+  for share in "$prefix_share" "$bin/share"; do
+    use_pair "$share/edk2-x86_64-code.fd" "$share/edk2-x86_64-vars.fd"
+    use_pair "$share/edk2-x86_64-code.fd" "$share/edk2-i386-vars.fd"
+  done
+  use_pair /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd
+  for share in "$prefix_share" "$bin/share"; do
+    use_pair "$share/edk2-x86_64-code.fd" "$repo/internal/qemu/firmware/edk2-x86_64-vars.fd"
+  done
 fi
 for v in PKR_VAR_efi_firmware_code PKR_VAR_efi_firmware_vars; do
   eval "path=\${$v:-}"
@@ -93,6 +107,8 @@ fi
 [ "$missing" -eq 0 ] || exit 1
 
 if [ "$mode" = "--check" ]; then
+  echo "UEFI code: $PKR_VAR_efi_firmware_code"
+  echo "UEFI variable store template: $PKR_VAR_efi_firmware_vars"
   echo "host tools OK (accelerator: $PKR_VAR_accelerator)"
   exit 0
 fi

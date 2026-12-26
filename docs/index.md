@@ -38,4 +38,4 @@ The tool and the way you customize a VM are separate from the VM image. Your rep
 
 ## License
 
-backroom is released under the MIT license. See the [LICENSE](../LICENSE) file.
+backroom is released under the MIT license. See the [LICENSE](../LICENSE) file. [NOTICE](../NOTICE) covers the files from other projects.
