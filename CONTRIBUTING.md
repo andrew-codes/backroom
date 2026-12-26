@@ -2,7 +2,7 @@
 
 ## Set up
 
-Install the Go version from `go.mod`, [golangci-lint](https://golangci-lint.run/) v2, Node.js (for Markdown lint) and Python 3 (`make test` runs a script with it).
+Install the Go version from `go.mod`, [golangci-lint](https://golangci-lint.run/) v2, Node.js (for Markdown lint), Python 3 and `zip` (for release archive tests).
 
 ## Check your work
 

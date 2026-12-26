@@ -5,8 +5,9 @@
 #
 # Expects `make build-all` output in <bin-dir> (backroom-<os>-<arch>[.exe] for the six
 # targets) and, for the darwin/arm64 archive, the signed `make build-vz` helpers
-# backroom-vzhost and backroom-agent. Writes backroom_<version>_<os>_<arch>.tar.gz
-# (linux, darwin) or .zip (windows) and checksums.txt (SHA-256) to <out-dir>.
+# backroom-vzhost and backroom-agent. Needs Python 3 and the Go toolchain used
+# to build the binaries. Writes backroom_<version>_<os>_<arch>.tar.gz (linux,
+# darwin) or .zip (windows) and checksums.txt (SHA-256) to <out-dir>.
 #
 # The archives are byte-for-byte reproducible: the same binaries and the same
 # commit give the same SHA-256, whenever and wherever this runs. winget and
@@ -51,6 +52,7 @@ for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 wi
 	cp "$src" "$dir/backroom$ext"
 	chmod 755 "$dir/backroom$ext"
 	cp "$root/LICENSE" "$root/NOTICE" "$root/README.md" "$dir/"
+	set -- "$dir/backroom$ext"
 	if [ "$target" = darwin/arm64 ]; then
 		# The vz driver needs backroom-vzhost next to backroom.
 		for helper in backroom-vzhost backroom-agent; do
@@ -60,8 +62,10 @@ for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 wi
 			fi
 			cp "$bin/$helper" "$dir/$helper"
 			chmod 755 "$dir/$helper"
+			set -- "$@" "$dir/$helper"
 		done
 	fi
+	python3 "$root/scripts/release-notice.py" "$@" >>"$dir/NOTICE"
 	find "$dir" -exec touch -t "$stamp" {} +
 	# Sorted names, so the order never depends on the file system.
 	files=$(cd "$stage" && find "$name" -type f | LC_ALL=C sort)

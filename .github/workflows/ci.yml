@@ -77,6 +77,9 @@ jobs:
           files: coverage.out
           flags: ${{ runner.os }}
           fail_ci_if_error: false
+      - name: Check release notices with the macOS helpers
+        if: matrix.os == 'macos-latest'
+        run: sh scripts/package-release.test.sh
 
   e2e-linux:
     name: e2e (linux qemu)
