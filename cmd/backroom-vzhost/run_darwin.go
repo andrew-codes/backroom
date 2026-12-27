@@ -17,7 +17,7 @@ import (
 	"reflect"
 	"unsafe"
 
-	"github.com/Code-Hex/vz/v3"
+	"github.com/Code-Hex/vz/v4"
 
 	"github.com/andrew-codes/backroom/internal/vzctl"
 	"github.com/andrew-codes/backroom/internal/vzhost"
@@ -32,14 +32,26 @@ type machine struct {
 	stopped chan struct{}
 }
 
-// watch closes stopped once the guest stops or fails.
-func (m *machine) watch() {
-	for st := range m.vm.StateChangedNotify() {
-		if st == vz.VirtualMachineStateStopped || st == vz.VirtualMachineStateError {
-			close(m.stopped)
-			return
-		}
+// watch closes stopped once the guest stops or fails. The channel only wakes
+// the loop: go-vz drops a notification that cannot be delivered and replays
+// none, so the state is read after subscribing and after every wake.
+func (m *machine) watch() error {
+	changed := make(chan vz.VirtualMachineState, 1)
+	cancel, err := m.vm.StateChangedNotify(changed)
+	if err != nil {
+		return err
 	}
+	go func() {
+		defer cancel()
+		for {
+			if st := m.vm.State(); st == vz.VirtualMachineStateStopped || st == vz.VirtualMachineStateError {
+				close(m.stopped)
+				return
+			}
+			<-changed
+		}
+	}()
+	return nil
 }
 
 var _ vzhost.Machine = (*machine)(nil)
@@ -136,11 +148,16 @@ func (m *machine) Pointer(click bool, x, y int) error {
 	return nil
 }
 
-// vmPointer returns the VZVirtualMachine behind vm. go-vz keeps it in an
-// unexported field of an internal type, so it is read by reflection; the
-// version is pinned in go.mod.
+// vmPointer returns the VZVirtualMachine behind vm. go-vz has no accessor: the
+// pointer sits in unexported fields of an internal type, so it is read by
+// reflection. The path follows the version pinned in go.mod, and a screenshot
+// of a booted guest is what proves it after an upgrade.
 func vmPointer(vm *vz.VirtualMachine) unsafe.Pointer {
-	f := reflect.ValueOf(vm).Elem().FieldByName("pointer").Elem().FieldByName("_ptr")
+	f := reflect.ValueOf(vm).Elem().
+		FieldByName("pointer").Elem().
+		FieldByName("managed").Elem().
+		FieldByName("reference").Elem().
+		FieldByName("pointer")
 	return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Interface().(unsafe.Pointer) //nolint:gosec // see doc comment
 }
 

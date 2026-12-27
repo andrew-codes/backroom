@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"syscall"
@@ -54,6 +55,11 @@ type Framework interface {
 	// Loop runs the platform event loop on the main thread, with a window if
 	// gui is set. It normally never returns; the process exits when the guest stops.
 	Loop(m Machine, spec vzstore.Spec, gui bool) error
+	// HostVersion returns the macOS version this Mac runs, such as "27.3".
+	HostVersion() (string, error)
+	// BootProvisioned starts the freshly restored machine in dir and has macOS
+	// create account, sign it in automatically and turn on Remote Login.
+	BootProvisioned(dir string, spec vzstore.Spec, account Account) (Machine, error)
 }
 
 // Env is the process environment, injectable for tests.
@@ -66,20 +72,39 @@ type Env struct {
 	// LeaseFile is the DHCP lease file port forwards find the guest in; empty
 	// means DefaultLeaseFile.
 	LeaseFile string
+	// LockWait bounds the wait for a base image's auxiliary storage before its
+	// first start; zero means defaultLockWait.
+	LockWait time.Duration
+	Getenv   func(string) string
+	// HostUser and HostFullName name the account running the process, which a
+	// provisioned guest must not copy.
+	HostUser, HostFullName string
+}
+
+func (e Env) leaseFile() string {
+	if e.LeaseFile == "" {
+		return DefaultLeaseFile
+	}
+	return e.LeaseFile
 }
 
 // DefaultEnv returns the real process environment.
 func DefaultEnv() Env {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGTERM, syscall.SIGINT)
-	return Env{Stdout: os.Stdout, Stderr: os.Stderr, Exit: os.Exit, Signals: ch,
-		Grace: 60 * time.Second, Poll: 500 * time.Millisecond, ProgressEvery: 5 * time.Second}
+	env := Env{Stdout: os.Stdout, Stderr: os.Stderr, Exit: os.Exit, Signals: ch,
+		Grace: 60 * time.Second, Poll: 500 * time.Millisecond, ProgressEvery: 5 * time.Second,
+		Getenv: os.Getenv}
+	if u, err := user.Current(); err == nil {
+		env.HostUser, env.HostFullName = u.Username, u.Name
+	}
+	return env
 }
 
 // Main runs one backroom-vzhost invocation and returns its exit code.
 func Main(fw Framework, env Env, args []string) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(env.Stderr, "usage: backroom-vzhost latest|newid|install|prepare|run [flags]")
+		_, _ = fmt.Fprintln(env.Stderr, "usage: backroom-vzhost latest|newid|install|setup-way|provision|prepare|run [flags]")
 		return 2
 	}
 	var err error
@@ -93,6 +118,10 @@ func Main(fw Framework, env Env, args []string) int {
 		err = cmdNewID(fw, args[1:])
 	case "install":
 		err = cmdInstall(fw, env, args[1:])
+	case "setup-way":
+		err = cmdSetupWay(fw, env, args[1:])
+	case "provision":
+		err = cmdProvision(fw, env, args[1:])
 	case "prepare":
 		err = cmdPrepare(fw, env, args[1:])
 	case "run":
@@ -192,7 +221,7 @@ func cmdInstall(fw Framework, env Env, args []string) error {
 	}
 	_, _ = fmt.Fprintf(env.Stderr, "install: done (macOS %s, build %s)\n", info.Version, info.Build)
 	return vzstore.WriteJSON(filepath.Join(*out, vzstore.ImageFile), vzstore.Image{
-		Build: info.Build, IPSWURL: info.URL, DiskBytes: uint64(*diskGiB) << 30, MinCPUs: info.MinCPUs, MinMemory: info.MinMem, //nolint:gosec // validated positive above
+		Build: info.Build, OSVersion: info.Version, IPSWURL: info.URL, DiskBytes: uint64(*diskGiB) << 30, MinCPUs: info.MinCPUs, MinMemory: info.MinMem, //nolint:gosec // validated positive above
 	})
 }
 
@@ -212,6 +241,7 @@ func createSparse(path string, size int64) error {
 // cmdPrepare boots a base image once with a visible window so a person can
 // finish Setup Assistant and install the guest agent. --share is mounted
 // read-only in the guest under /Volumes/My Shared Files/<basename>.
+// This is the by-hand way; see provision.go for the other.
 func cmdPrepare(fw Framework, env Env, args []string) error {
 	fs := newFlags("prepare", Env{Stderr: io.Discard})
 	image := fs.String("image", "", "base image directory")
@@ -238,7 +268,10 @@ func cmdPrepare(fw Framework, env Env, args []string) error {
 		return err
 	}
 	defer func() { _ = os.Remove(specPath) }()
-	return run(fw, env, *image, true, "", specPath)
+	return run(fw, env, guest{
+		dir: *image, gui: true, remove: []string{specPath},
+		firstStart: true,
+	})
 }
 
 func cmdRun(fw Framework, env Env, args []string) error {
@@ -252,7 +285,7 @@ func cmdRun(fw Framework, env Env, args []string) error {
 	if *dir == "" {
 		return errors.New("run: --dir is required")
 	}
-	return run(fw, env, *dir, *gui, *restore)
+	return run(fw, env, guest{dir: *dir, gui: *gui, restore: *restore})
 }
 
 // LinuxGrace caps how long a Linux guest gets to shut down cleanly. A macOS
@@ -269,8 +302,23 @@ func graceFor(sp vzstore.Spec, grace time.Duration) time.Duration {
 	return grace
 }
 
-// run boots the VM in dir and serves its control socket until the guest stops.
-func run(fw Framework, env Env, dir string, gui bool, restore string, remove ...string) error {
+// guest is one machine for run to host.
+type guest struct {
+	dir     string
+	gui     bool
+	restore string   // saved state file to continue from
+	remove  []string // files to delete when the guest stops
+	// boot replaces Framework.Boot when set.
+	boot func(dir string, sp vzstore.Spec) (Machine, error)
+	// firstStart marks dir as a base image, whose first start can happen once.
+	firstStart bool
+	// started is called once the guest has started.
+	started func(Machine)
+}
+
+// run boots the VM of g and serves its control socket until the guest stops.
+func run(fw Framework, env Env, g guest) error {
+	dir, gui, restore := g.dir, g.gui, g.restore
 	var sp vzstore.Spec
 	if err := vzstore.ReadJSON(filepath.Join(dir, vzstore.SpecFile), &sp); err != nil {
 		return err
@@ -308,7 +356,7 @@ func run(fw Framework, env Env, dir string, gui bool, restore string, remove ...
 		_ = os.Remove(sockPath)
 		_ = os.Remove(agentPath)
 		_ = os.Remove(pidPath)
-		for _, p := range remove {
+		for _, p := range g.remove {
 			_ = os.Remove(p)
 		}
 	}
@@ -320,10 +368,22 @@ func run(fw Framework, env Env, dir string, gui bool, restore string, remove ...
 	if restore != "" {
 		commit = func() error { return invalidateSaved(dir) }
 	}
-	m, err := fw.Boot(dir, sp, restore, commit)
+	boot := g.boot
+	if boot == nil {
+		boot = func(dir string, sp vzstore.Spec) (Machine, error) { return fw.Boot(dir, sp, restore, commit) }
+	}
+	if g.firstStart {
+		// Waiting comes before the start is recorded: a crash while waiting
+		// must leave the image never started.
+		boot = afterAuxiliaryStorage(env, recordingStart(boot))
+	}
+	m, err := boot(dir, sp)
 	if err != nil {
 		cleanup()
 		return fmt.Errorf("start: %w", err)
+	}
+	if g.started != nil {
+		g.started(m)
 	}
 	if restore != "" {
 		// The guest runs again; the state it came from is spent.
@@ -368,13 +428,9 @@ func startForwards(sp vzstore.Spec, env Env) (*portfwd.Forwarder, error) {
 	if sp.MAC == "" {
 		return nil, errors.New("port forwards need the guest's MAC address, which this VM was created without; delete it and run `backroom up` again")
 	}
-	leases := env.LeaseFile
-	if leases == "" {
-		leases = DefaultLeaseFile
-	}
 	fs := make([]portfwd.Forward, len(sp.Ports))
 	for i, p := range sp.Ports {
 		fs[i] = portfwd.Forward{Host: p.Host, Guest: p.Guest, Protocol: p.Protocol}
 	}
-	return portfwd.Start(fs, LeaseResolver(leases, sp.MAC))
+	return portfwd.Start(fs, LeaseResolver(env.leaseFile(), sp.MAC))
 }

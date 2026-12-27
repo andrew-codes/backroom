@@ -37,23 +37,48 @@ All steps run on the Mac. The base image is built once and reused by every VM.
 
     From a source build, run `bin/backroom` instead. Use `--source ~/Downloads/restore.ipsw` for a restore image you already have, and `--sha256 <hex>` to pin its digest. Apple publishes no SHA-256 for restore images, so without `--sha256` the digest is recorded on first download and checked on every later use.
 
-2. **Finish Setup Assistant and install the agent.** This step needs you, because Apple requires a person to accept the macOS license and create the first account.
+2. **Create the account and install the agent.** How this goes depends on the macOS versions.
 
-    Run it from a clone of this repository at the release tag you installed, with `BACKROOM_BIN_DIR` set to the folder that holds the installed `backroom` (after a source build, leave it unset so the clone's `bin/` is used):
+    | Mac | Guest image | Setup |
+    | --- | --- | --- |
+    | macOS 27 or newer | macOS 27 or newer | [Without clicks](#without-clicks-macos-27) |
+    | macOS 26 or older | any | [By hand](#by-hand-macos-26-and-older) |
+    | any | macOS 26 or older | [By hand](#by-hand-macos-26-and-older) |
 
-    ```sh
-    BACKROOM_BIN_DIR="$(dirname "$(command -v backroom)")" scripts/vz/prepare-image.sh macos:latest
-    ```
+    Run `scripts/vz/prepare-image.sh` from a clone of this repository at the release tag you installed, with `BACKROOM_BIN_DIR` set to the folder that holds the installed `backroom` (after a source build, leave it unset so the clone's `bin/` is used). Its first line says which way it runs, and why when that is by hand. Either way it ends by booting the image once, checking that the agent answers, and marking the image ready. Without clicks it also checks that the desktop starts.
 
-    A window opens with the guest. Click through Setup Assistant, create a user (the examples use `admin` with password `admin`; pick your own for anything shared), and skip the Apple Account and other optional steps. Then open Terminal in the guest and run:
+### Without clicks (macOS 27)
 
-    ```sh
-    sudo "/Volumes/My Shared Files/agent/guest-install.sh"
-    ```
+```sh
+BACKROOM_BIN_DIR="$(dirname "$(command -v backroom)")" scripts/vz/prepare-image.sh --accept-macos-license macos:latest
+```
 
-    That installs `backroom-agent` as a system LaunchDaemon, so it starts at every boot before anyone logs in, and turns off sleep. Shut the guest down from the Apple menu, then press Return in the terminal running the script. The script boots the image headless once, checks that the agent answers, and marks the image ready.
+No window opens and nothing waits for you. The script starts the guest with Apple's guest provisioning, which creates the account, signs it in automatically and turns on Remote Login. It then installs `backroom-agent` over SSH and shuts the guest down.
 
-    Optional: turn on automatic login in System Settings so screenshots show a desktop instead of the login window.
+- **The license is yours to accept.** Setup without clicks skips the screen where you would press Agree, so the script refuses to run until you pass `--accept-macos-license`. Read Apple's [software license agreements](https://www.apple.com/legal/sla/) first.
+- **The account** is `backroom` with the full name `Backroom Guest`. Change them with `--user` and `--full-name`. Neither may be your own account's name. The password is generated, unless `BACKROOM_GUEST_PASSWORD` sets it. The script writes both to `guest-account`, a file only you can read, in the image folder (`~/Library/Application Support/backroom/vz/images/<name>/<tag>/`).
+- **Remote Login stays on** in the image and in every VM made from it. The guest is on the Mac's NAT network, so other computers cannot reach it unless you forward port 22.
+- **It works once per pulled image.** macOS creates the account only on the first start after the restore. If a run fails after the guest started, or you set the image up before, remove the image folder and pull it again. The cached restore image is reused.
+- **An image pulled by an older backroom** does not record its macOS version, so it is set up by hand. Pull it again to set it up without clicks.
+- **Right after a pull**, the virtual machine service that restored the image can hold its auxiliary storage for a moment. The first start waits up to a minute for it, then stops and names the file that is still locked.
+
+### By hand (macOS 26 and older)
+
+```sh
+BACKROOM_BIN_DIR="$(dirname "$(command -v backroom)")" scripts/vz/prepare-image.sh macos:latest
+```
+
+A window opens with the guest. Click through Setup Assistant, create a user (the examples use `admin` with password `admin`; pick your own for anything shared), and skip the Apple Account and other optional steps. Then open Terminal in the guest and run:
+
+```sh
+sudo "/Volumes/My Shared Files/agent/guest-install.sh"
+```
+
+That installs `backroom-agent` as a system LaunchDaemon, so it starts at every boot before anyone logs in, and turns off sleep. It also renames your login keychain to `login.keychain-db.from-image`, because a VM made from the image cannot unlock it and would stop at a prompt. Each VM makes a new one at first login, so do not save passwords in the image. Shut the guest down from the Apple menu, then press Return in the terminal running the script.
+
+Optional: turn on automatic login in System Settings so screenshots show a desktop instead of the login window.
+
+`--by-hand` runs this on macOS 27 too, for example to change what is baked into an image that was already set up. Run `guest-install.sh` again before you shut down: starting the guest made a new login keychain.
 
 You only repeat this to update the guest's macOS or to change what is baked in.
 
@@ -70,32 +95,17 @@ bin/backroom image pull macos:latest
 
 Apple publishes no SHA-256 for restore images, so the digest is recorded on the first download and checked on later uses. To use a restore image you already have, add `--source ~/Downloads/restore.ipsw`, and `--sha256 <hex>` to pin its digest.
 
-The second command finishes the image. It is the by-hand setup, because Apple requires a person to accept the macOS license and create the first account:
+The second command finishes the image. With macOS 27 on your Mac and in the image, it needs no window and no click:
 
 ```sh
-scripts/vz/prepare-image.sh macos:latest
+scripts/vz/prepare-image.sh --accept-macos-license macos:latest
 ```
 
-A window opens with the guest. Do the following in it:
+`--accept-macos-license` says that you accept Apple's macOS license for this guest. Read Apple's [software license agreements](https://www.apple.com/legal/sla/) first. It prints `image macos:latest is ready` when it is done. See [Without clicks](#without-clicks-macos-27) for the account it creates.
 
-1. Click through Setup Assistant. Create a user with a password you choose. Skip the Apple Account and the other optional steps.
-2. Open Terminal in the guest and run:
+On macOS 26 and older, run `scripts/vz/prepare-image.sh macos:latest` and set the guest up [by hand](#by-hand-macos-26-and-older) in the window that opens.
 
-   ```sh
-   sudo "/Volumes/My Shared Files/agent/guest-install.sh"
-   ```
-
-   This installs `backroom-agent` as a system LaunchDaemon, so it starts at every boot before anyone logs in, and turns off sleep.
-3. Shut the guest down from the Apple menu.
-
-Then press Return in the terminal that runs the script. The script boots the image once, checks that the agent answers, and marks the image ready. It prints `image macos:latest is ready` when it has done so.
-
-Optional: turn on automatic login in System Settings, so screenshots show a desktop instead of the login window.
-
-Two notes on this step:
-
-- The Setup Assistant clicks are the by-hand setup. It stays the way to make an image for macOS 26 and older. A no-click path for macOS 27 is planned but is not in this release, so expect the clicks on every macOS version today.
-- A macOS guest on the default `vz` backend needs the image to be ready. The base image is a sparse 64 GiB disk, and each VM is a copy-on-write clone that costs space only as the guest writes.
+A macOS guest on the default `vz` backend needs the image to be ready. The base image is a sparse 64 GiB disk, and each VM is a copy-on-write clone that costs space only as the guest writes.
 
 Then go back to [step 4 of the macOS guide](../getting-started/macos.md#4-define-a-guest-once-per-project).
 
@@ -146,7 +156,10 @@ make test-vz-integration            # the same flow as a Go test
 
 - `backroom-vzhost not found`: run `make build`, and keep the binary next to `backroom`.
 - `The process doesn't have the com.apple.security.virtualization entitlement`: the helper lost its signature. Run `make build-vz`.
-- `guest agent did not answer`: the image has no agent. Repeat step 2.
+- `guest agent did not answer`: the image has no agent. Repeat step 2. For an image that was already started, add `--by-hand` and do the agent install in the guest, or pull the image again.
+- `gave up waiting for Remote Login` or `the guest's network address`: macOS did not create the account, which happens when the image was started before. Remove the image folder and pull it again. A firewall or VPN that blocks the NAT network does the same.
+- `No route to host` while waiting for Remote Login: macOS Local Network privacy is blocking the program that runs the script. Run it from Terminal or over SSH, or allow that app in System Settings > Privacy & Security > Local Network. Then remove the image folder and pull it again.
+- A new VM shows no desktop and Finder never starts: the image still has the login keychain made while it was set up, so macOS stops at a prompt. Remove the image folder, pull it again and repeat step 2.
 - A black screenshot means the guest is still booting or its display went to sleep. Try again in a few seconds.
 - `This Mac's screen must be unlocked`: macOS withholds the key to a saved VM while the screen is locked, so `pause --save` and `resume` fail. Unlock the screen, then run the command again. See [A locked Mac](pause-to-disk.md#a-locked-mac).
 - `host.log` in the VM directory holds the host process output.

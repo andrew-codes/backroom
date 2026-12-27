@@ -40,3 +40,5 @@ pmset -a sleep 0 displaysleep 0 disksleep 0 >/dev/null
 defaults write /Library/Preferences/com.apple.screensaver loginWindowIdleTime 0 2>/dev/null || true
 
 echo "backroom-agent installed and running"
+
+sh "$src/guest-keychain.sh"

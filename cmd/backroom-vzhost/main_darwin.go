@@ -7,6 +7,8 @@
 //	backroom-vzhost latest
 //	backroom-vzhost newid --out FILE
 //	backroom-vzhost install --ipsw FILE --out IMAGEDIR [--disk-gib N]
+//	backroom-vzhost setup-way --image IMAGEDIR [--accept-macos-license]
+//	backroom-vzhost provision --image IMAGEDIR --user U --full-name N --accept-macos-license
 //	backroom-vzhost prepare --image IMAGEDIR --share DIR
 //	backroom-vzhost run --dir VMDIR [--gui]
 //

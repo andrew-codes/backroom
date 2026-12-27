@@ -10,9 +10,11 @@
 package vzstore
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -166,18 +168,32 @@ type Spec struct {
 // Linux reports whether the VM is a Linux guest.
 func (s Spec) Linux() bool { return s.GuestOS == GuestLinux }
 
+// NewMAC returns a random unicast, locally administered MAC address. It has no
+// error to return: rand.Read ends the program when the system has no randomness.
+func NewMAC() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	b[0] = b[0]&^1 | 2
+	return net.HardwareAddr(b).String()
+}
+
 // Image describes a base image (image.json).
 type Image struct {
-	Name        string `json:"name"`
-	Tag         string `json:"tag"`
-	IPSWSHA256  string `json:"ipsw_sha256,omitempty"`
-	IPSWURL     string `json:"ipsw_url,omitempty"`
-	Build       string `json:"build,omitempty"`
+	Name       string `json:"name"`
+	Tag        string `json:"tag"`
+	IPSWSHA256 string `json:"ipsw_sha256,omitempty"`
+	IPSWURL    string `json:"ipsw_url,omitempty"`
+	Build      string `json:"build,omitempty"`
+	// OSVersion is the macOS version installed, such as "27.2.0"; images
+	// pulled by older versions of backroom have none.
+	OSVersion   string `json:"os_version,omitempty"`
 	DiskBytes   uint64 `json:"disk_bytes"`
 	MinCPUs     uint64 `json:"min_cpus,omitempty"`
 	MinMemory   uint64 `json:"min_memory,omitempty"`
 	AgentReady  bool   `json:"agent_ready"`
 	Description string `json:"description,omitempty"`
+	// Booted records that the base image was started once.
+	Booted bool `json:"booted,omitempty"`
 }
 
 // WriteJSON atomically writes v to path.

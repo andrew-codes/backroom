@@ -13,9 +13,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"syscall"
 	"time"
 
-	"github.com/Code-Hex/vz/v3"
+	"github.com/Code-Hex/vz/v4"
 
 	"github.com/andrew-codes/backroom/internal/vzhost"
 	"github.com/andrew-codes/backroom/internal/vzstore"
@@ -108,14 +109,48 @@ func (framework) Boot(dir string, sp vzstore.Spec, from string, commit func() er
 	} else if err := restoreSaved(vm, from, commit); err != nil {
 		return nil, err
 	}
-	m := &machine{vm: vm, cfg: cfg, spec: sp, stopped: make(chan struct{})}
-	go m.watch()
+	m, err := newMachine(vm, cfg, sp)
+	if err != nil {
+		return nil, err
+	}
 	if sp.Linux() {
 		// Show the display in the offscreen view from the start, so the first
 		// screenshot sees the console instead of waiting for it to change.
 		go C.bk_attach(vmPointer(vm), C.int(sp.Width), C.int(sp.Height))
 	}
 	return m, nil
+}
+
+func newMachine(vm *vz.VirtualMachine, cfg *vz.VirtualMachineConfiguration, sp vzstore.Spec) (*machine, error) {
+	m := &machine{vm: vm, cfg: cfg, spec: sp, stopped: make(chan struct{})}
+	if err := m.watch(); err != nil {
+		return nil, errors.Join(vzhost.ErrStartedThenFailed, err, vm.Stop())
+	}
+	return m, nil
+}
+
+func (framework) HostVersion() (string, error) {
+	return syscall.Sysctl("kern.osproductversion")
+}
+
+func (framework) BootProvisioned(dir string, sp vzstore.Spec, account vzhost.Account) (vzhost.Machine, error) {
+	opts, err := vz.NewMacGuestProvisioningOptions(account.FullName, account.User, account.Password,
+		vz.WithGuestAutomaticLogin(true), vz.WithGuestRemoteLogin(true))
+	if err != nil {
+		return nil, fmt.Errorf("guest provisioning: %w", err)
+	}
+	cfg, err := buildConfig(dir, sp)
+	if err != nil {
+		return nil, err
+	}
+	vm, err := vz.NewVirtualMachine(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := vm.Start(vz.WithGuestProvisioningOptions(opts)); err != nil {
+		return nil, err
+	}
+	return newMachine(vm, cfg, sp)
 }
 
 // Loop runs the AppKit main loop. Headless, the app has the "prohibited"
