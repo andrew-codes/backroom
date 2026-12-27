@@ -7,13 +7,20 @@ order: 2
 
 This guide takes you from a new Apple silicon Mac to running guests, and back to a clean machine. It covers the macOS and Linux guests that the Apple Virtualization backend (`vz`) runs, and the Windows 11 ARM guest that the QEMU backend runs. Intel Macs are not covered.
 
-> **What a new Mac has run.** On a new Apple silicon Mac (a Mac mini, macOS 27), steps 1 to 5 ran from each step's download, on builds of this code, with these exceptions:
+> **What a new Mac has run.** A new Apple silicon Mac (a Mac mini, macOS 27) ran steps 1 to 5 on builds of this code, not on a released build. Four things are not shown on that Mac:
 >
-> - The macOS image setup ran its no-click path, which is not in this release. Follow the by-hand steps in [the macOS build](../backends/macos.md#build-on-a-mac) until it is. The Setup Assistant clicks are the path this release supports.
-> - The macOS screenshot writes a solid black file, even while the guest runs. That is a known fault (BACK-210) with no fix in this guide yet. The black file proves only that the file was written. It does not show a desktop, the typed text or the click, so those are unverified on a macOS guest.
+> - The release-archive install in step 1. Only the clone's build ran.
+> - The Windows image's checksum compared with Microsoft's published one.
+> - The full cleanup at the end of this page. Stopping and deleting each guest with `down` ran; the rest did not.
+> - A desktop in the macOS guest. Its screenshot is a solid black file (BACK-210). The file proves that it was written. It does not show a desktop, the typed text or the click, so those are unverified on a macOS guest.
+>
+> These steps ran with exceptions:
+>
+> - The macOS image setup ran its no-click path. That path is not in backroom 1.3.1; it is in [pull request #246](https://github.com/andrew-codes/backroom/pull/246) (BACK-34). On 1.3.1, follow the Setup Assistant steps in [the macOS build](../backends/macos.md#build-on-a-mac). Those by-hand steps stopped before the agent was installed, so they are not verified on a new Mac.
+> - The Windows guest did not start on backroom 1.3.1 with Homebrew's QEMU 11.2. It ran on a build with the fix from BACK-204. See [troubleshooting](#troubleshooting).
 > - Right after an image install, the first start can fail with `Failed to lock auxiliary storage`. See [troubleshooting](#troubleshooting).
 >
-> The Windows 11 guest's first screenshot shows the lock screen, not a desktop. The Linux guest and the Windows guest ran their commands and screenshots as written.
+> The Windows 11 guest's first screenshot shows the lock screen, not a desktop. The Linux guest and the Windows guest ran their commands and screenshots as written on that build.
 
 ## At a glance
 
@@ -316,9 +323,11 @@ Stop and delete every guest first (`backroom ls`, then `backroom down` for each)
 - **`The process doesn't have the com.apple.security.virtualization entitlement`.** The helper lost its signature. Run `brew reinstall backroom`. With the release archive, extract it again and keep `backroom-vzhost` beside `backroom`. If you run the clone's own build, run `make build-vz` in the clone.
 - **macOS refuses to open a file from a browser download.** A browser adds the quarantine attribute, and the archive's programs are not notarized. Run `xattr -dr com.apple.quarantine <extracted folder>`.
 - **`guest agent did not answer`.** The image has no agent. For macOS, run `prepare-image.sh` again, as in [the macOS build](../backends/macos.md#build-on-a-mac). For an image that was already started, add `--by-hand` and do the agent install in the guest, or pull the image again.
-- **`No route to host` for a guest's address, or `ssh` to it.** macOS asks for Local Network access before a program can reach devices on your local network, and a guest's address is one. Run the command from Terminal, or allow the app that runs it under System Settings > Privacy & Security > Local Network. In testing, a script started by an agent was refused this way and no prompt appeared for it. Terminal was not tested this way, so a first run from Terminal may show the prompt instead.
-- **`Failed to lock auxiliary storage`.** It can come from the first start of a macOS image right after its install. Wait a minute, then start the setup again, with no new install. The cause is Apple's Virtualization service holding the file for a moment after the install returns, and a fix is in progress (BACK-34).
+- **`guest agent did not answer`.** The image has no agent. For macOS, run `prepare-image.sh` again, as in [the macOS build](../backends/macos.md#build-on-a-mac), and do the agent install in the guest.
+- **`No route to host` for a guest's address, or `ssh` to it.** A possible cause is macOS's Local Network access, since a guest's address is on your local network. Run the command from Terminal, or allow the app that runs it under System Settings > Privacy & Security > Local Network. This was seen once, as a refusal of a script started by an agent, with no prompt shown. It is not confirmed as the cause of every case.
+- **`arm64 UEFI firmware not found` on a Windows guest.** backroom 1.3.1 looks only for `edk2-arm-vars.fd`, but Homebrew's QEMU 11.2 ships `edk2-aarch64-vars.fd`. Use a build of `main`, which looks for both (BACK-204). Or set `BACKROOM_UEFI_CODE` and `BACKROOM_UEFI_VARS` to the two files in `$(brew --prefix)/share/qemu`, `edk2-aarch64-code.fd` and `edk2-aarch64-vars.fd`.
+- **`Failed to lock auxiliary storage`.** It can come from the first start of a macOS image right after its install. Exit the failed setup command completely, wait a minute, then run the setup again, with no new install. The cause is Apple's Virtualization service holding the file for a moment after the install returns. The fix is BACK-34's, in [pull request #246](https://github.com/andrew-codes/backroom/pull/246). Once your release includes it, this no longer applies.
 - **`not_found` on `up`.** The image was never imported under the name the file uses. Check `backroom image ls`.
-- **A black screenshot.** The guest is still booting, or its display went to sleep. Send a key or move the pointer with `backroom input` to wake it, then take the screenshot again. Waiting alone may not help.
+- **A black screenshot.** On a Linux or Windows guest, the guest is still booting, or its display went to sleep. Send a key or move the pointer with `backroom input` to wake it, then take the screenshot again. Waiting alone may not help. On a macOS guest, a black file is the known fault in [step 5](#a-macos-guest) (BACK-210), not a boot delay, and waiting does not change it.
 - **`host.log`.** Each VM directory has a `host.log` with the output of the host process. For a Linux guest, `console.log` has the guest console.
 - **`qemu` refuses a TPM under `hvf`.** That is expected on a Mac: the Windows image has no TPM.
