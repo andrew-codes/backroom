@@ -110,8 +110,8 @@ func TestVZIntegration(t *testing.T) {
 
 // checkDesktopScreenshot checks that screenshots of a macOS guest show its
 // desktop, the right way up, and follow it (decision 0078). The guest signs in
-// by itself. Once its screen is lit and stands still, a click on the Apple
-// menu, in the top left corner, has to change the top half of the picture.
+// by itself. Once its screen is lit and stands still, opening and closing the
+// Apple menu, in the top left corner, has to change the top half each time.
 func checkDesktopScreenshot(ctx context.Context, t *testing.T, b Backend, id string) {
 	t.Helper()
 	shoot := func() image.Image {
@@ -166,20 +166,21 @@ func checkDesktopScreenshot(ctx context.Context, t *testing.T, b Backend, id str
 		}
 	}
 
-	if err := b.Input(ctx, id, InputEvent{Kind: "click", X: 50, Y: 27}); err != nil {
-		t.Fatalf("click: %v", err)
-	}
-	for deadline := time.Now().Add(15 * time.Second); ; {
-		top, bottom := changed(desktop, shoot())
-		if top >= 10000 && top >= 2*bottom {
-			break
+	// One screenshot per step, never a retry: a display that lags behind
+	// catches up a little with each screenshot, so a second look hides it.
+	last := desktop
+	for i, step := range []InputEvent{
+		{Kind: "click", X: 50, Y: 27}, {Kind: "key", Keys: "escape"},
+		{Kind: "click", X: 50, Y: 27}, {Kind: "key", Keys: "escape"},
+	} {
+		if err := b.Input(ctx, id, step); err != nil {
+			t.Fatalf("step %d, %s: %v", i+1, step.Kind, err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("opening the Apple menu changed %d pixels in the top half and %d in the bottom half", top, bottom)
+		time.Sleep(3 * time.Second) // time for the guest to draw
+		next := shoot()
+		if top, bottom := changed(last, next); top < 10000 || top < 2*bottom {
+			t.Fatalf("step %d, %s: the Apple menu changed %d pixels in the top half and %d in the bottom half", i+1, step.Kind, top, bottom)
 		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	if err := b.Input(ctx, id, InputEvent{Kind: "key", Keys: "escape"}); err != nil {
-		t.Fatalf("escape: %v", err)
+		last = next
 	}
 }
