@@ -49,7 +49,20 @@ func newGuest(t *testing.T, virtual bool, l login) guest {
 	g.write(filepath.Join(g.bin, "sysctl"), "#!/bin/sh\necho "+present+"\n", 0o755)
 	g.write(filepath.Join(g.bin, "dscl"), fmt.Sprintf("#!/bin/sh\necho 'NFSHomeDirectory: %s'\n", filepath.Join(dir, "home")), 0o755)
 	finder := filepath.Join(dir, "finder")
-	g.write(filepath.Join(g.bin, "pgrep"), fmt.Sprintf("#!/bin/sh\n[ \"$*\" = '-x -u backroom Finder' ] && [ -e '%s' ]\n", finder), 0o755)
+	// Matches a process named exactly Finder of the account, whatever the order
+	// of the options.
+	g.write(filepath.Join(g.bin, "pgrep"), fmt.Sprintf(`#!/bin/sh
+exact= user= name=
+while [ $# -gt 0 ]; do
+	case $1 in
+	-x) exact=1 ;;
+	-u) user=$2; shift ;;
+	*) name=$1 ;;
+	esac
+	shift
+done
+[ "$exact.$user.$name" = 1.backroom.Finder ] && [ -e '%s' ]
+`, finder), 0o755)
 	g.write(filepath.Join(g.bin, "sleep"), fmt.Sprintf("#!/bin/sh\necho \"$1\" >>'%s'\nn=$(($(wc -l <'%s')))\n[ ! -f '%s/at.'$n ] || . '%s/at.'$n\n", g.slept, g.slept, dir, dir), 0o755)
 
 	events := map[int]string{}
