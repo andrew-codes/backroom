@@ -71,6 +71,8 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 mkdir "$stage/agent"
 cp "$bin/backroom-agent" "$root/scripts/vz/guest-install.sh" "$root/scripts/vz/guest-keychain.sh" "$stage/agent/"
+attempt=$(uuidgen)
+echo "$attempt" >"$stage/agent/setup-attempt"
 
 fail() {
 	echo "$1" >&2
@@ -167,24 +169,55 @@ MSG
 	read -r _
 }
 
+# Not ready until this setup is proved below: a run that fails or is interrupted
+# must not leave an image that VMs are told carries a finished setup.
+sed -i '' 's/"agent_ready": true/"agent_ready": false/' "$image/image.json"
+
 case "$way" in
 no-clicks) set_up_without_clicks ;;
 *) set_up_by_hand ;;
 esac
 
+# within <seconds> <command...> kills a command that is still running then. An
+# agent that took a command may never return it. Not `alarm` then `exec`: a Go
+# program such as backroom ignores SIGALRM.
+within() {
+	perl -e '$left = shift; defined($pid = fork) or exit 1; $pid or exec @ARGV or exit 127;
+		$SIG{ALRM} = sub { kill "KILL", $pid }; alarm $left; waitpid $pid, 0; exit($? ? 1 : 0)' "$@"
+}
+
+# guest_runs <seconds> <command...> retries the command in the check VM until it
+# succeeds. The limit is wall-clock and covers the try in flight.
+guest_runs() {
+	deadline=$(($(date +%s) + $1))
+	shift
+	while left=$((deadline - $(date +%s))) && [ "$left" -gt 0 ]; do
+		within "$left" "$bin/backroom" exec prepare-check -- "$@" >/dev/null 2>&1 && return 0
+		sleep 2
+	done
+	return 1
+}
+
+# `up` does not wait for the agent of an image that is not ready.
+agent_answers() {
+	guest_runs 300 true ||
+		{ echo "the guest agent did not answer in time: run guest-install.sh in the guest until it says the agent is installed" >&2; return 1; }
+}
+
 # The account made without clicks logs in by itself, so a VM where Finder never
 # starts is stuck at login. By hand, automatic login is the person's choice.
 desktop_started() {
 	[ "$way" = no-clicks ] || return 0
-	deadline=$(($(date +%s) + 180))
-	until "$bin/backroom" exec prepare-check -- pgrep -x Finder >/dev/null 2>&1; do
-		[ "$(date +%s)" -lt "$deadline" ] || { echo "the guest's desktop did not start" >&2; return 1; }
-		sleep 3
-	done
+	guest_runs 180 pgrep -x Finder || { echo "the guest's desktop did not start" >&2; return 1; }
 }
 
-# Mark the image ready, then prove it by booting a throwaway VM and running a command.
-sed -i '' 's/"agent_ready": false/"agent_ready": true/' "$image/image.json"
+# guest-install.sh leaves this run's number only when it got to its end.
+setup_passed() {
+	got=$(within 60 "$bin/backroom" exec prepare-check -- cat /usr/local/libexec/backroom-setup-attempt 2>/dev/null) && [ "$got" = "$attempt" ] ||
+		{ echo "guest-install.sh did not finish in this setup: run it in the guest until it says the agent is installed" >&2; return 1; }
+}
+
+# Prove the image by booting a throwaway VM, then mark it ready.
 cfg="$stage/verify.yaml"
 cat > "$cfg" <<YAML
 version: 1
@@ -193,10 +226,10 @@ image: {name: $name, tag: $tag}
 resources: {cpus: 2, memory: 4GiB, disk: 64GiB}
 YAML
 export BACKROOM_HOME="$home"
-if "$bin/backroom" -c "$cfg" up && "$bin/backroom" exec prepare-check -- sw_vers && desktop_started; then
+if "$bin/backroom" -c "$cfg" up && agent_answers && within 60 "$bin/backroom" exec prepare-check -- sw_vers && setup_passed && desktop_started; then
+	sed -i '' 's/"agent_ready": false/"agent_ready": true/' "$image/image.json"
 	echo "image $name:$tag is ready"
 else
-	sed -i '' 's/"agent_ready": true/"agent_ready": false/' "$image/image.json"
 	echo "the check VM failed; image left not-ready. See docs/backends/macos.md" >&2
 	exit 1
 fi

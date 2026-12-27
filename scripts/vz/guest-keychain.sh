@@ -1,9 +1,10 @@
 #!/bin/sh
-# Run by guest-install.sh, as root inside the macOS guest: leaves the image with
-# no login keychain. Every VM made from the image gets a new machine identifier,
-# and a login keychain made under another one cannot be unlocked: at login macOS
-# then shows a prompt that keeps the desktop from starting. With no file it makes
-# a new one silently.
+# Run by guest-install.sh, as root inside the macOS guest: returns once the
+# account's first login has finished and its login keychain is written, and
+# leaves the keychain in the image. At a first login macOS creates the file and
+# leaves it empty for a moment; a VM shut down then keeps the empty file, and at
+# its next login a prompt keeps the desktop from starting. A VM made from an
+# image with a written keychain does not go through that moment.
 set -eu
 
 # Keeps this off a real Mac.
@@ -12,18 +13,13 @@ set -eu
 user=${SUDO_USER:?run me with sudo from the guest account}
 keychain=$(dscl . -read "/Users/$user" NFSHomeDirectory | awk '{print $2}')/Library/Keychains/login.keychain-db
 
-# On the first setup automatic login may still be on its way, and going on
-# before it has made the file would leave that file in the image. A second run
-# in the same login session finds the copy set aside and nothing to wait for.
+# On the first setup automatic login may still be on its way. Finder starts after
+# loginwindow has opened the keychain, so it marks the login as finished; the
+# file alone does not, because it exists before it has anything in it.
 tries=90
-until [ -e "$keychain" ] || [ -e "$keychain.from-image" ]; do
+until pgrep -x -u "$user" Finder >/dev/null && [ -s "$keychain" ]; do
 	tries=$((tries - 1))
-	[ "$tries" -gt 0 ] || { echo "no login keychain for $user after 3 minutes: log in as $user, then run me again" >&2; exit 1; }
+	[ "$tries" -gt 0 ] || { echo "no finished login with a login keychain for $user after 3 minutes: log in as $user, restart if no desktop appears, then run me again" >&2; exit 1; }
 	sleep 2
 done
-
-# Opening an image that was set up before makes a new one, which goes aside too.
-if [ -e "$keychain" ]; then
-	mv -f "$keychain" "$keychain.from-image"
-fi
-echo "the image keeps no login keychain: each VM makes its own at first login"
+echo "the image keeps $user's login keychain: every VM made from it gets what is saved there"
