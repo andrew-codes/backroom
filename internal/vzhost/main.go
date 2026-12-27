@@ -303,13 +303,16 @@ func graceFor(sp vzstore.Spec, grace time.Duration) time.Duration {
 }
 
 // shutdownCommand is what the agent of the guest described by sp runs to shut
-// it down, or nil for a guest that is asked through the framework only. Every
-// macOS has /sbin/shutdown, and the agent runs as root there.
+// it down, or nil for a guest that is asked through the framework only. The
+// agent runs as root in a macOS guest. halt and "shutdown -h now" have launchd
+// do the same shutdown, but shutdown leaves no time between the entry it logs
+// and launchd ending syslogd, which stores that entry: a guest then often lists
+// a clean stop as a crash. halt flushes the disks in between.
 func shutdownCommand(sp vzstore.Spec) []string {
 	if sp.Linux() {
 		return nil
 	}
-	return []string{"/sbin/shutdown", "-h", "now"}
+	return []string{"/sbin/halt"}
 }
 
 // guest is one machine for run to host.

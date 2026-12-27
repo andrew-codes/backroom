@@ -19,10 +19,12 @@ import (
 )
 
 // How long a stand-in guest takes to shut down and to boot its agent, from
-// timing a macOS 27.3.1 guest.
+// timing a macOS 27.3.1 guest, and to flush its disks first when much is
+// unwritten, which is longer than the host waits for an answer.
 const (
 	shutdownTime = 5 * time.Second
 	bootTime     = 8 * time.Second
+	flushTime    = agentWait + 2*time.Second
 )
 
 // stopGuest is a guest for the stop sequence. Its agent and its power button
@@ -41,6 +43,7 @@ type stopGuest struct {
 // first is what macOS does: it ends the agent before the agent can answer.
 var agentWays = []string{
 	"shuts down, hangs up", "shuts down, answers", "shuts down, once booted",
+	"shuts down, once flushed",
 	"refuses", "dial hangs", "silent", "hangs up", "hangs up on the command",
 	"answers, stays up", "command fails", "cannot run it", "not asked",
 }
@@ -110,13 +113,16 @@ func (g *stopGuest) serve(c net.Conn) {
 		case g.agent == "silent":
 			continue
 		case req.Op == agent.OpPing:
-		case req.Op != agent.OpExec || !slices.Equal(req.Command, []string{"/sbin/shutdown", "-h", "now"}):
+		case req.Op != agent.OpExec || !slices.Equal(req.Command, []string{"/sbin/halt"}):
 			resp.Error = fmt.Sprintf("unexpected request %s %q", req.Op, req.Command)
 		case g.agent == "hangs up on the command":
 			return
 		case g.agent == "shuts down, hangs up":
 			g.shutDown()
 			return
+		case g.agent == "shuts down, once flushed":
+			time.AfterFunc(flushTime, g.shutDown)
+			continue
 		case g.agent == "command fails":
 			resp.ExitCode = 1
 		case g.agent == "cannot run it":
@@ -151,7 +157,7 @@ func TestStopCutsThePowerOnlyWhenTheGuestCannotShutDown(t *testing.T) {
 						synctest.Test(t, func(t *testing.T) {
 							start := time.Now()
 							g := &stopGuest{fakeMachine: &fakeMachine{state: state}, agent: way, button: button, started: start, shutdownTime: shutdownTime}
-							h := &Host{M: g, Poll: poll, Shutdown: []string{"/sbin/shutdown", "-h", "now"}}
+							h := &Host{M: g, Poll: poll, Shutdown: []string{"/sbin/halt"}}
 							if way == "not asked" {
 								h.Shutdown = nil
 							}
@@ -171,11 +177,14 @@ func TestStopCutsThePowerOnlyWhenTheGuestCannotShutDown(t *testing.T) {
 							}
 							// How the guest itself goes down, and by when, worked out
 							// from the two ways it was given.
-							byAgent := way == "shuts down, hangs up" || way == "shuts down, answers" || way == "shuts down, once booted"
+							byAgent := way == "shuts down, hangs up" || way == "shuts down, answers" ||
+								way == "shuts down, once booted" || way == "shuts down, once flushed"
 							needs := shutdownTime
 							switch {
 							case way == "shuts down, once booted" && button != "shuts down":
 								needs += bootTime
+							case way == "shuts down, once flushed":
+								needs += flushTime
 							case (way == "dial hangs" || way == "silent") && button == "shuts down":
 								needs += agentWait
 							}
@@ -194,7 +203,7 @@ func TestStopCutsThePowerOnlyWhenTheGuestCannotShutDown(t *testing.T) {
 								t.Errorf("the power was cut %s into a grace period of %s", g.cutAt.Sub(start), grace)
 							}
 							// The button brings up a dialog on a macOS guest's desktop.
-							if g.presses > 0 && (way == "shuts down, hangs up" || way == "shuts down, answers") {
+							if g.presses > 0 && byAgent && way != "shuts down, once booted" {
 								t.Error("the button was pressed although the agent took the command")
 							}
 							if g.presses > 1 {
