@@ -4,7 +4,7 @@ package main
 
 /*
 #cgo darwin CFLAGS: -mmacosx-version-min=13 -x objective-c -fobjc-arc
-#cgo darwin LDFLAGS: -framework Cocoa -framework Virtualization -framework IOSurface
+#cgo darwin LDFLAGS: -framework Cocoa -framework Virtualization -framework IOSurface -framework Metal -framework QuartzCore
 #include "screen_darwin.h"
 */
 import "C"
@@ -109,16 +109,7 @@ func (framework) Boot(dir string, sp vzstore.Spec, from string, commit func() er
 	} else if err := restoreSaved(vm, from, commit); err != nil {
 		return nil, err
 	}
-	m, err := newMachine(vm, cfg, sp)
-	if err != nil {
-		return nil, err
-	}
-	if sp.Linux() {
-		// Show the display in the offscreen view from the start, so the first
-		// screenshot sees the console instead of waiting for it to change.
-		go C.bk_attach(vmPointer(vm), C.int(sp.Width), C.int(sp.Height))
-	}
-	return m, nil
+	return newMachine(vm, cfg, sp)
 }
 
 func newMachine(vm *vz.VirtualMachine, cfg *vz.VirtualMachineConfiguration, sp vzstore.Spec) (*machine, error) {
@@ -165,6 +156,10 @@ func (framework) Loop(m vzhost.Machine, sp vzstore.Spec, gui bool) error {
 			vz.WithWindowTitle(sp.Name), vz.WithController(true))
 	}
 	C.bk_init_app(0)
+	// Show the display in the offscreen view from the start, so the first
+	// screenshot sees the screen instead of waiting for it to change. The call
+	// needs the main queue, which bk_run_app serves.
+	go C.bk_attach(vmPointer(mm.vm), C.int(sp.Width), C.int(sp.Height))
 	C.bk_run_app()
 	return fmt.Errorf("event loop ended")
 }

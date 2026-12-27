@@ -26,6 +26,7 @@ type fakeMachine struct {
 	pointer     [3]int
 	clicked     bool
 	shot        []byte
+	framesIn    int // Screenshot returns ErrNoFrame this many times first
 	err         error
 	dial        func() (net.Conn, error)
 	requestedAt int
@@ -103,7 +104,13 @@ func (f *fakeMachine) SaveState(path string) error {
 	f.saved = append(f.saved, path)
 	return os.WriteFile(path, []byte("memory"), 0o600)
 }
-func (f *fakeMachine) Screenshot() ([]byte, error) { return f.shot, f.err }
+func (f *fakeMachine) Screenshot() ([]byte, error) {
+	if f.framesIn > 0 {
+		f.framesIn--
+		return nil, ErrNoFrame
+	}
+	return f.shot, f.err
+}
 func (f *fakeMachine) Key(k vzctl.Key, fl uint64) error {
 	f.keys = append(f.keys, k)
 	f.flags = append(f.flags, fl)
@@ -137,6 +144,24 @@ func TestScreenshot(t *testing.T) {
 	m.err = errors.New("boom")
 	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpScreenshot}); r.OK || !strings.Contains(r.Error, "boom") {
 		t.Errorf("%+v", r)
+	}
+}
+
+// A screenshot must never pass off a missing picture as a black one (the ask
+// behind decision 0078): it waits for the guest's first frame, then says that
+// there is none.
+func TestScreenshotWaitsForTheFirstFrame(t *testing.T) {
+	m := &fakeMachine{shot: []byte("png"), framesIn: 3}
+	h := newHost(m)
+	h.FrameWait = time.Minute
+	if r := h.Dispatch(vzctl.Request{Op: vzctl.OpScreenshot}); !r.OK || string(r.PNG) != "png" {
+		t.Errorf("a frame that arrives during the wait: %+v", r)
+	}
+	m.framesIn = 1 << 30
+	h.FrameWait = 20 * time.Millisecond
+	r := h.Dispatch(vzctl.Request{Op: vzctl.OpScreenshot})
+	if r.OK || len(r.PNG) != 0 || r.Error != "screenshot: the guest has not drawn a frame yet" {
+		t.Errorf("no frame in time: %+v", r)
 	}
 }
 

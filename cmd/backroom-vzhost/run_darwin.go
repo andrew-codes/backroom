@@ -4,7 +4,7 @@ package main
 
 /*
 #cgo darwin CFLAGS: -mmacosx-version-min=13 -x objective-c -fobjc-arc
-#cgo darwin LDFLAGS: -framework Cocoa -framework Virtualization -framework IOSurface
+#cgo darwin LDFLAGS: -framework Cocoa -framework Virtualization -framework IOSurface -framework Metal -framework QuartzCore
 #include <stdlib.h>
 #include "screen_darwin.h"
 */
@@ -118,7 +118,11 @@ func (m *machine) Screenshot() ([]byte, error) {
 		direct = 1
 	}
 	rc := C.bk_screenshot(vmPointer(m.vm), C.int(m.spec.Width), C.int(m.spec.Height), direct, &out, &n, &errbuf[0], C.size_t(len(errbuf)))
-	if rc != 0 {
+	switch rc {
+	case C.BK_OK:
+	case C.BK_NO_FRAME:
+		return nil, vzhost.ErrNoFrame
+	default:
 		return nil, errors.New(C.GoString(&errbuf[0]))
 	}
 	defer C.free(unsafe.Pointer(out))

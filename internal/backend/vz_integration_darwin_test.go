@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"runtime"
 	"strings"
@@ -84,10 +86,7 @@ func TestVZIntegration(t *testing.T) {
 	if res, err = b.Exec(ctx, "vzit-a", ExecRequest{Command: []string{"sh", "-c", "echo $X; exit 5"}, Env: map[string]string{"X": "v"}}); err != nil || res.ExitCode != 5 || strings.TrimSpace(string(res.Stdout)) != "v" {
 		t.Fatalf("exec exit code and env: %+v %v", res, err)
 	}
-	png, err := b.Screenshot(ctx, "vzit-a")
-	if err != nil || !bytes.HasPrefix(png, []byte("\x89PNG")) {
-		t.Fatalf("screenshot: %d bytes, %v", len(png), err)
-	}
+	checkDesktopScreenshot(ctx, t, b, "vzit-a")
 
 	if err := up("vzit-b"); err != nil {
 		t.Fatalf("second guest: %v", err)
@@ -106,5 +105,82 @@ func TestVZIntegration(t *testing.T) {
 		if err := b.Delete(ctx, n); err != nil {
 			t.Fatalf("delete %s: %v", n, err)
 		}
+	}
+}
+
+// checkDesktopScreenshot checks that screenshots of a macOS guest show its
+// desktop, the right way up, and follow it (decision 0078). The guest signs in
+// by itself. Once its screen is lit and stands still, opening and closing the
+// Apple menu, in the top left corner, has to change the top half each time.
+func checkDesktopScreenshot(ctx context.Context, t *testing.T, b Backend, id string) {
+	t.Helper()
+	shoot := func() image.Image {
+		t.Helper()
+		shot, err := b.Screenshot(ctx, id)
+		if err != nil {
+			t.Fatalf("screenshot: %v", err)
+		}
+		img, err := png.Decode(bytes.NewReader(shot))
+		if err != nil {
+			t.Fatalf("screenshot is not a PNG: %v", err)
+		}
+		return img
+	}
+	// count returns how many pixels match, in the top and in the bottom half.
+	count := func(img image.Image, match func(x, y int) bool) (top, bottom int) {
+		r := img.Bounds()
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			for x := r.Min.X; x < r.Max.X; x++ {
+				switch {
+				case !match(x, y):
+				case y < (r.Min.Y+r.Max.Y)/2:
+					top++
+				default:
+					bottom++
+				}
+			}
+		}
+		return top, bottom
+	}
+	changed := func(a, b image.Image) (top, bottom int) {
+		return count(b, func(x, y int) bool { return a.At(x, y) != b.At(x, y) })
+	}
+
+	desktop := shoot()
+	for deadline := time.Now().Add(2 * time.Minute); ; {
+		time.Sleep(3 * time.Second)
+		last := desktop
+		desktop = shoot()
+		top, bottom := count(desktop, func(x, y int) bool {
+			r, g, bl, _ := desktop.At(x, y).RGBA()
+			return r|g|bl != 0
+		})
+		lit, size := top+bottom, desktop.Bounds().Size()
+		top, bottom = changed(last, desktop)
+		// The boot screen, a logo on black, lights about one pixel in a hundred.
+		if lit > size.X*size.Y/2 && top+bottom == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no desktop that stands still: %d of %d pixels are lit and %d still change", lit, size.X*size.Y, top+bottom)
+		}
+	}
+
+	// One screenshot per step, never a retry: a display that lags behind
+	// catches up a little with each screenshot, so a second look hides it.
+	last := desktop
+	for i, step := range []InputEvent{
+		{Kind: "click", X: 50, Y: 27}, {Kind: "key", Keys: "escape"},
+		{Kind: "click", X: 50, Y: 27}, {Kind: "key", Keys: "escape"},
+	} {
+		if err := b.Input(ctx, id, step); err != nil {
+			t.Fatalf("step %d, %s: %v", i+1, step.Kind, err)
+		}
+		time.Sleep(3 * time.Second) // time for the guest to draw
+		next := shoot()
+		if top, bottom := changed(last, next); top < 10000 || top < 2*bottom {
+			t.Fatalf("step %d, %s: the Apple menu changed %d pixels in the top half and %d in the bottom half", i+1, step.Kind, top, bottom)
+		}
+		last = next
 	}
 }

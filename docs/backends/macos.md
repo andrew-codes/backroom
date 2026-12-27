@@ -125,7 +125,7 @@ mounts:
 ```sh
 backroom up                              # clone the base image, boot headless, wait for the agent
 backroom exec ci-1 -- sw_vers            # run a command; its exit code is backroom's
-backroom screenshot ci-1 --file s.png    # PNG of the guest display; can be solid black, see troubleshooting
+backroom screenshot ci-1 --file s.png    # PNG of the guest display
 backroom ls
 backroom exec ci-1 -- shutdown -h now    # optional: a clean stop, see the notes
 backroom down ci-1                       # stop and delete
@@ -163,6 +163,7 @@ make test-vz-integration            # the same flow as a Go test
 - `No route to host` while waiting for Remote Login: macOS's Local Network privacy can block the app that runs the script. Run the script from Terminal or over SSH, which [Apple exempts](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy), or allow the app under System Settings > Privacy & Security > Local Network. Then remove the image folder and pull it again.
 - A forwarded port connects and then closes, with no error in `host.log`: the same privacy setting blocks the app that ran `backroom up`, so backroom cannot reach the guest. Remove the VM with `backroom down`, then run `up` from Terminal or over SSH, or allow the app as above.
 - A new VM shows no desktop and Finder never starts: the image still has the login keychain made while it was set up, so macOS stops at a prompt. Remove the image folder, pull it again and repeat step 2.
-- A black screenshot can mean the guest is still booting or its display went to sleep. On a macOS guest it can also be the known fault BACK-210, which waiting does not fix; the file alone does not tell which. Send a key or move the pointer with `backroom input`, then take the screenshot again.
+- A black screenshot means that the guest's screen is black: the guest is still booting, or its display went to sleep. Send a key or move the pointer with `backroom input`, then take the screenshot again. backroom 1.3.1 and older write a black file for every macOS guest, so use a newer build.
+- `the guest has not drawn a frame yet`: `screenshot` waited 10 seconds and the guest sent no picture. No file is written. Wait for the guest to boot, then try again.
 - `This Mac's screen must be unlocked`: macOS withholds the key to a saved VM while the screen is locked, so `pause --save` and `resume` fail. Unlock the screen, then run the command again. See [A locked Mac](pause-to-disk.md#a-locked-mac).
 - `host.log` in the VM directory holds the host process output.
