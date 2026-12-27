@@ -46,8 +46,26 @@ check "exec runs a command" sh -c "'$br' exec vz-a -- sw_vers -productName | gre
 "$br" exec vz-a -- sh -c 'exit 7' >/dev/null 2>&1; [ $? -eq 7 ] && ok "exec passes the exit code" || bad "exec passes the exit code"
 check "exec captures stderr" sh -c "'$br' exec vz-a -- sh -c 'echo oops >&2' 2>&1 | grep -q oops"
 
-"$br" screenshot vz-a --file "$tmp/shot.png" >/dev/null 2>&1
-if [ "$(head -c 4 "$tmp/shot.png" | od -An -c | tr -d ' ')" = '211PNG' ] 2>/dev/null || file "$tmp/shot.png" | grep -q 'PNG image'; then ok "screenshot is a PNG"; else bad "screenshot is a PNG"; fi
+# The guest signs in by itself. Of the picture's 6 million bytes a desktop
+# leaves nearly all neither 0 nor 255, the boot screen under 1 million, and a
+# black picture none.
+lit() { # count those bytes, past the 138 byte BMP header
+	sips -s format bmp "$tmp/shot.png" --out "$tmp/shot.bmp" >/dev/null 2>&1 && tail -c +139 "$tmp/shot.bmp" | tr -d '\000\377' | wc -c
+}
+n=0
+while :; do
+	if ! "$br" screenshot vz-a --file "$tmp/shot.png" >/dev/null 2>"$tmp/err"; then
+		reason=$(cat "$tmp/err")
+	elif [ "$(lit)" -gt 3000000 ]; then
+		ok "screenshot shows the desktop"
+		break
+	else
+		reason="the last picture is black or the boot screen"
+	fi
+	n=$((n + 1))
+	[ $n -lt 90 ] || { bad "screenshot shows the desktop: $reason"; break; }
+	sleep 1
+done
 
 # Headless: the host process must not own a window or the front app.
 front_before=$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null || echo unknown)

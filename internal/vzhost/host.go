@@ -5,6 +5,7 @@
 package vzhost
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -23,6 +24,14 @@ const (
 	StateError   = "error"
 )
 
+// ErrNoFrame is what Machine.Screenshot returns until the guest's display has
+// reached the host process.
+var ErrNoFrame = errors.New("the guest has not drawn a frame yet")
+
+// frameWait bounds the wait for that first frame. The display is attached when
+// the guest starts, so only a guest that has not drawn yet makes it run out.
+const frameWait = 10 * time.Second
+
 // Machine is one running guest.
 type Machine interface {
 	// State returns running, stopped, error or a transitional name.
@@ -34,7 +43,8 @@ type Machine interface {
 	ForceStop() error
 	// Dial opens a connection to a guest vsock port.
 	Dial(port uint32) (net.Conn, error)
-	// Screenshot renders the guest display to PNG, offscreen.
+	// Screenshot renders the guest display to PNG, offscreen. It returns
+	// ErrNoFrame at once while there is nothing to render.
 	Screenshot() ([]byte, error)
 	// Key presses one key with the given modifier flags.
 	Key(k vzctl.Key, flags uint64) error
@@ -56,6 +66,8 @@ type Host struct {
 	// Grace is how long a clean shutdown may take before ForceStop. Poll is
 	// how often the state is checked meanwhile.
 	Grace, Poll time.Duration
+	// FrameWait is how long a screenshot waits for the guest's first frame.
+	FrameWait time.Duration
 
 	once sync.Once
 	done chan struct{}
@@ -113,7 +125,7 @@ func (h *Host) Dispatch(req vzctl.Request) vzctl.Response {
 		go h.StopWithin(grace)
 		return vzctl.Response{OK: true}
 	case vzctl.OpScreenshot:
-		png, err := h.M.Screenshot()
+		png, err := h.screenshot()
 		if err != nil {
 			return vzctl.Response{Error: "screenshot: " + err.Error()}
 		}
@@ -128,6 +140,19 @@ func (h *Host) Dispatch(req vzctl.Request) vzctl.Response {
 		return h.save(req.Path)
 	default:
 		return vzctl.Response{Error: "unsupported op " + req.Op}
+	}
+}
+
+// screenshot waits for the guest's first frame: without one there is no
+// picture, only a black rectangle that looks like a guest with a dark screen.
+func (h *Host) screenshot() ([]byte, error) {
+	deadline := time.Now().Add(h.FrameWait)
+	for {
+		png, err := h.M.Screenshot()
+		if !errors.Is(err, ErrNoFrame) || !time.Now().Before(deadline) {
+			return png, err
+		}
+		time.Sleep(h.Poll)
 	}
 }
 

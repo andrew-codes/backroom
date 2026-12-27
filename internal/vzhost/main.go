@@ -389,7 +389,7 @@ func run(fw Framework, env Env, g guest) error {
 		// The guest runs again; the state it came from is spent.
 		_ = os.RemoveAll(vzstore.SavedPath(dir))
 	}
-	h := &Host{M: m, Grace: graceFor(sp, env.Grace), Poll: env.Poll}
+	h := &Host{M: m, Grace: graceFor(sp, env.Grace), Poll: env.Poll, FrameWait: frameWait}
 	go h.Serve(l)
 	go h.ServeAgent(al)
 	go func() { <-m.Stopped(); h.Finish() }()

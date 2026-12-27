@@ -1,6 +1,8 @@
 #import <Cocoa/Cocoa.h>
 #import <Virtualization/Virtualization.h>
 #import <IOSurface/IOSurface.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
 #include <stdlib.h>
 #include <string.h>
 #include "screen_darwin.h"
@@ -47,11 +49,21 @@ static void ensureView(void *vmp, int width, int height) {
     }
 }
 
+// framebufferLayer returns the layer that shows the guest's display, or nil
+// until the view has one.
+static CALayer *framebufferLayer(CALayer *layer) {
+    if (layer.contents) return layer;
+    for (CALayer *sub in layer.sublayers) {
+        CALayer *found = framebufferLayer(sub);
+        if (found) return found;
+    }
+    return nil;
+}
+
 // framebufferSurface returns the IOSurface the guest's display is presented
 // from, or NULL until the first frame has arrived.
 static IOSurfaceRef framebufferSurface(void) {
-    NSView *fb = gView.subviews.firstObject;
-    id contents = fb.layer.contents;
+    id contents = framebufferLayer(gView.layer).contents;
     if (contents && CFGetTypeID((__bridge CFTypeRef)contents) == IOSurfaceGetTypeID()) {
         return (__bridge IOSurfaceRef)contents;
     }
@@ -72,7 +84,7 @@ static unsigned char *encode(NSBitmapImageRep *rep, size_t *len) {
 // the view treats as alpha; a view capture would come out black.
 static int shootSurface(IOSurfaceRef surf, unsigned char **out, size_t *len, char *errbuf, size_t errlen) {
     uint32_t fmt = IOSurfaceGetPixelFormat(surf);
-    if (fmt != 'BGRA' && fmt != 'RGBA') { setErr(errbuf, errlen, "unsupported framebuffer pixel format"); return 1; }
+    if (fmt != 'BGRA' && fmt != 'RGBA') { setErr(errbuf, errlen, "unsupported framebuffer pixel format"); return BK_FAILED; }
     size_t w = IOSurfaceGetWidth(surf), h = IOSurfaceGetHeight(surf);
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
                                                                     pixelsWide:w
@@ -84,7 +96,7 @@ static int shootSurface(IOSurfaceRef surf, unsigned char **out, size_t *len, cha
                                                                 colorSpaceName:NSDeviceRGBColorSpace
                                                                    bytesPerRow:0
                                                                   bitsPerPixel:0];
-    if (!rep) { setErr(errbuf, errlen, "cannot allocate bitmap"); return 1; }
+    if (!rep) { setErr(errbuf, errlen, "cannot allocate bitmap"); return BK_FAILED; }
     IOSurfaceLock(surf, kIOSurfaceLockReadOnly, NULL);
     const unsigned char *base = IOSurfaceGetBaseAddress(surf);
     size_t stride = IOSurfaceGetBytesPerRow(surf);
@@ -99,31 +111,115 @@ static int shootSurface(IOSurfaceRef surf, unsigned char **out, size_t *len, cha
     }
     IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
     *out = encode(rep, len);
-    if (!*out) { setErr(errbuf, errlen, "cannot encode PNG"); return 1; }
-    return 0;
+    if (!*out) { setErr(errbuf, errlen, "cannot encode PNG"); return BK_FAILED; }
+    return BK_OK;
+}
+
+// renderContents draws the contents of a layer over a background color into
+// pixels, BGRA with the bottom row first as Core Animation has it.
+static void renderContents(CALayer *layer, NSColor *background, id<MTLCommandQueue> queue, id<MTLTexture> texture, uint32_t *pixels) {
+    // The renderer gets layers of its own that share the contents. It takes
+    // the layer it draws away from the window, and a layer outside a window
+    // stops at the frame it has: every later screenshot would show that one.
+    CALayer *root = [CALayer layer], *copy = [CALayer layer];
+    root.frame = CGRectMake(0, 0, texture.width, texture.height);
+    root.backgroundColor = background.CGColor;
+    copy.frame = [layer convertRect:layer.bounds toLayer:gView.layer];
+    copy.contents = layer.contents;
+    copy.contentsGravity = layer.contentsGravity;
+    copy.contentsRect = layer.contentsRect;
+    [root addSublayer:copy];
+
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CARenderer *renderer = [CARenderer rendererWithMTLTexture:texture
+                                                      options:@{kCARendererColorSpace: (__bridge id)srgb,
+                                                                kCARendererMetalCommandQueue: queue}];
+    renderer.layer = root;
+    renderer.bounds = root.frame;
+    [CATransaction flush];
+    [renderer beginFrameAtTime:CACurrentMediaTime() timeStamp:NULL];
+    [renderer addUpdateRect:renderer.bounds];
+    [renderer render];
+    [renderer endFrame];
+    // CARenderer commits its work to the queue without waiting for it. A later
+    // buffer on the same queue finishes after it.
+    id<MTLCommandBuffer> after = [queue commandBuffer];
+    [after commit];
+    [after waitUntilCompleted];
+    CGColorSpaceRelease(srgb);
+    [texture getBytes:pixels
+          bytesPerRow:texture.width * sizeof *pixels
+           fromRegion:MTLRegionMake2D(0, 0, texture.width, texture.height)
+          mipmapLevel:0];
+}
+
+// shootLayer renders the guest's display in this process. A macOS guest is
+// drawn through a CAMetalLayer. NSView's own capture leaves that layer black,
+// and the window server hands out its picture only to a login session at the
+// desktop, not to one over SSH. CARenderer needs neither.
+static int shootLayer(int width, int height, unsigned char **out, size_t *len, char *errbuf, size_t errlen) {
+    CALayer *layer = framebufferLayer(gView.layer);
+    if (!layer) return BK_NO_FRAME;
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    if (!queue) { setErr(errbuf, errlen, "macOS gave this process no GPU to draw the guest display with"); return BK_FAILED; }
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                    width:width
+                                                                                   height:height
+                                                                                mipmapped:NO];
+    desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    desc.storageMode = MTLStorageModeShared;
+    id<MTLTexture> texture = [device newTextureWithDescriptor:desc];
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                                    pixelsWide:width
+                                                                    pixelsHigh:height
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:3
+                                                                      hasAlpha:NO
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSDeviceRGBColorSpace
+                                                                   bytesPerRow:0
+                                                                  bitsPerPixel:0];
+    size_t count = (size_t)width * height;
+    NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(uint32_t)];
+    uint32_t *pixels = data.mutableBytes;
+    if (!texture || !rep || !pixels) { setErr(errbuf, errlen, "cannot allocate bitmap"); return BK_FAILED; }
+
+    // Without a frame the layer still reports contents and comes out as black
+    // as a guest with a dark screen. A background that shines through tells
+    // the two apart. The first render of a layer can also leave the texture
+    // untouched, which is 0.
+    renderContents(layer, NSColor.magentaColor, queue, texture, pixels);
+    size_t blank = 0;
+    while (blank < count && (pixels[blank] == 0xffff00ff || pixels[blank] == 0)) blank++;
+    if (blank == count) return BK_NO_FRAME;
+
+    renderContents(layer, NSColor.blackColor, queue, texture, pixels);
+    for (int y = 0; y < height; y++) {
+        const uint32_t *src = pixels + (size_t)(height - 1 - y) * width;
+        unsigned char *dst = rep.bitmapData + y * rep.bytesPerRow;
+        for (int x = 0; x < width; x++) {
+            dst[x * 3 + 0] = src[x] >> 16;
+            dst[x * 3 + 1] = src[x] >> 8;
+            dst[x * 3 + 2] = src[x];
+        }
+    }
+    *out = encode([rep bitmapImageRepByRetaggingWithColorSpace:NSColorSpace.sRGBColorSpace], len);
+    if (!*out) { setErr(errbuf, errlen, "cannot encode PNG"); return BK_FAILED; }
+    return BK_OK;
 }
 
 static int shoot(void *vmp, int width, int height, int direct, unsigned char **out, size_t *len, char *errbuf, size_t errlen) {
     ensureView(vmp, width, height);
-    if (direct) {
-        IOSurfaceRef surf = framebufferSurface();
-        if (!surf) { setErr(errbuf, errlen, "the guest has not drawn a frame yet"); return 1; }
-        return shootSurface(surf, out, len, errbuf, errlen);
-    }
-    NSRect bounds = gView.bounds;
-    [gView layoutSubtreeIfNeeded];
-    [gView displayIfNeeded];
-    NSBitmapImageRep *rep = [gView bitmapImageRepForCachingDisplayInRect:bounds];
-    if (!rep) { setErr(errbuf, errlen, "cannot allocate bitmap"); return 1; }
-    [gView cacheDisplayInRect:bounds toBitmapImageRep:rep];
-    *out = encode(rep, len);
-    if (!*out) { setErr(errbuf, errlen, "cannot encode PNG"); return 1; }
-    return 0;
+    if (!direct) return shootLayer(width, height, out, len, errbuf, errlen);
+    IOSurfaceRef surf = framebufferSurface();
+    if (!surf) return BK_NO_FRAME;
+    return shootSurface(surf, out, len, errbuf, errlen);
 }
 
-// bk_attach puts the guest display into the offscreen view. Attach a Linux
-// guest at boot: its view shows nothing until the next frame after attaching,
-// and a text console only sends frames when the text changes.
+// bk_attach puts the guest display into the offscreen view. Attach a guest at
+// boot: its view shows nothing until the next frame after attaching, and an
+// idle desktop or a text console sends one only when something changes.
 void bk_attach(void *vm, int width, int height) {
     void (^work)(void) = ^{
         @autoreleasepool { ensureView(vm, width, height); }
@@ -133,7 +229,7 @@ void bk_attach(void *vm, int width, int height) {
 }
 
 int bk_screenshot(void *vm, int width, int height, int direct, unsigned char **out, size_t *len, char *errbuf, size_t errlen) {
-    __block int rc = 1;
+    __block int rc = BK_FAILED;
     void (^work)(void) = ^{
         @autoreleasepool { rc = shoot(vm, width, height, direct, out, len, errbuf, errlen); }
     };

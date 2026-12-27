@@ -12,7 +12,6 @@ This guide takes you from a new Apple silicon Mac to running guests, and back to
 > - The release-archive install in step 1.
 > - The Windows image's checksum at the build. The saved ISO's digest matched Microsoft's English 64-bit entry when it was compared at review, after the build; the build did not check it.
 > - The full cleanup at the end of this page. Stopping and deleting each guest with `down` ran; the rest did not.
-> - A desktop in the macOS guest. Its screenshot is a solid black file (BACK-210), written before any typed text or click, so it shows neither a desktop nor their effect.
 >
 > These steps ran with exceptions:
 >
@@ -223,7 +222,7 @@ backroom ls
 
 Notes on what each part does on `vz`:
 
-- **Screenshots.** On a macOS guest, `screenshot` can write a solid black PNG while the guest runs. That is the known fault BACK-210, which this guide has no fix for yet; a black file can also mean the guest is still booting or its display went to sleep. A black file does not show whether the desktop, the typed text or the click worked. Until BACK-210 is fixed, treat those three as unverified on a macOS guest: `exec` results are the evidence you can rely on.
+- **Screenshots.** `screenshot` shows the guest's screen, also while your Mac is locked or when you started the guest over SSH. Take it after `input` to see what the typed text or the click did. backroom 1.3.1 and older write a solid black PNG for every macOS guest. The fix is in `main`.
 - **Shares.** A `mounts` entry appears in the guest under `/Volumes/My Shared Files/<directory name>`, read-only here. The `target` is not used on macOS.
 - **Copies.** `vz` has no `backroom cp`. A copy mount, `mode: copy`, copies the host folder into the guest once, on the first boot. It does not sync changes after that, in either direction. To move files later, use a Linux or Windows guest on the `qemu` backend, which has `cp`. The macOS guest in this guide runs only on `vz`.
 - **Ports.** `ports` listen on `127.0.0.1` of your Mac and forward to the guest. They last as long as the VM runs.
@@ -327,6 +326,6 @@ Stop and delete every guest first (`backroom ls`, then `backroom down` for each)
 - **`arm64 UEFI firmware not found` on a Windows guest.** backroom 1.3.1 looks only for `edk2-arm-vars.fd`, but Homebrew's QEMU 11.2 ships `edk2-aarch64-vars.fd`. Use a build of `main`, which looks for both (BACK-204). Or set `BACKROOM_UEFI_CODE` and `BACKROOM_UEFI_VARS` to the two files in `$(brew --prefix)/share/qemu`, `edk2-aarch64-code.fd` and `edk2-aarch64-vars.fd`.
 - **`Failed to lock auxiliary storage`.** It can come from the first start of a macOS image right after its install. Exit the failed setup command completely, wait a minute, then run the setup again, with no new install. On 1.3.1 the setup script then waits at a `Press Return` prompt: press Control-C there rather than Return, because the guest never started. The cause is Apple's Virtualization service holding the file for a moment after the install returns. The fix merged into `main` in [pull request #246](https://github.com/andrew-codes/backroom/pull/246) (BACK-34), so it is not in 1.3.1.
 - **`not_found` on `up`.** The image was never imported under the name the file uses. Check `backroom image ls`.
-- **A black screenshot.** A black file can mean the guest is still booting or its display went to sleep, or on a macOS guest it can be the known fault in [step 5](#a-macos-guest) (BACK-210), which waiting does not fix. The file alone does not tell which. Send a key or move the pointer with `backroom input`, take the screenshot again, and if it is still black on a macOS guest, treat it as BACK-210.
+- **A black screenshot.** The guest's screen is black: the guest is still booting, or its display went to sleep. Send a key or move the pointer with `backroom input`, then take the screenshot again. On a macOS guest, backroom 1.3.1 and older always write a black file. See [step 5](#a-macos-guest).
 - **`host.log`.** Each VM directory has a `host.log` with the output of the host process. For a Linux guest, `console.log` has the guest console.
 - **`qemu` refuses a TPM under `hvf`.** That is expected on a Mac: the Windows image has no TPM.
