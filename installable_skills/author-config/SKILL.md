@@ -22,7 +22,7 @@ The `backend` field picks the driver per guest: `vz`, `hyperv`, `qemu`, `contain
 | Windows | Windows or Linux x86-64 (vhdx image) | `hyperv` | yes |
 | Windows | Linux of the host architecture (rootfs image) | `wsl2` | set `backend: wsl2`; no display, no per-guest `resources`, no `network.mode: none` |
 
-Verified live for this guide: the fields below against an arm64 Linux guest on `vz` on a Mac (validate, `doctor --config`, `up`, `exec` with env, workdir and secrets, copy mount, provision, `network: none`, ports, ready probe). macOS guests, Windows guests and Hyper-V were not run. Their field limits come from the project docs and are marked.
+Verified live for this guide: the fields below against an arm64 Linux guest on `vz` on a Mac (validate, `doctor --config`, `up`, `exec` with env, workdir and secrets, copy mount, provision, `network: none`, ports, ready probe). On a macOS guest on `vz`: `doctor --config`, `up`, `exec`, copy and share mounts, provision, `display`, `network.mode: none` and `stop_timeout`. Windows guests and Hyper-V were not run. Their field limits come from the project docs and are marked.
 
 ## On a Windows guest
 
@@ -116,7 +116,7 @@ Forwards bind to `127.0.0.1`. Verified live on `vz`: host `18080` reached a list
 display: {width: 1280, height: 720}
 ```
 
-`width` and `height` set the guest screen in pixels, so `screenshot` and `input click` use them. Verified live: a Linux guest on `qemu` and one on `vz` each returned a 1024x600 screenshot for `{width: 1024, height: 600}`, against 1280x800 without it. Not run: macOS guests, Windows guests and Hyper-V.
+`width` and `height` set the guest screen in pixels, so `screenshot` and `input click` use them. Verified live: a Linux guest on `qemu` and one on `vz` each returned a 1024x600 screenshot for `{width: 1024, height: 600}`, against 1280x800 without it. A macOS guest returned 1280x720 for the example above, against 1920x1080 without it. Not run: Windows guests and Hyper-V.
 
 A driver that cannot apply a field fails `up` before it creates anything: exit 1, code `not_supported`, for example `the qemu driver cannot apply display.scale 2, only up to 1`. `scale: 2` works only on `vz` with a macOS guest. `width` and `height` work on `qemu` with a Linux guest, on `vz` and on `hyperv`; every other driver and guest refuses them. The size is fixed when the VM is created; change it with `down` then `up`.
 

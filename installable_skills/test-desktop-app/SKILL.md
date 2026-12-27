@@ -78,6 +78,8 @@ Use `--output toon` everywhere you parse results. Take the VM name from `name:` 
    backroom exec <name> -- sh -c 'nohup /app/run > /tmp/app.log 2>&1 &'
    ```
 
+   On a macOS guest, start an app with `backroom exec <name> -- open -a TextEdit`: it opens in the signed-in user's session. `nohup` fails there with `can't detach from console`, so leave it out for a background command. The command keeps running after `exec` returns.
+
 4. Look at the screen. Wait until the app has drawn, then capture:
 
    ```sh

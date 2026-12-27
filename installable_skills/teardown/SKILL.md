@@ -27,7 +27,7 @@ None beyond a working `backroom`. `backroom doctor` is not needed to delete.
    backroom --output toon ls
    ```
 
-   `{"vms": [{"vm": {"id", "name"}, "state": "created|running|stopped|paused|saved|unknown"}]}`. An empty list is `{"vms": []}`.
+   `{"vms": [{"vm": {"id", "name"}, "state": "created|running|stopped|paused|saved|unknown"}]}`. On `vz` the state is `starting`, `stopping` or `error` at times. An empty list is `{"vms": []}`.
 
 2. Delete each guest you own:
 
@@ -58,7 +58,7 @@ None beyond a working `backroom`. `backroom doctor` is not needed to delete.
 
 ## How `down` stops a guest
 
-- Most drivers power off right away, like pulling the plug, and the guest does not flush. `vz` first asks the guest to shut down: up to 5 seconds for a Linux guest and up to 60 seconds for a macOS guest, then it forces the guest off.
+- Most drivers power off right away, like pulling the plug, and the guest does not flush. `vz` first asks the guest to shut down: up to 5 seconds for a Linux guest and up to 60 seconds for a macOS guest, then it forces the guest off. A signed-in macOS guest does not act on the request today (BACK-220), so its `down` takes 60 seconds and cuts its power. To stop it cleanly, run `backroom exec <name> -- shutdown -h now` first and wait until `ls` shows `stopped`.
 - With `stop_timeout: 30s` in the definition, `down` first asks the guest to shut down and waits up to that long, then forces it off. That setting is read only when the VM you remove is the one the `-c` definition names. A `down` of a different VM uses the driver default (`vz` waits 5 seconds for a Linux guest). A driver that cannot ask a guest to stop fails with exit 2 and leaves the VM alone.
 
 A paused VM (see `backroom pause`) is still a VM: `down` removes it, and the stop works from the paused state on every driver (verified live on `qemu` and `vz`). Do not leave a VM paused and forget it, because it keeps its memory until you `down` it. A VM saved with `backroom pause --save` has no process but keeps its memory file on disk and shows as `saved`; `down` removes both, `down --keep` stops a running VM into that saved state and keeps it, and `up --fresh` discards only the memory.

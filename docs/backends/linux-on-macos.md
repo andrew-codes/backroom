@@ -5,9 +5,9 @@ order: 2
 
 # Linux guests on a Mac (Apple Virtualization)
 
-The `vz` backend runs arm64 Linux guests on an Apple silicon Mac as well as macOS guests. A Linux guest runs headless: no window, no Dock icon, and the host keeps its focus. `up`, `status`, `ls`, `exec`, `screenshot` and `down` work against it, the same as for a [macOS guest](macos.md).
+The `vz` backend runs arm64 Linux guests on an Apple silicon Mac as well as macOS guests. A Linux guest runs headless: no window, no Dock icon, and the host keeps its focus. `up`, `status`, `ls`, `exec`, `screenshot`, `input`, `pause`, `resume`, `snapshot`, `restore`, `branch` and `down` work against it, the same as for a [macOS guest](macos.md). `cp` does not: it exits 2 with `not_implemented`.
 
-It needs no Xcode restore image and no one-time setup by hand. The base image is an ordinary [image bundle](../images/index.md) that you import once.
+It needs no macOS restore image and no one-time setup by hand. The base image is an ordinary [image bundle](../images/index.md) that you import once.
 
 ## Requirements
 
@@ -108,12 +108,12 @@ scripts/vz/verify-linux.sh               # builds the image if needed; prints PA
 make test-vz-linux-integration           # the same flow as a Go test, in a private state directory
 ```
 
-`verify-linux.sh` runs `up`, `status`, `ls`, `exec` (output, exit code, stderr), `screenshot`, a check that the host's frontmost app did not change, three guests at once, and `down`.
+`verify-linux.sh` runs `up`, `status`, `ls`, `exec` (output, exit code, stderr), `screenshot`, a check that the host's frontmost app did not change, three guests at once, and `down`. The focus check reads the front app through System Events, so macOS asks once to allow that. Without the permission each reading waits about 2 minutes, and the check passes without checking (BACK-221).
 
 ## Troubleshooting
 
 - `the guest agent did not answer in time`: the image does not run `backroom-agent -vsock-port 1024`, or its kernel lacks virtio vsock. The error ends with the guest console; `console.log` in the VM directory has all of it.
 - A screenshot shows only the guest's own output, and is black until the guest draws something. A guest with no virtio GPU driver always shows black.
 - `This Mac's screen must be unlocked`: macOS withholds the key to a saved VM while the screen is locked, so `pause --save` and `resume` fail. Unlock the screen, then run the command again. See [A locked Mac](pause-to-disk.md#a-locked-mac).
-- `backroom-vzhost not found`, and signing errors: see [macOS guests](macos.md#troubleshooting).
+- `backroom-vzhost not found`, signing errors, and a forwarded port that connects and then closes: see [macOS guests](macos.md#troubleshooting).
 - State lives under `$BACKROOM_HOME/vz` (default `~/Library/Application Support/backroom/vz`); a Linux VM's directory has `host.log` and `console.log`.

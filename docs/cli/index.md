@@ -103,7 +103,7 @@ error:
 
 Exit code 2 (`not_implemented`) is left for a `vz` `cp`, a plain-name `image pull` off macOS, `reap` with no remote backend, and `pause` on drivers without it.
 
-`name` defaults to the `name` in the definition file for `down` and `status`. VM states are `created`, `running`, `paused`, `saved` and `stopped`.
+`name` defaults to the `name` in the definition file for `down` and `status`. VM states are `created`, `running`, `paused`, `saved` and `stopped`, and `unknown` when a driver cannot read the state. On `vz`, `ls` and `status` also show `starting` or `stopping` while a guest changes state, and `error` when Apple's Virtualization framework reports one.
 
 ### up
 
