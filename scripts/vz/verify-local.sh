@@ -1,7 +1,8 @@
 #!/bin/sh
 # Verify the macOS driver on this Mac against a prepared base image.
 # Usage: scripts/vz/verify-local.sh [name[:tag]]   (default macos:latest)
-# Boots real guests (two at once, then a third that must be refused).
+# Boots real guests (two at once, then a third that must be refused). Leave the
+# mouse and windows alone while it checks the host focus.
 set -u
 
 ref=${1:-macos:latest}
@@ -67,11 +68,8 @@ while :; do
 	sleep 1
 done
 
-# Headless: the host process must not own a window or the front app.
-front_before=$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null || echo unknown)
-"$br" screenshot vz-a --file "$tmp/shot2.png" >/dev/null 2>&1
-front_after=$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null || echo unknown)
-[ "$front_before" = "$front_after" ] && ok "host focus unchanged ($front_after)" || bad "host focus changed: $front_before -> $front_after"
+# Headless: the host process must not take the front app or move the pointer.
+check "host focus and pointer unchanged" "$root/scripts/verify-no-host-focus.sh" -b "$br" vz-a
 
 check "up vz-b (second guest)" "$br" -c "$tmp/vz-b.yaml" up
 if "$br" -c "$tmp/vz-c.yaml" up >"$tmp/out" 2>"$tmp/err"; then

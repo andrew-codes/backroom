@@ -152,7 +152,7 @@ scripts/vz/verify-local.sh          # needs the base image from the steps above
 make test-vz-integration            # the same flow as a Go test
 ```
 
-`verify-local.sh` runs `up`, `status`, `ls`, `exec`, `screenshot`, a check that the host's frontmost app did not change, the two-guest limit (a refused `up` leaves no VM behind) and `down`, and prints PASS or FAIL for each. The focus check reads the front app through System Events, so macOS asks once to allow that. Without the permission each reading waits about 2 minutes, and the check passes without checking (BACK-221).
+`verify-local.sh` runs `up`, `status`, `ls`, `exec`, `screenshot`, the [host focus check](index.md#host-focus), the two-guest limit (a refused `up` leaves no VM behind) and `down`, and prints PASS or FAIL for each. The focus check compares the Mac's front app and pointer before and after it sends keys and clicks to the first guest. Leave the mouse and windows alone until its line appears. It needs no macOS permission. If macOS does not say which app is in front, the check prints FAIL and the reason.
 
 ## Troubleshooting
 

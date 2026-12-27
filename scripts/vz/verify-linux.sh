@@ -3,7 +3,8 @@
 # Usage: scripts/vz/verify-linux.sh [image-archive]
 # Builds the minimal arm64 Linux image if no archive is given, imports it into a
 # private state directory (your own backroom state is untouched), boots three
-# guests, and prints PASS or FAIL per step.
+# guests, and prints PASS or FAIL per step. Leave the mouse and windows alone
+# while it checks the host focus.
 set -u
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -56,11 +57,8 @@ check "exec captures stderr" sh -c "'$br' exec lx-a -- sh -c 'echo oops >&2' 2>&
 "$br" screenshot lx-a --file "$tmp/shot.png" >/dev/null 2>&1
 if file "$tmp/shot.png" | grep -q 'PNG image' && [ "$(wc -c < "$tmp/shot.png")" -gt 5000 ]; then ok "screenshot is a PNG with content"; else bad "screenshot is a PNG with content"; fi
 
-# Headless: the host process must not take the front app.
-front_before=$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null || echo unknown)
-"$br" screenshot lx-a --file "$tmp/shot2.png" >/dev/null 2>&1
-front_after=$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null || echo unknown)
-[ "$front_before" = "$front_after" ] && ok "host focus unchanged ($front_after)" || bad "host focus changed: $front_before -> $front_after"
+# Headless: the host process must not take the front app or move the pointer.
+check "host focus and pointer unchanged" "$root/scripts/verify-no-host-focus.sh" -b "$br" lx-a
 
 # Linux guests are not subject to Apple's two-macOS-guest limit.
 check "up lx-b" "$br" -c "$tmp/lx-b.yaml" up

@@ -44,7 +44,10 @@ probe() {
   case "$(uname -s)" in
     Darwin)
       # NSWorkspace needs no Automation permission, unlike System Events.
-      osascript -l JavaScript -e 'ObjC.import("AppKit"); var p=$.NSEvent.mouseLocation; var a=$.NSWorkspace.sharedWorkspace.frontmostApplication; ObjC.unwrap(a.localizedName)+"("+a.processIdentifier+")|"+Math.round(p.x)+","+Math.round(p.y)' 2>&1 ;;
+      # When macOS refuses the reading, frontmostApplication is nil and JXA turns
+      # its name and pid into "undefined" with exit 0, so equal readings would
+      # pass without having seen the host.
+      osascript -l JavaScript -e 'ObjC.import("AppKit"); var p=$.NSEvent.mouseLocation; var a=$.NSWorkspace.sharedWorkspace.frontmostApplication; if (a.isNil()) throw new Error("macOS did not say which app is in front"); ObjC.unwrap(a.localizedName)+"("+a.processIdentifier+")|"+Math.round(p.x)+","+Math.round(p.y)' ;;
     Linux)
       [ -n "${DISPLAY:-}" ] || { echo "no DISPLAY: there is no X11 session whose focus could be checked" >&2; return 1; }
       command -v xdotool >/dev/null || { echo "xdotool is not installed" >&2; return 1; }
