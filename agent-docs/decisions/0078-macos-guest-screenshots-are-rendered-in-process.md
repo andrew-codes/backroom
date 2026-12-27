@@ -10,7 +10,7 @@ Status: accepted. Supersedes the screenshot part of the "Headless" line of 0009,
 - No frame: a layer with no frame still reports contents and renders black. `shootLayer` renders once over magenta. If only magenta shows, there is no frame, `Machine.Screenshot` returns `vzhost.ErrNoFrame`, and `Host.screenshot` retries for `frameWait` before it reports the error. The picture itself is rendered over black, so magenta never reaches a file.
 - Frames arrive on the main thread, so the wait is in Go, between two calls. A wait inside one call blocks the frames it waits for.
 - A black PNG now means that the guest's screen is black.
-- Tried on macOS 27.3.1, with the VM started from the desktop session and over SSH: screen unlocked, screen saver on, display asleep. The last two set `CGSSessionScreenIsLocked`, the same flag as Lock Screen. Not tried: Lock Screen itself, a Mac with nobody logged in at the console, and macOS older than 27.
+- Tried on macOS 27.3.1, with the VM started from the desktop session and over SSH: screen unlocked, screen saver on, display asleep, and locked with Lock Screen. Under Lock Screen, a guest that already ran and a guest started after the lock both showed their desktop. `CGSSessionScreenIsLocked` is set in the last three states. On a Mac that asks for no password after the screen saver, waking the display clears it, except under Lock Screen. Not tried: a Mac with nobody logged in at the console, and macOS older than 27.
 - Linux guests keep `shootSurface`, because their pixels carry alpha 0. They share the wait for the first frame.
 
 ## Not chosen

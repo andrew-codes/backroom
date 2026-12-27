@@ -222,7 +222,7 @@ backroom ls
 
 Notes on what each part does on `vz`:
 
-- **Screenshots.** `screenshot` shows the guest's screen. That also works while your Mac's screen saver is on or its display is asleep, and for a guest you started over SSH. A Mac locked with **Lock Screen** is not tested. Take it after `input` to see what the typed text or the click did. backroom 1.3.1 and older write a solid black PNG for every macOS guest. The fix is in `main`.
+- **Screenshots.** `screenshot` shows the guest's screen. That also works while your Mac is locked, its screen saver is on or its display is asleep, and for a guest you started over SSH. Take it after `input` to see what the typed text or the click did. backroom 1.3.1 and older write a solid black PNG for every macOS guest. The fix is in `main`.
 - **Shares.** A `mounts` entry appears in the guest under `/Volumes/My Shared Files/<directory name>`, read-only here. The `target` is not used on macOS.
 - **Copies.** `vz` has no `backroom cp`. A copy mount, `mode: copy`, copies the host folder into the guest once, on the first boot. It does not sync changes after that, in either direction. To move files later, use a Linux or Windows guest on the `qemu` backend, which has `cp`. The macOS guest in this guide runs only on `vz`.
 - **Ports.** `ports` listen on `127.0.0.1` of your Mac and forward to the guest. They last as long as the VM runs.
