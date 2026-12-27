@@ -7,7 +7,13 @@ order: 2
 
 This guide takes you from a new Apple silicon Mac to running guests, and back to a clean machine. It covers the macOS and Linux guests that the Apple Virtualization backend (`vz`) runs, and the Windows 11 ARM guest that the QEMU backend runs. Intel Macs are not covered.
 
-> **Steps nobody has followed on a new Mac yet.** The Homebrew install, the host check, the arm64 Linux build and its definition ran only on a GitHub-hosted Apple silicon Mac, which is not a new Mac. The macOS and Windows builds, their definitions, the guest commands of step 5 and clean up have not been followed from this guide on any Mac. GitHub's hosted Macs cannot start a guest, so those steps need a person on a real Mac. The release archive install and the setup lines at the start of step 5 ran once, as written here, on a Mac that was not new, in a scratch home folder. If a step fails for you, the [troubleshooting](#troubleshooting) section and the [macOS backend page](../backends/macos.md) describe what backroom expects.
+> **What a new Mac has run.** On a new Apple silicon Mac (a Mac mini, macOS 27), steps 1 to 5 ran from each step's download, on builds of this code, with these exceptions:
+>
+> - The macOS image setup ran its no-click path, which is not in this release. Follow the by-hand steps in [the macOS build](../backends/macos.md#build-on-a-mac) until it is. The Setup Assistant clicks are the path this release supports.
+> - The macOS screenshot writes a solid black file, even while the guest runs. That is a known fault (BACK-210) with no fix in this guide yet. The black file proves only that the file was written. It does not show a desktop, the typed text or the click, so those are unverified on a macOS guest.
+> - Right after an image install, the first start can fail with `Failed to lock auxiliary storage`. See [troubleshooting](#troubleshooting).
+>
+> The Windows 11 guest's first screenshot shows the lock screen, not a desktop. The Linux guest and the Windows guest ran their commands and screenshots as written.
 
 ## At a glance
 
@@ -210,6 +216,7 @@ backroom ls
 
 Notes on what each part does on `vz`:
 
+- **Screenshots.** On a macOS guest, `screenshot` can write a solid black PNG even when the guest is running. That is a known fault, tracked as BACK-210, and this guide has no fix for it yet. A black file does not show whether the desktop, the typed text or the click worked. Until BACK-210 is fixed, treat those three as unverified on a macOS guest: `exec` results are the evidence you can rely on.
 - **Shares.** A `mounts` entry appears in the guest under `/Volumes/My Shared Files/<directory name>`, read-only here. The `target` is not used on macOS.
 - **Copies.** `vz` has no `backroom cp`. A copy mount, `mode: copy`, copies the host folder into the guest once, on the first boot. It does not sync changes after that, in either direction. To move files later, use a Linux or Windows guest on the `qemu` backend, which has `cp`. The macOS guest in this guide runs only on `vz`.
 - **Ports.** `ports` listen on `127.0.0.1` of your Mac and forward to the guest. They last as long as the VM runs.
@@ -226,6 +233,8 @@ backroom exec win1 -- powershell -Command "Get-ComputerInfo OsName"
 backroom exec win1 -- powershell -Command "Get-Content C:\sample\hello.txt"
 backroom screenshot win1 --file win.png
 ```
+
+The screenshot of a freshly started Windows guest shows the lock screen, not a signed-in desktop, because nobody signs in to a headless guest. Commands with `exec` still run.
 
 On a Windows guest, mounts are copies only, with a drive path as `target`. `cp` is listed as working on `qemu`. backroom sends `input` to the guest's virtual USB devices, but nobody has verified it on a Windows guest, so test it on your own guest before you rely on it.
 
@@ -307,6 +316,8 @@ Stop and delete every guest first (`backroom ls`, then `backroom down` for each)
 - **`The process doesn't have the com.apple.security.virtualization entitlement`.** The helper lost its signature. Run `brew reinstall backroom`. With the release archive, extract it again and keep `backroom-vzhost` beside `backroom`. If you run the clone's own build, run `make build-vz` in the clone.
 - **macOS refuses to open a file from a browser download.** A browser adds the quarantine attribute, and the archive's programs are not notarized. Run `xattr -dr com.apple.quarantine <extracted folder>`.
 - **`guest agent did not answer`.** The image has no agent. For macOS, run `prepare-image.sh` again, as in [the macOS build](../backends/macos.md#build-on-a-mac). For an image that was already started, add `--by-hand` and do the agent install in the guest, or pull the image again.
+- **`No route to host` for a guest's address, or `ssh` to it.** macOS asks for Local Network access before a program can reach devices on your local network, and a guest's address is one. Run the command from Terminal, or allow the app that runs it under System Settings > Privacy & Security > Local Network. In testing, a script started by an agent was refused this way and no prompt appeared for it. Terminal was not tested this way, so a first run from Terminal may show the prompt instead.
+- **`Failed to lock auxiliary storage`.** It can come from the first start of a macOS image right after its install. Wait a minute, then start the setup again, with no new install. The cause is Apple's Virtualization service holding the file for a moment after the install returns, and a fix is in progress (BACK-34).
 - **`not_found` on `up`.** The image was never imported under the name the file uses. Check `backroom image ls`.
 - **A black screenshot.** The guest is still booting, or its display went to sleep. Send a key or move the pointer with `backroom input` to wake it, then take the screenshot again. Waiting alone may not help.
 - **`host.log`.** Each VM directory has a `host.log` with the output of the host process. For a Linux guest, `console.log` has the guest console.
