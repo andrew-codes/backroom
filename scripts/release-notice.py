@@ -36,14 +36,30 @@ def notice_files(directory):
     )
 
 
+def go_license(goroot):
+    # Homebrew's GOROOT is the libexec folder of its Go package, and Homebrew moves
+    # LICENSE up to the package folder. Above any other GOROOT, a LICENSE can belong
+    # to another program.
+    places = [goroot / "LICENSE"]
+    if goroot.name == "libexec":
+        places.append(goroot.parent / "LICENSE")
+    for path in places:
+        if path.is_file():
+            return path
+    raise ValueError(f"no Go license at {' or '.join(map(str, places))}")
+
+
 def write_notice(title, directory, files):
     out = sys.stdout.buffer
     out.write(f"\n{'-' * 80}\n{title}\n".encode())
     for path in files:
-        out.write(f"\n{path.relative_to(directory).as_posix()}\n\n".encode())
+        # A Go license above GOROOT keeps its plain name, so every Go install of one
+        # version gives the same archive bytes.
+        name = path.relative_to(directory).as_posix() if path.is_relative_to(directory) else path.name
+        out.write(f"\n{name}\n\n".encode())
         text = path.read_bytes()
         if not text.strip():
-            raise ValueError(f"{title}: empty {path.relative_to(directory)}")
+            raise ValueError(f"{title}: empty {name}")
         out.write(text)
         if not text.endswith(b"\n"):
             out.write(b"\n")
@@ -67,7 +83,7 @@ def append_notices(binaries):
                 raise ValueError(f"{ref}: the binaries disagree on the module checksum")
 
     vendor_notices = notice_files(goroot / "src" / "vendor")
-    write_notice(f"Go toolchain {version}", goroot, [goroot / "LICENSE", goroot / "PATENTS", *vendor_notices])
+    write_notice(f"Go toolchain {version}", goroot, [go_license(goroot), goroot / "PATENTS", *vendor_notices])
     if not modules:
         return
 
