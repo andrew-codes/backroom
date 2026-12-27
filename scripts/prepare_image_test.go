@@ -1,0 +1,121 @@
+//go:build darwin
+
+package scripts
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Intent (approved plan for macOS images): a successful setup leaves a finished
+// login keychain. So the image is ready only when this setup's guest-install.sh
+// got to its end, whatever an earlier one installed, and a setup that did not
+// leaves the earlier agent in place.
+//
+// The real prepare-image.sh --by-hand and guest-install.sh run against a folder
+// that stands in for the guest's disk. The stand-in for the setup window does
+// what the person would; guest-keychain.sh, which its own test owns, only passes
+// or fails.
+func TestPrepareImageByHandIsReadyOnlyAfterThisSetupFinished(t *testing.T) {
+	const earlierDaemon = "earlier setup"
+	for _, person := range []string{"passes", "check fails", "skips the installer", "window fails to open"} {
+		for _, earlier := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s,earlier=%v", person, earlier), func(t *testing.T) {
+				dir := t.TempDir()
+				guest := filepath.Join(dir, "guest")
+				daemon := filepath.Join(guest, "Library", "LaunchDaemons", "dev.backroom.agent.plist")
+				image := filepath.Join(dir, "home", "vz", "images", "macos", "latest")
+				write := func(path, content string) {
+					t.Helper()
+					if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				copyScript := func(name string, replace *strings.Replacer) {
+					t.Helper()
+					b, err := os.ReadFile(filepath.Join("vz", name))
+					if err != nil {
+						t.Fatal(err)
+					}
+					write(filepath.Join(dir, "repo", "scripts", "vz", name), replace.Replace(string(b)))
+				}
+				copyScript("prepare-image.sh", strings.NewReplacer())
+				// The guest's system folders move under the stand-in disk.
+				copyScript("guest-install.sh", strings.NewReplacer("/Library/", guest+"/Library/", "/usr/local/", guest+"/usr/local/"))
+				write(filepath.Join(dir, "repo", "scripts", "vz", "guest-keychain.sh"),
+					fmt.Sprintf("#!/bin/sh\nexit %d\n", map[bool]int{true: 1}[person == "check fails"]))
+
+				write(filepath.Join(image, "disk.img"), "")
+				write(filepath.Join(image, "image.json"), fmt.Sprintf(`{"agent_ready": %v}`, earlier))
+				if err := os.MkdirAll(filepath.Dir(daemon), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if earlier {
+					write(daemon, earlierDaemon)
+					write(filepath.Join(guest, "usr", "local", "libexec", "backroom-setup-attempt"), "earlier\n")
+				}
+
+				// Tools in the guest that need root or would change this Mac.
+				for _, name := range []string{"launchctl", "chown", "pmset", "defaults"} {
+					write(filepath.Join(dir, "guestbin", name), "#!/bin/sh\nexit 0\n")
+				}
+				write(filepath.Join(dir, "guestbin", "id"), "#!/bin/sh\necho 0\n")
+				// Copies the last two arguments, leaving out the owner and mode.
+				write(filepath.Join(dir, "guestbin", "install"), "#!/bin/sh\nshift $(($# - 2))\ncp \"$1\" \"$2\"\n")
+
+				bin := filepath.Join(dir, "bin")
+				write(filepath.Join(bin, "backroom-agent"), "agent")
+				window := map[string]string{
+					"skips the installer":  "exit 0",
+					"window fails to open": "exit 1",
+				}[person]
+				if window == "" {
+					window = fmt.Sprintf("PATH='%s':$PATH sh \"$share/guest-install.sh\"", filepath.Join(dir, "guestbin"))
+				}
+				write(filepath.Join(bin, "backroom-vzhost"), "#!/bin/sh\nwhile [ \"$1\" != --share ]; do shift; done\nshare=$2\n"+window+"\n")
+				// The check VM boots the stand-in disk: its agent answers when a
+				// daemon is installed.
+				write(filepath.Join(bin, "backroom"), fmt.Sprintf(`#!/bin/sh
+case "$*" in
+*' up') [ -f '%[1]s' ] ;;
+'exec prepare-check -- cat '*) for path; do :; done; cat '%[2]s'"$path" ;;
+*) exit 0 ;;
+esac
+`, daemon, guest))
+
+				cmd := exec.Command("sh", filepath.Join(dir, "repo", "scripts", "vz", "prepare-image.sh"), "--by-hand")
+				cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir, "BACKROOM_BIN_DIR=" + bin, "BACKROOM_HOME=" + filepath.Join(dir, "home")}
+				cmd.Stdin = strings.NewReader("\n")
+				out, err := cmd.CombinedOutput()
+
+				ready := person == "passes"
+				if (err == nil) != ready {
+					t.Fatalf("err %v, output %q", err, out)
+				}
+				record, err := os.ReadFile(filepath.Join(image, "image.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := fmt.Sprintf(`{"agent_ready": %v}`, ready); string(record) != want {
+					t.Fatalf("image record %s, want %s; output %q", record, want, out)
+				}
+				installed, err := os.ReadFile(daemon)
+				switch {
+				case ready && !strings.Contains(string(installed), "<string>dev.backroom.agent</string>"):
+					t.Fatalf("no daemon installed: %v, %q", err, installed)
+				case !ready && earlier && string(installed) != earlierDaemon:
+					t.Fatalf("the earlier daemon is not kept: %v, %q", err, installed)
+				case !ready && !earlier && !os.IsNotExist(err):
+					t.Fatalf("a daemon was installed: %v, %q", err, installed)
+				}
+			})
+		}
+	}
+}

@@ -75,11 +75,11 @@ A window opens with the guest. Click through Setup Assistant, create a user (the
 sudo "/Volumes/My Shared Files/agent/guest-install.sh"
 ```
 
-That installs `backroom-agent` as a system LaunchDaemon, so it starts at every boot before anyone logs in, and turns off sleep. It then waits until your first login has finished and your login keychain is written, and leaves that keychain in the image. A VM made from the image unlocks it with your account's password, so anything saved in it reaches every VM made from the image: save nothing there that not all of them should have. If that wait fails, the agent is not installed and the image is not marked ready: log in, then run `guest-install.sh` again. Shut the guest down from the Apple menu, then press Return in the terminal running the script.
+That first waits until your first login has finished and your login keychain is written, and leaves that keychain in the image. It then installs `backroom-agent` as a system LaunchDaemon, so it starts at every boot before anyone logs in, and turns off sleep. A VM made from the image unlocks it with your account's password, so anything saved in it reaches every VM made from the image: save nothing there that not all of them should have. If the wait fails, nothing is installed. The image is marked ready only when `guest-install.sh` finished during this setup: log in, then run it again. Shut the guest down from the Apple menu, then press Return in the terminal running the script.
 
 Optional: turn on automatic login in System Settings so screenshots show a desktop instead of the login window.
 
-`--by-hand` runs this on macOS 27 too, for example to change what is baked into an image that was already set up. Run `guest-install.sh` again before you shut down: it installs the agent you built and waits until the login keychain is written. Anything you save in that keychain reaches every VM made from the image afterwards.
+`--by-hand` runs this on macOS 27 too, for example to change what is baked into an image that was already set up. Run `guest-install.sh` again before you shut down, or the image is not marked ready: it waits until the login keychain is written, and only then updates the agent to the one you built. Anything you save in that keychain reaches every VM made from the image afterwards.
 
 You only repeat this to update the guest's macOS or to change what is baked in.
 

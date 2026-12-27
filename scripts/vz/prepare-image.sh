@@ -71,6 +71,8 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 mkdir "$stage/agent"
 cp "$bin/backroom-agent" "$root/scripts/vz/guest-install.sh" "$root/scripts/vz/guest-keychain.sh" "$stage/agent/"
+attempt=$(uuidgen)
+echo "$attempt" >"$stage/agent/setup-attempt"
 
 fail() {
 	echo "$1" >&2
@@ -183,6 +185,12 @@ desktop_started() {
 	done
 }
 
+# guest-install.sh leaves this run's number only when it got to its end.
+setup_passed() {
+	[ "$("$bin/backroom" exec prepare-check -- cat /usr/local/libexec/backroom-setup-attempt 2>/dev/null)" = "$attempt" ] ||
+		{ echo "guest-install.sh did not finish in this setup: run it in the guest until it says the agent is installed" >&2; return 1; }
+}
+
 # Mark the image ready, then prove it by booting a throwaway VM and running a command.
 sed -i '' 's/"agent_ready": false/"agent_ready": true/' "$image/image.json"
 cfg="$stage/verify.yaml"
@@ -193,7 +201,7 @@ image: {name: $name, tag: $tag}
 resources: {cpus: 2, memory: 4GiB, disk: 64GiB}
 YAML
 export BACKROOM_HOME="$home"
-if "$bin/backroom" -c "$cfg" up && "$bin/backroom" exec prepare-check -- sw_vers && desktop_started; then
+if "$bin/backroom" -c "$cfg" up && "$bin/backroom" exec prepare-check -- sw_vers && setup_passed && desktop_started; then
 	echo "image $name:$tag is ready"
 else
 	sed -i '' 's/"agent_ready": true/"agent_ready": false/' "$image/image.json"

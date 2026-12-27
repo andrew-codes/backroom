@@ -3,8 +3,10 @@
 #   sudo "/Volumes/My Shared Files/agent/guest-install.sh"
 # Installs backroom-agent as a LaunchDaemon so it starts at every boot, before
 # anyone logs in, and keeps the guest awake and logged in for screenshots.
-# The daemon is installed only once guest-keychain.sh passes: the host marks an
-# image ready when its agent answers, so a failed check must leave no agent.
+# Nothing is changed until guest-keychain.sh passes. The attempt number that
+# prepare-image.sh put beside this script is written into the guest last: the
+# host marks the image ready only when it reads that number back, because an
+# agent from an earlier setup answers even when this one never ran.
 set -eu
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -13,10 +15,6 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 src=$(cd "$(dirname "$0")" && pwd)
 label=dev.backroom.agent
-
-# An earlier setup of this image left a daemon that would answer for this one.
-launchctl bootout "system/$label" 2>/dev/null || true
-rm -f "/Library/LaunchDaemons/$label.plist"
 
 sh "$src/guest-keychain.sh"
 
@@ -40,10 +38,12 @@ PLIST
 chown root:wheel "/Library/LaunchDaemons/$label.plist"
 chmod 644 "/Library/LaunchDaemons/$label.plist"
 
+launchctl bootout "system/$label" 2>/dev/null || true
 launchctl bootstrap system "/Library/LaunchDaemons/$label.plist"
 
 # A CI guest should never sleep or lock.
 pmset -a sleep 0 displaysleep 0 disksleep 0 >/dev/null
 defaults write /Library/Preferences/com.apple.screensaver loginWindowIdleTime 0 2>/dev/null || true
 
+install -m 644 -o root -g wheel "$src/setup-attempt" /usr/local/libexec/backroom-setup-attempt
 echo "backroom-agent installed and running"
