@@ -5,7 +5,7 @@ order: 1
 
 # macOS guests (Apple Virtualization)
 
-The macOS backend runs macOS guests on Apple silicon with Apple's Virtualization framework. A guest runs headless: no window, no Dock icon, and the host keeps its focus. `up`, `status`, `ls`, `exec`, `screenshot`, `input`, `pause`, `resume`, `snapshot`, `restore`, `branch` and `down` work against it. `cp` does not: it exits 2 with `not_implemented`.
+The macOS backend runs macOS guests on Apple silicon with Apple's Virtualization framework. A guest runs headless: no window, no Dock icon, and the host keeps its focus. `up`, `status`, `ls`, `exec`, `screenshot`, `input`, `pause`, `resume`, `snapshot`, `restore`, `branch` and `down` work against it. `cp` does not: it exits 2 with `not_implemented`. On a macOS guest, `screenshot` can write a solid black PNG (BACK-210); see [troubleshooting](#troubleshooting).
 
 Linux guests use the same backend; see [Linux guests on a Mac](linux-on-macos.md).
 
@@ -125,7 +125,7 @@ mounts:
 ```sh
 backroom up                              # clone the base image, boot headless, wait for the agent
 backroom exec ci-1 -- sw_vers            # run a command; its exit code is backroom's
-backroom screenshot ci-1 --file s.png    # PNG of the guest display
+backroom screenshot ci-1 --file s.png    # PNG of the guest display; can be solid black, see troubleshooting
 backroom ls
 backroom down ci-1                       # shut down and delete
 ```
@@ -158,8 +158,8 @@ make test-vz-integration            # the same flow as a Go test
 - `The process doesn't have the com.apple.security.virtualization entitlement`: the helper lost its signature. Run `make build-vz`.
 - `guest agent did not answer`: the image has no agent. Repeat step 2. For an image that was already started, add `--by-hand` and do the agent install in the guest, or pull the image again.
 - `gave up waiting for Remote Login` or `the guest's network address`: macOS did not create the account, which happens when the image was started before. Remove the image folder and pull it again. A firewall or VPN that blocks the NAT network does the same.
-- `No route to host` while waiting for Remote Login: macOS Local Network privacy is blocking the program that runs the script. Run it from Terminal or over SSH, or allow that app in System Settings > Privacy & Security > Local Network. Then remove the image folder and pull it again.
+- `No route to host` while waiting for Remote Login: one possible cause is macOS Local Network privacy blocking the program that runs the script. Check that app's permission under System Settings > Privacy & Security > Local Network as a diagnostic, not a confirmed fix; it is not confirmed as the cause of every case. Then remove the image folder and pull it again.
 - A new VM shows no desktop and Finder never starts: the image still has the login keychain made while it was set up, so macOS stops at a prompt. Remove the image folder, pull it again and repeat step 2.
-- A black screenshot means the guest is still booting or its display went to sleep. Try again in a few seconds.
+- A black screenshot can mean the guest is still booting or its display went to sleep. On a macOS guest it can also be the known fault BACK-210, which waiting does not fix; the file alone does not tell which. Send a key or move the pointer with `backroom input`, then take the screenshot again.
 - `This Mac's screen must be unlocked`: macOS withholds the key to a saved VM while the screen is locked, so `pause --save` and `resume` fail. Unlock the screen, then run the command again. See [A locked Mac](pause-to-disk.md#a-locked-mac).
 - `host.log` in the VM directory holds the host process output.
