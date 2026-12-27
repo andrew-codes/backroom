@@ -178,15 +178,28 @@ no-clicks) set_up_without_clicks ;;
 *) set_up_by_hand ;;
 esac
 
+# guest_runs <seconds> <command...> retries the command in the check VM until it
+# succeeds. A wall-clock limit, because a silent agent makes each try slow.
+guest_runs() {
+	deadline=$(($(date +%s) + $1))
+	shift
+	until "$bin/backroom" exec prepare-check -- "$@" >/dev/null 2>&1; do
+		[ "$(date +%s)" -lt "$deadline" ] || return 1
+		sleep 2
+	done
+}
+
+# `up` does not wait for the agent of an image that is not ready.
+agent_answers() {
+	guest_runs 300 true ||
+		{ echo "the guest agent did not answer in time: run guest-install.sh in the guest until it says the agent is installed" >&2; return 1; }
+}
+
 # The account made without clicks logs in by itself, so a VM where Finder never
 # starts is stuck at login. By hand, automatic login is the person's choice.
 desktop_started() {
 	[ "$way" = no-clicks ] || return 0
-	deadline=$(($(date +%s) + 180))
-	until "$bin/backroom" exec prepare-check -- pgrep -x Finder >/dev/null 2>&1; do
-		[ "$(date +%s)" -lt "$deadline" ] || { echo "the guest's desktop did not start" >&2; return 1; }
-		sleep 3
-	done
+	guest_runs 180 pgrep -x Finder || { echo "the guest's desktop did not start" >&2; return 1; }
 }
 
 # guest-install.sh leaves this run's number only when it got to its end.
@@ -195,18 +208,16 @@ setup_passed() {
 		{ echo "guest-install.sh did not finish in this setup: run it in the guest until it says the agent is installed" >&2; return 1; }
 }
 
-# Prove the image by booting a throwaway VM, then mark it ready. `up` does not
-# wait for the agent of an image that is not ready, so the probe does.
+# Prove the image by booting a throwaway VM, then mark it ready.
 cfg="$stage/verify.yaml"
 cat > "$cfg" <<YAML
 version: 1
 name: prepare-check
 image: {name: $name, tag: $tag}
 resources: {cpus: 2, memory: 4GiB, disk: 64GiB}
-ready: {command: [sw_vers], interval: 2s, timeout: 5s, retries: 150}
 YAML
 export BACKROOM_HOME="$home"
-if "$bin/backroom" -c "$cfg" up --wait && "$bin/backroom" exec prepare-check -- sw_vers && setup_passed && desktop_started; then
+if "$bin/backroom" -c "$cfg" up && agent_answers && "$bin/backroom" exec prepare-check -- sw_vers && setup_passed && desktop_started; then
 	sed -i '' 's/"agent_ready": false/"agent_ready": true/' "$image/image.json"
 	echo "image $name:$tag is ready"
 else

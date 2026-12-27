@@ -7,10 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/andrew-codes/backroom/internal/config"
 )
 
 // Intent (approved plan for macOS images): a successful setup leaves a finished
@@ -23,10 +22,11 @@ import (
 // what the person would; guest-keychain.sh, which its own test owns, only passes
 // or fails.
 // The image record must read not ready for as long as the check VM is up, and
-// still after the run is interrupted there, as with Ctrl-C.
+// still after the run is interrupted there, as with Ctrl-C. The check waits five
+// minutes for an agent, on a clock that only the stand-ins move.
 func TestPrepareImageByHandIsReadyOnlyAfterThisSetupFinished(t *testing.T) {
 	const earlierDaemon = "earlier setup"
-	for _, person := range []string{"passes", "check fails", "skips the installer", "window fails to open", "interrupted during the check"} {
+	for _, person := range []string{"passes", "check fails", "skips the installer", "window fails to open", "interrupted during the check", "passes, agent is slow", "passes, agent is silent"} {
 		for _, earlier := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s,earlier=%v", person, earlier), func(t *testing.T) {
 				dir := t.TempDir()
@@ -86,6 +86,19 @@ func TestPrepareImageByHandIsReadyOnlyAfterThisSetupFinished(t *testing.T) {
 					// inherited as ignored from a background test run.
 					interrupt = "kill -TERM $PPID"
 				}
+				// Seconds the agent takes to answer, and seconds one try costs
+				// before it fails: a silent agent holds each request a minute.
+				answersAfter, tryCosts := 0, 0
+				switch person {
+				case "passes, agent is slow":
+					answersAfter = 290
+				case "passes, agent is silent":
+					answersAfter, tryCosts = 100000, 60
+				}
+				clock := filepath.Join(dir, "clock")
+				write(clock, "0\n")
+				write(filepath.Join(dir, "hostbin", "date"), fmt.Sprintf("#!/bin/sh\ncat '%s'\n", clock))
+				write(filepath.Join(dir, "hostbin", "sleep"), fmt.Sprintf("#!/bin/sh\necho $(($(cat '%[1]s') + $1)) >'%[1]s'\n", clock))
 				if window == "" {
 					window = fmt.Sprintf("PATH='%s':$PATH sh \"$share/guest-install.sh\"", filepath.Join(dir, "guestbin"))
 				}
@@ -93,7 +106,6 @@ func TestPrepareImageByHandIsReadyOnlyAfterThisSetupFinished(t *testing.T) {
 				// The check VM boots the stand-in disk: its agent answers when a
 				// daemon is installed.
 				seen := filepath.Join(dir, "record-during-check")
-				checkConfig := filepath.Join(dir, "verify.yaml")
 				write(filepath.Join(bin, "backroom"), fmt.Sprintf(`#!/bin/sh
 case "$*" in
 down*) exit 0 ;;
@@ -101,19 +113,24 @@ esac
 cat '%[3]s' >>'%[4]s'
 echo >>'%[4]s'
 case "$*" in
-*' up --wait') cp "$2" '%[5]s'; %[6]s
-	[ -f '%[1]s' ] ;;
+*' up') %[5]s
+	;;
+'exec prepare-check -- true')
+	now=$(cat '%[6]s')
+	[ -f '%[1]s' ] && [ "$now" -ge %[7]d ] && exit 0
+	echo $((now + %[8]d)) >'%[6]s'
+	exit 1 ;;
 'exec prepare-check -- cat '*) for path; do :; done; cat '%[2]s'"$path" ;;
 *) exit 0 ;;
 esac
-`, daemon, guest, filepath.Join(image, "image.json"), seen, checkConfig, interrupt))
+`, daemon, guest, filepath.Join(image, "image.json"), seen, interrupt, clock, answersAfter, tryCosts))
 
 				cmd := exec.Command("sh", filepath.Join(dir, "repo", "scripts", "vz", "prepare-image.sh"), "--by-hand")
-				cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir, "BACKROOM_BIN_DIR=" + bin, "BACKROOM_HOME=" + filepath.Join(dir, "home")}
+				cmd.Env = []string{"PATH=" + filepath.Join(dir, "hostbin") + ":/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir, "BACKROOM_BIN_DIR=" + bin, "BACKROOM_HOME=" + filepath.Join(dir, "home")}
 				cmd.Stdin = strings.NewReader("\n")
 				out, err := cmd.CombinedOutput()
 
-				ready := person == "passes"
+				ready := person == "passes" || person == "passes, agent is slow"
 				if (err == nil) != ready {
 					t.Fatalf("err %v, output %q", err, out)
 				}
@@ -133,16 +150,21 @@ esac
 						t.Fatalf("image record %s while the check VM was up", at)
 					}
 				}
-				// The stand-in cannot wait for an agent, so the probe that does is
-				// read with the loader backroom uses.
-				c, err := config.Load(checkConfig)
-				if err != nil || c.Ready == nil {
-					t.Fatalf("the check VM has no ready probe: %v", err)
+				if person == "passes, agent is silent" {
+					b, err := os.ReadFile(clock)
+					if err != nil {
+						t.Fatal(err)
+					}
+					// Five minutes, and no more than the try then in flight.
+					waited, err := strconv.Atoi(strings.TrimSpace(string(b)))
+					if err != nil || waited < 300 || waited > 365 {
+						t.Fatalf("gave up on the silent agent after %d seconds: %v", waited, err)
+					}
 				}
 				installed, err := os.ReadFile(daemon)
 				switch {
-				case person == "interrupted during the check":
-					// The installer had finished before the interruption.
+				case person == "interrupted during the check" || person == "passes, agent is silent":
+					// The installer had finished before the check failed.
 				case ready && !strings.Contains(string(installed), "<string>dev.backroom.agent</string>"):
 					t.Fatalf("no daemon installed: %v, %q", err, installed)
 				case !ready && earlier && string(installed) != earlierDaemon:
