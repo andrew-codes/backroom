@@ -121,6 +121,11 @@ func Roundtrip(rw io.ReadWriter, req Request) (Response, error) {
 	return resp, nil
 }
 
+// HostStartTimeout bounds how long the driver waits for a new host process to
+// answer. What the host process does before that has to end sooner, or its own
+// error is lost.
+const HostStartTimeout = 30 * time.Second
+
 // SaveTimeout bounds how long the host process may take to write a saved state.
 const SaveTimeout = 10 * time.Minute
 

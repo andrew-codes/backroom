@@ -149,7 +149,7 @@ Notes:
 ```sh
 make build
 scripts/vz/verify-local.sh          # needs the base image from the steps above
-make test-vz-integration            # the same flow as a Go test
+make test-vz-integration            # the same flow as a Go test, plus a save and a resume
 ```
 
 `verify-local.sh` runs `up`, `status`, `ls`, `exec`, `screenshot`, the [host focus check](index.md#host-focus), the two-guest limit (a refused `up` leaves no VM behind) and `down`, and prints PASS or FAIL for each. The focus check compares the Mac's front app and pointer before and after it sends keys and clicks to the first guest. Leave the mouse and windows alone until its line appears. It needs no macOS permission. If macOS does not say which app is in front, the check prints FAIL and the reason.
@@ -165,5 +165,6 @@ make test-vz-integration            # the same flow as a Go test
 - A new VM shows no desktop and Finder never starts: a VM waiting at the login window looks the same from outside, so check the cause first. `backroom exec <name> -- log show --last boot --predicate 'process == "loginwindow" AND eventMessage CONTAINS "corrupted"'` shows a `Keychain corrupted` line when a shutdown during a VM's first login left the login keychain file damaged, and macOS then waits at a prompt about that keychain. With that line or that prompt, restart the VM once, with `backroom exec <name> -- shutdown -h now`, then `backroom up <name>` once `backroom ls` shows it `stopped`. macOS keeps the damaged file as `login_renamed_N.keychain-db` and makes a new one. What was saved in the damaged file is lost to that VM. If every new VM from the image has the same fault, the image's own file is damaged: remove the image folder, pull it again and repeat step 2.
 - A black screenshot means that the guest's screen is black: the guest is still booting, or its display went to sleep. Send a key or move the pointer with `backroom input`, then take the screenshot again. backroom 1.3.1 and older write a black file for every macOS guest, so use a newer build.
 - `the guest has not drawn a frame yet`: `screenshot` waited 10 seconds and the guest sent no picture. No file is written. Wait for the guest to boot, then try again.
+- `aux.img is still locked after 15s`: something else is using the VM's files, such as a guest that has not ended. Apple's virtual machine service holds this file for a moment after a VM is saved or its host process ends, so every start waits for it first. The VM and its saved state are unchanged. Run `lsof` on the file that the error names to find what holds it, then run the command again. backroom 1.3.1 and older do not wait. There, `resume` right after `pause --save` can fail with `Failed to lock auxiliary storage`, and a second `resume` works.
 - `This Mac's screen must be unlocked`: macOS withholds the key to a saved VM while the screen is locked, so `pause --save` and `resume` fail. Unlock the screen, then run the command again. See [A locked Mac](pause-to-disk.md#a-locked-mac).
 - `host.log` in the VM directory holds the host process output.

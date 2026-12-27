@@ -5,6 +5,7 @@ package backend
 import (
 	"time"
 
+	"github.com/andrew-codes/backroom/internal/vzctl"
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
@@ -15,7 +16,7 @@ func newVZ(st *vzstore.Store, sys vzSys) *vz {
 }
 
 var defaultVZTimeouts = vzTimeouts{
-	hostStart:  30 * time.Second,
+	hostStart:  vzctl.HostStartTimeout,
 	agentReady: 5 * time.Minute,
 	stop:       2 * time.Minute,
 	poll:       250 * time.Millisecond,
