@@ -72,7 +72,10 @@ type Env struct {
 	// LeaseFile is the DHCP lease file port forwards find the guest in; empty
 	// means DefaultLeaseFile.
 	LeaseFile string
-	Getenv    func(string) string
+	// LockWait bounds the wait for a base image's auxiliary storage before its
+	// first start; zero means defaultLockWait.
+	LockWait time.Duration
+	Getenv   func(string) string
 	// HostUser and HostFullName name the account running the process, which a
 	// provisioned guest must not copy.
 	HostUser, HostFullName string
@@ -370,7 +373,9 @@ func run(fw Framework, env Env, g guest) error {
 		boot = func(dir string, sp vzstore.Spec) (Machine, error) { return fw.Boot(dir, sp, restore, commit) }
 	}
 	if g.firstStart {
-		boot = recordingStart(boot)
+		// Waiting comes before the start is recorded: a crash while waiting
+		// must leave the image never started.
+		boot = afterAuxiliaryStorage(env, recordingStart(boot))
 	}
 	m, err := boot(dir, sp)
 	if err != nil {

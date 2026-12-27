@@ -60,6 +60,7 @@ No window opens and nothing waits for you. The script starts the guest with Appl
 - **Remote Login stays on** in the image and in every VM made from it. The guest is on the Mac's NAT network, so other computers cannot reach it unless you forward port 22.
 - **It works once per pulled image.** macOS creates the account only on the first start after the restore. If a run fails after the guest started, or you set the image up before, remove the image folder and pull it again. The cached restore image is reused.
 - **An image pulled by an older backroom** does not record its macOS version, so it is set up by hand. Pull it again to set it up without clicks.
+- **Right after a pull**, the virtual machine service that restored the image can hold its auxiliary storage for a moment. The first start waits up to a minute for it, then stops and names the file that is still locked.
 
 ### By hand (macOS 26 and older)
 
