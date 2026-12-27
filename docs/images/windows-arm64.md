@@ -83,6 +83,12 @@ Print the Windows ISO's SHA-256 and compare it with the checksum Microsoft publi
 shasum -a 256 ~/isos/Win11_ARM64.iso
 ```
 
+On backroom 1.3.1 with Homebrew's QEMU 11.2, the build stops early because it looks only for `edk2-arm-vars.fd`, while Homebrew ships `edk2-aarch64-vars.fd`. Set the Packer variable to Homebrew's file before the build. This is the override the 1.3.1 Windows build ran with, and it finished. `main` looks for both names.
+
+```sh
+export PKR_VAR_efi_firmware_vars="$(brew --prefix)/share/qemu/edk2-aarch64-vars.fd"
+```
+
 Check the tools, then build from the clone. The build runs unattended. Packer waits up to 90 minutes for Windows to answer over WinRM before it gives up, so expect a long run. The build takes the ISO checksum from the file you have, and Packer checks the ISO against it:
 
 ```sh
