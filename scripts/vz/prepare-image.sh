@@ -178,15 +178,24 @@ no-clicks) set_up_without_clicks ;;
 *) set_up_by_hand ;;
 esac
 
+# within <seconds> <command...> kills a command that is still running then. An
+# agent that took a command may never return it. Not `alarm` then `exec`: a Go
+# program such as backroom ignores SIGALRM.
+within() {
+	perl -e '$left = shift; defined($pid = fork) or exit 1; $pid or exec @ARGV or exit 127;
+		$SIG{ALRM} = sub { kill "KILL", $pid }; alarm $left; waitpid $pid, 0; exit($? ? 1 : 0)' "$@"
+}
+
 # guest_runs <seconds> <command...> retries the command in the check VM until it
-# succeeds. A wall-clock limit, because a silent agent makes each try slow.
+# succeeds. The limit is wall-clock and covers the try in flight.
 guest_runs() {
 	deadline=$(($(date +%s) + $1))
 	shift
-	until "$bin/backroom" exec prepare-check -- "$@" >/dev/null 2>&1; do
-		[ "$(date +%s)" -lt "$deadline" ] || return 1
+	while left=$((deadline - $(date +%s))) && [ "$left" -gt 0 ]; do
+		within "$left" "$bin/backroom" exec prepare-check -- "$@" >/dev/null 2>&1 && return 0
 		sleep 2
 	done
+	return 1
 }
 
 # `up` does not wait for the agent of an image that is not ready.
