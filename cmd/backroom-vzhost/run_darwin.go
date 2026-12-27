@@ -11,6 +11,7 @@ package main
 import "C"
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -101,12 +102,12 @@ func (m *machine) SaveState(path string) error {
 
 func (m *machine) Stopped() <-chan struct{} { return m.stopped }
 
-func (m *machine) Dial(port uint32) (net.Conn, error) {
+func (m *machine) Dial(ctx context.Context, port uint32) (net.Conn, error) {
 	devs := m.vm.SocketDevices()
 	if len(devs) == 0 {
 		return nil, errors.New("no virtio socket device")
 	}
-	return devs[0].Connect(port)
+	return devs[0].ConnectContext(ctx, port)
 }
 
 func (m *machine) Screenshot() ([]byte, error) {

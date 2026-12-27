@@ -64,10 +64,13 @@ func (f *fakeMachine) markStopped() {
 	}
 }
 func (f *fakeMachine) Stopped() <-chan struct{} { return f.stoppedCh }
-func (f *fakeMachine) Dial(uint32) (net.Conn, error) {
+func (f *fakeMachine) Dial(context.Context, uint32) (net.Conn, error) {
 	f.mu.Lock()
 	d := f.dial
 	f.mu.Unlock()
+	if d == nil {
+		return nil, errors.New("no agent")
+	}
 	return d()
 }
 func (f *fakeMachine) setDial(d func() (net.Conn, error)) {

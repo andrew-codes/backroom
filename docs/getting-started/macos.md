@@ -261,7 +261,7 @@ backroom up ci-1
 
 ### Stop the guests
 
-Stop each guest when you are done. `down` stops a guest and deletes it. A macOS guest takes 60 seconds today, because it does not act on the shutdown request (BACK-220). `ls` should then list nothing:
+Stop each guest when you are done. `down` stops a guest and deletes it. A macOS guest shuts down first, which takes about 7 seconds. `ls` should then list nothing:
 
 ```sh
 backroom down ci-1

@@ -288,10 +288,10 @@ func cmdRun(fw Framework, env Env, args []string) error {
 	return run(fw, env, guest{dir: *dir, gui: *gui, restore: *restore})
 }
 
-// LinuxGrace caps how long a Linux guest gets to shut down cleanly. A macOS
-// guest answers the stop request itself; a Linux guest does so only if its init
-// handles the power button, and the images backroom builds do not. VMs are
-// ephemeral, so after this the guest is powered off, like the other drivers.
+// LinuxGrace caps how long a Linux guest gets to shut down cleanly. It acts on
+// the stop request only if its init handles the power button, and the images
+// backroom builds do not. VMs are ephemeral, so after this the guest is powered
+// off, like the other drivers.
 const LinuxGrace = 5 * time.Second
 
 // graceFor is the clean-shutdown time allowed for the guest described by sp.
@@ -300,6 +300,19 @@ func graceFor(sp vzstore.Spec, grace time.Duration) time.Duration {
 		return min(grace, LinuxGrace)
 	}
 	return grace
+}
+
+// shutdownCommand is what the agent of the guest described by sp runs to shut
+// it down, or nil for a guest that is asked through the framework only. The
+// agent runs as root in a macOS guest. halt and "shutdown -h now" have launchd
+// do the same shutdown, but shutdown leaves no time between the entry it logs
+// and launchd ending syslogd, which stores that entry: a guest then often lists
+// a clean stop as a crash. halt flushes the disks in between.
+func shutdownCommand(sp vzstore.Spec) []string {
+	if sp.Linux() {
+		return nil
+	}
+	return []string{"/sbin/halt"}
 }
 
 // guest is one machine for run to host.
@@ -389,7 +402,7 @@ func run(fw Framework, env Env, g guest) error {
 		// The guest runs again; the state it came from is spent.
 		_ = os.RemoveAll(vzstore.SavedPath(dir))
 	}
-	h := &Host{M: m, Grace: graceFor(sp, env.Grace), Poll: env.Poll, FrameWait: frameWait}
+	h := &Host{M: m, Grace: graceFor(sp, env.Grace), Poll: env.Poll, Shutdown: shutdownCommand(sp), FrameWait: frameWait}
 	go h.Serve(l)
 	go h.ServeAgent(al)
 	go func() { <-m.Stopped(); h.Finish() }()

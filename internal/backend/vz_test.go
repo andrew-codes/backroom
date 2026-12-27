@@ -71,7 +71,7 @@ func (g *fakeGuest) RequestStop() (bool, error) {
 }
 func (g *fakeGuest) ForceStop() error { return g.err() }
 func (g *fakeGuest) err() error       { return nil }
-func (g *fakeGuest) Dial(uint32) (net.Conn, error) {
+func (g *fakeGuest) Dial(context.Context, uint32) (net.Conn, error) {
 	if !g.agent {
 		return nil, errors.New("connection refused")
 	}

@@ -98,14 +98,48 @@ func TestVZIntegration(t *testing.T) {
 	if err != nil || len(list) < 2 {
 		t.Fatalf("list: %+v %v", list, err)
 	}
+	if err := b.Stop(ctx, "vzit-b"); err != nil {
+		t.Fatalf("stop vzit-b: %v", err)
+	}
+	checkCleanStop(ctx, t, b, "vzit-a")
 	for _, n := range []string{"vzit-b", "vzit-a"} {
-		if err := b.Stop(ctx, n); err != nil {
-			t.Fatalf("stop %s: %v", n, err)
-		}
 		if err := b.Delete(ctx, n); err != nil {
 			t.Fatalf("delete %s: %v", n, err)
 		}
 	}
+}
+
+// checkCleanStop stops a macOS guest that has been at its desktop for a while,
+// starts it again and reads how the guest recorded the stop. The ask behind
+// decision 0080: a few seconds and a shutdown, not a minute and a crash.
+func checkCleanStop(ctx context.Context, t *testing.T, b Backend, id string) {
+	t.Helper()
+	start := time.Now()
+	if err := b.Stop(ctx, id); err != nil {
+		t.Fatalf("stop %s: %v", id, err)
+	}
+	if took := time.Since(start); took > 20*time.Second {
+		t.Errorf("stopping %s at its desktop took %s", id, took.Round(time.Second))
+	}
+	if err := b.Start(ctx, id); err != nil {
+		t.Fatalf("start %s again: %v", id, err)
+	}
+	res, err := b.Exec(ctx, id, ExecRequest{Command: []string{"last"}})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("last: %+v %v", res, err)
+	}
+	// The newest session comes first, such as
+	// "backroom   console   Sun Dec 27 14:06 - shutdown  (00:00)".
+	for line := range strings.Lines(string(res.Stdout)) {
+		if !strings.Contains(line, " console ") || strings.Contains(line, "still logged in") {
+			continue
+		}
+		if !strings.Contains(line, "- shutdown ") {
+			t.Errorf("the guest did not record a shutdown: %s", line)
+		}
+		return
+	}
+	t.Errorf("the guest recorded no finished session:\n%s", res.Stdout)
 }
 
 // checkDesktopScreenshot checks that screenshots of a macOS guest show its
