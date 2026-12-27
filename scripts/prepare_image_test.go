@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/andrew-codes/backroom/internal/config"
 )
 
 // Intent (approved plan for macOS images): a successful setup leaves a finished
@@ -20,9 +22,11 @@ import (
 // that stands in for the guest's disk. The stand-in for the setup window does
 // what the person would; guest-keychain.sh, which its own test owns, only passes
 // or fails.
+// The image record must read not ready for as long as the check VM is up, and
+// still after the run is interrupted there, as with Ctrl-C.
 func TestPrepareImageByHandIsReadyOnlyAfterThisSetupFinished(t *testing.T) {
 	const earlierDaemon = "earlier setup"
-	for _, person := range []string{"passes", "check fails", "skips the installer", "window fails to open"} {
+	for _, person := range []string{"passes", "check fails", "skips the installer", "window fails to open", "interrupted during the check"} {
 		for _, earlier := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s,earlier=%v", person, earlier), func(t *testing.T) {
 				dir := t.TempDir()
@@ -76,19 +80,33 @@ func TestPrepareImageByHandIsReadyOnlyAfterThisSetupFinished(t *testing.T) {
 					"skips the installer":  "exit 0",
 					"window fails to open": "exit 1",
 				}[person]
+				interrupt := ""
+				if person == "interrupted during the check" {
+					// TERM runs the same trap as Ctrl-C, and unlike INT is never
+					// inherited as ignored from a background test run.
+					interrupt = "kill -TERM $PPID"
+				}
 				if window == "" {
 					window = fmt.Sprintf("PATH='%s':$PATH sh \"$share/guest-install.sh\"", filepath.Join(dir, "guestbin"))
 				}
 				write(filepath.Join(bin, "backroom-vzhost"), "#!/bin/sh\nwhile [ \"$1\" != --share ]; do shift; done\nshare=$2\n"+window+"\n")
 				// The check VM boots the stand-in disk: its agent answers when a
 				// daemon is installed.
+				seen := filepath.Join(dir, "record-during-check")
+				checkConfig := filepath.Join(dir, "verify.yaml")
 				write(filepath.Join(bin, "backroom"), fmt.Sprintf(`#!/bin/sh
 case "$*" in
-*' up') [ -f '%[1]s' ] ;;
+down*) exit 0 ;;
+esac
+cat '%[3]s' >>'%[4]s'
+echo >>'%[4]s'
+case "$*" in
+*' up --wait') cp "$2" '%[5]s'; %[6]s
+	[ -f '%[1]s' ] ;;
 'exec prepare-check -- cat '*) for path; do :; done; cat '%[2]s'"$path" ;;
 *) exit 0 ;;
 esac
-`, daemon, guest))
+`, daemon, guest, filepath.Join(image, "image.json"), seen, checkConfig, interrupt))
 
 				cmd := exec.Command("sh", filepath.Join(dir, "repo", "scripts", "vz", "prepare-image.sh"), "--by-hand")
 				cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir, "BACKROOM_BIN_DIR=" + bin, "BACKROOM_HOME=" + filepath.Join(dir, "home")}
@@ -106,8 +124,25 @@ esac
 				if want := fmt.Sprintf(`{"agent_ready": %v}`, ready); string(record) != want {
 					t.Fatalf("image record %s, want %s; output %q", record, want, out)
 				}
+				during, err := os.ReadFile(seen)
+				if err != nil {
+					t.Fatalf("the check VM was never used: %v; output %q", err, out)
+				}
+				for _, at := range strings.Split(strings.TrimSpace(string(during)), "\n") {
+					if at != `{"agent_ready": false}` {
+						t.Fatalf("image record %s while the check VM was up", at)
+					}
+				}
+				// The stand-in cannot wait for an agent, so the probe that does is
+				// read with the loader backroom uses.
+				c, err := config.Load(checkConfig)
+				if err != nil || c.Ready == nil {
+					t.Fatalf("the check VM has no ready probe: %v", err)
+				}
 				installed, err := os.ReadFile(daemon)
 				switch {
+				case person == "interrupted during the check":
+					// The installer had finished before the interruption.
 				case ready && !strings.Contains(string(installed), "<string>dev.backroom.agent</string>"):
 					t.Fatalf("no daemon installed: %v, %q", err, installed)
 				case !ready && earlier && string(installed) != earlierDaemon:

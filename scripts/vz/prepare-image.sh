@@ -169,6 +169,10 @@ MSG
 	read -r _
 }
 
+# Not ready until this setup is proved below: a run that fails or is interrupted
+# must not leave an image that VMs are told carries a finished setup.
+sed -i '' 's/"agent_ready": true/"agent_ready": false/' "$image/image.json"
+
 case "$way" in
 no-clicks) set_up_without_clicks ;;
 *) set_up_by_hand ;;
@@ -191,20 +195,21 @@ setup_passed() {
 		{ echo "guest-install.sh did not finish in this setup: run it in the guest until it says the agent is installed" >&2; return 1; }
 }
 
-# Mark the image ready, then prove it by booting a throwaway VM and running a command.
-sed -i '' 's/"agent_ready": false/"agent_ready": true/' "$image/image.json"
+# Prove the image by booting a throwaway VM, then mark it ready. `up` does not
+# wait for the agent of an image that is not ready, so the probe does.
 cfg="$stage/verify.yaml"
 cat > "$cfg" <<YAML
 version: 1
 name: prepare-check
 image: {name: $name, tag: $tag}
 resources: {cpus: 2, memory: 4GiB, disk: 64GiB}
+ready: {command: [sw_vers], interval: 2s, timeout: 5s, retries: 150}
 YAML
 export BACKROOM_HOME="$home"
-if "$bin/backroom" -c "$cfg" up && "$bin/backroom" exec prepare-check -- sw_vers && setup_passed && desktop_started; then
+if "$bin/backroom" -c "$cfg" up --wait && "$bin/backroom" exec prepare-check -- sw_vers && setup_passed && desktop_started; then
+	sed -i '' 's/"agent_ready": false/"agent_ready": true/' "$image/image.json"
 	echo "image $name:$tag is ready"
 else
-	sed -i '' 's/"agent_ready": true/"agent_ready": false/' "$image/image.json"
 	echo "the check VM failed; image left not-ready. See docs/backends/macos.md" >&2
 	exit 1
 fi
