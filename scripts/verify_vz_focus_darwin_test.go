@@ -127,6 +127,9 @@ func runVZVerify(t *testing.T, script string, refused []string) (string, int) {
 		"BACKROOM_BIN_DIR="+dir,
 		"FAKE_DIR="+dir,
 		"REFUSED="+strings.Join(refused, " "),
+		// Terminal's default locale. verify-local.sh once ran tr on picture bytes
+		// in it, which tr rejects, so the desktop step never passed.
+		"LC_ALL=en_US.UTF-8",
 	)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {

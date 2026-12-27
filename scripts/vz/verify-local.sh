@@ -49,9 +49,10 @@ check "exec captures stderr" sh -c "'$br' exec vz-a -- sh -c 'echo oops >&2' 2>&
 
 # The guest signs in by itself. Of the picture's 6 million bytes a desktop
 # leaves nearly all neither 0 nor 255, the boot screen under 1 million, and a
-# black picture none.
+# black picture none. In a UTF-8 locale, Terminal's default, tr stops at picture
+# bytes that are not text, so it runs in the C locale.
 lit() { # count those bytes, past the 138 byte BMP header
-	sips -s format bmp "$tmp/shot.png" --out "$tmp/shot.bmp" >/dev/null 2>&1 && tail -c +139 "$tmp/shot.bmp" | tr -d '\000\377' | wc -c
+	sips -s format bmp "$tmp/shot.png" --out "$tmp/shot.bmp" >/dev/null 2>&1 && tail -c +139 "$tmp/shot.bmp" | LC_ALL=C tr -d '\000\377' | wc -c
 }
 n=0
 while :; do
