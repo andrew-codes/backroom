@@ -35,7 +35,7 @@ If the guest's clock stands still while the VM is paused, it is behind real time
 - `vz` with a Linux guest: the Virtualization framework holds the guest's clock still too, so `resume` sets it the same way. After a pause of 20 or 60 seconds, the guest was at most 0.25 seconds off.
 - `hyperv`: Hyper-V's time synchronization service sets the guest's clock, so backroom leaves it alone. After a pause of 20 seconds, a Linux guest was about 0.1 seconds behind. After a pause of 20 or 60 seconds, a Windows 11 guest was at most 0.22 seconds behind.
 - `firecracker`: the guest's clock keeps running through the pause, so backroom leaves it alone. A Linux guest was 0.14 seconds behind the host before and after pauses of 20 and 60 seconds.
-- A macOS guest on `vz`: backroom leaves the clock alone.
+- `vz` with a macOS guest: backroom leaves the clock alone. After a pause of 20 seconds, the guest's clock was right.
 
 A VM that [`pause --save`](pause-to-disk.md#what-the-guest-sees) wrote to disk has its clock set on `qemu`, `vz` and `hyperv`.
 

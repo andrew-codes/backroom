@@ -127,13 +127,15 @@ backroom up                              # clone the base image, boot headless, 
 backroom exec ci-1 -- sw_vers            # run a command; its exit code is backroom's
 backroom screenshot ci-1 --file s.png    # PNG of the guest display; can be solid black, see troubleshooting
 backroom ls
-backroom down ci-1                       # shut down and delete
+backroom exec ci-1 -- shutdown -h now    # optional: a clean stop, see the notes
+backroom down ci-1                       # stop and delete
 ```
 
 Notes:
 
 - `mounts` appear in the guest under `/Volumes/My Shared Files/<directory name>`. `target` is not used on macOS.
 - `disk` larger than the base image grows the virtual disk; grow the guest's APFS container yourself (`diskutil apfs resizeContainer`) if you need the space.
+- A signed-in macOS guest does not act on backroom's shutdown request today (BACK-220). `down` and `--stop` wait 60 seconds, then cut its power. For a clean stop, run `shutdown -h now` in the guest as above. `backroom ls` shows `stopped` about 10 seconds later. Then run `down`, or `snapshot create` and `branch` without `--stop`. A `stop_timeout` in the definition shortens the wait of `down`, but the guest still loses its power.
 - `network.mode: none` removes the guest network device; `nat` is the default.
 - `provision`, `ports` and `mode: copy` mounts work, as in [the other backends](index.md#linux-qemukvm). Provision steps and copies go through the guest agent, so the image must have it (`scripts/vz/guest-install.sh`); without it `up` is refused when the config uses either. The agent runs as root, and `sh`, `bash` and `powershell` (`pwsh`, which macOS does not ship) are the shells; `cmd` is refused. A copy lands as root-owned files, and `owner` on a mount is refused at `up` with `not_supported`: run `chown` in a provision step instead. `$VAR` in a mount `source` expands from the host environment.
 - `ports` listen on `127.0.0.1` of the host, TCP and UDP, and relay to the guest's address on the NAT network, which backroom finds in the macOS DHCP leases (`/var/db/dhcpd_leases`) by the MAC address it gave the VM. A host port that is taken fails `up`. A connection made before the guest has an address is closed. The forwards live as long as the VM runs.
@@ -150,7 +152,7 @@ scripts/vz/verify-local.sh          # needs the base image from the steps above
 make test-vz-integration            # the same flow as a Go test
 ```
 
-`verify-local.sh` runs `up`, `status`, `ls`, `exec`, `screenshot`, the two-guest limit (a refused `up` leaves no VM behind) and `down`, and prints PASS or FAIL for each.
+`verify-local.sh` runs `up`, `status`, `ls`, `exec`, `screenshot`, a check that the host's frontmost app did not change, the two-guest limit (a refused `up` leaves no VM behind) and `down`, and prints PASS or FAIL for each. The focus check reads the front app through System Events, so macOS asks once to allow that. Without the permission each reading waits about 2 minutes, and the check passes without checking (BACK-221).
 
 ## Troubleshooting
 
@@ -158,7 +160,8 @@ make test-vz-integration            # the same flow as a Go test
 - `The process doesn't have the com.apple.security.virtualization entitlement`: the helper lost its signature. Run `make build-vz`.
 - `guest agent did not answer`: the image has no agent. Repeat step 2. For an image that was already started, add `--by-hand` and do the agent install in the guest, or pull the image again.
 - `gave up waiting for Remote Login` or `the guest's network address`: macOS did not create the account, which happens when the image was started before. Remove the image folder and pull it again. A firewall or VPN that blocks the NAT network does the same.
-- `No route to host` while waiting for Remote Login: one possible cause is macOS Local Network privacy blocking the program that runs the script. Check that app's permission under System Settings > Privacy & Security > Local Network as a diagnostic, not a confirmed fix; it is not confirmed as the cause of every case. Then remove the image folder and pull it again.
+- `No route to host` while waiting for Remote Login: macOS's Local Network privacy can block the app that runs the script. Run the script from Terminal or over SSH, which [Apple exempts](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy), or allow the app under System Settings > Privacy & Security > Local Network. Then remove the image folder and pull it again.
+- A forwarded port connects and then closes, with no error in `host.log`: the same privacy setting blocks the app that ran `backroom up`, so backroom cannot reach the guest. Remove the VM with `backroom down`, then run `up` from Terminal or over SSH, or allow the app as above.
 - A new VM shows no desktop and Finder never starts: the image still has the login keychain made while it was set up, so macOS stops at a prompt. Remove the image folder, pull it again and repeat step 2.
 - A black screenshot can mean the guest is still booting or its display went to sleep. On a macOS guest it can also be the known fault BACK-210, which waiting does not fix; the file alone does not tell which. Send a key or move the pointer with `backroom input`, then take the screenshot again.
 - `This Mac's screen must be unlocked`: macOS withholds the key to a saved VM while the screen is locked, so `pause --save` and `resume` fail. Unlock the screen, then run the command again. See [A locked Mac](pause-to-disk.md#a-locked-mac).

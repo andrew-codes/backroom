@@ -93,7 +93,7 @@ Rules: names are unique across the state directory, host `ports` must not overla
 backroom --output toon ls
 ```
 
-prints `{"vms": [{"vm": {"id", "name"}, "state": "created|running|stopped|paused|saved|unknown"}]}`. `ls` finds the VMs of every backend.
+prints `{"vms": [{"vm": {"id", "name"}, "state": "created|running|stopped|paused|saved|unknown"}]}`. On `vz` the state is `starting`, `stopping` or `error` at times. `ls` finds the VMs of every backend.
 
 ## Always clean up
 

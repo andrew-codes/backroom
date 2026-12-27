@@ -173,7 +173,7 @@ The `wsl2` backend runs Linux guests as WSL 2 distros, without the Hyper-V role.
 
 ## macOS (Apple Virtualization)
 
-Implemented: create, start, stop, delete, exec, status, list, screenshot and input, headless. At most two macOS guests run at once. The one-time base image setup and the verification steps are in [macOS guests](macos.md).
+Implemented: create, start, stop, delete, exec, status, list, screenshot, input, pause, resume, snapshot, restore and branch, headless. At most two macOS guests run at once. The one-time base image setup and the verification steps are in [macOS guests](macos.md).
 
 ## macOS (Apple Virtualization, Linux guests)
 
