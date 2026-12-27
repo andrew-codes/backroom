@@ -67,7 +67,7 @@ wait
 
 Rules:
 
-- The source VM must be stopped. A running VM fails with code `running` unless you pass `--stop`, which powers it off like pulling the plug (no flush). Run `sync` in the guest first if that matters.
+- The source VM must be stopped. A running VM fails with code `running` unless you pass `--stop`, which on most drivers powers it off like pulling the plug (no flush). Run `sync` in the guest first if that matters. A macOS guest on `vz` is shut down cleanly instead.
 - `branch <new> [source]`: the source defaults to the definition's VM. A branch keeps the source's resources, mounts and exec defaults, and gets none of its snapshots and none of its `ports` forwards, so branches never fight over host ports. Verified.
 - `restore <snapshot> [vm]` puts the disk back and leaves the VM stopped; run `up <vm>` after. A snapshot belongs to the VM it was taken on, so `restore base lx1-b` fails with `snapshot not found` when `base` was made on another VM.
 - Snapshots hold the disk only, never memory or processes. A branch boots fresh.

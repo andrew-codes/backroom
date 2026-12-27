@@ -38,7 +38,7 @@ func whenStopped(ctx context.Context, b backend.Backend, name string, stop bool,
 func hintStop(err error) error {
 	switch {
 	case errors.Is(err, backend.ErrRunning):
-		return fmt.Errorf("%w (pass --stop to stop it first; stopping powers the guest off without a clean shutdown)", err)
+		return fmt.Errorf("%w (pass --stop to stop it first; on most backends that powers the guest off without a clean shutdown)", err)
 	case errors.Is(err, backend.ErrSaved):
 		return fmt.Errorf("%w (pass --stop to discard the saved memory first; the VM then boots from its disk)", err)
 	}

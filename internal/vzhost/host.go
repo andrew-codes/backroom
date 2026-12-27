@@ -5,6 +5,7 @@
 package vzhost
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/andrew-codes/backroom/internal/agent"
 	"github.com/andrew-codes/backroom/internal/vzctl"
 )
 
@@ -36,13 +38,14 @@ const frameWait = 10 * time.Second
 type Machine interface {
 	// State returns running, stopped, error or a transitional name.
 	State() string
-	// RequestStop asks the guest OS to shut down cleanly. It reports whether
-	// the request could be made.
+	// RequestStop presses the guest's power button. It reports whether the
+	// request could be made, not whether the guest acts on it: a macOS guest at
+	// its desktop asks its user to confirm, and at its login window does nothing.
 	RequestStop() (bool, error)
 	// ForceStop powers the guest off immediately.
 	ForceStop() error
 	// Dial opens a connection to a guest vsock port.
-	Dial(port uint32) (net.Conn, error)
+	Dial(ctx context.Context, port uint32) (net.Conn, error)
 	// Screenshot renders the guest display to PNG, offscreen. It returns
 	// ErrNoFrame at once while there is nothing to render.
 	Screenshot() ([]byte, error)
@@ -66,6 +69,9 @@ type Host struct {
 	// Grace is how long a clean shutdown may take before ForceStop. Poll is
 	// how often the state is checked meanwhile.
 	Grace, Poll time.Duration
+	// Shutdown is the command that has the guest shut itself down, run by its
+	// agent. Empty means that only RequestStop can ask the guest.
+	Shutdown []string
 	// FrameWait is how long a screenshot waits for the guest's first frame.
 	FrameWait time.Duration
 
@@ -244,7 +250,7 @@ func (h *Host) ServeAgent(l net.Listener) {
 
 func (h *Host) proxy(c net.Conn) {
 	defer func() { _ = c.Close() }()
-	g, err := h.M.Dial(vzctl.AgentPort)
+	g, err := h.M.Dial(context.Background(), vzctl.AgentPort)
 	if err != nil {
 		return
 	}
@@ -304,20 +310,57 @@ func (h *Host) input(req vzctl.Request) vzctl.Response {
 // Stop shuts the guest down cleanly, forcing it off after Grace, then calls Finish.
 func (h *Host) Stop() { h.StopWithin(h.Grace) }
 
-// StopWithin is Stop with a caller-chosen grace period.
+// StopWithin is Stop with a caller-chosen grace period. It asks the guest's
+// agent, and RequestStop only while the agent cannot be reached. The agent is
+// asked again until it takes the command, because a guest that is still booting
+// has no agent yet.
 func (h *Host) StopWithin(grace time.Duration) {
 	defer h.Finish()
+	deadline := time.Now().Add(grace)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
 	if h.M.State() == StatePaused {
 		_ = h.M.Resume() // a frozen guest cannot act on a shutdown request
 	}
-	if ok, _ := h.M.RequestStop(); ok {
-		deadline := time.Now().Add(grace)
-		for time.Now().Before(deadline) {
-			if h.M.State() == StateStopped {
-				return
+	for asked, requested := false, false; time.Now().Before(deadline); time.Sleep(h.Poll) {
+		if h.M.State() == StateStopped {
+			return
+		}
+		if !asked {
+			asked = h.askAgent(ctx)
+		}
+		if !asked && !requested {
+			if requested, _ = h.M.RequestStop(); !requested {
+				break
 			}
-			time.Sleep(h.Poll)
 		}
 	}
 	_ = h.M.ForceStop()
+}
+
+// agentWait bounds one attempt of askAgent, so that an agent that hangs does
+// not keep StopWithin from RequestStop.
+const agentWait = 5 * time.Second
+
+// askAgent has the guest's agent run Shutdown. It reports whether the guest may
+// have got the command. macOS ends the agent before it can answer, so once the
+// agent has answered a ping, a connection that breaks counts as asked: asking
+// in another way, or cutting the power, would disturb the shutdown under way.
+func (h *Host) askAgent(ctx context.Context) bool {
+	if len(h.Shutdown) == 0 {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, agentWait)
+	defer cancel()
+	c := agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
+		return h.M.Dial(ctx, vzctl.AgentPort)
+	}}
+	if c.Ping(ctx) != nil {
+		return false
+	}
+	resp, err := c.Exec(ctx, h.Shutdown, nil, "", "")
+	if resp.Error != "" { // the agent could not run it
+		return false
+	}
+	return err != nil || resp.ExitCode == 0
 }

@@ -128,15 +128,14 @@ backroom up                              # clone the base image, boot headless, 
 backroom exec ci-1 -- sw_vers            # run a command; its exit code is backroom's
 backroom screenshot ci-1 --file s.png    # PNG of the guest display
 backroom ls
-backroom exec ci-1 -- shutdown -h now    # optional: a clean stop, see the notes
-backroom down ci-1                       # stop and delete
+backroom down ci-1                       # shut down and delete
 ```
 
 Notes:
 
 - `mounts` appear in the guest under `/Volumes/My Shared Files/<directory name>`. `target` is not used on macOS.
 - `disk` larger than the base image grows the virtual disk; grow the guest's APFS container yourself (`diskutil apfs resizeContainer`) if you need the space.
-- A signed-in macOS guest does not act on backroom's shutdown request today (BACK-220). `down` and `--stop` wait 60 seconds, then cut its power. For a clean stop, run `shutdown -h now` in the guest as above. `backroom ls` shows `stopped` about 10 seconds later. Then run `down`, or `snapshot create` and `branch` without `--stop`. A `stop_timeout` in the definition shortens the wait of `down`, but the guest still loses its power.
+- `down`, `--stop` and every other stop shut the guest down cleanly, in about 7 seconds. backroom has the guest agent run `shutdown -h now` in the guest. macOS ends the programs in the guest without asking about unsaved documents. If the guest still runs after 60 seconds, or after the `stop_timeout` that `down` reads from the definition, backroom cuts its power. That also happens to a guest whose agent does not run. backroom then has only Apple's shutdown request, and macOS answers it with a question on the desktop and ignores it at the login window.
 - `network.mode: none` removes the guest network device; `nat` is the default.
 - `provision`, `ports` and `mode: copy` mounts work, as in [the other backends](index.md#linux-qemukvm). Provision steps and copies go through the guest agent, so the image must have it (`scripts/vz/guest-install.sh`); without it `up` is refused when the config uses either. The agent runs as root, and `sh`, `bash` and `powershell` (`pwsh`, which macOS does not ship) are the shells; `cmd` is refused. A copy lands as root-owned files, and `owner` on a mount is refused at `up` with `not_supported`: run `chown` in a provision step instead. `$VAR` in a mount `source` expands from the host environment.
 - `ports` listen on `127.0.0.1` of the host, TCP and UDP, and relay to the guest's address on the NAT network, which backroom finds in the macOS DHCP leases (`/var/db/dhcpd_leases`) by the MAC address it gave the VM. A host port that is taken fails `up`. A connection made before the guest has an address is closed. The forwards live as long as the VM runs.
