@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -25,11 +26,11 @@ import (
 // or fails.
 // The image record must read not ready for as long as the check VM is up, and
 // still after the run is interrupted there, as with Ctrl-C. The check waits five
-// minutes for an agent, on a clock that only the stand-ins move, and that limit
-// also ends a command the agent took and never returns.
+// minutes for an agent, on a clock that only the stand-ins move. A command the
+// agent took and never returns is ended too, whichever one it is.
 func TestPrepareImageByHandIsReadyOnlyAfterThisSetupFinished(t *testing.T) {
 	const earlierDaemon = "earlier setup"
-	for _, person := range []string{"passes", "check fails", "skips the installer", "window fails to open", "interrupted during the check", "passes, agent is slow", "passes, agent is silent", "passes, command never returns"} {
+	for _, person := range []string{"passes", "check fails", "skips the installer", "window fails to open", "interrupted during the check", "passes, agent is slow", "passes, agent is silent", "passes, probe never returns", "passes, sw_vers never returns", "passes, receipt read never returns"} {
 		for _, earlier := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s,earlier=%v", person, earlier), func(t *testing.T) {
 				dir := t.TempDir()
@@ -97,15 +98,26 @@ func TestPrepareImageByHandIsReadyOnlyAfterThisSetupFinished(t *testing.T) {
 					answersAfter = 290
 				case "passes, agent is silent":
 					answersAfter, tryCosts = 100000, 60
-				case "passes, command never returns":
+				case "passes, probe never returns":
 					answersAfter = 100000
 				}
-				// The first try moves the clock close to the limit and the later
-				// ones hang, so the limit passes in a few real seconds.
-				hang := ""
+				// The command that never returns, as the check VM is asked for it.
+				stuck := map[string]string{
+					"passes, probe never returns":        "true",
+					"passes, sw_vers never returns":      "sw_vers",
+					"passes, receipt read never returns": "cat /usr/local/libexec/backroom-setup-attempt",
+				}[person]
 				tried := filepath.Join(dir, "tried")
-				if person == "passes, command never returns" {
-					hang = fmt.Sprintf("if [ -f '%[1]s' ]; then echo >>'%[1]s'; exec /bin/sleep 600; fi\n\techo >'%[1]s'; echo 295 >'%[2]s'; exit 1", tried, filepath.Join(dir, "clock"))
+				hang := ""
+				if stuck != "" {
+					hang = fmt.Sprintf("echo >>'%s'; exec /bin/sleep 600", tried)
+					// The real limiter, with its limit cut to a few real seconds.
+					write(filepath.Join(dir, "hostbin", "perl"), "#!/bin/sh\ncode=$2 limit=$3\nshift 3\n[ \"$limit\" -gt 5 ] && limit=5\nexec /usr/bin/perl -e \"$code\" \"$limit\" \"$@\"\n")
+				}
+				if person == "passes, probe never returns" {
+					// The first try moves the clock close to the limit and the
+					// later ones hang.
+					hang = fmt.Sprintf("if [ -f '%[1]s' ]; then %[3]s; fi\n\techo >'%[1]s'; echo 295 >'%[2]s'; exit 1", tried, filepath.Join(dir, "clock"), hang)
 				}
 				clock := filepath.Join(dir, "clock")
 				write(clock, "0\n")
@@ -127,8 +139,11 @@ echo >>'%[4]s'
 case "$*" in
 *' up') %[5]s
 	;;
+'exec prepare-check -- %[10]s') %[9]s ;;
+esac
+case "$*" in
+*' up') ;;
 'exec prepare-check -- true')
-	%[9]s
 	now=$(cat '%[6]s')
 	[ -f '%[1]s' ] && [ "$now" -ge %[7]d ] && exit 0
 	echo $((now + %[8]d)) >'%[6]s'
@@ -136,7 +151,7 @@ case "$*" in
 'exec prepare-check -- cat '*) for path; do :; done; cat '%[2]s'"$path" ;;
 *) exit 0 ;;
 esac
-`, daemon, guest, filepath.Join(image, "image.json"), seen, interrupt, clock, answersAfter, tryCosts, hang))
+`, daemon, guest, filepath.Join(image, "image.json"), seen, interrupt, clock, answersAfter, tryCosts, hang, stuck))
 
 				// Far above what a case takes: it only stops a script that would
 				// otherwise wait on the hung command.
@@ -144,6 +159,14 @@ esac
 				defer cancel()
 				cmd := exec.CommandContext(ctx, "sh", filepath.Join(dir, "repo", "scripts", "vz", "prepare-image.sh"), "--by-hand")
 				cmd.WaitDelay = time.Second
+				// Its own group, so that a command the script failed to end
+				// does not outlive the test.
+				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				t.Cleanup(func() {
+					if cmd.Process != nil {
+						_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+					}
+				})
 				cmd.Env = []string{"PATH=" + filepath.Join(dir, "hostbin") + ":/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir, "BACKROOM_BIN_DIR=" + bin, "BACKROOM_HOME=" + filepath.Join(dir, "home")}
 				cmd.Stdin = strings.NewReader("\n")
 				out, err := cmd.CombinedOutput()
@@ -179,15 +202,19 @@ esac
 						t.Fatalf("gave up on the silent agent after %d seconds: %v", waited, err)
 					}
 				}
-				if person == "passes, command never returns" {
-					b, err := os.ReadFile(tried)
-					if ctx.Err() != nil || err != nil || len(b) < 2 || !strings.Contains(string(out), "did not answer in time") {
-						t.Fatalf("the hung command was not ended at the limit: %v, %v, tries %d, output %q", ctx.Err(), err, len(b), out)
+				if stuck != "" {
+					said := map[string]string{
+						"passes, probe never returns":        "did not answer in time",
+						"passes, sw_vers never returns":      "the check VM failed",
+						"passes, receipt read never returns": "did not finish in this setup",
+					}[person]
+					if _, err := os.Stat(tried); ctx.Err() != nil || err != nil || !strings.Contains(string(out), said) {
+						t.Fatalf("the hung command was not ended at its limit: %v, %v, output %q", ctx.Err(), err, out)
 					}
 				}
 				installed, err := os.ReadFile(daemon)
 				switch {
-				case person == "interrupted during the check" || person == "passes, agent is silent" || person == "passes, command never returns":
+				case person == "interrupted during the check" || person == "passes, agent is silent" || stuck != "":
 					// The installer had finished before the check failed.
 				case ready && !strings.Contains(string(installed), "<string>dev.backroom.agent</string>"):
 					t.Fatalf("no daemon installed: %v, %q", err, installed)

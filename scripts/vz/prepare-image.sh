@@ -213,7 +213,7 @@ desktop_started() {
 
 # guest-install.sh leaves this run's number only when it got to its end.
 setup_passed() {
-	[ "$("$bin/backroom" exec prepare-check -- cat /usr/local/libexec/backroom-setup-attempt 2>/dev/null)" = "$attempt" ] ||
+	got=$(within 60 "$bin/backroom" exec prepare-check -- cat /usr/local/libexec/backroom-setup-attempt 2>/dev/null) && [ "$got" = "$attempt" ] ||
 		{ echo "guest-install.sh did not finish in this setup: run it in the guest until it says the agent is installed" >&2; return 1; }
 }
 
@@ -226,7 +226,7 @@ image: {name: $name, tag: $tag}
 resources: {cpus: 2, memory: 4GiB, disk: 64GiB}
 YAML
 export BACKROOM_HOME="$home"
-if "$bin/backroom" -c "$cfg" up && agent_answers && "$bin/backroom" exec prepare-check -- sw_vers && setup_passed && desktop_started; then
+if "$bin/backroom" -c "$cfg" up && agent_answers && within 60 "$bin/backroom" exec prepare-check -- sw_vers && setup_passed && desktop_started; then
 	sed -i '' 's/"agent_ready": false/"agent_ready": true/' "$image/image.json"
 	echo "image $name:$tag is ready"
 else
