@@ -10,14 +10,14 @@ This guide takes you from a new Apple silicon Mac to running guests, and back to
 > **What a new Mac has run.** A new Apple silicon Mac (a Mac mini, macOS 27) ran steps 1 to 5. Step 1 ran Homebrew's install of backroom 1.3.1 and `backroom doctor`, which reported `vz` ready. The other steps ran on builds from the clone at tag `v1.3.1` or from `main`. Not shown on that Mac:
 >
 > - The release-archive install in step 1.
-> - The Windows image's checksum compared with Microsoft's published one.
+> - The Windows image's checksum at the build. The saved ISO's digest matched Microsoft's English 64-bit entry when it was compared at review, after the build; the build did not check it.
 > - The full cleanup at the end of this page. Stopping and deleting each guest with `down` ran; the rest did not.
 > - A desktop in the macOS guest. Its screenshot is a solid black file (BACK-210), written before any typed text or click, so it shows neither a desktop nor their effect.
 >
 > These steps ran with exceptions:
 >
 > - The macOS image setup used the no-click path, which is not in backroom 1.3.1. It is in `main` through [pull request #246](https://github.com/andrew-codes/backroom/pull/246) (BACK-34). On 1.3.1, use the by-hand steps in the [1.3.1 macOS build steps](https://github.com/andrew-codes/backroom/blob/v1.3.1/docs/backends/macos.md#build-on-a-mac). The by-hand steps stopped before the agent was installed on this Mac, so they are unverified here.
-> - On 1.3.1, the Windows image build and the Windows guest each needed one firmware override. See [the Windows image page](../images/windows-arm64.md#build-on-a-mac) and [troubleshooting](#troubleshooting). The build finished with its override set.
+> - On 1.3.1 with Homebrew's QEMU 11.2, the Windows image build and the Windows guest each needed one firmware override. See [the Windows image page](../images/windows-arm64.md#build-on-a-mac) and [troubleshooting](#troubleshooting). The build finished with its override set.
 > - Right after an image install, the first start can fail with `Failed to lock auxiliary storage`. See [troubleshooting](#troubleshooting).
 >
 > The Windows 11 guest's first screenshot shows the lock screen, not a desktop. The Linux guest and the Windows guest ran their commands and screenshots as written on builds with those fixes.
@@ -113,7 +113,7 @@ Run the `export` in every shell you use for this guide. A new shell without it u
 >
 > - [arm64 Linux](../backends/linux-on-macos.md#build-on-a-mac)
 > - [macOS](../backends/macos.md#build-on-a-mac). On 1.3.1, use the [1.3.1 steps](https://github.com/andrew-codes/backroom/blob/v1.3.1/docs/backends/macos.md#build-on-a-mac) instead.
-> - [Windows 11 ARM64](../images/windows-arm64.md#build-on-a-mac). On 1.3.1, also set its Packer firmware variable.
+> - [Windows 11 ARM64](../images/windows-arm64.md#build-on-a-mac). On 1.3.1 with Homebrew's QEMU 11.2, also set its Packer firmware variable.
 
 An image stays in the local store after you delete its guests, so you build it once. If you already have an image bundle, import it:
 
