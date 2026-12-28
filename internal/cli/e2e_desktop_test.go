@@ -248,6 +248,10 @@ func TestE2EVirtualBoxDriverWithFakeTool(t *testing.T) {
 	t.Setenv("BACKROOM_VBOXMANAGE", wrapper)
 	t.Setenv(envFakeVBox, "1")
 	t.Setenv(envFakeState, state)
+	// A binary built with -race sleeps for a second when it exits, and this test
+	// starts the fake tool well over a hundred times. The race runtime takes the
+	// last value of an option, so the caller's own GORACE options stay in force.
+	t.Setenv("GORACE", os.Getenv("GORACE")+" atexit_sleep_ms=0")
 
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
