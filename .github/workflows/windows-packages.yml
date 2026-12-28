@@ -16,6 +16,7 @@ on:
       - ".github/workflows/winget-package.yml"
       - ".github/workflows/release.yml"
       - "packaging/**"
+      - "scripts/find-open-winget-request.sh"
       - "scripts/new-store-packages.ps1"
       - "scripts/test-windows-packages.ps1"
   push:

@@ -11,6 +11,9 @@ name: winget package
 # the job still writes and validates the manifests, skips the pull request with a
 # notice, and the release still ships. wingetcreate reads the
 # token from its environment variable, so it never appears on a command line.
+#
+# Only one request for backroom is open at a time. While one waits for the
+# moderators, the job skips the pull request with a notice that names it.
 on:
   workflow_call:
     inputs:
@@ -75,8 +78,17 @@ jobs:
           if ($verdict -notmatch 'Manifest validation succeeded') { exit 1 }
           exit 0
 
+      # Needs no key, so the windows-packages test reads the real winget-pkgs too.
+      - name: Look for an open request
+        id: request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: sh scripts/find-open-winget-request.sh andrew-codes.backroom "$TAG"
+
       - name: Open the pull request
-        if: steps.key.outputs.present == 'true'
+        if: steps.key.outputs.present == 'true' && steps.request.outputs.open == 'false'
         shell: pwsh
         env:
           WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
