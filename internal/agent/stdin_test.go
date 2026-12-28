@@ -40,6 +40,7 @@ func TestExecStreamStdinReachesTheCommandAndEndsWithEOF(t *testing.T) {
 
 func TestExecStreamStdinLargerThanTheWindow(t *testing.T) {
 	skipWindows(t)
+	t.Parallel()
 	c := serveOn(t)
 	const size = 3<<20 + 123
 	in := bytes.Repeat([]byte("0123456789abcdef"), size/16+1)[:size]
@@ -88,6 +89,7 @@ func TestExecStreamCommandThatIgnoresStdinDoesNotStall(t *testing.T) {
 
 func TestExecStreamCancelWorksWhileStdinIsBlocked(t *testing.T) {
 	skipWindows(t)
+	t.Parallel()
 	c := serveOn(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	// sleep never reads, so the agent's pipe fills and its stdin writer blocks.
@@ -182,6 +184,7 @@ func comGuest(t *testing.T) (Client, <-chan guestLine) {
 // < file` never ended. Over a COM port the host sends the next stdin frame
 // only once the guest acknowledged the last.
 func TestExecStreamStdinOverACOMPortSendsOneFrameAtATime(t *testing.T) {
+	t.Parallel()
 	c, lines := comGuest(t)
 	in := bytes.Repeat([]byte("x"), 3*COMChunk)
 	done := make(chan error, 1)
@@ -243,6 +246,7 @@ func TestExecStreamStdinOverACOMPortSendsOneFrameAtATime(t *testing.T) {
 // buffered when the child exits.
 func TestExecStreamTTYRunsOnATerminal(t *testing.T) {
 	skipWindows(t)
+	t.Parallel()
 	c := serveOn(t)
 	var out syncBuf
 	code, err := c.ExecStreamIO(context.Background(), []string{"sh", "-c", `test -t 0 && test -t 1 && test -t 2 && echo tty "$TERM"; stty size; echo err >&2; sleep 0.2; exit 7`}, nil, "", "",

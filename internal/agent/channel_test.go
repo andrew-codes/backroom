@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -116,40 +117,43 @@ func TestAnswerIsFoundBehindAnyPieceOfAnEarlierOne(t *testing.T) {
 		{ID: 77, Unknown: 78},
 	}
 	const olderPiece = `{"id":9043,"exit_code":0,"fea`
-	tried := 0
 	for _, earlier := range kinds {
-		old, err := json.Marshal(earlier)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var line bytes.Buffer
-		ch := &channel{conn: struct {
-			io.ReadWriter
-			io.Closer
-		}{&line, nil}, br: bufio.NewReader(&line)}
 		for _, want := range kinds {
-			answer, err := json.Marshal(want)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for from := 0; from <= len(old); from++ {
-				for to := from; to <= len(old); to++ {
-					for _, older := range []string{"", olderPiece} {
-						line.WriteString(older)
-						line.Write(old[from:to])
-						line.Write(answer)
-						line.WriteByte('\n')
-						got, err := ch.read()
-						if err != nil || !reflect.DeepEqual(got, want) {
-							t.Fatalf("behind %q%q: got %+v, %v; want %+v", older, old[from:to], got, err, want)
+			t.Run(fmt.Sprintf("the answer to %d behind the one to %d", want.ID, earlier.ID), func(t *testing.T) {
+				t.Parallel()
+				old, err := json.Marshal(earlier)
+				if err != nil {
+					t.Fatal(err)
+				}
+				answer, err := json.Marshal(want)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var line bytes.Buffer
+				ch := &channel{conn: struct {
+					io.ReadWriter
+					io.Closer
+				}{&line, nil}, br: bufio.NewReader(&line)}
+				tried := 0
+				for from := 0; from <= len(old); from++ {
+					for to := from; to <= len(old); to++ {
+						for _, older := range []string{"", olderPiece} {
+							line.WriteString(older)
+							line.Write(old[from:to])
+							line.Write(answer)
+							line.WriteByte('\n')
+							got, err := ch.read()
+							if err != nil || !reflect.DeepEqual(got, want) {
+								t.Fatalf("behind %q%q: got %+v, %v; want %+v", older, old[from:to], got, err, want)
+							}
+							tried++
 						}
-						tried++
 					}
 				}
-			}
+				t.Logf("%d lines", tried)
+			})
 		}
 	}
-	t.Logf("%d lines", tried)
 }
 
 // The ping's answer behind such a piece is enough: the request goes out at once

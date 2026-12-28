@@ -104,7 +104,8 @@ func TestRedialCarriesACopyAndACommandPastATurnedAwayConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, err := c.ExecStreamIO(ctx, []string{self, "-test.run=^$"}, nil, "", "", StreamIO{Stdin: strings.NewReader("x")}); err != nil || code != 0 {
+	atOnce := map[string]string{"GORACE": "atexit_sleep_ms=0"} // a race build else sleeps 1 s as it exits
+	if code, err := c.ExecStreamIO(ctx, []string{self, "-test.run=^$"}, atOnce, "", "", StreamIO{Stdin: strings.NewReader("x")}); err != nil || code != 0 {
 		t.Errorf("exec with input: code=%d err=%v", code, err)
 	}
 	if s.turnedAway() == 0 {

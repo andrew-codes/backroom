@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -100,6 +101,11 @@ func ownTransfers(t *testing.T) {
 // the number of the connection, from 1, and returns nil to change nothing.
 // Cleanup waits for every session to end.
 func lossyAgent(t *testing.T, pick func(n int) *lossyAnswers) Client {
+	return lossyGuest(t, func(guest net.Conn) { _ = Serve(context.Background(), guest) }, pick)
+}
+
+// lossyGuest is lossyAgent with serve as the guest's end of each connection.
+func lossyGuest(t *testing.T, serve func(guest net.Conn), pick func(n int) *lossyAnswers) Client {
 	t.Helper()
 	var sessions sync.WaitGroup
 	var dials atomic.Int32
@@ -108,7 +114,7 @@ func lossyAgent(t *testing.T, pick func(n int) *lossyAnswers) Client {
 		host, guest := net.Pipe()
 		sessions.Go(func() {
 			defer func() { _ = guest.Close() }()
-			_ = Serve(context.Background(), guest)
+			serve(guest)
 		})
 		lc := pick(int(dials.Add(1)))
 		if lc == nil {
@@ -117,6 +123,71 @@ func lossyAgent(t *testing.T, pick func(n int) *lossyAnswers) Client {
 		lc.Conn, lc.br = host, bufio.NewReader(host)
 		return lc, nil
 	}}
+}
+
+// replayedAgent is lossyAgent with the answers the real agent gave to a ping
+// and to asked, recorded once and sent under each request's own ID. Any other
+// request goes to the real agent, as does everything after it on that
+// connection. A check that asks thousands of times for the same bytes spends
+// most of its time in the agent, which starts a command for each exec.
+func replayedAgent(t *testing.T, pick func(n int) *lossyAnswers, asked Request) Client {
+	t.Helper()
+	answers := map[string][][]byte{OpPing: agentAnswers(t, Request{Op: OpPing}), asked.Op: agentAnswers(t, asked)}
+	return lossyGuest(t, func(guest net.Conn) {
+		br := bufio.NewReader(guest)
+		for {
+			line, err := br.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			// A request is {"id":<id>,"op":"<op>", then the rest. A ping about
+			// another request names it in "of".
+			req, ok := bytes.CutPrefix(line, []byte(`{"id":`))
+			if !ok {
+				continue // the newline that ends what an earlier client left on the line
+			}
+			id, rest, _ := bytes.Cut(req, []byte(`,"op":"`))
+			op, rest, _ := bytes.Cut(rest, []byte(`"`))
+			recorded, ok := answers[string(op)]
+			if !ok || bytes.Contains(rest, []byte(`"of":`)) {
+				_ = Serve(context.Background(), struct {
+					io.Reader
+					io.Writer
+				}{io.MultiReader(bytes.NewReader(line), br), guest})
+				return
+			}
+			for _, answer := range recorded {
+				_, _ = guest.Write(slices.Concat([]byte(`{"id":`), id, answer)) // the host may have hung up
+			}
+		}
+	}, pick)
+}
+
+// agentAnswers returns the lines the real agent answers req with, each without
+// its opening {"id":1.
+func agentAnswers(t *testing.T, req Request) [][]byte {
+	t.Helper()
+	host, guest := net.Pipe()
+	defer func() { _ = host.Close() }()
+	go func() { _ = Serve(context.Background(), guest) }()
+	req.ID = 1
+	send(t, host, req)
+	br := bufio.NewReader(host)
+	var lines [][]byte
+	for {
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("the agent hung up after %d answers to %s: %v", len(lines), req.Op, err)
+		}
+		answer, ok := bytes.CutPrefix(line, []byte(`{"id":1`))
+		if !ok {
+			t.Fatalf("the agent answered %s with %q", req.Op, line)
+		}
+		lines = append(lines, answer)
+		if req.Op != OpExecStream || bytes.Contains(answer, []byte(`"done":true`)) {
+			return lines
+		}
+	}
 }
 
 // A cp out of a Linux guest on Hyper-V once exited 0 with a file of the right
@@ -294,9 +365,15 @@ func TestChunkSumIsCRC32C(t *testing.T) {
 // The check is bounded: every run of 1 to 16 bytes, a 16550 FIFO's worth, at
 // every offset of the answer line, for the first chunk, one in the middle and
 // the last one, from this agent, and for the one in the middle from an agent
-// that sends no sum. Each case runs the real client against the real agent,
-// in a synctest bubble so the watch of decision 0060 pings on its real clock;
-// what it must get is read from the agent's staging file.
+// that sends no sum. Each case runs the real client in a synctest bubble, so
+// the watch of decision 0060 pings on its real clock; what it must get is read
+// from the agent's staging file. A chunk whose answer lost a run is asked for
+// again, and that answer loses the run at the next offset, up to the last ask,
+// which nothing changes.
+//
+// The agent answers every ask for a chunk with the same bytes, so at every
+// offset the client gets the answer the real agent gave once (replayedAgent).
+// The first, the middle and the last offsets also run against the real agent.
 func TestEveryRunLostFromAGetAnswerIsCaught(t *testing.T) {
 	noStaging := agentTemp(t)
 	ownTransfers(t)
@@ -305,9 +382,8 @@ func TestEveryRunLostFromAGetAnswerIsCaught(t *testing.T) {
 	// 600 bytes make a 2,560 byte tar stream: a header block, the data padded
 	// to two blocks and two empty blocks.
 	randomFile(t, src, 600)
-	sumField := regexp.MustCompile(`,"sum":"[0-9a-f]{8}"`)
-	// The first chunk is the shortest: asking for it again packs the stream
-	// again and aborts a transfer, the slowest part of a case.
+	// The first chunk is the shortest: asking for it again aborts a transfer,
+	// the slowest part of a case.
 	targets := []struct {
 		name          string
 		offset        int64
@@ -324,33 +400,38 @@ func TestEveryRunLostFromAGetAnswerIsCaught(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, %d bytes", tg.name, run), func(t *testing.T) {
 				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
-					var armed atomic.Bool
-					var at, size int
-					c := lossyAgent(t, func(int) *lossyAnswers {
-						if !armed.CompareAndSwap(true, false) {
-							return nil
+					// spoil is how many more answers with a chunk lose a run, the
+					// next one at offset at.
+					var spoil, at, size, lost int
+					lossy := func(int) *lossyAnswers {
+						return &lossyAnswers{
+							which: func(a []byte) bool { return spoil > 0 && bytes.Contains(a, []byte(`"data":"`)) },
+							lose: func(a []byte) []byte {
+								if tg.noSum {
+									a = cut(a, bytes.Index(a, []byte(`,"sum":"`)), len(`,"sum":"01234567"`))
+								}
+								a = loseRun(at, run, &size)(a)
+								if len(a) < size {
+									lost++
+								}
+								spoil--
+								at++
+								return a
+							},
 						}
-						return &lossyAnswers{lose: func(a []byte) []byte {
-							if tg.noSum {
-								a = sumField.ReplaceAll(a, nil)
-							}
-							return loseRun(at, run, &size)(a)
-						}}
-					})
-					// ask asks for the chunk at offset of transfer xfer, or of a new
-					// one for the first chunk, and returns the transfer it asked last.
-					ask := func(offset int64, xfer string) (Response, string, error) {
-						ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
-						defer cancel()
-						req := Request{Op: OpGet, Path: src, Xfer: xfer, Offset: offset, Length: tg.length, Keep: true}
-						resp, err := c.getChunk(ctx, &req)
-						return resp, req.Xfer, err
 					}
-					_, xfer, err := ask(0, "")
-					if err != nil {
+					agent := lossyAgent(t, lossy)
+					// chunkOf is the ask for the chunk at offset of transfer xfer, or
+					// of a new one for the first chunk.
+					chunkOf := func(xfer string, offset int64) Request {
+						return Request{Op: OpGet, Path: src, Xfer: xfer, Offset: offset, Length: tg.length, Keep: true}
+					}
+					first := chunkOf("", 0)
+					if _, err := agent.getChunk(context.Background(), &first); err != nil {
 						t.Fatalf("staging the stream: %v", err)
 					}
-					defer c.abort(context.Background(), xfer)
+					xfer := first.Xfer
+					defer agent.abort(context.Background(), xfer)
 					stream, err := os.ReadFile(filepath.Join(os.TempDir(), stagingPrefix+xfer))
 					if err != nil {
 						t.Fatal(err)
@@ -359,25 +440,33 @@ func TestEveryRunLostFromAGetAnswerIsCaught(t *testing.T) {
 					if len(want) != tg.chunk {
 						t.Fatalf("the agent staged %d bytes at offset %d, want %d", len(want), tg.offset, tg.chunk)
 					}
+					// try asks for the chunk until it arrives whole.
+					try := func(c Client) {
+						from := at
+						spoil = getTries - 1
+						ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+						defer cancel()
+						req := chunkOf(xfer, tg.offset)
+						resp, err := c.getChunk(ctx, &req)
+						if req.Xfer != xfer {
+							c.abort(context.Background(), req.Xfer)
+						}
+						if err != nil {
+							t.Fatalf("losing %d bytes at offsets %d to %d of a %d byte answer, one after the other: %v", run, from, at-1, size, err)
+						}
+						if !bytes.Equal(resp.Data, want) {
+							t.Fatalf("losing %d bytes at offset %d of a %d byte answer: took %d bytes that differ from the agent's %d", run, at-1, size, len(resp.Data), len(want))
+						}
+					}
 					// The answer's length varies with its id's digits, up to 20, so
 					// the offsets run 20 past the last answer's end; a run that
 					// would end past its own answer loses nothing.
-					lost := 0
-					for at = 0; at == 0 || at+run <= size+20; at++ {
-						armed.Store(true)
-						resp, asked, err := ask(tg.offset, xfer)
-						if asked != xfer {
-							c.abort(context.Background(), asked)
-						}
-						if err != nil {
-							t.Fatalf("losing %d bytes at offset %d of a %d byte answer: %v", run, at, size, err)
-						}
-						if !bytes.Equal(resp.Data, want) {
-							t.Fatalf("losing %d bytes at offset %d of a %d byte answer: took %d bytes that differ from the agent's %d", run, at, size, len(resp.Data), len(want))
-						}
-						if at+run <= size {
-							lost++
-						}
+					replay := replayedAgent(t, lossy, chunkOf(xfer, tg.offset))
+					for at == 0 || at+run <= size+20 {
+						try(replay)
+					}
+					for _, at = range []int{0, size / 2, size - run} {
+						try(agent)
 					}
 					t.Logf("lost a run at %d offsets", lost)
 				})

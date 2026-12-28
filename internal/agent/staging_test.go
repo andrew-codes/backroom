@@ -270,17 +270,17 @@ func orderFixtures(t *testing.T) []orderFixture {
 // stops before its last chunk, in either direction, leaves no staging file".
 func TestEveryOrderOfStepsLeavesNoStaging(t *testing.T) {
 	for _, fx := range orderFixtures(t) {
-		t.Run(fx.kind, func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			dst := filepath.Join(t.TempDir(), "copied.sh")
-			tried, failed := 0, 0
-			var walk func(steps string)
-			walk = func(steps string) {
-				if failed >= 10 {
-					return
-				}
-				if steps != "" {
+		for _, first := range orderSteps {
+			t.Run(fmt.Sprintf("%s, starting with %c", fx.kind, first), func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				dst := filepath.Join(t.TempDir(), "copied.sh")
+				tried, failed := 0, 0
+				var walk func(steps string)
+				walk = func(steps string) {
+					if failed >= 10 {
+						return
+					}
 					err := checkOrder(dir, fx, steps, dst)
 					for _, p := range []string{filepath.Join(dir, stagingPrefix+"00112233445566778899aabb"), dst} {
 						if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -295,16 +295,16 @@ func TestEveryOrderOfStepsLeavesNoStaging(t *testing.T) {
 						failed++
 						t.Errorf("%s: %v", steps, err)
 					}
-				}
-				if len(steps) < orderBound {
-					for _, st := range orderSteps {
-						walk(steps + string(st))
+					if len(steps) < orderBound {
+						for _, st := range orderSteps {
+							walk(steps + string(st))
+						}
 					}
 				}
-			}
-			walk("")
-			t.Logf("%d orders of up to %d steps", tried, orderBound)
-		})
+				walk(string(first))
+				t.Logf("%d orders of up to %d steps", tried, orderBound)
+			})
+		}
 	}
 }
 

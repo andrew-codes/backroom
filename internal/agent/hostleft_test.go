@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -92,13 +93,17 @@ func laterCommand() []string {
 // it ends: its answer would only reach the next host, over a COM port that
 // takes a second for every kilobyte. The next host's ping is answered.
 func TestServeDropsTheAnswerOfAHostThatLeft(t *testing.T) {
+	t.Parallel()
 	lc, host := serveLeaving(t)
 	got := answers(host)
 	dir := filepath.Clean(t.TempDir())
 	file := filepath.Join(dir, "ran")
 
 	send(t, host, Request{ID: 7, Op: OpExec, Command: laterCommand(), Dir: dir})
-	time.Sleep(100 * time.Millisecond)
+	// The agent reads this newline once it has taken the exec from this host.
+	if _, err := host.Write([]byte("\n")); err != nil {
+		t.Fatal(err)
+	}
 	lc.leave()
 	send(t, host, Request{ID: 8, Op: OpPing})
 	select {
@@ -129,40 +134,44 @@ func TestServeDropsTheAnswerOfAHostThatLeft(t *testing.T) {
 // TestServeStopsTheStreamOfAHostThatLeft is `backroom exec` killed while its
 // command runs: the guest stops the command and writes none of what is left.
 func TestServeStopsTheStreamOfAHostThatLeft(t *testing.T) {
-	lc, host := serveLeaving(t)
-	got := answers(host)
-	dir := filepath.Clean(t.TempDir())
-	file := filepath.Join(dir, "ran")
+	synctest.Test(t, func(t *testing.T) {
+		lc, host := serveLeaving(t)
+		got := answers(host)
+		dir := filepath.Clean(t.TempDir())
+		file := filepath.Join(dir, "ran")
 
-	command := laterCommand()
-	if runtime.GOOS == "windows" {
-		command[2] = "echo started & " + command[2]
-	} else {
-		command[2] = "echo started; " + command[2]
-	}
-	send(t, host, Request{ID: 9, Op: OpExecStream, Command: command, Dir: dir})
-	select {
-	case r := <-got:
-		if r.ID != 9 || r.Stream != StreamStdout {
-			t.Fatalf("first answer %+v, want the stream's output", r)
+		command := laterCommand()
+		if runtime.GOOS == "windows" {
+			command[2] = "echo started & " + command[2]
+		} else {
+			command[2] = "echo started; " + command[2]
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the stream never started")
-	}
-	lc.leave()
-	time.Sleep(3 * time.Second) // the command would have ended by now
-	if _, err := os.Stat(file); err == nil {
-		t.Error("the command ran to its end after its host left")
-	}
-	send(t, host, Request{ID: 10, Op: OpPing})
-	select {
-	case r := <-got:
-		if r.ID != 10 {
-			t.Fatalf("got %+v after the host left, want only the next host's ping answer", r)
+		send(t, host, Request{ID: 9, Op: OpExecStream, Command: command, Dir: dir})
+		select {
+		case r := <-got:
+			if r.ID != 9 || r.Stream != StreamStdout {
+				t.Fatalf("first answer %+v, want the stream's output", r)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the stream never started")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the next host's ping was not answered")
-	}
+		lc.leave()
+		// A synctest bubble's clock stands still while the agent waits for a process,
+		// so this ends once the command has: stopped, or by itself after its second.
+		time.Sleep(time.Minute)
+		if _, err := os.Stat(file); err == nil {
+			t.Error("the command ran to its end after its host left")
+		}
+		send(t, host, Request{ID: 10, Op: OpPing})
+		select {
+		case r := <-got:
+			if r.ID != 10 {
+				t.Fatalf("got %+v after the host left, want only the next host's ping answer", r)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the next host's ping was not answered")
+		}
+	})
 }
 
 // TestServeAnswersEveryRequestOnAChannelThatCannotTell is the channel of every

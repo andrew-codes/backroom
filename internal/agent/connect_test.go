@@ -103,6 +103,7 @@ func TestRequestNoAgentReadsIsNotSentAndEnds(t *testing.T) {
 		{"cp out", func(ctx context.Context, c Client) error { return c.Get(ctx, "/tmp/out.txt", t.TempDir()) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			g := newRestartingGuest(-1)
 			// Without the wait the call would never return; the deadline makes
 			// that a failure instead of a hung test.

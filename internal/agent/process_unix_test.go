@@ -75,7 +75,8 @@ func startProcess(t *testing.T, run string) (c Client, pid int) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^"+run+"$")
-	cmd.Env = append(os.Environ(), envProcessSocket+"="+sock)
+	cmd.Env = append(os.Environ(), envProcessSocket+"="+sock,
+		"GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=0") // a race build else sleeps 1 s as it exits
 	if f := flag.Lookup("test.gocoverdir"); f != nil && f.Value.String() != "" {
 		// go test adds what lies here to the coverage of this run.
 		cmd.Env = append(cmd.Env, "GOCOVERDIR="+f.Value.String())

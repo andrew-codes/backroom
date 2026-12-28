@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -99,6 +100,17 @@ func TestDebugNeverTracesBodies(t *testing.T) {
 	}
 }
 
+// waitForNoAgent waits, on a synctest bubble's clock, for an agent whose socket
+// does not exist.
+func waitForNoAgent(t *testing.T) (err error) {
+	t.Helper()
+	dead := Client{Socket: filepath.Join(t.TempDir(), "none.sock")}
+	synctest.Test(t, func(*testing.T) {
+		err = dead.WaitReady(context.Background(), 300*time.Millisecond)
+	})
+	return err
+}
+
 func TestDebugIsQuietByDefault(t *testing.T) {
 	var buf bytes.Buffer
 	debugMu.Lock()
@@ -115,8 +127,7 @@ func TestDebugIsQuietByDefault(t *testing.T) {
 	if err := c.Ping(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	dead := Client{Socket: filepath.Join(t.TempDir(), "none.sock")}
-	_ = dead.WaitReady(context.Background(), 300*time.Millisecond)
+	_ = waitForNoAgent(t)
 	debugMu.Lock()
 	defer debugMu.Unlock()
 	if buf.Len() != 0 {
@@ -126,8 +137,7 @@ func TestDebugIsQuietByDefault(t *testing.T) {
 
 func TestDebugTracesWaitReadyAttempts(t *testing.T) {
 	out := captureDebug(t)
-	dead := Client{Socket: filepath.Join(t.TempDir(), "none.sock")}
-	if err := dead.WaitReady(context.Background(), 300*time.Millisecond); err == nil {
+	if err := waitForNoAgent(t); err == nil {
 		t.Fatal("WaitReady succeeded without an agent")
 	}
 	text := out()

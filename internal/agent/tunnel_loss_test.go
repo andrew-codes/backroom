@@ -308,6 +308,7 @@ func TestPingTellsWhetherATunnelGotItsBytes(t *testing.T) {
 }
 
 func TestServiceSeesHowTheTunnelEnded(t *testing.T) {
+	t.Parallel()
 	request := bytes.Repeat([]byte("0123456789"), 5000)
 
 	t.Run("cut short by the host", func(t *testing.T) {
@@ -379,13 +380,16 @@ func TestServiceSeesHowTheTunnelEnded(t *testing.T) {
 	// more pieces wait behind it.
 	for name, chunk := range map[string]int{"": 0, " on COM1": COMChunk} {
 		t.Run("ended by the service before it read everything"+name, func(t *testing.T) {
-			got, full := make(chan heardByService, 1), make(chan struct{})
+			got, full, ended := make(chan heardByService, 1), make(chan struct{}), make(chan struct{})
 			c := serveOn(t)
 			c.Chunk = chunk
 			tn, err := c.Tunnel(t.Context(), serviceOn(t, func(c *net.TCPConn) {
 				<-full
 				_ = c.CloseWrite()
-				time.Sleep(100 * time.Millisecond) // the agent notices before anything is read
+				<-ended // the agent resets the connection before anything is read
+				// On macOS a service that reads within 200 ms of a reset hears of it
+				// only 15 s later. That passes too, but takes long.
+				time.Sleep(400 * time.Millisecond)
 				readAllInto(got)(c)
 			}), "tcp")
 			if err != nil {
@@ -403,12 +407,21 @@ func TestServiceSeesHowTheTunnelEnded(t *testing.T) {
 					pieces.Add(1)
 				}
 			}()
-			for before := int32(-1); before != pieces.Load(); { // until the socket buffers are full
+			// The socket buffers are full once no piece gets through while the
+			// agent answers many more pings than a piece has frames. A fixed wait
+			// would end too early on a busy computer.
+			for before := int32(-1); before != pieces.Load(); {
 				before = pieces.Load()
-				time.Sleep(200 * time.Millisecond)
+				for range 10 * len(request) / COMChunk {
+					if err := c.Ping(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			close(full)
-			if _, err := io.ReadAll(tn); err == nil {
+			_, err = io.ReadAll(tn)
+			close(ended)
+			if err == nil {
 				t.Error("the host's end saw an orderly end")
 			}
 			_ = recvSoon(t, sent, "the write to fail")
@@ -419,5 +432,32 @@ func TestServiceSeesHowTheTunnelEnded(t *testing.T) {
 				t.Error("the service saw an orderly end")
 			}
 		})
+	}
+}
+
+// A service can also end its side while it still takes a piece, with more of the
+// host's bytes behind it. On a real socket that comes down to timing, so here
+// the pipe takes the first piece only after the end.
+func TestPiecesBehindTheLastOneTakenAreNotDelivered(t *testing.T) {
+	conn, service := net.Pipe()
+	p := newStdinPump()
+	p.push([]byte("taken"), false)
+	p.push([]byte("waiting"), false)
+	acked := 0
+	end := make(chan error, 1)
+	go func() { end <- deliver(conn, p, func(n int) { acked += n }) }()
+	taken := make([]byte, len("taken"))
+	if _, err := io.ReadFull(service, taken[:1]); err != nil {
+		t.Fatal(err)
+	}
+	p.close() // as runTunnel does once the service has ended its side
+	if _, err := io.ReadFull(service, taken[1:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := recvSoon(t, end, "the end of the delivery"); !errors.Is(err, errNotDelivered) {
+		t.Errorf("the delivery ended with %v, want %v", err, errNotDelivered)
+	}
+	if acked != len(taken) {
+		t.Errorf("the host was told that the service took %d bytes, want %d", acked, len(taken))
 	}
 }

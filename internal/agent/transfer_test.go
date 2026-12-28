@@ -401,19 +401,22 @@ func treeDiff(src, dst string) string {
 // The check is bounded: for each source below it cuts every answer of the
 // copy, the closing empty one and the abort that ends the transfer included,
 // after 0 bytes, 1 byte, half of it and all but its last 32 bytes, once, and
-// on that connection and every one after it.
+// on that connection and every one after it. The client is a Hyper-V
+// guest's, whose chunks are small.
 func TestGetEitherCopiesWholeOrNamesTheLostConnection(t *testing.T) {
 	// The agent's socket goes in the temp folder before agentTemp moves it:
 	// a Unix socket's path is short.
 	c := serveOn(t)
+	c.Chunk = COMChunk
+	chunk := c.getSize()
 	agentTemp(t)
 	work := t.TempDir()
 	big := filepath.Join(work, "big.bin")
-	randomFile(t, big, 2*ChunkSize+12345)
+	randomFile(t, big, 2*chunk+12345)
 	// A 512 byte header, the file and the 1024 byte end of the archive make
 	// exactly two chunks, so the copy asks for a third, empty one.
 	edge := filepath.Join(work, "edge.bin")
-	randomFile(t, edge, 2*ChunkSize-512-1024)
+	randomFile(t, edge, 2*chunk-512-1024)
 	empty := filepath.Join(work, "empty.bin")
 	writeFile(t, empty, nil, 0o644)
 	small := filepath.Join(work, "small")
@@ -422,16 +425,16 @@ func TestGetEitherCopiesWholeOrNamesTheLostConnection(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(small, "empty"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// The tar of tree is a header for tree/, then a header and 382 blocks for
+	// The tar of tree is a header for tree/, then a header and 30 blocks for
 	// a.bin: exactly one chunk, so b.bin's header opens the second chunk.
 	tree := filepath.Join(work, "tree")
-	randomFile(t, filepath.Join(tree, "a.bin"), ChunkSize-2*512)
-	randomFile(t, filepath.Join(tree, "b.bin"), 40000)
+	randomFile(t, filepath.Join(tree, "a.bin"), chunk-2*512)
+	randomFile(t, filepath.Join(tree, "b.bin"), 10000)
 	var packed bytes.Buffer
 	if err := packTar(&packed, tree, ""); err != nil {
 		t.Fatal(err)
 	}
-	second, err := tar.NewReader(bytes.NewReader(packed.Bytes()[ChunkSize:])).Next()
+	second, err := tar.NewReader(bytes.NewReader(packed.Bytes()[chunk:])).Next()
 	if err != nil || second.Name != "tree/b.bin" {
 		t.Fatalf("the second chunk of tree does not open with b.bin's header: %v, %v", second, err)
 	}
@@ -439,6 +442,7 @@ func TestGetEitherCopiesWholeOrNamesTheLostConnection(t *testing.T) {
 	ctx := context.Background()
 	for _, src := range []string{big, edge, empty, small, tree} {
 		t.Run(filepath.Base(src), func(t *testing.T) {
+			t.Parallel()
 			whole := c
 			answers := dialCutting(&whole, func(int) bool { return false }, 0)
 			if err := whole.Get(ctx, src, filepath.Join(t.TempDir(), "copy")); err != nil {
@@ -452,7 +456,7 @@ func TestGetEitherCopiesWholeOrNamesTheLostConnection(t *testing.T) {
 			if err := packTar(&stream, src, ""); err != nil {
 				t.Fatal(err)
 			}
-			carrying := (stream.Len() + ChunkSize - 1) / ChunkSize
+			carrying := (stream.Len() + chunk - 1) / chunk
 			for i, answer := range *answers {
 				needed := i < carrying
 				for _, keep := range []int{0, 1, answer.read / 2, answer.read - 32} {

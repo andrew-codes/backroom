@@ -74,6 +74,7 @@ func TestConPTYInteractiveInputAndResize(t *testing.T) {
 }
 
 func TestConPTYCancelStopsTheCommand(t *testing.T) {
+	t.Parallel()
 	c := serveOn(t)
 	ctx, cancel := context.WithCancel(deadline(t))
 	var out syncBuf
