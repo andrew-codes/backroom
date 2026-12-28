@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"flag"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -164,16 +163,13 @@ eval "$END"`
 // every exec returns its own command's exit code meanwhile: the init waits for
 // the orphans, the agent for the commands (decision 0084). That covers each kind
 // of exec, each order in which orphan, parent and command can end, and the
-// commands of an agent that died, which another agent replaces.
+// commands of an agent that ended, which another agent replaces.
 func TestInitClearsOrphansAndExecsKeepTheirExitCodes(t *testing.T) {
 	t.Parallel()
 	c, initPID := startInit(t)
 	agent := onlyChild(t, initPID)
 	alive := filepath.Join(t.TempDir(), "alive")
-	if err := os.WriteFile(alive, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
 	kinds := map[string]func(cmd []string, env map[string]string) (int, error){
@@ -208,43 +204,61 @@ func TestInitClearsOrphansAndExecsKeepTheirExitCodes(t *testing.T) {
 		all.Wait()
 	}
 
-	execs()
-	// The orphans that end after their command are the init's by now. One that
-	// ended a moment ago can still be there, so only the living count.
-	running := 0
-	for child, state := range childrenOf(t, initPID) {
-		if child != agent && !strings.HasSuffix(state, " Z") {
-			running++
+	// check runs the execs and sees every orphan leave the process table. The
+	// init already has left orphans that still run.
+	check := func(left int) {
+		t.Helper()
+		if err := os.WriteFile(alive, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		execs()
+		// The orphans that end after their command are the init's by now. One
+		// that ended a moment ago can still be there, so only the living count.
+		running := 0
+		for child, state := range childrenOf(t, initPID) {
+			if child != agent && !strings.HasSuffix(state, " Z") {
+				running++
+			}
+		}
+		if want := 5*len(kinds)*len(ends) + left; running != want {
+			t.Errorf("the init has %d orphans that still run, want %d", running, want)
+		}
+		if err := os.Remove(alive); err != nil {
+			t.Fatal(err)
+		}
+		if child := onlyChild(t, initPID); child != agent {
+			t.Errorf("the init's only child is process %d, want the agent, %d", child, agent)
 		}
 	}
-	if want := 5 * len(kinds) * len(ends); running != want {
-		t.Errorf("the init has %d orphans that still run, want %d", running, want)
-	}
+	check(0)
 
-	// The commands the agent was running become orphans too.
-	for i := range 3 {
-		go func() {
-			_, _ = c.ExecStream(ctx, []string{"sh", "-c", fmt.Sprintf("while [ -e \"$ALIVE\" ]; do sleep 0.0%d; done", i+1)}, map[string]string{"ALIVE": alive}, "", "", io.Discard, io.Discard)
-		}()
-	}
-	for len(childrenOf(t, agent)) < 3 {
-		if ctx.Err() != nil {
-			t.Fatal("the agent did not start the commands")
+	// The commands an agent was running become orphans too, whether it was
+	// killed or, on SIGTERM here, exits by itself as after a panic.
+	for _, sig := range []syscall.Signal{syscall.SIGKILL, syscall.SIGTERM} {
+		if err := os.WriteFile(alive, nil, 0o600); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if err := syscall.Kill(agent, syscall.SIGKILL); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.WaitReady(ctx, 30*time.Second); err != nil {
-		t.Fatalf("no agent after one died: %v", err)
-	}
-	execs()
-
-	if err := os.Remove(alive); err != nil {
-		t.Fatal(err)
-	}
-	if now := onlyChild(t, initPID); now == agent {
-		t.Errorf("the init's only child is process %d, the agent that was killed", now)
+		const commands = 3
+		for range commands {
+			go func() {
+				_, _ = c.ExecStream(ctx, []string{"sh", "-c", `while [ -e "$ALIVE" ]; do sleep 0.05; done`}, map[string]string{"ALIVE": alive}, "", "", io.Discard, io.Discard)
+			}()
+		}
+		waitFor(t, func() bool { return len(childrenOf(t, agent)) == commands }, "the agent to start the commands")
+		if err := syscall.Kill(agent, sig); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool { return childrenOf(t, initPID)[agent] == "" }, "the init to wait for the agent")
+		if err := c.WaitReady(ctx, 30*time.Second); err != nil {
+			t.Fatalf("no agent after one ended by %s: %v", sig, err)
+		}
+		r, err := c.Exec(ctx, []string{"sh", "-c", "echo $PPID"}, nil, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if agent, err = strconv.Atoi(strings.TrimSpace(string(r.Stdout))); err != nil {
+			t.Fatal(err)
+		}
+		check(commands)
 	}
 }

@@ -19,5 +19,5 @@ Status: accepted.
 
 ## Tests
 
-- `TestInitClearsOrphansAndExecsKeepTheirExitCodes` (`internal/agent/init_linux_test.go`) runs `RunInit` as a subreaper, to which the kernel gives orphans as it does to PID 1. It covers 3 kinds of exec, 3 orders in which orphan, parent and command end, and 3 ways a command ends, before and after the agent is killed.
+- `TestInitClearsOrphansAndExecsKeepTheirExitCodes` (`internal/agent/init_linux_test.go`) runs `RunInit` as a subreaper, to which the kernel gives orphans as it does to PID 1. It covers 3 kinds of exec, 3 orders in which orphan, parent and command end, and 3 ways a command ends. It does so with the first agent, after that agent was killed, and after the next one exited by itself.
 - `checkGuestFeatures` (`internal/cli/e2e_features_test.go`) looks for processes in state Z in a real guest.

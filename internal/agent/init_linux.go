@@ -64,14 +64,12 @@ func runAgent(argv []string) (why string) {
 		Env:   os.Environ(),
 		Files: []uintptr{0, 1, 2},
 	})
-	if err != nil {
-		return "it did not start: " + err.Error()
-	}
 	var ws syscall.WaitStatus
-	for ended := 0; ended != pid; {
-		if ended, err = syscall.Wait4(-1, &ws, 0, nil); err != nil && err != syscall.EINTR {
-			return "wait: " + err.Error()
-		}
+	for ended := 0; ended != pid && (err == nil || err == syscall.EINTR); {
+		ended, err = syscall.Wait4(-1, &ws, 0, nil)
+	}
+	if err != nil {
+		return "there is none to wait for: " + err.Error()
 	}
 	if ws.Signaled() {
 		return ws.Signal().String()
