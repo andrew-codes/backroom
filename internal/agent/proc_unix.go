@@ -12,10 +12,14 @@ import (
 // leader is killed outright.
 const killGrace = 3 * time.Second
 
-// stopOnCancel makes a cancelled context stop the command's whole process
-// group (shell pipelines and children included) with SIGTERM, then kill the
-// leader if it lingers.
-func stopOnCancel(cmd *exec.Cmd) {
+// ownGroup starts the command in a process group of its own. A signal that the
+// command sends to its group, as the shell's kill 0 does, then reaches only the
+// processes of the command, and not the agent or a guest's PID 1, which share
+// the agent's group (decision 0085).
+//
+// A cancelled context stops that group (shell pipelines and children included)
+// with SIGTERM, then kills the leader if it lingers.
+func ownGroup(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil { // setUser may have set the credentials
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}

@@ -134,7 +134,7 @@ provision:
       ./warm.sh
 ```
 
-Steps run once, on the first boot after mounts, in order. A step that exits non-zero or times out fails `up`, stops the VM and reports the step name and output tail. The next `up` reruns every step, so write them to be repeatable. To leave a server running, start it in the background with its output redirected: `run: server > /tmp/server.log 2>&1 &`. Without the redirect, the step takes 3 seconds longer and the server's next write can end it. To have the step wait for background jobs instead, end the script with `wait`. An image built with an older agent waits until the server ends. The top-level `env`, `workdir` and `user` do not apply to provision steps. Verified live.
+Steps run once, on the first boot after mounts, in order. A step that exits non-zero or times out fails `up`, stops the VM and reports the step name and output tail. The next `up` reruns every step, so write them to be repeatable. To leave a server running, start it in the background with its output redirected: `run: server > /tmp/server.log 2>&1 &`. Without the redirect, the step takes 3 seconds longer and the server's next write can end it. To have the step wait for background jobs instead, end the script with `wait`. An image built with an older agent waits until the server ends. `kill 0` ends only the step's own processes, but its shell is one of them, so the step fails unless the shell ignores the signal: `trap 'trap "" TERM; kill 0' EXIT`. In an image built with an older agent it can stop the guest. The top-level `env`, `workdir` and `user` do not apply to provision steps. Verified live.
 
 ### env, workdir, user, secrets
 
