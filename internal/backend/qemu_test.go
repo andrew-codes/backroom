@@ -223,10 +223,11 @@ func fakeBin(t *testing.T, name, script string) {
 	// it: only then does the child's command line name what the driver checks.
 	// await gives up after 1000 naps, so a script that waits in vain fails its
 	// test instead of holding the package until the timeout.
+	// It ends the child's own sleep too, which a signal to the child would leave.
 	pre := "#!/bin/sh\nexport UP='" + dir + "/up'.$$\n" + `await() {
   i=0
   while [ ! "$1" "$2" ]; do
-    if [ $i -ge 1000 ]; then echo "fake: $2 never appeared" >&2; kill $!; exit 1; fi
+    if [ $i -ge 1000 ]; then echo "fake: $2 never appeared" >&2; pkill -P $!; kill $!; exit 1; fi
     sleep 0.01
     i=$((i+1))
   done
