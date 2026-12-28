@@ -59,7 +59,7 @@ echo "$@" > `+argLog+`
 for a in "$@"; do case "$a" in file=*) pf=${a#file=};; esac; done
 sh -c ': > "$UP"; sleep 30; :' "$(dirname "$pf")" >/dev/null 2>&1 &
 echo $! > "$pf"
-while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
+await -e "$UP"; rm -f "$UP"
 `)
 }
 

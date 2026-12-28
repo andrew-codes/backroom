@@ -82,8 +82,8 @@ while [ $# -gt 0 ]; do
 done
 sh -c ': > "$UP"; sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
 echo $! > "$pf"
-while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
-i=0; while [ ! -S "`+dir+`/agent.sock" ] && [ $i -lt 300 ]; do sleep 0.01; i=$((i+1)); done
+await -e "$UP"; rm -f "$UP"
+await -S "`+dir+`/agent.sock"
 `)
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })
@@ -509,8 +509,8 @@ while [ $# -gt 0 ]; do
 done
 sh -c ': > "$UP"; sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
 echo $! > "$pf"
-while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
-i=0; while [ ! -S "`+dir+`/agent.sock" ] && [ $i -lt 300 ]; do sleep 0.01; i=$((i+1)); done
+await -e "$UP"; rm -f "$UP"
+await -S "`+dir+`/agent.sock"
 `)
 	t.Cleanup(func() { _ = b.Stop(context.Background(), "a64") })
 	if err := b.Start(ctx, "a64"); err != nil {
@@ -587,8 +587,8 @@ while [ $# -gt 0 ]; do
 done
 sh -c ': > "$UP"; sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
 echo $! > "$pf"
-while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
-i=0; while [ ! -S "`+dir+`/agent.sock" ] && [ $i -lt 300 ]; do sleep 0.01; i=$((i+1)); done
+await -e "$UP"; rm -f "$UP"
+await -S "`+dir+`/agent.sock"
 `)
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })

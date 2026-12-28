@@ -458,7 +458,7 @@ while [ $# -gt 0 ]; do
 done
 sh -c ': > "$UP"; sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
 echo $! > "$pf"
-while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
+await -e "$UP"; rm -f "$UP"
 `)
 	if err := b.Start(ctx, "vm1"); err != nil {
 		t.Fatalf("start from saved state: %v", err)
@@ -581,7 +581,7 @@ while [ $# -gt 0 ]; do
 done
 sh -c ': > "$UP"; sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
 echo $! > "$pf"
-while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
+await -e "$UP"; rm -f "$UP"
 `)
 			err := b.Start(ctx, "vm1")
 			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "from its saved state") {
@@ -798,7 +798,7 @@ while [ $# -gt 0 ]; do
 done
 sh -c ': > "$UP"; sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
 echo $! > "$pf"
-while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
+await -e "$UP"; rm -f "$UP"
 `)
 	return b.Start(context.Background(), "vm1")
 }

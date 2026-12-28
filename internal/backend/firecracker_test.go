@@ -1348,8 +1348,8 @@ func TestCloneFileAndSparseCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Size() != 8<<20 {
-		t.Errorf("size = %d", fi.Size())
+	if got := mustRead(t, zdst); !bytes.Equal(got, make([]byte, 8<<20)) {
+		t.Errorf("the copy of an empty file has %d bytes, want %d zeros", len(got), 8<<20)
 	}
 	// Intent: a snapshot or branch costs only the space the guest has written
 	// (cloneFile). Stat_t.Blocks counts 512 byte units on Linux and macOS.

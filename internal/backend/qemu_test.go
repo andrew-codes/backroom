@@ -219,9 +219,20 @@ func TestNewQEMUDefaultUsesHome(t *testing.T) {
 func fakeBin(t *testing.T, name, script string) {
 	t.Helper()
 	dir := t.TempDir()
-	// A script that leaves a child running has the child create $UP and waits for
+	// A script that leaves a child running has the child create $UP and awaits
 	// it: only then does the child's command line name what the driver checks.
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexport UP='"+dir+"/up'.$$\n"+script), 0o700); err != nil { //nolint:gosec // test stub
+	// await gives up after 1000 naps, so a script that waits in vain fails its
+	// test instead of holding the package until the timeout.
+	pre := "#!/bin/sh\nexport UP='" + dir + "/up'.$$\n" + `await() {
+  i=0
+  while [ ! "$1" "$2" ]; do
+    if [ $i -ge 1000 ]; then echo "fake: $2 never appeared" >&2; kill $!; exit 1; fi
+    sleep 0.01
+    i=$((i+1))
+  done
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(pre+script), 0o700); err != nil { //nolint:gosec // test stub
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -304,7 +315,7 @@ while [ $# -gt 0 ]; do
 done
 sh -c ': > "$UP"; sleep 30; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
 echo $! > "$pf"
-while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
+await -e "$UP"; rm -f "$UP"
 `)
 	err := b.Start(ctx, "boot")
 	if err == nil || !strings.Contains(err.Error(), "guest did not become ready") {
