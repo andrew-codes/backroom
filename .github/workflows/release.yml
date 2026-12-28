@@ -18,7 +18,8 @@ name: Release
 #
 # After the assets are uploaded, a published release also updates the Homebrew
 # tap, the winget manifests and the Chocolatey package, one job each. Each needs
-# its key and is skipped with a notice without it (see
+# its key and is skipped with a notice without it, and winget is also skipped
+# while an earlier request for backroom is open (see
 # docs/contributing/releases.md).
 #
 # A manual run with a tag and a store runs only that store's job for that
