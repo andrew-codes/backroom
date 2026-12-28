@@ -15,6 +15,7 @@ import (
 // process that its command started holds both outputs, with what the command
 // wrote and its exit code.
 func TestExecOnWindowsEndsWhileAProcessItLeftHoldsTheOutput(t *testing.T) {
+	t.Parallel()
 	c := serveOn(t)
 	alive := filepath.Join(t.TempDir(), "alive")
 	if err := os.WriteFile(alive, nil, 0o600); err != nil {

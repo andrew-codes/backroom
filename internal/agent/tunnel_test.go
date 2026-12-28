@@ -50,6 +50,7 @@ func TestTunnelAdvertised(t *testing.T) {
 }
 
 func TestTunnelTCPEchoLargerThanTheWindowBothWays(t *testing.T) {
+	t.Parallel()
 	c := serveOn(t)
 	port := echoTCP(t)
 	tn, err := c.Tunnel(context.Background(), port, "tcp")

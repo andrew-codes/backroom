@@ -24,7 +24,7 @@ import (
 type memPipe struct {
 	mu       sync.Mutex
 	cond     sync.Cond
-	buf      []byte
+	buf      bytes.Buffer
 	size     int
 	ended    bool // every writer is gone, so the output ended
 	released int  // how many times release was called
@@ -40,15 +40,13 @@ func newMemPipe(size int) *memPipe {
 func (p *memPipe) Read(b []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for len(p.buf) == 0 && !p.ended && p.released == 0 {
+	for p.buf.Len() == 0 && !p.ended && p.released == 0 {
 		p.cond.Wait()
 	}
 	switch {
-	case len(p.buf) > 0:
-		n := copy(b, p.buf)
-		p.buf = p.buf[n:]
+	case p.buf.Len() > 0:
 		p.cond.Broadcast()
-		return n, nil
+		return p.buf.Read(b)
 	case p.released > 0:
 		return 0, os.ErrClosed
 	}
@@ -60,14 +58,14 @@ func (p *memPipe) Write(b []byte) (int, error) {
 	defer p.mu.Unlock()
 	n := 0
 	for len(b) > 0 {
-		for len(p.buf) >= p.size && p.released == 0 {
+		for p.buf.Len() >= p.size && p.released == 0 {
 			p.cond.Wait()
 		}
 		if p.released > 0 {
 			return n, io.ErrClosedPipe
 		}
-		k := min(len(b), p.size-len(p.buf))
-		p.buf = append(p.buf, b[:k]...)
+		k := min(len(b), p.size-p.buf.Len())
+		p.buf.Write(b[:k])
 		b, n = b[k:], n+k
 		p.cond.Broadcast()
 	}
@@ -86,7 +84,7 @@ func (p *memPipe) release() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.released == 0 {
-		p.left = len(p.buf)
+		p.left = p.buf.Len()
 	}
 	p.released++
 	p.cond.Broadcast()
@@ -135,8 +133,11 @@ func maxTime(a, b time.Time) time.Time {
 // moved shows.
 func pattern(n int, seed byte) []byte {
 	b := make([]byte, n)
-	for i := range b {
+	for i := range b[:min(n, 256)] {
 		b[i] = byte(i*7) + seed
+	}
+	for i := 256; i < n; i *= 2 {
+		copy(b[i:], b[:i]) // the bytes repeat every 256
 	}
 	return b
 }
@@ -195,6 +196,13 @@ func TestCopyOutputDeliversTheWholeOutputAtAnyPace(t *testing.T) {
 func checkCopyOutput(t *testing.T, size, pipe int, pace time.Duration, held string) {
 	p := newMemPipe(pipe)
 	host := &pacedHost{pause: pace}
+	var wrote bytes.Buffer // what the process the command left behind wrote
+	if held == heldWritingNonstop {
+		// Buffers that grow to a megabyte in steps take most of the time under
+		// the race detector.
+		host.got = make([]byte, 0, size+outputAfterExit+2*chunkSize)
+		wrote.Grow(outputAfterExit + pipe + 2*nonstopWrite)
+	}
 	exited := make(chan struct{})
 	type result struct {
 		cut bool
@@ -218,7 +226,6 @@ func checkCopyOutput(t *testing.T, size, pipe int, pace time.Duration, held stri
 	// The process the command left behind writes once the copy can know of
 	// the exit, so what the copy reads after it is what came after the exit.
 	close(exited)
-	var wrote bytes.Buffer
 	var holder sync.WaitGroup
 	switch held {
 	case heldLateThenExits, heldLateThenQuiet:
@@ -362,9 +369,10 @@ func (h *pausingHost) Write(p []byte) (int, error) {
 	return h.syncBuf.Write(p)
 }
 
-// hostPause outlasts outputGrace from the command's exit, 0.4 s into
-// pausedCommand, so a copy that counted the pause toward the grace would cut
-// the output.
+// hostPause outlasts outputGrace from the command's exit, so a copy that counted
+// the pause toward the grace would cut the output. The tests that pause for it
+// run in a synctest bubble, whose clock stands still while the command runs, so
+// the whole pause comes after the exit.
 const hostPause = outputGrace + 2*time.Second
 
 // lineAgent serves the real agent on connections that hold no bytes, as a
@@ -379,15 +387,17 @@ func lineAgent(t *testing.T) Client {
 func TestExecStreamDeliversTheWholeOutputToAHostThatPauses(t *testing.T) {
 	skipWindows(t)
 	t.Parallel()
-	c := lineAgent(t)
-	host := &pausingHost{pause: hostPause}
-	code, err := c.ExecStream(context.Background(), pausedCommand, nil, "", "", host, io.Discard)
-	if err != nil || code != 0 {
-		t.Fatalf("code = %d, err = %v", code, err)
-	}
-	if got := host.String(); got != pausedOutput("\n") {
-		t.Errorf("the host got %d of 402 lines", strings.Count(got, "\n"))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		c := lineAgent(t)
+		host := &pausingHost{pause: hostPause}
+		code, err := c.ExecStream(context.Background(), pausedCommand, nil, "", "", host, io.Discard)
+		if err != nil || code != 0 {
+			t.Fatalf("code = %d, err = %v", code, err)
+		}
+		if got := host.String(); got != pausedOutput("\n") {
+			t.Errorf("the host got %d of 402 lines", strings.Count(got, "\n"))
+		}
+	})
 }
 
 // A command that leaves a process behind that keeps writing to its output
@@ -515,14 +525,16 @@ func TestExecStreamTTYDeliversTheWholeOutputToAHostThatPauses(t *testing.T) {
 		t.Skip("a macOS terminal can drop output still buffered when the command exits")
 	}
 	t.Parallel()
-	c := lineAgent(t)
-	host := &pausingHost{pause: hostPause}
-	code, err := c.ExecStreamIO(context.Background(), pausedCommand, nil, "", "", StreamIO{TTY: true, Stdout: host})
-	if err != nil || code != 0 {
-		t.Fatalf("code = %d, err = %v", code, err)
-	}
-	// A terminal ends each line with CR LF.
-	if got := host.String(); got != pausedOutput("\r\n") {
-		t.Errorf("the host got %d of 402 lines", strings.Count(got, "\n"))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		c := lineAgent(t)
+		host := &pausingHost{pause: hostPause}
+		code, err := c.ExecStreamIO(context.Background(), pausedCommand, nil, "", "", StreamIO{TTY: true, Stdout: host})
+		if err != nil || code != 0 {
+			t.Fatalf("code = %d, err = %v", code, err)
+		}
+		// A terminal ends each line with CR LF.
+		if got := host.String(); got != pausedOutput("\r\n") {
+			t.Errorf("the host got %d of 402 lines", strings.Count(got, "\n"))
+		}
+	})
 }

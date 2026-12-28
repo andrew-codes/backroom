@@ -67,6 +67,7 @@ func serveSessions(t *testing.T) (c Client, wait func()) {
 }
 
 func TestPingAndWaitReady(t *testing.T) {
+	t.Parallel()
 	c := serveOn(t)
 	if err := c.Ping(context.Background()); err != nil {
 		t.Fatal(err)
@@ -112,6 +113,7 @@ func TestExecLargeOutput(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a POSIX shell")
 	}
+	t.Parallel()
 	c := serveOn(t)
 	r, err := c.Exec(context.Background(), []string{"sh", "-c", "head -c 3000000 /dev/zero | tr '\\0' x"}, nil, "", "")
 	if err != nil || len(r.Stdout) != 3000000 {
@@ -123,6 +125,7 @@ func TestExecCancel(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a POSIX shell")
 	}
+	t.Parallel()
 	c := serveOn(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()

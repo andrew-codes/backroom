@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -22,19 +24,15 @@ func skipWindows(t *testing.T) {
 	}
 }
 
-// syncBuf is a goroutine-safe buffer that notes when the first byte arrived.
+// syncBuf is a goroutine-safe buffer.
 type syncBuf struct {
-	mu    sync.Mutex
-	buf   bytes.Buffer
-	first time.Time
+	mu  sync.Mutex
+	buf bytes.Buffer
 }
 
 func (b *syncBuf) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.first.IsZero() && len(p) > 0 {
-		b.first = time.Now()
-	}
 	return b.buf.Write(p)
 }
 
@@ -61,26 +59,39 @@ func TestExecStreamKeepsStreamsSeparateAndPassesExitCode(t *testing.T) {
 	}
 }
 
+// goOnWriter creates the file path at the first write it gets.
+type goOnWriter struct {
+	syncBuf
+	path string
+}
+
+func (w *goOnWriter) Write(p []byte) (int, error) {
+	if w.String() == "" {
+		if err := os.WriteFile(w.path, nil, 0o600); err != nil {
+			return 0, err
+		}
+	}
+	return w.syncBuf.Write(p)
+}
+
+// The command goes on only once the host has its first line, so an agent that
+// kept the output until the command finished would never end the exec.
 func TestExecStreamDeliversOutputWhileTheCommandRuns(t *testing.T) {
 	skipWindows(t)
 	c := serveOn(t)
-	var out syncBuf
-	start := time.Now()
-	code, err := c.ExecStream(context.Background(), []string{"sh", "-c", "echo first; sleep 1; echo second"}, nil, "", "", &out, nil)
-	end := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out := &goOnWriter{path: filepath.Join(t.TempDir(), "go on")}
+	code, err := c.ExecStream(ctx, []string{"sh", "-c", `echo first; until [ -e "$GO_ON" ]; do sleep 0.01; done; echo second`},
+		map[string]string{"GO_ON": out.path}, "", "", out, nil)
 	if err != nil || code != 0 || out.String() != "first\nsecond\n" {
-		t.Fatalf("code=%d err=%v out=%q", code, err, out.String())
-	}
-	if lag := out.first.Sub(start); lag > 700*time.Millisecond {
-		t.Errorf("first line took %s; it must not wait for the command to finish", lag)
-	}
-	if end.Sub(out.first) < 800*time.Millisecond {
-		t.Errorf("first output at %s, finished at %s: not live", out.first.Sub(start), end.Sub(start))
+		t.Fatalf("code=%d err=%v out=%q, want the first line while the command still runs", code, err, out.String())
 	}
 }
 
 func TestExecStreamLargeOutputAndSlowReader(t *testing.T) {
 	skipWindows(t)
+	t.Parallel()
 	c := serveOn(t)
 	var out syncBuf
 	code, err := c.ExecStream(context.Background(), []string{"sh", "-c", "head -c 3000000 /dev/zero | tr '\\0' x"}, nil, "", "", &out, nil)
@@ -160,6 +171,7 @@ func (failWriter) Write([]byte) (int, error) { return 0, errors.New("sink closed
 
 func TestExecStreamStopsTheCommandWhenTheSinkFails(t *testing.T) {
 	skipWindows(t)
+	t.Parallel()
 	c := serveOn(t)
 	start := time.Now()
 	_, err := c.ExecStream(context.Background(), []string{"sh", "-c", "echo hi; sleep 30"}, nil, "", "", failWriter{}, nil)
@@ -243,6 +255,7 @@ func TestExecStreamStopsWaitingOnAGuestThatNeverAnswers(t *testing.T) {
 
 func TestServeStopsStreamingCommandsWhenTheConnectionEnds(t *testing.T) {
 	skipWindows(t)
+	t.Parallel()
 	client, server := net.Pipe()
 	done := make(chan error, 1)
 	go func() { done <- Serve(context.Background(), server) }()
@@ -357,6 +370,7 @@ func TestExecStreamReportsAConnectionThatDropsOrIsNoisy(t *testing.T) {
 
 func TestExecStreamBackgroundGrandchildStillReportsRealExit(t *testing.T) {
 	skipWindows(t)
+	t.Parallel()
 	c := serveOn(t)
 	var out syncBuf
 	// The grandchild keeps the pipes open after sh exits 0.

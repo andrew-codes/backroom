@@ -32,9 +32,14 @@ const (
 // The check is bounded: every run of 1 to 16 bytes, a 16550 FIFO's worth, and
 // every single byte with its lowest bit flipped, at every offset of the stdout
 // frame, the stderr frame and the final frame of lossCommand. Each case runs
-// the real client against the real agent and a real command, in a synctest
-// bubble so the watch of decision 0060 pings on its real clock when a loss
-// leaves the client waiting.
+// the real client in a synctest bubble, so the watch of decision 0060 pings on
+// its real clock when a loss leaves the client waiting.
+//
+// The agent runs the same command whatever the line loses, so at every offset
+// the client gets the answers the real agent gave to one real exec
+// (replayedAgent). A replay cannot show that the agent lets go of an exec whose
+// answer was lost, so the first, the middle and the last offset also run against
+// the real agent and a real command.
 func TestEveryRunLostOrByteChangedInAnExecAnswerIsCaught(t *testing.T) {
 	skipWindows(t)
 	targets := []struct {
@@ -58,7 +63,7 @@ func TestEveryRunLostOrByteChangedInAnExecAnswerIsCaught(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					var armed atomic.Bool
 					var at, size int
-					c := lossyAgent(t, func(int) *lossyAnswers {
+					lossy := func(int) *lossyAnswers {
 						if !armed.CompareAndSwap(true, false) {
 							return nil
 						}
@@ -66,12 +71,10 @@ func TestEveryRunLostOrByteChangedInAnExecAnswerIsCaught(t *testing.T) {
 							return &lossyAnswers{which: tg.which, lose: flipBit(at, &size)}
 						}
 						return &lossyAnswers{which: tg.which, lose: loseRun(at, run, &size)}
-					})
-					// The answer's length varies with its id's digits, up to 20, so
-					// the offsets run 20 past the last answer's end; damage that
-					// would end past its own answer changes nothing.
+					}
 					whole, failed := 0, 0
-					for at = 0; at == 0 || at+max(run, 1) <= size+20; at++ {
+					// try runs one exec whose answer is damaged at offset at.
+					try := func(c Client) {
 						armed.Store(true)
 						ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 						var stdout, stderr syncBuf
@@ -92,6 +95,17 @@ func TestEveryRunLostOrByteChangedInAnExecAnswerIsCaught(t *testing.T) {
 						default:
 							whole++
 						}
+					}
+					// The answer's length varies with its id's digits, up to 20, so
+					// the offsets run 20 past the last answer's end; damage that
+					// would end past its own answer changes nothing.
+					replay := replayedAgent(t, lossy, Request{Op: OpExecStream, Command: lossCommand})
+					for at = 0; at == 0 || at+max(run, 1) <= size+20; at++ {
+						try(replay)
+					}
+					agent := lossyAgent(t, lossy)
+					for _, at = range []int{0, size / 2, size - max(run, 1)} {
+						try(agent)
 					}
 					t.Logf("%d losses failed the exec, %d left it whole", failed, whole)
 				})

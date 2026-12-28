@@ -235,21 +235,24 @@ func TestRunOnConsoleCancelTypesCtrlCFirst(t *testing.T) {
 	}
 }
 
-// A command that ignores Ctrl-C is terminated after the grace period.
+// A command that ignores Ctrl-C is terminated after the grace period, which
+// passes on the clock of a synctest bubble.
 func TestRunOnConsoleCancelTerminatesAStubbornCommand(t *testing.T) {
-	con, proc := newFakeConsole(), newFakeProcess()
-	st := &execStream{cancel: func() {}}
-	ctx, cancel := context.WithCancel(context.Background())
-	start := time.Now()
-	res := runFake(ctx, con, proc, st, io.Discard, func(int) {})
-	cancel()
-	r := waitResult(t, res)
-	if !proc.wasTerminated() || r.code != 1 {
-		t.Errorf("result = %+v, terminated=%v", r, proc.wasTerminated())
-	}
-	if d := time.Since(start); d < killGrace-100*time.Millisecond {
-		t.Errorf("terminated after %v, before the %v grace", d, killGrace)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		con, proc := newFakeConsole(), newFakeProcess()
+		st := &execStream{cancel: func() {}}
+		ctx, cancel := context.WithCancel(context.Background())
+		start := time.Now()
+		res := runFake(ctx, con, proc, st, io.Discard, func(int) {})
+		cancel()
+		r := waitResult(t, res)
+		if !proc.wasTerminated() || r.code != 1 {
+			t.Errorf("result = %+v, terminated=%v", r, proc.wasTerminated())
+		}
+		if d := time.Since(start); d != killGrace {
+			t.Errorf("terminated after %v, want the %v grace", d, killGrace)
+		}
+	})
 }
 
 // A process that keeps the console open without writing holds the final
