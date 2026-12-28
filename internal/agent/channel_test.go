@@ -303,8 +303,8 @@ func TestPingIntervalSetsHowLongASilentGuestIsWaitedFor(t *testing.T) {
 				if !errors.Is(err, ErrAnswerLost) || !strings.Contains(err.Error(), "nothing came back in 20s") {
 					t.Fatalf("err = %v, want ErrAnswerLost after 20s of silence", err)
 				}
-				if took := time.Since(start); took > 25*time.Second {
-					t.Errorf("took %s, want at most 25s", took)
+				if took := time.Since(start); took < 20*time.Second || took > 25*time.Second {
+					t.Errorf("took %s, want between 20s and 25s", took)
 				}
 			})
 		})
