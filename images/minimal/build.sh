@@ -127,7 +127,7 @@ SCRIPT
 chmod 0755 "$root/usr/share/udhcpc/default.script"
 
 # PID 1: load the drivers, bring the network up, then become the agent, which
-# keeps PID 1 (it mounts /proc, /sys and /dev itself).
+# keeps PID 1 (it mounts /proc, /sys and /dev itself) and serves from a child.
 cat >"$root/init" <<INIT
 #!/bin/busybox sh
 export PATH=/bin
