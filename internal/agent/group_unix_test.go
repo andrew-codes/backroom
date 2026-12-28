@@ -23,7 +23,10 @@ until [ -e "$HELD up" ]; do sleep 0.01; done
 `
 
 // signalGroup has the ways in which a script signals its own process group, and
-// the exit code of each. $SIG is the signal.
+// the exit code of each. $SIG is the signal. The exit trap ignores it, as the
+// docs tell a provision step to do, because shells differ in what a signal from
+// their own exit trap does to them: the bash 3.2 of macOS lives on, dash and
+// newer versions of bash end.
 var signalGroup = map[string]struct {
 	script string
 	code   func(sig string) int
@@ -33,18 +36,22 @@ var signalGroup = map[string]struct {
 		func(string) int { return 255 },
 	},
 	"in its exit trap": {
-		leaveBehind + `trap 'kill -$SIG 0' EXIT; exit 0`,
-		func(string) int { return 255 },
+		leaveBehind + `trap 'trap "" $SIG 2>/dev/null; kill -$SIG 0' EXIT; exit 5`,
+		func(sig string) int { return unlessKilled(sig, 5) },
 	},
 	"and handles the signal": {
 		leaveBehind + `trap 'exit 4' $SIG 2>/dev/null; kill -$SIG 0; exit 7`,
-		func(sig string) int {
-			if sig == "KILL" { // no script can handle it
-				return 255
-			}
-			return 4
-		},
+		func(sig string) int { return unlessKilled(sig, 4) },
 	},
+}
+
+// unlessKilled is the exit code of a script that handles or ignores sig and
+// then exits with code. No script can do that with KILL.
+func unlessKilled(sig string, code int) int {
+	if sig == "KILL" {
+		return 255
+	}
+	return code
 }
 
 // The ask: a provision step whose script runs kill 0 ends the processes
