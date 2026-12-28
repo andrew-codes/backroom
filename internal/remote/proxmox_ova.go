@@ -97,6 +97,11 @@ func (o *ova) diskVolume(storage string) string { return o.volume(storage) + "/"
 
 func padTo512(n int64) int64 { return (n + 511) &^ 511 }
 
+// ovaTarFormat has to hold a disk of 8 GiB or more in one 512-byte header:
+// USTAR cannot hold that size, and PAX adds records that tarSize would have to
+// count. PVE reads the archive with GNU tar.
+const ovaTarFormat = tar.FormatGNU
+
 // tarSize is the exact byte length of the archive write produces: a 512-byte
 // header and padded body per member and the 1024-byte end marker.
 func (o *ova) tarSize() int64 {
@@ -107,7 +112,7 @@ func (o *ova) tarSize() int64 {
 func (o *ova) write(w io.Writer) error {
 	tw := tar.NewWriter(w)
 	if err := tw.WriteHeader(&tar.Header{
-		Name: strings.TrimSuffix(o.disk, filepath.Ext(o.disk)) + ".ovf", Mode: 0o644, Size: int64(len(o.ovf)), Format: tar.FormatUSTAR,
+		Name: strings.TrimSuffix(o.disk, filepath.Ext(o.disk)) + ".ovf", Mode: 0o644, Size: int64(len(o.ovf)), Format: ovaTarFormat,
 	}); err != nil {
 		return err
 	}
@@ -119,7 +124,7 @@ func (o *ova) write(w io.Writer) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	if err := tw.WriteHeader(&tar.Header{Name: o.disk, Mode: 0o644, Size: o.size, Format: tar.FormatUSTAR}); err != nil {
+	if err := tw.WriteHeader(&tar.Header{Name: o.disk, Mode: 0o644, Size: o.size, Format: ovaTarFormat}); err != nil {
 		return err
 	}
 	if _, err := io.Copy(tw, f); err != nil {
@@ -150,7 +155,15 @@ func (o *ova) uploadBody() (body io.ReadCloser, contentType string, length int64
 	// tail is "--boundary--\r\n"; the part body ends with a CRLF before it.
 	suffix := append([]byte("\r\n"), tail.Bytes()...)
 	pr, pw := io.Pipe()
-	go func() { _ = pw.CloseWithError(o.write(pw)) }()
+	go func() {
+		err := o.write(pw)
+		if err != nil {
+			// net/http compares a body's read error with ==, which panics on
+			// an uncomparable one such as archive/tar's header error.
+			err = fmt.Errorf("pack %s: %w", o.file, err)
+		}
+		_ = pw.CloseWithError(err)
+	}()
 	rd := io.MultiReader(bytes.NewReader(head.Bytes()), pr, bytes.NewReader(suffix))
 	return struct {
 		io.Reader

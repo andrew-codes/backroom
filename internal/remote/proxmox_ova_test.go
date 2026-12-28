@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -37,12 +38,26 @@ func sparseDisk(t *testing.T, size int64) string {
 	return p
 }
 
-// The body announces its exact length and carries a tar with the descriptor
-// and the disk, in a multipart form PVE's upload API reads.
+// Intent (decision 0039): the body announces its exact length and carries a tar
+// with the descriptor and the disk, byte for byte, in a multipart form PVE's
+// upload API reads. A property over disk sizes and contents: the tar block
+// edges, then seeded random sizes.
 func TestOVAUploadBody(t *testing.T) {
-	for _, size := range []int64{0, 1, 511, 512, 513, 5000} {
+	rng := rand.New(rand.NewPCG(241, 1))
+	sizes := []int64{0, 1, 511, 512, 513, 5000}
+	for range 40 {
+		sizes = append(sizes, rng.Int64N(64<<10))
+	}
+	for _, size := range sizes {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			disk := sparseDisk(t, size)
+			content := make([]byte, size)
+			for i := range content {
+				content[i] = byte(rng.Uint32())
+			}
+			disk := filepath.Join(t.TempDir(), "disk.qcow2")
+			if err := os.WriteFile(disk, content, 0o600); err != nil {
+				t.Fatal(err)
+			}
 			o, err := newOVA(disk, "backroom-0123456789abcdef", "qcow2")
 			if err != nil {
 				t.Fatal(err)
@@ -99,8 +114,8 @@ func TestOVAUploadBody(t *testing.T) {
 						}
 						names = append(names, h.Name)
 						b, _ := io.ReadAll(tr)
-						if h.Name == o.disk && int64(len(b)) != size {
-							t.Errorf("disk member has %d bytes, want %d", len(b), size)
+						if h.Name == o.disk && !bytes.Equal(b, content) {
+							t.Errorf("disk member differs from the %d-byte disk (%d bytes read)", size, len(b))
 						}
 						if strings.HasSuffix(h.Name, ".ovf") && !strings.Contains(string(b), o.disk) {
 							t.Errorf("descriptor does not name the disk: %s", b)
@@ -116,6 +131,79 @@ func TestOVAUploadBody(t *testing.T) {
 				t.Errorf("form lacks content=import (%v) or the file (%v)", sawContent, sawFile)
 			}
 		})
+	}
+}
+
+// Intent (BACK-241): up uploads a disk of 8 GiB or more, such as a Windows 11
+// one. A property over disk sizes up to 1 PiB, with 8 GiB (the first size a
+// USTAR header cannot hold) and seeded random ones: the disk's header reads back
+// its size and takes the room tarSize counts. The writer stops at the disk's
+// first byte, so the size is only claimed and no large file is made.
+func TestOVAHeaderHoldsALargeDisk(t *testing.T) {
+	o, err := newOVA(sparseDisk(t, 4096), "backroom-0123456789abcdef", "qcow2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rng := rand.New(rand.NewPCG(241, 2))
+	sizes := []int64{8<<30 - 1, 8 << 30, 8<<30 + 1, 17 << 30, 1 << 50}
+	for range 500 {
+		// Every order of magnitude from 1 KiB to 1 PiB comes up.
+		sizes = append(sizes, rng.Int64N(int64(1)<<(10+rng.IntN(41))))
+	}
+	for _, size := range sizes {
+		o.size = size
+		// The descriptor's header and body and the disk's header. A larger
+		// header would leave tar.Reader short, and tarSize would announce too
+		// little.
+		head := &fullAfter{left: int(o.tarSize() - 1024 - padTo512(size))}
+		if err := o.write(head); size > 0 && !errors.Is(err, errFull) {
+			t.Fatalf("write of %d bytes: %v", size, err)
+		}
+		tr := tar.NewReader(&head.buf)
+		if _, err := tr.Next(); err != nil {
+			t.Fatalf("size %d: descriptor: %v", size, err)
+		}
+		h, err := tr.Next()
+		if err != nil {
+			t.Fatalf("size %d: disk header: %v", size, err)
+		}
+		if h.Name != o.disk || h.Size != size {
+			t.Fatalf("disk member %q of %d bytes, want %q of %d", h.Name, h.Size, o.disk, size)
+		}
+	}
+}
+
+var errFull = errors.New("full")
+
+// fullAfter keeps the first left bytes and then fails.
+type fullAfter struct {
+	buf  bytes.Buffer
+	left int
+}
+
+func (w *fullAfter) Write(p []byte) (int, error) {
+	n := min(len(p), w.left)
+	w.buf.Write(p[:n])
+	w.left -= n
+	if n < len(p) {
+		return n, errFull
+	}
+	return n, nil
+}
+
+// Intent (BACK-241): an upload that fails returns an error instead of crashing.
+// A NUL in a member name makes archive/tar fail with its header error, the
+// uncomparable error that made net/http panic.
+func TestProxmoxUploadReturnsAnArchiveError(t *testing.T) {
+	c := newTestHost(t, newFakePVE(t), nil)
+	o, err := newOVA(sparseDisk(t, 4096), "backroom-0123456789abcdef", "qcow2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.disk = "bad\x00name.qcow2"
+	err = c.upload(context.Background(), o)
+	if err == nil || !strings.Contains(err.Error(), "pack backroom-0123456789abcdef.ova: archive/tar: cannot encode header") {
+		t.Fatalf("upload of an unpackable archive: %v", err)
 	}
 }
 
