@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -403,6 +405,106 @@ func TestExecStreamFailsWhenTheAgentCutsTheOutput(t *testing.T) {
 	if got := out.String(); !strings.Contains(got, "started\n") || len(got) <= outputAfterExit {
 		t.Errorf("the host got %d bytes, want the command's line and more than %d bytes of the process it left", len(got), outputAfterExit)
 	}
+}
+
+// execLeavingProcess prints LINES numbers to each output, leaves a process
+// behind that does LEFT with the outputs, and exits with CODE.
+const execLeavingProcess = `seq 1 "$LINES"; seq 1 "$LINES" >&2
+(eval "$LEFT") &
+exit "$CODE"`
+
+// What the process does. It holds only the outputs it has not sent to
+// /dev/null.
+const (
+	// quietWhileAlive writes nothing and lives until the test has ended.
+	quietWhileAlive = `while [ -e "$ALIVE" ]; do sleep 0.2; done`
+	// afterExit waits until the agent has reaped the command, so what the
+	// process writes next came after the exit. The pause is for the agent to
+	// act on the exit it has just seen.
+	afterExit = `while kill -0 $$ 2>/dev/null; do sleep 0.01; done; sleep 0.2; `
+	// writeOn is 8 MiB, eight times outputAfterExit. It has an end so that an
+	// agent without that limit fails the test and does not fill the memory.
+	writeOn = `yes | head -c 8388608`
+)
+
+// The rule, from the ask that a buffered exec end once its command has exited
+// and its output is quiet: whichever output a process the command left behind
+// holds, the exec ends while that process lives. Its answer has every byte
+// written before the exit and the command's exit code. When the process keeps
+// writing instead, the exec fails with the error that says the output is
+// incomplete, as a streaming exec does.
+//
+// The check is bounded: every combination of the 3 ways to hold the outputs, 2
+// things the process does, 2 exit codes and 2 output sizes, one of them larger
+// than a pipe, with real processes. When the copy of one output stops is
+// TestCopyOutputDeliversTheWholeOutputAtAnyPace's.
+func TestExecEndsWhileAProcessItLeftHoldsTheOutput(t *testing.T) {
+	skipWindows(t)
+	t.Parallel()
+	c := serveOn(t)
+	alive := filepath.Join(t.TempDir(), "alive")
+	if err := os.WriteFile(alive, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	left := []struct {
+		name           string
+		script         string
+		stdout, stderr bool // the outputs it keeps writing to
+	}{
+		{"holds stdout", `exec 2>/dev/null; ` + quietWhileAlive, false, false},
+		{"holds stderr", `exec >/dev/null; ` + quietWhileAlive, false, false},
+		{"holds both", quietWhileAlive, false, false},
+		{"writes to stdout", `exec 2>/dev/null; ` + afterExit + writeOn, true, false},
+		{"writes to stderr", `exec >/dev/null; ` + afterExit + writeOn + ` >&2`, false, true},
+		{"writes to both", afterExit + writeOn + ` & ` + afterExit + writeOn + ` >&2`, true, true},
+	}
+	var all sync.WaitGroup
+	for _, l := range left {
+		for _, code := range []int{0, 3} {
+			for _, lines := range []int{1, 30_000} {
+				all.Go(func() {
+					name := fmt.Sprintf("a process %s, exit %d, %d lines", l.name, code, lines)
+					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					r, err := c.Exec(ctx, []string{"sh", "-c", execLeavingProcess}, map[string]string{
+						"LINES": strconv.Itoa(lines), "CODE": strconv.Itoa(code), "LEFT": l.script, "ALIVE": alive,
+					}, "", "")
+					cut := l.stdout || l.stderr
+					switch {
+					case !cut && err != nil:
+						t.Errorf("%s: %v", name, err)
+						return
+					case cut && (err == nil || !strings.Contains(err.Error(), outputCut)):
+						t.Errorf("%s: err = %v, want the error %q", name, err, outputCut)
+						return
+					}
+					if r.ExitCode != code {
+						t.Errorf("%s: exit code %d", name, r.ExitCode)
+					}
+					want := numbers(lines)
+					for _, o := range []struct {
+						name   string
+						got    []byte
+						writes bool
+					}{{"stdout", r.Stdout, l.stdout}, {"stderr", r.Stderr, l.stderr}} {
+						if o.writes && !bytes.HasPrefix(o.got, want) || !o.writes && !bytes.Equal(o.got, want) {
+							t.Errorf("%s: %s has %d bytes and not the %d the command wrote before it exited", name, o.name, len(o.got), len(want))
+						}
+					}
+				})
+			}
+		}
+	}
+	all.Wait()
+}
+
+// numbers is what seq 1 n prints.
+func numbers(n int) []byte {
+	var b []byte
+	for i := 1; i <= n; i++ {
+		b = append(strconv.AppendInt(b, int64(i), 10), '\n')
+	}
+	return b
 }
 
 // On a terminal too, a host that pauses for longer than outputGrace still gets
