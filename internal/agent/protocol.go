@@ -15,7 +15,10 @@ const PortName = "org.backroom.agent.0"
 
 // Request operations.
 const (
-	OpPing  = "ping"
+	OpPing = "ping"
+	// OpExec runs a command and answers with all its output once the command
+	// has exited and the output has ended or gone quiet. A cut sets the answer's
+	// Error, as it does on an OpExecStream's final frame (decision 0083).
 	OpExec  = "exec"
 	OpPut   = "put"   // receive one chunk of a tar stream to unpack at Path
 	OpGet   = "get"   // send one chunk of a tar stream packed from Path

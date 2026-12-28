@@ -291,6 +291,11 @@ func exitStatus(cmd *exec.Cmd, err error) (code int, msg string) {
 	}
 }
 
+// runExec runs an OpExec request and answers with all of its output at once.
+//
+// It takes the output as runExecStream does (runPiped), so a process the
+// command left behind cannot hold the answer back for as long as it lives, and
+// an answer the agent had to cut says so in its Error (decision 0083).
 func runExec(ctx context.Context, req Request) Response {
 	resp := Response{ID: req.ID}
 	if len(req.Command) == 0 {
@@ -304,10 +309,8 @@ func runExec(ctx context.Context, req Request) Response {
 		resp.ExitCode = 127
 		return resp
 	}
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err = cmd.Run()
+	resp.ExitCode, resp.Error = runPiped(cmd, &stdout, &stderr)
 	resp.Stdout, resp.Stderr = stdout.Bytes(), stderr.Bytes()
-	resp.ExitCode, resp.Error = exitStatus(cmd, err)
 	return resp
 }
 
@@ -558,7 +561,7 @@ func runExecStream(ctx context.Context, st *execStream, req Request, send func(R
 
 // runPiped runs cmd with its stdout and stderr on pipes of the agent's own and
 // copies them to stdout and stderr with copyOutput. It returns the exit code and
-// error text of the final frame once the command has exited and both copies
+// error text of the final answer once the command has exited and both copies
 // have ended.
 //
 // The pipes are the agent's, not the ones exec.Cmd makes for a writer, because
