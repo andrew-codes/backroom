@@ -3,9 +3,12 @@
 package backend
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -15,7 +18,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/andrew-codes/backroom/internal/agent"
@@ -311,32 +316,160 @@ func echoDatagram(addr string, datagram []byte) ([]byte, error) {
 // 30 seconds the docs name, and new ones work (decision 0069). Each upload is
 // far from done when the agent restarts.
 func TestForwardedPortsOfAWindowsGuestFailWhenTheAgentRestarts(t *testing.T) {
-	g, svc, _, tcp, _ := windowsPorts(t)
-	id := func(n int) string { return fmt.Sprintf("cut..%03d", n) }
 	const uploads = 8
-	var all sync.WaitGroup
-	for n := range uploads {
-		data := append([]byte(id(n)), make([]byte, 20_000_000)...)
-		all.Go(func() {
-			if err := sendUpload(tcp, data); err == nil {
-				t.Errorf("%s: the client saw no error", id(n))
+	t.Run("deadline", func(t *testing.T) {
+		checkWindowsPortRestartDeadline(t, uploads)
+	})
+	t.Run("tcp-reset-and-recovery", func(t *testing.T) {
+		g, svc, _, tcp, _ := windowsPorts(t)
+		id := func(n int) string { return fmt.Sprintf("cut..%03d", n) }
+		clients := make([]*net.TCPConn, 0, uploads)
+		for n := range uploads {
+			c, err := net.Dial("tcp", tcp)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if got := svc.awaitEnd(id(n)); got.err == nil {
-				t.Errorf("%s: the service took %d of %d bytes for all of them", id(n), len(got.data), len(data))
+			defer func() { _ = c.Close() }()
+			if _, err := io.WriteString(c, id(n)); err != nil {
+				t.Fatal(err)
 			}
-		})
-	}
-	for n := range uploads {
-		svc.awaitBegun(id(n))
-	}
-	g.restartAgent()
-	restarted := time.Now()
-	all.Wait()
-	if took := time.Since(restarted); took > 35*time.Second {
-		t.Errorf("the connections failed after %s, want 30s", took)
-	}
-	if err := sendUpload(tcp, []byte("again...and whole")); err != nil {
-		t.Errorf("an upload after the restart: %v", err)
+			clients = append(clients, c.(*net.TCPConn))
+		}
+		for n := range clients {
+			svc.awaitBegun(id(n))
+		}
+		t.Logf("restarting the agent with %d unfinished uploads", len(clients))
+		g.restartAgent()
+		for _, c := range clients {
+			// A reset can already be waiting in the socket. Check it on read.
+			_ = c.CloseWrite()
+		}
+		for n, c := range clients {
+			if _, err := io.Copy(io.Discard, c); !errors.Is(err, syscall.ECONNRESET) {
+				t.Errorf("%s: the client read %v, want a TCP reset", id(n), err)
+			}
+			if got := svc.awaitEnd(id(n)); !errors.Is(got.err, syscall.ECONNRESET) {
+				t.Errorf("%s: the service read %v, want a TCP reset", id(n), got.err)
+			}
+		}
+		if err := sendUpload(tcp, []byte("again...and whole")); err != nil {
+			t.Fatal(err)
+		}
+		if !t.Failed() {
+			t.Logf("all %d uploads saw TCP resets at both ends; the next upload arrived whole", uploads)
+		}
+	})
+}
+
+// Real sockets keep synctest's clock from advancing. Check the deadline with
+// the real paced broker and tunnel watchdog over an in-memory console instead.
+func checkWindowsPortRestartDeadline(t *testing.T, uploads int) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		console, guest := net.Pipe()
+		client, broker := shareConsole(agent.Client{
+			Dial:  func(context.Context) (io.ReadWriteCloser, error) { return console, nil },
+			Chunk: agent.COMChunk,
+		}, -1)
+		defer broker.Close()
+		ready, restart := make(chan struct{}), make(chan struct{})
+		go serveUploadsUntilRestart(t.Context(), guest, ready, restart, uploads)
+		tunnels := make([]*agent.Tunnel, 0, uploads)
+		for range uploads {
+			tn, err := client.Tunnel(t.Context(), 80, "tcp")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = tn.Close() })
+			tunnels = append(tunnels, tn)
+		}
+		// Put the acknowledgements after the watchdogs start so their first
+		// tick sees activity and the test covers the longer two-tick wait.
+		time.Sleep(time.Nanosecond)
+		failed := make([]chan error, 0, uploads)
+		for _, tn := range tunnels {
+			if _, err := tn.Write([]byte("start")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tn.Write(make([]byte, agent.COMChunk)); err != nil {
+				t.Fatal(err)
+			}
+			result := make(chan error, 1)
+			failed = append(failed, result)
+			go func() {
+				_, err := tn.Read(make([]byte, 1))
+				result <- err
+			}()
+		}
+		synctest.Wait()
+		select {
+		case <-ready:
+		default:
+			t.Fatal("not all uploads have an unacknowledged piece before restart")
+		}
+		for n, result := range failed {
+			select {
+			case err := <-result:
+				t.Fatalf("upload %d ended before restart: %v", n, err)
+			default:
+			}
+		}
+		close(restart)
+		const deadline = 30 * time.Second
+		time.Sleep(deadline)
+		synctest.Wait()
+		for n, result := range failed {
+			select {
+			case err := <-result:
+				if !errors.Is(err, agent.ErrAnswerLost) {
+					t.Errorf("upload %d ended with %v, want ErrAnswerLost", n, err)
+				}
+			default:
+				t.Errorf("upload %d did not fail within %s of the restart", n, deadline)
+			}
+		}
+		if !t.Failed() {
+			t.Logf("all %d waiting uploads reported ErrAnswerLost within %s on the fake clock", uploads, deadline)
+		}
+	})
+}
+
+// The old agent acknowledges each prefix but loses the next piece. The new
+// agent starts with no tunnels and answers pings on the same console.
+func serveUploadsUntilRestart(ctx context.Context, conn net.Conn, ready chan<- struct{}, restart <-chan struct{}, uploads int) {
+	defer func() { _ = conn.Close() }()
+	sc, enc := bufio.NewScanner(conn), json.NewEncoder(conn)
+	for lost := 0; sc.Scan(); {
+		var req agent.Request
+		if json.Unmarshal(sc.Bytes(), &req) != nil {
+			continue
+		}
+		resp := agent.Response{ID: req.ID}
+		switch req.Op {
+		case agent.OpTunnel:
+			resp.Stream = agent.StreamTunnel
+		case agent.OpTunnelData:
+			if req.Offset != int64(len(req.Data)) {
+				lost++
+				if lost == uploads {
+					close(ready)
+					select {
+					case <-ctx.Done():
+					case <-restart:
+						_ = agent.Serve(ctx, conn)
+					}
+					return
+				}
+				continue
+			}
+			resp.Ack = len(req.Data)
+		case agent.OpPing:
+		default:
+			continue
+		}
+		if err := enc.Encode(resp); err != nil {
+			return
+		}
 	}
 }
 
