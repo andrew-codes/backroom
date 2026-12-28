@@ -546,7 +546,6 @@ func runExecStream(ctx context.Context, st *execStream, req Request, send func(R
 		final.ExitCode, final.Error = runOnTerminal(ctx, cmd, st, req, stdout, ack)
 		return
 	}
-	stopOnCancel(cmd)
 	if st.stdin != nil {
 		in, err := cmd.StdinPipe()
 		if err != nil {
@@ -559,15 +558,16 @@ func runExecStream(ctx context.Context, st *execStream, req Request, send func(R
 	final.ExitCode, final.Error = runPiped(cmd, stdout, stderr)
 }
 
-// runPiped runs cmd with its stdout and stderr on pipes of the agent's own and
-// copies them to stdout and stderr with copyOutput. It returns the exit code and
-// error text of the final answer once the command has exited and both copies
-// have ended.
+// runPiped runs cmd in a process group of its own (ownGroup), with its stdout and
+// stderr on pipes of the agent's own, and copies them to stdout and stderr with
+// copyOutput. It returns the exit code and error text of the final answer once
+// the command has exited and both copies have ended.
 //
 // The pipes are the agent's, not the ones exec.Cmd makes for a writer, because
 // exec.Cmd bounds its copy with WaitDelay from the exit on, which counts the
 // time spent sending, so on a slow console it cuts the output (decision 0071).
 func runPiped(cmd *exec.Cmd, stdout, stderr io.Writer) (int, string) {
+	ownGroup(cmd)
 	type output struct {
 		r, w *os.File
 		dst  io.Writer

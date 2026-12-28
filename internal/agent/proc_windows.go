@@ -11,6 +11,7 @@ import (
 // it is terminated (see runOnConsole).
 const killGrace = 3 * time.Second
 
-// stopOnCancel keeps exec's default for a cancelled command: it is killed at
-// once. The wait for its output is copyOutput's.
-func stopOnCancel(*exec.Cmd) {}
+// ownGroup does nothing on Windows, which has no signals to a group. A
+// cancelled command gets exec's default: it is killed at once. The wait for its
+// output is copyOutput's.
+func ownGroup(*exec.Cmd) {}

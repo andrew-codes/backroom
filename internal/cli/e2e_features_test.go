@@ -73,6 +73,11 @@ provision:
     shell: sh
     user: builder
     run: id -u > /tmp/builder-id && cat /mnt/copy/seed >> /tmp/builder-id
+  - name: cleanup
+    run: |
+      trap 'trap "" TERM; kill 0' EXIT
+      sleep 300 &
+      echo $PPID > /tmp/agent
 `, name, extra, imageRef, filepath.Join(home, "share"), filepath.Join(home, "ro"), hostPort, hostPort+1, hostPort+2)
 }
 
@@ -89,6 +94,11 @@ func checkGuestFeatures(t *testing.T, name, home string, hostPort int, run func(
 	// copy mount, which was copied in before provisioning.
 	if code, out, _ := run("exec", name, "--", "cat", "/tmp/builder-id"); code != ExitOK || out != "1000\ncopied data\n" {
 		t.Fatalf("user step: code=%d out=%q", code, out)
+	}
+	// A step that ended with kill 0 ended the process it had started, and the
+	// agent that ran it goes on (decision 0085).
+	if code, out, _ := run("exec", name, "--", "sh", "-c", `[ "$(cat /tmp/agent)" = $PPID ] && ! ps | grep "[s]leep 300"`); code != ExitOK {
+		t.Errorf("after a step that ran kill 0 the agent is another one, or this is left of the step: %q", out)
 	}
 	// The copy is the guest's own: a guest write does not reach the host, and
 	// the host's later changes do not reach the guest.

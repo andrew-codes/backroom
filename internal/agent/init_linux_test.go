@@ -3,12 +3,8 @@ package agent
 import (
 	"bytes"
 	"context"
-	"flag"
 	"io"
-	"net"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,26 +16,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Environment of the processes TestInitProcess runs as.
-const (
-	envInitSocket = "BACKROOM_TEST_INIT_SOCKET" // where the agent serves
-	envInitAgent  = "BACKROOM_TEST_INIT_AGENT"  // set for the agent, not for its init
-)
+// envInitAgent is set for the agent that TestInitProcess runs, not for its init.
+const envInitAgent = "BACKROOM_TEST_INIT_AGENT"
 
 // TestInitProcess is no test: startInit runs it as an init in a process of its
 // own, and RunInit then runs it again as the agent.
 func TestInitProcess(t *testing.T) {
-	sock := os.Getenv(envInitSocket)
-	if sock == "" {
-		t.Skip("runs only as a process of another test")
-	}
-	// Exiting on the signal writes what the process covered; dying of it does not.
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGTERM)
-	go func() {
-		<-stop
-		os.Exit(0)
-	}()
+	sock := processSocket(t)
 	if os.Getenv(envInitAgent) == "" {
 		// The kernel gives a subreaper the orphans below it, as it gives PID 1
 		// those of a guest.
@@ -49,57 +32,14 @@ func TestInitProcess(t *testing.T) {
 		t.Setenv(envInitAgent, "1")
 		RunInit(os.Args)
 	}
-	_ = os.Remove(sock) // left by an agent that was killed
-	l, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Fatal(ServeAccepted(context.Background(), netAcceptor{l}))
+	serveProcess(t, sock)
 }
-
-type netAcceptor struct{ net.Listener }
-
-func (a netAcceptor) Accept() (io.ReadWriteCloser, error) { return a.Listener.Accept() }
 
 // startInit starts an init that runs the agent, and returns a client of the
 // agent and the init's process ID.
 func startInit(t *testing.T) (c Client, pid int) {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "brinit") // short, for a Unix socket's path
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "a.sock")
-	log, err := os.Create(filepath.Join(dir, "log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestInitProcess$")
-	cmd.Env = append(os.Environ(), envInitSocket+"="+sock)
-	if f := flag.Lookup("test.gocoverdir"); f != nil && f.Value.String() != "" {
-		// go test adds what lies here to the coverage of this run.
-		cmd.Env = append(cmd.Env, "GOCOVERDIR="+f.Value.String())
-	}
-	cmd.Stdout, cmd.Stderr = log, log
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-		_ = cmd.Wait()
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // the agent is in its group
-		_ = log.Close()
-		if wrote, _ := os.ReadFile(log.Name()); t.Failed() {
-			t.Logf("the init and the agent wrote:\n%s", wrote)
-		}
-	})
-	c = Client{Socket: sock}
-	if err := c.WaitReady(context.Background(), 30*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	return c, cmd.Process.Pid
+	return startProcess(t, "TestInitProcess")
 }
 
 // childrenOf returns the name and state of each child of process pid, by
