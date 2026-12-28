@@ -7,8 +7,10 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,12 +18,14 @@ import (
 	"github.com/andrew-codes/backroom/internal/vzstore"
 )
 
-// TestVZIntegration boots real macOS guests. It is skipped unless
-// BACKROOM_VZ_INTEGRATION=1 on darwin/arm64, and needs a prepared base image
-// (BACKROOM_VZ_IMAGE, default macos:latest) and a signed backroom-vzhost
-// (BACKROOM_VZHOST). Run it with `make test-vz-integration` on an Apple silicon
-// Mac; CI cannot run it, so the pull request reports its result.
-func TestVZIntegration(t *testing.T) {
+// vzIntegration returns the real driver, a context for the whole test and the
+// definition of a guest by name. It skips unless BACKROOM_VZ_INTEGRATION=1 on
+// darwin/arm64, and needs a prepared base image (BACKROOM_VZ_IMAGE, default
+// macos:latest) and a signed backroom-vzhost (BACKROOM_VZHOST). Run the tests
+// with `make test-vz-integration` on an Apple silicon Mac; CI cannot run them,
+// so the pull request reports their result.
+func vzIntegration(t *testing.T) (context.Context, Backend, func(name string) config.Config) {
+	t.Helper()
 	if os.Getenv("BACKROOM_VZ_INTEGRATION") != "1" {
 		t.Skip("set BACKROOM_VZ_INTEGRATION=1 to boot real macOS guests")
 	}
@@ -44,16 +48,88 @@ func TestVZIntegration(t *testing.T) {
 	if _, err := st.Resolve(imgName, imgTag); err != nil {
 		t.Skipf("no prepared base image: %v", err)
 	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
-	defer cancel()
-	mk := func(name string) config.Config {
+	t.Cleanup(cancel)
+	return ctx, b, func(name string) config.Config {
 		return config.Config{
 			Version: config.CurrentVersion, Name: name,
 			Image:     config.ImageRef{Name: imgName, Tag: imgTag},
 			Resources: config.Resources{CPUs: 2, Memory: 4 * config.GiB, Disk: 64 * config.GiB},
 		}
 	}
+}
+
+// TestVZIntegrationResumeRightAfterSave holds the ask behind decision 0081: a
+// start right after a save works every time, although Apple's service can still
+// hold the auxiliary storage. How long it does varies, mostly with the memory
+// the guest uses, so the test takes the same lock itself and keeps it for a
+// second.
+func TestVZIntegrationResumeRightAfterSave(t *testing.T) {
+	ctx, b, mk := vzIntegration(t)
+	const name = "vzit-save"
+	saver, ok := b.(StateSaver)
+	if !ok {
+		t.Fatal("the vz driver cannot save")
+	}
+	_ = b.Delete(ctx, name)
+	t.Cleanup(func() { _ = b.Delete(context.Background(), name) })
+	if _, err := b.Create(ctx, CreateSpec{Config: mk(name)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	st, err := vzstore.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	aux, err := os.Open(filepath.Join(st.VMDir(name), vzstore.AuxFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = aux.Close() }()
+	lock := func() error { return syscall.Flock(int(aux.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) } //nolint:gosec // a file descriptor fits an int
+	if err := lock(); !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatalf("locking the auxiliary storage of a running guest: %v; the wait before a start looks for a lock that is not there", err)
+	}
+
+	res, err := b.Exec(ctx, name, ExecRequest{Command: []string{"sh", "-c", "sleep 99999 >/dev/null 2>&1 & echo $!"}})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("background process: %+v %v", res, err)
+	}
+	pid := strings.TrimSpace(string(res.Stdout))
+	if err := saver.SaveState(ctx, name); err != nil {
+		skipOnLockedScreen(t, err)
+		t.Fatalf("save: %v", err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); lock() != nil; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the auxiliary storage is still locked 10 s after the save")
+		}
+	}
+	time.AfterFunc(time.Second, func() { _ = syscall.Flock(int(aux.Fd()), syscall.LOCK_UN) }) //nolint:gosec // a file descriptor fits an int
+	if err := b.Start(ctx, name); err != nil {
+		skipOnLockedScreen(t, err)
+		t.Fatalf("start right after the save: %v", err)
+	}
+	// A guest that booted from its disk instead would not have the process.
+	if res, err := b.Exec(ctx, name, ExecRequest{Command: []string{"kill", "-0", pid}}); err != nil || res.ExitCode != 0 {
+		t.Errorf("the guest did not continue where it was saved: %+v %v", res, err)
+	}
+}
+
+// skipOnLockedScreen skips when macOS withheld the key to a saved state, which
+// it can do while the Mac's screen is locked.
+func skipOnLockedScreen(t *testing.T, err error) {
+	t.Helper()
+	if strings.Contains(err.Error(), strings.TrimSpace(vzUnlockScreen)) {
+		t.Skipf("saving a guest needs an unlocked screen: %v", err)
+	}
+}
+
+// TestVZIntegration boots real macOS guests.
+func TestVZIntegration(t *testing.T) {
+	ctx, b, mk := vzIntegration(t)
 	names := []string{"vzit-a", "vzit-b", "vzit-c"}
 	for _, n := range names {
 		_ = b.Stop(ctx, n)
