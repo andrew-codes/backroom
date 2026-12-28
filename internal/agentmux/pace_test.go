@@ -138,6 +138,41 @@ func TestPacedRequestGoesOutAfterTheGuestRestarted(t *testing.T) {
 	})
 }
 
+// Intent: Broker.AskAgain, which the slow tests shorten, sets how long a waiting
+// request takes to ask again. The guest here is back after 5 seconds, so a
+// broker that asks every second sends the request well before the default 15.
+func TestPacedRequestAsksAgainAtTheIntervalItIsGiven(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, _ := comBroker(func(p *comtest.Port, _ io.ReadWriter) {
+			time.Sleep(5 * time.Second)
+			_ = agent.Serve(context.Background(), p.Open())
+		})
+		b.AskAgain = time.Second
+		defer b.Close()
+		var second io.ReadWriteCloser
+		start := time.Now()
+		for id := range uint64(2) {
+			c, err := b.Dial(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Write(bigPing(id + 1)); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			second = c
+		}
+		var resp agent.Response
+		line, err := bufio.NewReader(second).ReadBytes('\n')
+		if err != nil || json.Unmarshal(line, &resp) != nil || resp.ID != 2 || resp.Error != "" {
+			t.Fatalf("answer = %q, %v", line, err)
+		}
+		if took := time.Since(start); took > 10*time.Second {
+			t.Errorf("the request went out after %s, want within a ping or two of the guest's return", took)
+		}
+	})
+}
+
 // Intent: a request that waits for room in COM1 ends with an error when the
 // console goes, like one that was already sent (decision 0037), and does not
 // hold up the broker's end: "backroom stop" kills a helper that takes over 3

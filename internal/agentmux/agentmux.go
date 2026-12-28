@@ -51,6 +51,9 @@ type Broker struct {
 	// for the pings that ask how far the agent has read. Set it before the first
 	// Dial or Serve.
 	Unread int
+	// AskAgain is how long a paced write waits for the answer to its ping; zero
+	// means askAgain. Set it before the first Dial or Serve.
+	AskAgain time.Duration
 
 	dial Dialer
 	idle time.Duration
@@ -332,6 +335,9 @@ func (b *Broker) ensureUpstream() (*upstream, error) {
 		return nil, fmt.Errorf("connect to guest agent: %w", err)
 	}
 	up = newUpstream(conn, b.Unread)
+	if b.AskAgain > 0 {
+		up.askAgain = b.AskAgain
+	}
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()

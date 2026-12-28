@@ -60,6 +60,9 @@ type Client struct {
 	// sets it, so a command outlives a pause of any length: a paused guest
 	// answers nothing, which otherwise ends the wait (see channel.watch).
 	Paused func(ctx context.Context) bool
+	// PingEvery is how long the channel may be quiet before a wait asks about its
+	// request; zero means DefaultPing.
+	PingEvery time.Duration
 	// Redial is for a channel that takes one client at a time and closes the
 	// connection of any other instead of letting it wait. VirtualBox's serial
 	// socket does, also for a moment after the last client left. A connection
@@ -581,7 +584,7 @@ func (c Client) connectOnce(ctx context.Context) (*channel, Response, error) {
 		return nil, Response{}, fmt.Errorf("connect to guest agent: %w", err)
 	}
 	heard := &lastRead{r: conn, start: time.Now()}
-	ch := &channel{conn: conn, br: bufio.NewReader(heard), heard: heard}
+	ch := &channel{pingEvery: c.PingEvery, conn: conn, br: bufio.NewReader(heard), heard: heard}
 	closeConn := sync.OnceFunc(func() { _ = conn.Close() })
 	failed := func(err error) error {
 		closeConn()

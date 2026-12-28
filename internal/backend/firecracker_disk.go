@@ -3,6 +3,7 @@
 package backend
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -83,11 +84,8 @@ func sparseCopy(out, in *os.File, size int64) error {
 	return out.Truncate(size)
 }
 
-func allZero(b []byte) bool {
-	for _, c := range b {
-		if c != 0 {
-			return false
-		}
-	}
-	return true
-}
+// zeroBlock is what a block of a hole reads as.
+var zeroBlock [sparseBlock]byte
+
+// allZero reports whether b, at most a sparseBlock, holds only zeros.
+func allZero(b []byte) bool { return bytes.Equal(b, zeroBlock[:len(b)]) }

@@ -18,7 +18,7 @@ import (
 // or its agent restarts. Otherwise the answer waits behind what the guest is
 // sending, which can take minutes over a COM port, and a ping every few seconds
 // would add to that.
-const askAgain = 15 * time.Second
+const askAgain = agent.DefaultPing
 
 // errDiscarded is the error of a write to a connection the broker has let go.
 var errDiscarded = errors.New("the console closed")
@@ -29,6 +29,8 @@ type upstream struct {
 	wmu  sync.Mutex // one line at a time, held while the line waits for room
 	pace *pace      // nil when the guest's receive buffer has no limit
 
+	askAgain time.Duration
+
 	gone    context.Context //nolint:containedctx // the connection's life, not a call's
 	discard context.CancelFunc
 }
@@ -36,7 +38,7 @@ type upstream struct {
 // newUpstream wraps conn. With a limit it keeps the bytes the guest has not read
 // under it: see pace.
 func newUpstream(conn io.ReadWriteCloser, limit int) *upstream {
-	u := &upstream{conn: conn}
+	u := &upstream{conn: conn, askAgain: askAgain}
 	u.gone, u.discard = context.WithCancel(context.Background())
 	if limit > 0 {
 		u.pace = &pace{limit: int64(limit), asked: map[uint64]int64{}, streams: map[uint64]*sentData{}, moved: make(chan struct{}, 1)}
@@ -86,7 +88,7 @@ func (u *upstream) waitForRoom(n int) error {
 		if _, err := u.conn.Write(ping); err != nil {
 			return err
 		}
-		again := time.NewTimer(askAgain)
+		again := time.NewTimer(u.askAgain)
 		for waiting := true; waiting && !u.pace.fits(n); {
 			select {
 			case <-u.pace.moved:

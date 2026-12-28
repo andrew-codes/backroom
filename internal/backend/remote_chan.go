@@ -239,6 +239,8 @@ type chanOptions struct {
 	// agentmux.DefaultIdle) and Watch how often the guest is checked.
 	Idle  time.Duration
 	Watch time.Duration
+	// PingEvery is agent.Client.PingEvery, for the tunnels and the console.
+	PingEvery time.Duration
 }
 
 // RunRemoteChannel is the body of the hidden command: it reads the settings
@@ -353,6 +355,7 @@ func serveChannel(ctx context.Context, host remote.Host, o chanOptions) error {
 	if o.GuestOS == image.OSWindows {
 		client.Chunk = agent.COMChunk
 	}
+	client.PingEvery = o.PingEvery
 	client, broker := shareConsole(client, o.Idle)
 	defer broker.Close()
 

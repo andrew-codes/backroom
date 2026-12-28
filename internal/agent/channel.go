@@ -14,15 +14,18 @@ import (
 )
 
 // While the agent holds a request and nothing comes back, the client pings it
-// every watchPing, and ends the wait once watchSilent pings in a row brought
-// nothing back (see channel.watch). Five minutes is longer than connect waits
-// because ending this wait by mistake loses a running build, and longer than
-// the four minutes a 192 KiB get chunk took over the slowest console measured,
-// which a broker's client sees only as one whole line.
+// every Client.PingEvery, and ends the wait once watchSilent pings in a row
+// brought nothing back (see channel.watch). At DefaultPing that is five minutes:
+// longer than connect waits, because ending this wait by mistake loses a running
+// build, and longer than the four minutes a 192 KiB get chunk took over the
+// slowest console measured, which a broker's client sees only as one whole line.
 const (
-	watchPing   = 15 * time.Second
+	watchPing   = DefaultPing
 	watchSilent = 20
 )
+
+// DefaultPing is Client.PingEvery when that is zero (decision 0060).
+const DefaultPing = 15 * time.Second
 
 // ErrAnswerLost is the error of a request that was sent and whose answer will
 // not come. Unlike with ErrUnanswered, the guest may have run it.
@@ -48,6 +51,8 @@ func DropStale(line []byte) []byte {
 
 // channel is a connection on which an agent has answered a ping.
 type channel struct {
+	pingEvery time.Duration // Client.PingEvery
+
 	conn  io.ReadWriteCloser
 	br    *bufio.Reader
 	heard *lastRead
@@ -209,15 +214,15 @@ func (ch *channel) deliver(f func() error) error {
 // failure words the error of a read or write on the channel.
 func (ch *channel) failure(ctx context.Context, err error) error {
 	if ctx.Err() == nil && ch.silent.Load() {
-		return silenceError()
+		return ch.silenceError()
 	}
 	return ctxOr(ctx, err)
 }
 
 // silenceError is the error of a channel that the watch closed because nothing
 // came back (see watchFor).
-func silenceError() error {
-	return fmt.Errorf("%w: nothing came back in %s, so the guest or its agent may have stopped; the guest may still be running the request", ErrAnswerLost, watchSilent*watchPing)
+func (ch *channel) silenceError() error {
+	return fmt.Errorf("%w: nothing came back in %s, so the guest or its agent may have stopped; the guest may still be running the request", ErrAnswerLost, watchSilent*ch.every())
 }
 
 // watch makes sure that waiting for the answer to request id ends, however long
@@ -231,7 +236,7 @@ func (ch *channel) watch(ctx context.Context, id uint64, paused func(context.Con
 // awaited says whether the agent owes anything now, and how many bytes of the
 // request's stream it should have received (see Request.Of).
 //
-// Each time the channel was quiet for a whole watchPing it sends a ping that
+// Each time the channel was quiet for a whole ping interval it sends a ping that
 // names the request. An agent that restarted, or lost the request, its data or
 // its answer, says so, which ends the wait in whoever reads the answers. An
 // agent built before Request.Of just answers, so with it only silence ends the
@@ -247,7 +252,7 @@ func (ch *channel) watchFor(ctx context.Context, id uint64, awaited func() (offs
 	ctx, stop = context.WithCancel(context.WithoutCancel(ctx))
 	last := ch.heard.at()
 	go func() {
-		tick := time.NewTicker(watchPing)
+		tick := time.NewTicker(ch.every())
 		defer tick.Stop()
 		for unanswered := 0; ; {
 			select {
@@ -260,7 +265,7 @@ func (ch *channel) watchFor(ctx context.Context, id uint64, awaited func() (offs
 				last, unanswered = now, 0
 				continue
 			}
-			if unanswered > 0 && paused != nil && isPaused(ctx, paused) {
+			if unanswered > 0 && paused != nil && isPaused(ctx, paused, ch.every()) {
 				continue
 			}
 			if unanswered >= watchSilent {
@@ -278,8 +283,15 @@ func (ch *channel) watchFor(ctx context.Context, id uint64, awaited func() (offs
 	return stop
 }
 
-func isPaused(ctx context.Context, paused func(context.Context) bool) bool {
-	ctx, cancel := context.WithTimeout(ctx, watchPing)
+func (ch *channel) every() time.Duration {
+	if ch.pingEvery > 0 {
+		return ch.pingEvery
+	}
+	return watchPing
+}
+
+func isPaused(ctx context.Context, paused func(context.Context) bool, limit time.Duration) bool {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	return paused(ctx)
 }

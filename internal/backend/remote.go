@@ -217,6 +217,7 @@ func (b *remoteBackend) putClient(rec *remoteRecord) (agent.Client, func()) {
 // arrives (see agentmux.Broker.Unread), so there the broker holds requests back.
 func shareConsole(c agent.Client, idle time.Duration) (agent.Client, *agentmux.Broker) {
 	br := agentmux.New(c.Dial, idle)
+	br.AskAgain = c.PingEvery
 	if c.Chunk > 0 {
 		br.Unread = agent.COMLineMax
 	}

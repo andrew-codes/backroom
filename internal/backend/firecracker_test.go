@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1343,8 +1344,21 @@ func TestCloneFileAndSparseCopy(t *testing.T) {
 	if err := cloneFile(zero, zdst); err != nil {
 		t.Fatal(err)
 	}
-	if fi, _ := os.Stat(zdst); fi.Size() != 8<<20 {
-		t.Errorf("size = %d", fi.Size())
+	fi, err := os.Stat(zdst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRead(t, zdst); !bytes.Equal(got, make([]byte, 8<<20)) {
+		t.Errorf("the copy of an empty file has %d bytes, want %d zeros", len(got), 8<<20)
+	}
+	// Intent: a snapshot or branch costs only the space the guest has written
+	// (cloneFile). Stat_t.Blocks counts 512 byte units on Linux and macOS.
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("stat gave a %T", fi.Sys())
+	}
+	if used := st.Blocks * 512; used >= 1<<20 {
+		t.Errorf("the copy of an empty file takes %d bytes on disk, want a hole", used)
 	}
 }
 
