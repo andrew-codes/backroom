@@ -179,6 +179,19 @@ func checkGuestFeatures(t *testing.T, name, home string, hostPort int, run func(
 			t.Errorf("range port %s returned %q", raddr, rgot)
 		}
 	}
+
+	// The listeners outlived the shells that started them and have now ended, so
+	// they leave the process table (decision 0084).
+	var ended string
+	for range 20 {
+		if _, ended, _ = run("exec", name, "--", "sh", "-c", `grep -h -A 5 "^State:.Z" /proc/[0-9]*/status 2>/dev/null; true`); ended == "" {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if ended != "" {
+		t.Errorf("processes that have ended stay in the guest's process table:\n%s", ended)
+	}
 }
 
 // writeShares creates the host directories featureYAML mounts.
