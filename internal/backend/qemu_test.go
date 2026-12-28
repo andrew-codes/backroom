@@ -34,7 +34,7 @@ func newTestBackend(t *testing.T) *qemuBackend {
 	// The fake qemu processes in these tests ignore QMP, so do not wait long
 	// for them before the kill.
 	old := qemuStopGrace
-	qemuStopGrace = 200 * time.Millisecond
+	qemuStopGrace = 50 * time.Millisecond
 	t.Cleanup(func() { qemuStopGrace = old })
 	return newQEMU(home)
 }
@@ -219,7 +219,9 @@ func TestNewQEMUDefaultUsesHome(t *testing.T) {
 func fakeBin(t *testing.T, name, script string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o700); err != nil { //nolint:gosec // test stub
+	// A script that leaves a child running has the child create $UP and waits for
+	// it: only then does the child's command line name what the driver checks.
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexport UP='"+dir+"/up'.$$\n"+script), 0o700); err != nil { //nolint:gosec // test stub
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -300,9 +302,9 @@ while [ $# -gt 0 ]; do
   if [ "$1" = -pidfile ]; then pf=$2; fi
   shift
 done
-sh -c 'sleep 30; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
+sh -c ': > "$UP"; sleep 30; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
 echo $! > "$pf"
-sleep 0.3 # let the child exec so its cmdline names the vm dir
+while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
 `)
 	err := b.Start(ctx, "boot")
 	if err == nil || !strings.Contains(err.Error(), "guest did not become ready") {

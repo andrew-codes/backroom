@@ -61,7 +61,7 @@ func (c Client) Tunnel(ctx context.Context, port int, proto string) (*Tunnel, er
 	}
 	heard := &lastRead{r: conn, start: time.Now()}
 	t := &Tunnel{
-		ch:     &channel{conn: conn, br: bufio.NewReaderSize(heard, 64<<10), heard: heard},
+		ch:     &channel{pingEvery: c.PingEvery, conn: conn, br: bufio.NewReaderSize(heard, 64<<10), heard: heard},
 		client: c,
 		id:     id,
 		udp:    proto == "udp",
@@ -130,7 +130,7 @@ func (t *Tunnel) readLoop(opened chan<- error) {
 		resp, err := t.ch.read()
 		if err != nil {
 			if t.ch.silent.Load() {
-				end(silenceError())
+				end(t.ch.silenceError())
 				return
 			}
 			end(errors.New("guest agent connection closed"))

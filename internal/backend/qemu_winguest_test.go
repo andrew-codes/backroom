@@ -57,9 +57,9 @@ func fakeSwtpm(t *testing.T, argLog string) {
 	fakeBin(t, "swtpm", `
 echo "$@" > `+argLog+`
 for a in "$@"; do case "$a" in file=*) pf=${a#file=};; esac; done
-sh -c 'sleep 30; :' "$(dirname "$pf")" >/dev/null 2>&1 &
+sh -c ': > "$UP"; sleep 30; :' "$(dirname "$pf")" >/dev/null 2>&1 &
 echo $! > "$pf"
-sleep 0.3
+while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
 `)
 }
 

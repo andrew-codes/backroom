@@ -153,7 +153,7 @@ func echoUDP(t *testing.T) int {
 
 // windowsPorts runs the ports helper of a Windows guest, with one tcp port that
 // reaches the upload service and one udp port that reaches an echo.
-func windowsPorts(t *testing.T) (g *windowsGuest, svc *uploadService, commands agent.Client, tcp, udp string) {
+func windowsPorts(t *testing.T, pingEvery time.Duration) (g *windowsGuest, svc *uploadService, commands agent.Client, tcp, udp string) {
 	t.Helper()
 	g = &windowsGuest{fakeRemoteHost: newFakeRemoteHost(), com: comtest.New()}
 	g.guests["win"] = &remote.Guest{Name: "win", State: remote.StateRunning}
@@ -161,7 +161,7 @@ func windowsPorts(t *testing.T) (g *windowsGuest, svc *uploadService, commands a
 	hostTCP, hostUDP := freeTCPPort(t), freeTCPPort(t)
 	dir := shortDir(t)
 	o := chanOptions{
-		Name: "win", GuestOS: image.OSWindows, Idle: -1,
+		Name: "win", GuestOS: image.OSWindows, Idle: -1, PingEvery: pingEvery,
 		Sock: filepath.Join(dir, "c.sock"), Ready: filepath.Join(dir, "ready"),
 		Forwards: []portfwd.Forward{{Host: hostTCP, Guest: svc.port}, {Host: hostUDP, Guest: echoUDP(t), Protocol: "udp"}},
 	}
@@ -180,7 +180,7 @@ func windowsPorts(t *testing.T) (g *windowsGuest, svc *uploadService, commands a
 // console. Sizes gather around the ends of the 2 KiB pieces.
 func TestForwardedPortsOfAWindowsGuestKeepEveryByte(t *testing.T) {
 	const cases, seed = 60, 62
-	g, svc, commands, tcp, udp := windowsPorts(t)
+	g, svc, commands, tcp, udp := windowsPorts(t, 0)
 	src := rand.NewChaCha8([32]byte{seed})
 	r := rand.New(src)
 	random := func(n int) []byte {
@@ -321,7 +321,9 @@ func TestForwardedPortsOfAWindowsGuestFailWhenTheAgentRestarts(t *testing.T) {
 		checkWindowsPortRestartDeadline(t, uploads)
 	})
 	t.Run("tcp-reset-and-recovery", func(t *testing.T) {
-		g, svc, _, tcp, _ := windowsPorts(t)
+		// A short interval: this half checks the resets, and the deadline
+		// half holds the default interval to the 30 seconds.
+		g, svc, _, tcp, _ := windowsPorts(t, time.Second)
 		id := func(n int) string { return fmt.Sprintf("cut..%03d", n) }
 		clients := make([]*net.TCPConn, 0, uploads)
 		for n := range uploads {

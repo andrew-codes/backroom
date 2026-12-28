@@ -70,7 +70,8 @@ func (g *fakeAgentGuest) serve(ln net.Listener) {
 }
 
 // bootFakeAgentGuest makes Start of the VM in dir succeed: the fake qemu writes its
-// pidfile, and once it has, this binds the agent socket to the fake guest.
+// pidfile, and once it has, this binds the agent socket to the fake guest. The
+// script ends only when the socket is there, as QEMU has it once it daemonizes.
 func bootFakeAgentGuest(t *testing.T, dir string, g *fakeAgentGuest) {
 	t.Helper()
 	fakeBin(t, "qemu-system-x86_64", `
@@ -79,9 +80,10 @@ while [ $# -gt 0 ]; do
   if [ "$1" = -append ]; then echo "$2" > "`+dir+`/cmdline"; fi
   shift
 done
-sh -c 'sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
+sh -c ': > "$UP"; sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
 echo $! > "$pf"
-sleep 0.3
+while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
+i=0; while [ ! -S "`+dir+`/agent.sock" ] && [ $i -lt 300 ]; do sleep 0.01; i=$((i+1)); done
 `)
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })
@@ -90,7 +92,7 @@ sleep 0.3
 			select {
 			case <-done:
 				return
-			case <-time.After(20 * time.Millisecond):
+			case <-time.After(5 * time.Millisecond):
 			}
 			if _, err := os.Stat(filepath.Join(dir, "qemu.pid")); err != nil {
 				continue
@@ -505,9 +507,10 @@ while [ $# -gt 0 ]; do
   if [ "$1" = -machine ]; then echo "$2" > "`+dir+`/machine"; fi
   shift
 done
-sh -c 'sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
+sh -c ': > "$UP"; sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
 echo $! > "$pf"
-sleep 0.3
+while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
+i=0; while [ ! -S "`+dir+`/agent.sock" ] && [ $i -lt 300 ]; do sleep 0.01; i=$((i+1)); done
 `)
 	t.Cleanup(func() { _ = b.Stop(context.Background(), "a64") })
 	if err := b.Start(ctx, "a64"); err != nil {
@@ -582,9 +585,10 @@ while [ $# -gt 0 ]; do
   if [ "$1" = -pidfile ]; then pf=$2; fi
   shift
 done
-sh -c 'sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
+sh -c ': > "$UP"; sleep 60; :' "$pf" "`+dir+`" >/dev/null 2>&1 &
 echo $! > "$pf"
-sleep 0.3
+while [ ! -e "$UP" ]; do sleep 0.01; done; rm -f "$UP"
+i=0; while [ ! -S "`+dir+`/agent.sock" ] && [ $i -lt 300 ]; do sleep 0.01; i=$((i+1)); done
 `)
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })
@@ -593,7 +597,7 @@ sleep 0.3
 			select {
 			case <-done:
 				return
-			case <-time.After(20 * time.Millisecond):
+			case <-time.After(5 * time.Millisecond):
 			}
 			if _, err := os.Stat(filepath.Join(dir, "qemu.pid")); err != nil {
 				continue
