@@ -253,6 +253,64 @@ func TestRequestWhoseAnswerNeverComesEnds(t *testing.T) {
 	}
 }
 
+// Intent: Client.PingEvery, which the slow tests shorten, sets the pace of the
+// wait for a command and for a tunnel alike: a silent guest is given up after
+// 20 pings of that length (decision 0060), and the error says how long that was.
+func TestPingIntervalSetsHowLongASilentGuestIsWaitedFor(t *testing.T) {
+	for name, wait := range map[string]func(*testing.T, context.Context) error{
+		"a command": func(t *testing.T, ctx context.Context) error {
+			c := scriptedGuest(t, func(g *guestLines) {
+				g.takeRequest()
+				g.drain()
+			})
+			c.PingEvery = time.Second
+			_, err := c.ExecStream(ctx, []string{"make"}, nil, "", "", nil, nil)
+			return err
+		},
+		"a tunnel": func(t *testing.T, ctx context.Context) error {
+			silent := false
+			c := replyingGuest(t, func(r Request) *Response {
+				switch {
+				case r.Op == OpTunnelData:
+					silent = true
+				case silent:
+				case r.Op == OpTunnel:
+					return &Response{ID: r.ID, Stream: StreamTunnel}
+				case r.Op == OpPing:
+					return &Response{ID: r.ID}
+				}
+				return nil
+			})
+			c.PingEvery = time.Second
+			tn, err := c.Tunnel(ctx, 80, "tcp")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = tn.Close() })
+			if _, err := tn.Write([]byte("GET /")); err != nil {
+				t.Fatal(err)
+			}
+			_, err = tn.Read(make([]byte, 1))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := endlessWait(t)
+				defer cancel()
+				start := time.Now()
+				err := wait(t, ctx)
+				if !errors.Is(err, ErrAnswerLost) || !strings.Contains(err.Error(), "nothing came back in 20s") {
+					t.Fatalf("err = %v, want ErrAnswerLost after 20s of silence", err)
+				}
+				if took := time.Since(start); took > 25*time.Second {
+					t.Errorf("took %s, want at most 25s", took)
+				}
+			})
+		})
+	}
+}
+
 // A request the guest does not even take whole must end too.
 func TestRequestTheGuestDoesNotTakeEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
