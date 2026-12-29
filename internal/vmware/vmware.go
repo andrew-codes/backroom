@@ -89,6 +89,10 @@ func VMX(r desktop.Ref) string { return filepath.Join(r.Dir, r.ID+".vmx") }
 // Name implements desktop.Control.
 func (v *Vmrun) Name() string { return config.BackendVMware }
 
+// HoldAgent implements desktop.Control: with serial0.tryNoRxLoss on, VMware
+// stops reading its client while the guest's port is full (decision 0087).
+func (v *Vmrun) HoldAgent() bool { return true }
+
 // DiskFile implements desktop.Control.
 func (v *Vmrun) DiskFile(*image.Manifest) string { return "disk.vmdk" }
 
@@ -191,6 +195,9 @@ func BuildVMX(s desktop.Spec) (string, error) {
 	}
 	// The agent rides on COM1 as on every other driver. VMware is the server
 	// end of the socket (a named pipe on Windows) and creates it on power on.
+	// Without tryNoRxLoss it can drop what the guest does not read in time, and a
+	// request that lost a byte is no request. With it a client that leaves
+	// before the guest reads is not noticed: see HoldAgent.
 	set("serial0.present", "TRUE")
 	set("serial0.fileType", "pipe")
 	set("serial0.fileName", s.Agent)

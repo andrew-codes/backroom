@@ -84,6 +84,10 @@ func (m *Manage) run(ctx context.Context, args ...string) (string, error) {
 // Name implements desktop.Control.
 func (m *Manage) Name() string { return config.BackendVirtualBox }
 
+// HoldAgent implements desktop.Control: VirtualBox notices within milliseconds
+// that a client left (decision 0067).
+func (m *Manage) HoldAgent() bool { return false }
+
 // Disk formats VirtualBox opens, by manifest disk_format, and the name VBoxManage
 // gives each.
 var formats = map[string]string{"vdi": "VDI", "vmdk": "VMDK", "vhd": "VHD"}

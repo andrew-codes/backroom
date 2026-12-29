@@ -58,6 +58,9 @@ type Spec struct {
 type Control interface {
 	// Name is the driver name: virtualbox or vmware.
 	Name() string
+	// HoldAgent reports whether the tool can miss a client of the agent's
+	// channel leaving while the guest reads nothing (see agent.Client.Hold).
+	HoldAgent() bool
 	// DiskFile is the file name of a VM's disk inside its directory.
 	DiskFile(m *image.Manifest) string
 	// CheckImage refuses an image the tool cannot boot.

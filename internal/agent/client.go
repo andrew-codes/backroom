@@ -11,8 +11,10 @@ import (
 	"io"
 	"math"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -37,6 +39,13 @@ const (
 	redialFirst = 10 * time.Millisecond
 	redialMax   = 500 * time.Millisecond
 )
+
+// heldPingShare spaces the pings of a held connection (see Client.Hold): the
+// next one waits a tenth of the time nothing has come back, and pingResend at
+// least. A guest that lost the earlier pings is found at most a tenth later than
+// it could be. A day of silence leaves fewer than 100 pings in the port, which
+// is under the 4096 bytes a Windows guest takes at once.
+const heldPingShare = 10
 
 // ErrUnanswered is the error of a request that was not sent because no guest
 // agent answered on the channel (see connect).
@@ -63,12 +72,19 @@ type Client struct {
 	// PingEvery is how long the channel may be quiet before a wait asks about its
 	// request; zero means DefaultPing.
 	PingEvery time.Duration
-	// Redial is for a channel that takes one client at a time and closes the
-	// connection of any other instead of letting it wait. VirtualBox's serial
-	// socket does, also for a moment after the last client left. A connection
-	// that ends before anything came back is then dialed again, for up to
+	// Redial is for a channel that takes one client at a time and turns any
+	// other away instead of letting it wait, also for a moment after the last
+	// client left. VirtualBox's serial socket closes the connection of such a
+	// client, and VMware does not listen while it has one. A connection that is
+	// refused or ends before anything came back is then dialed again, for up to
 	// readerWait.
 	Redial bool
+	// Hold is for a channel that does not notice a client leave while the guest
+	// reads nothing, and takes no other client until it does: VMware's serial
+	// port. WaitReady then waits for the guest on one connection instead of a new
+	// one every 2 seconds, and leaves it only once the guest has read everything
+	// it sent.
+	Hold bool
 }
 
 // checkLine refuses a request a COM port guest would lose, before any
@@ -145,14 +161,19 @@ func (c Client) Features(ctx context.Context) ([]string, error) {
 }
 
 // WaitReady pings until the agent answers, the context ends or timeout passes.
+// With Hold set all of it happens on one connection for as long as that lasts.
 func (c Client) WaitReady(ctx context.Context, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var last error
 	for attempt := 1; ; attempt++ {
-		pctx, pcancel := context.WithTimeout(ctx, 2*time.Second)
-		last = c.Ping(pctx)
-		pcancel()
+		if c.Hold {
+			last = c.pingHeld(ctx)
+		} else {
+			pctx, pcancel := context.WithTimeout(ctx, 2*time.Second)
+			last = c.Ping(pctx)
+			pcancel()
+		}
 		if last == nil {
 			Debugf("wait-ready: attempt %d answered", attempt)
 			return nil
@@ -164,6 +185,19 @@ func (c Client) WaitReady(ctx context.Context, timeout time.Duration) error {
 		case <-time.After(c.poll()):
 		}
 	}
+}
+
+// pingHeld is Ping on a connection it keeps until the agent answers or ctx ends.
+func (c Client) pingHeld(ctx context.Context) error {
+	ch, pong, err := c.connect(ctx, true)
+	if err != nil {
+		return err
+	}
+	_ = ch.conn.Close()
+	if pong.Error != "" {
+		return errors.New(pong.Error)
+	}
+	return nil
 }
 
 func (c Client) poll() time.Duration {
@@ -341,7 +375,7 @@ func (c Client) execStream(ctx context.Context, req Request, sio StreamIO) (int,
 	if err := c.checkLine(req); err != nil {
 		return 0, err
 	}
-	ch, pong, err := c.connect(ctx)
+	ch, pong, err := c.connect(ctx, false)
 	if err != nil {
 		return 0, err
 	}
@@ -550,38 +584,48 @@ func pumpStdin(r io.Reader, size int, window *credit, send func(Request)) {
 // abandoned request's answer, which takes minutes over a COM port, answers the
 // ping after it.
 //
-// With Redial set, a connection the channel closes before anything came back
-// counts as nothing coming back too, and connect dials again.
-func (c Client) connect(ctx context.Context) (*channel, Response, error) {
+// With Redial set, a connection the channel refuses, or closes before anything
+// came back, counts as nothing coming back too, and connect dials again.
+//
+// With hold set connect keeps the connection however long nothing comes back,
+// and returns only on the answer to the last ping it sent. The guest has then
+// read everything sent before that ping, so the connection can be left (see
+// Client.Hold). It pings less often the longer it waits (see heldPingShare).
+func (c Client) connect(ctx context.Context, hold bool) (*channel, Response, error) {
 	start := time.Now()
 	for pause := redialFirst; ; pause = min(2*pause, redialMax) {
-		ch, pong, err := c.connectOnce(ctx)
+		ch, pong, err := c.connectOnce(ctx, hold)
 		if away := (turnedAwayError{}); !c.Redial || !errors.As(err, &away) {
 			return ch, pong, err
 		}
 		if time.Since(start) >= readerWait {
-			return nil, Response{}, fmt.Errorf("%w in %s, so the request was not sent; the guest's serial port takes one command at a time, and another may be using it", ErrUnanswered, readerWait)
+			return nil, Response{}, fmt.Errorf("%w in %s, so the request was not sent; the guest's serial port takes one command at a time, and another may be using it (%w)", ErrUnanswered, readerWait, err)
 		}
-		Debugf("the channel closed the connection before anything came back: dialing again in %s", pause)
+		Debugf("the channel turned the connection away before anything came back: dialing again in %s", pause)
 		select {
 		case <-ctx.Done():
-			return nil, Response{}, ctx.Err()
+			return nil, Response{}, fmt.Errorf("%w (%w)", ctx.Err(), err)
 		case <-time.After(pause):
 		}
 	}
 }
 
-// turnedAwayError is the error of a connection that ended before anything came
-// back on it. Only pings went out, so dialing again repeats no request.
+// turnedAwayError is the error of a connection that was refused, or ended before
+// anything came back on it. At most pings went out, so dialing again repeats no
+// request.
 type turnedAwayError struct{ error }
 
 func (e turnedAwayError) Unwrap() error { return e.error }
 
 // connectOnce is connect on one connection.
-func (c Client) connectOnce(ctx context.Context) (*channel, Response, error) {
+func (c Client) connectOnce(ctx context.Context, hold bool) (*channel, Response, error) {
 	conn, err := c.dial(ctx)
 	if err != nil {
-		return nil, Response{}, fmt.Errorf("connect to guest agent: %w", err)
+		err = fmt.Errorf("connect to guest agent: %w", err)
+		if notListening(err) {
+			err = turnedAwayError{err}
+		}
+		return nil, Response{}, err
 	}
 	heard := &lastRead{r: conn, start: time.Now()}
 	ch := &channel{pingEvery: c.PingEvery, conn: conn, br: bufio.NewReader(heard), heard: heard}
@@ -594,15 +638,28 @@ func (c Client) connectOnce(ctx context.Context) (*channel, Response, error) {
 		return ctxOr(ctx, err)
 	}
 
+	// Closing the connection also ends a ping the channel does not take, which
+	// would otherwise keep the pinger from seeing ctx end.
+	defer context.AfterFunc(ctx, func() {
+		connDebugf(conn, "context ended (%v): closing the connection", ctx.Err())
+		closeConn()
+	})()
+
 	var mu sync.Mutex
 	pings := map[uint64]bool{}
+	var newest uint64
+	answered := false // no ping goes out behind the answer that ends the wait
 	ping := func() error {
 		id, err := newID()
 		if err != nil {
 			return err
 		}
 		mu.Lock()
-		pings[id] = true
+		if answered {
+			mu.Unlock()
+			return nil
+		}
+		pings[id], newest = true, id
 		mu.Unlock()
 		return ch.write(Request{ID: id, Op: OpPing})
 	}
@@ -616,23 +673,24 @@ func (c Client) connectOnce(ctx context.Context) (*channel, Response, error) {
 		defer close(stopped)
 		tick := time.NewTicker(pingResend)
 		defer tick.Stop()
+		pinged := time.Now()
 		for {
 			select {
 			case <-stop:
 				return
 			case <-ctx.Done():
-				connDebugf(conn, "context ended (%v): closing the connection", ctx.Err())
-				closeConn()
 				return
 			case <-tick.C:
 			}
 			switch quiet := heard.since(); {
-			case quiet >= readerWait:
+			case hold && time.Since(pinged) < quiet/heldPingShare:
+			case quiet >= readerWait && !hold:
 				connDebugf(conn, "nothing came back in %s: closing the connection", quiet.Round(time.Millisecond))
 				gaveUp.Store(true)
 				closeConn()
 				return
 			case quiet >= pingResend:
+				pinged = time.Now()
 				_ = ping() // a failed write shows as the read failing
 			}
 		}
@@ -646,12 +704,18 @@ func (c Client) connectOnce(ctx context.Context) (*channel, Response, error) {
 			}
 			mu.Lock()
 			ours := pings[resp.ID]
+			answered = ours && (!hold || resp.ID == newest)
+			done := answered
 			mu.Unlock()
-			if ours {
+			switch {
+			case done:
 				connDebugf(conn, "response id=%d to op=%s", resp.ID, OpPing)
 				return resp, nil
+			case ours:
+				connDebugf(conn, "response id=%d to op=%s, with a later one still unread", resp.ID, OpPing)
+			default:
+				connDebugf(conn, "ignored an answer to id=%d (another request's)", resp.ID)
 			}
-			connDebugf(conn, "ignored an answer to id=%d (another request's)", resp.ID)
 		}
 	}()
 	// The request goes out only after the pinger has stopped, so the two
@@ -667,6 +731,13 @@ func (c Client) connectOnce(ctx context.Context) (*channel, Response, error) {
 		return nil, Response{}, failed(err)
 	}
 	return ch, pong, nil
+}
+
+// notListening reports whether err is how a dial fails on a unix socket that
+// takes no client right now. VMware removes the socket's file and makes a new
+// one each time it listens again, so for a moment there is none.
+func notListening(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, os.ErrNotExist)
 }
 
 // lastRead is a reader that remembers when it last returned bytes. Times are
@@ -713,7 +784,7 @@ func (c Client) do(ctx context.Context, req Request) (Response, error) {
 	if err := c.checkLine(req); err != nil {
 		return Response{}, err
 	}
-	ch, pong, err := c.connect(ctx)
+	ch, pong, err := c.connect(ctx, false)
 	if err != nil {
 		return Response{}, err
 	}

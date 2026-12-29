@@ -132,14 +132,16 @@ func (b *desktopBackend) checkEndpoint(id, dir string) error {
 // agentClient dials the VM's agent. Both tools wire it to the guest's first
 // serial port on every architecture, so a Windows guest has it on COM1, which
 // loses host to guest lines over about 4 KB (decision 0047): it gets small
-// chunks. VirtualBox's socket turns a client away while it still holds another,
-// so the client dials again (decision 0067); on the pipe a dial waits for its turn.
+// chunks. Both sockets turn a client away while they still hold another, so the
+// client dials again (decisions 0067 and 0087); on the pipe a dial waits for its
+// turn.
 func (b *desktopBackend) agentClient(rec *desktopRecord, dir string) agent.Client {
 	ep := b.endpoint(rec.ID, dir)
 	c := agent.Client{Socket: ep, Redial: true}
 	if b.pipes {
 		c = agent.Client{Dial: func(ctx context.Context) (io.ReadWriteCloser, error) { return b.dial(ctx, ep) }}
 	}
+	c.Hold = b.ctl.HoldAgent()
 	if rec.GuestOS == image.OSWindows {
 		c.Chunk = agent.COMChunk
 	}
