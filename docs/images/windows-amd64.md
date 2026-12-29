@@ -317,6 +317,8 @@ Measured on an Ubuntu 24.04 host with KVM, QEMU 11.1.2 and libvirt 12.8.0, with 
 | Asia/Kolkata, UTC+5:30 | `qemu` | not run | 0.5 s ahead |
 | America/New_York, UTC-5 | `libvirt` | 18,001 s behind | 0.1 s behind |
 
+On a Proxmox VE 9.3.1 node that was itself a virtual machine, a Windows 11 guest was 18,000 s behind its New York host and 32,400 s ahead of its Tokyo one before this change, and within 2.3 s of both after it. Commands are slow there, so each reading is only that precise.
+
 A Windows guest that an earlier version saved to disk resumes, and `resume` sets its clock: 0.2 to 0.4 s behind after a save of 20 s. Its next fresh boot gets the UTC clock.
 
 ## Run it with the qemu driver

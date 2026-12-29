@@ -26,7 +26,7 @@ VMWARE_BUNDLE=~/Downloads/VMware-Workstation-Full.bundle scripts/clock-hosts/run
 
 On a computer that is itself a VM, so with the guest three deep:
 
-- Proxmox VE 9.3 boots the guest and gives readings. With backroom at `005c9e9` the guest was 18,000 s behind on a New York host and 32,400 s ahead on a Tokyo one, each read to within a few seconds.
+- Proxmox VE 9.3 boots the guest and gives readings. With backroom at `005c9e9` the guest was 18,000 s behind on a New York host and 32,400 s ahead on a Tokyo one, each read to within a few seconds. With the UTC clock of decision 0088, the last of five readings was between -2.0 and 1.9 s (New York) and between -1.4 and 2.2 s (Tokyo).
 - VirtualBox 7.2 does not: the guest was still in early UEFI firmware after 30 minutes, and a blank VM with no disk was as slow there.
 - VMware Workstation Pro 26H2 sets up, but no reading has been taken. The script no longer turns `serial0.tryNoRxLoss` off, so the next run also shows whether `up` reaches the guest (decision 0087).
 
