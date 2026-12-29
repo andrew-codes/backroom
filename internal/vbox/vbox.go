@@ -157,7 +157,9 @@ func (m *Manage) configure(ctx context.Context, name string, s desktop.Spec) err
 		mod = append(mod, "--firmware", "efi")
 	}
 	if s.GuestOS == image.OSWindows {
-		mod = append(mod, "--tpm-type", "2.0")
+		// Windows reads the hardware clock as the local time of its own zone,
+		// UTC in backroom's images.
+		mod = append(mod, "--tpm-type", "2.0", "--rtc-use-utc", "on")
 	}
 	// The agent rides on COM1, as on every other driver. VirtualBox creates the
 	// socket (or pipe) in server mode when the VM starts.

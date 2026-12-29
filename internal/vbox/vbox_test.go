@@ -124,7 +124,7 @@ func TestDefineVariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	mod := f.lines()[1]
-	for _, want := range []string{"--cpus 1", "--firmware efi", "--tpm-type 2.0", "--nic1 none", `--uartmode1 server \\.\pipe\x`} {
+	for _, want := range []string{"--cpus 1", "--firmware efi", "--tpm-type 2.0", "--rtc-use-utc on", "--nic1 none", `--uartmode1 server \\.\pipe\x`} {
 		if !strings.Contains(mod, want) {
 			t.Errorf("modifyvm lacks %q: %s", want, mod)
 		}
@@ -143,6 +143,11 @@ func TestDefineVariants(t *testing.T) {
 		want := map[string]string{"windows": "Windows11_64", "linux": "Linux_arm64"}[gos]
 		if !strings.Contains(f.lines()[0], "--ostype "+want) {
 			t.Errorf("%s/%s: %s", arch, gos, f.lines()[0])
+		}
+		// A Windows guest reads its hardware clock as its own UTC zone
+		// (decision 0088); a Linux guest's settings are not changed.
+		if got := strings.Contains(f.lines()[1], "--rtc-use-utc on"); got != (gos == "windows") {
+			t.Errorf("%s/%s: UTC clock %v: %s", arch, gos, got, f.lines()[1])
 		}
 	}
 }

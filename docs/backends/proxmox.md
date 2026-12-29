@@ -92,6 +92,7 @@ A bundle with `"os": "windows"` and `"arch": "amd64"` boots as a Windows 11 gues
 | Setting | Value | Why |
 | --- | --- | --- |
 | `ostype`, `machine` | `win11`, `q35` | the type Windows 11 expects |
+| `localtime` | `0` | the hardware clock is on UTC, see [Guest clock](../images/windows-amd64.md#guest-clock) |
 | `bios`, `efidisk0` | `ovmf`, a 4m EFI disk with the Microsoft keys pre-enrolled, on `BACKROOM_PROXMOX_STORAGE` | UEFI and Secure Boot capable |
 | `tpmstate0` | a TPM 2.0 state disk on `BACKROOM_PROXMOX_STORAGE` | Windows 11 requires a TPM |
 | `cpu` | `x86-64-v2-AES` | the CPU level Windows 11 requires, independent of the node's CPU |

@@ -302,9 +302,11 @@ An image built before the scripts set this still has the timeout. Build the imag
 
 ## Guest clock
 
-A Windows guest on `qemu` or `libvirt` shows the same moment as its host, whatever time zone the host is in. Those drivers give the guest a hardware clock on UTC, and Windows reads that clock as the local time of its own time zone, which is UTC in the image. On a host 5 hours behind UTC, a guest booted by an earlier version of backroom was 5 hours behind, because its hardware clock was on the host's local time.
+A Windows guest on `qemu`, `libvirt`, `proxmox`, `virtualbox` or `vmware` gets a hardware clock on UTC, so it shows the same moment as its host, whatever time zone the host is in. Windows reads that clock as the local time of its own time zone, which is UTC in the image. On a host 5 hours behind UTC, a guest booted by an earlier version of backroom was 5 hours behind, because its hardware clock was on the host's local time. The clock is measured on `qemu`, `libvirt` and `proxmox`. It is not measured live on `virtualbox` or `vmware`, where backroom sets what each product documents for a UTC clock.
 
-Keep the image's time zone UTC. An image with another time zone reads the UTC clock as its own local time, so on `qemu` and `libvirt` it is off by that zone's UTC offset. On `hyperv`, Hyper-V's time synchronization service sets the clock: a Windows 11 guest was within 0.24 seconds of its host two minutes after `up`.
+`proxmox`, `virtualbox` and `vmware` keep the clock setting from `up`. A guest that an earlier version of backroom made there, and a branch of it, keeps the local clock until `down` and `up`.
+
+Keep the image's time zone UTC. An image with another time zone reads the UTC clock as its own local time, so on those drivers it is off by that zone's UTC offset. On `hyperv`, Hyper-V's time synchronization service sets the clock: a Windows 11 guest was within 0.24 seconds of its host two minutes after `up`.
 
 Measured on an Ubuntu 24.04 host with KVM, QEMU 11.1.2 and libvirt 12.8.0, with a Windows 11 guest. Each row is the guest's clock against the host's right after `up`, with the host's time zone set by `TZ`:
 
@@ -314,6 +316,8 @@ Measured on an Ubuntu 24.04 host with KVM, QEMU 11.1.2 and libvirt 12.8.0, with 
 | Asia/Tokyo, UTC+9 | `qemu` | 32,400 s ahead | 0.2 s behind |
 | Asia/Kolkata, UTC+5:30 | `qemu` | not run | 0.5 s ahead |
 | America/New_York, UTC-5 | `libvirt` | 18,001 s behind | 0.1 s behind |
+
+On a Proxmox VE 9.3.1 node that was itself a virtual machine, a Windows 11 guest was 18,000 s behind its New York host and 32,400 s ahead of its Tokyo one before this change, and within 2.3 s of both after it. Commands are slow there, so each reading is only that precise.
 
 A Windows guest that an earlier version saved to disk resumes, and `resume` sets its clock: 0.2 to 0.4 s behind after a save of 20 s. Its next fresh boot gets the UTC clock.
 

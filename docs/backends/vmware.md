@@ -38,6 +38,7 @@ This backend was written against the `vmrun` documentation and a fake command ru
 - The disk is a plain copy of the image's base disk (`disk.vmdk`). `resources.disk` is not applied.
 - The agent rides on COM1, which the `.vmx` wires to a serial pipe in server mode: a unix socket `<state dir>/vmware/<name>/agent.sock`, or the named pipe `\\.\pipe\backroom-vmware-<name>` on Windows. No VMware Tools and no guest network are needed for `exec`, `cp` or `provision`.
 - A VM gets one NAT adapter, or none with `network.mode: none`. Arm64 guests and Windows guests use EFI; arm64 guests use an NVMe disk and the others SATA.
+- A Windows guest's hardware clock is on UTC (`rtc.diffFromUTC = "0"`), see [Guest clock](../images/windows-amd64.md#guest-clock). It has not been measured on a live VMware.
 - `snapshot`, `restore` and `snapshot rm` use `vmrun snapshot`, `revertToSnapshot` and `deleteSnapshot` on a stopped VM. `branch` runs `vmrun clone ... full`.
 - `up` waits for the guest agent for 2 minutes by default, and for 10 minutes for a Windows guest. Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `20m`) to change the wait.
 - VMware's serial pipe takes one connection at a time. `up` keeps the same one until the guest answers. A second command waits up to a minute for its turn, then fails without running.

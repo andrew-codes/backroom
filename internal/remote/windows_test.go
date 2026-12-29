@@ -13,6 +13,7 @@ func windowsSpec(t *testing.T, name string) CreateSpec {
 	return s
 }
 
+// localtime=0 puts the guest's hardware clock on UTC (decision 0088).
 func TestProxmoxWindowsCreateParams(t *testing.T) {
 	f := newFakePVE(t)
 	c := newTestHost(t, f, nil)
@@ -20,7 +21,7 @@ func TestProxmoxWindowsCreateParams(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k, want := range map[string]string{
-		"ostype": "win11", "machine": "q35", "bios": "ovmf", "cpu": "x86-64-v2-AES",
+		"ostype": "win11", "localtime": "0", "machine": "q35", "bios": "ovmf", "cpu": "x86-64-v2-AES",
 		"efidisk0":  "local-lvm:1,efitype=4m,pre-enrolled-keys=1",
 		"tpmstate0": "local-lvm:1,version=v2.0",
 		"sata0":     "local-lvm:0,import-from=local:import/backroom-abababababababab.ova/backroom-abababababababab.qcow2",
@@ -74,7 +75,7 @@ func TestProxmoxLinuxKeepsScsi(t *testing.T) {
 	if err := c.Create(context.Background(), s); err != nil {
 		t.Fatal(err)
 	}
-	if f.forms["scsi0"] == "" || f.forms["ostype"] != "l26" || f.forms["tpmstate0"] != "" || f.forms["machine"] != "" {
+	if f.forms["scsi0"] == "" || f.forms["ostype"] != "l26" || f.forms["tpmstate0"] != "" || f.forms["machine"] != "" || f.forms["localtime"] != "" {
 		t.Errorf("a Linux guest changed: %v", f.forms)
 	}
 }
