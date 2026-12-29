@@ -152,14 +152,16 @@ func (m *Manage) Define(ctx context.Context, s desktop.Spec) error {
 }
 
 func (m *Manage) configure(ctx context.Context, name string, s desktop.Spec) error {
-	mod := []string{"modifyvm", name, "--memory", strconv.FormatUint(s.MemoryMiB, 10), "--cpus", strconv.Itoa(max(s.CPUs, 1))}
+	// The hardware clock is on UTC in every guest. Linux reads it as UTC, and
+	// Windows as the local time of its own zone, UTC in backroom's images.
+	// Without this, VirtualBox 7.0 puts it on the host's local time, and later
+	// versions do for a Windows guest.
+	mod := []string{"modifyvm", name, "--memory", strconv.FormatUint(s.MemoryMiB, 10), "--cpus", strconv.Itoa(max(s.CPUs, 1)), "--rtc-use-utc", "on"}
 	if s.Arch == "arm64" || s.GuestOS == image.OSWindows {
 		mod = append(mod, "--firmware", "efi")
 	}
 	if s.GuestOS == image.OSWindows {
-		// Windows reads the hardware clock as the local time of its own zone,
-		// UTC in backroom's images.
-		mod = append(mod, "--tpm-type", "2.0", "--rtc-use-utc", "on")
+		mod = append(mod, "--tpm-type", "2.0")
 	}
 	// The agent rides on COM1, as on every other driver. VirtualBox creates the
 	// socket (or pipe) in server mode when the VM starts.

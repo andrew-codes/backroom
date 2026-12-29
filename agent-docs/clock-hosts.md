@@ -30,6 +30,13 @@ On a computer that is itself a VM, so with the guest three deep:
 - VirtualBox 7.2 does not: the guest was still in early UEFI firmware after 30 minutes, and a blank VM with no disk was as slow there.
 - VMware Workstation Pro 26H2 sets up, but no reading has been taken. The script no longer turns `serial0.tryNoRxLoss` off, so the next run also shows whether `up` reaches the guest (decision 0087).
 
+VirtualBox can also run without a host VM, straight on a Linux host with KVM. `scripts` has nothing for this; decision 0089 was measured this way:
+
+- nixpkgs has a VirtualBox that uses KVM, `virtualboxKvm`, prebuilt in `cache.nixos.org`: 7.2.24 in nixos-unstable and 7.0.22 in nixos-24.05 at the end of 2026. Fetch it with `nix-store --realise`.
+- Point `BACKROOM_VBOXMANAGE` at its `bin/VBoxManage`, and `VBOX_USER_HOME` at a scratch folder.
+- `TZ` on `backroom up` sets the host's zone, as a POSIX zone such as `EST5`. `VBoxSVC` keeps the zone it started with, so wait until the one of the last run is gone.
+- An amd64 Linux guest was up in 20 to 24 s. A Windows guest has not been tried this way for the clock.
+
 ## Rules
 
 - Install nothing on the computer that runs it: the product goes in the VM, QEMU in the container.

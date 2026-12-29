@@ -39,6 +39,7 @@ Installing from the [Chocolatey community repository](https://community.chocolat
 | [`qemu`](../images/windows-amd64.md#run-it-with-the-qemu-driver)\* | Windows 11 amd64 | Yes | 2026-12-15, pull request [#171](https://github.com/andrew-codes/backroom/pull/171): a live guest ran `exec`, `cp`, snapshots, pause to disk, screenshot, input, mounts and ports |
 | [`libvirt`](../backends/libvirt.md) | amd64 Linux, Windows 11 amd64 | Yes | 2026-12-21, pull request [#214](https://github.com/andrew-codes/backroom/pull/214): `scripts/verify-remote-guest.sh` on a local libvirt session, for both guests |
 | [`virtualbox`](../backends/virtualbox.md) | Windows 11 amd64 | Yes | 2026-12-21, pull request [#220](https://github.com/andrew-codes/backroom/pull/220): `up`, a copy mount, `exec` and `cp` only, on a VirtualBox 7.2 build that uses KVM |
+| [`virtualbox`](../backends/virtualbox.md) | amd64 Linux | Yes | 2026-12-29, pull request [#267](https://github.com/andrew-codes/backroom/pull/267): `up`, `exec` and `down` only, with the network off, on VirtualBox 7.0.22 and 7.2.24 builds that use KVM |
 | [`firecracker`](../backends/firecracker.md) | Linux of the host's architecture, no display | Yes | No run on record |
 
 ## Other combinations
@@ -51,7 +52,7 @@ These are supported and have no run on record.
 | Linux | [`libvirt`](../backends/libvirt.md) | arm64 Linux | Yes | No run on record |
 | Linux | [`qemu`](../backends/index.md#linux-qemukvm) | arm64 Linux | Yes | No run on record |
 | Any | [`proxmox`](../backends/proxmox.md) | amd64 Linux, Windows 11 amd64 | Yes | No run on a Proxmox node |
-| Any | [`virtualbox`](../backends/virtualbox.md) on macOS or Windows, or with a Linux guest | Guests from a vdi, vmdk or vhd image | Yes | No run on record |
+| Any | [`virtualbox`](../backends/virtualbox.md) on macOS or Windows, or with an arm64 guest | Guests from a vdi, vmdk or vhd image | Yes | No run on record |
 | Any | [`vmware`](../backends/vmware.md) | Guests from a single-file vmdk image | Yes | No run on record |
 
 ## Builds with no guide
