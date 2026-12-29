@@ -14,7 +14,7 @@ backroom is early. It runs real VMs from macOS, Windows and Linux hosts, but not
 | --- | --- | --- | --- |
 | macOS (Apple silicon) | Verified: `vz`\*, `utm`, `qemu`, `libvirt`. Supported: `container` | Verified: `qemu` | Verified: `vz`\* |
 | Windows (x64) | Verified: `hyperv`\*, `wsl2` | Verified: `hyperv`\* | Not possible |
-| Linux (x64 with KVM) | Verified: `qemu`\*, `libvirt`. Supported: `firecracker` | Verified: `qemu`\*, `libvirt`, `virtualbox` | Not possible |
+| Linux (x64 with KVM) | Verified: `qemu`\*, `libvirt`, `virtualbox`. Supported: `firecracker` | Verified: `qemu`\*, `libvirt`, `virtualbox` | Not possible |
 | Any host | Supported: `proxmox`, `libvirt`, `virtualbox`, `vmware` | Supported: `proxmox`, `libvirt`, `virtualbox`, `vmware` | Not possible |
 
 `*` is the default backend. **Verified** means a run on a real host is on record. **Supported** means the backend is built and tested, with no such run. A backend under Any host is verified only on a host whose row says so; `libvirt` needs a Linux or macOS host.

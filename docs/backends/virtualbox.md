@@ -39,10 +39,25 @@ This backend was written against the `VBoxManage` documentation and a fake comma
 - The guest agent rides on COM1, which VirtualBox exposes to the host as a unix socket `<state dir>/virtualbox/<name>/agent.sock` (a named pipe `\\.\pipe\backroom-virtualbox-<name>` on Windows). No Guest Additions and no guest network are needed for `exec`, `cp` or `provision`. Keep the state directory path short: unix socket paths are limited to about 100 characters.
 - A VM gets one NAT adapter, or none with `network.mode: none`. `ports` become NAT port forward rules `bk0`, `bk1`, ... on `127.0.0.1`.
 - Arm64 guests and Windows guests use EFI (Windows also gets a TPM 2.0); amd64 Linux guests use BIOS.
-- A Windows guest's hardware clock is on UTC (`--rtc-use-utc on`), see [Guest clock](../images/windows-amd64.md#guest-clock). It has not been measured on a live VirtualBox.
+- Every guest's hardware clock is on UTC (`--rtc-use-utc on`). For a Linux guest, see [Linux guest clock](#linux-guest-clock). For a Windows guest, see [Guest clock](../images/windows-amd64.md#guest-clock); that one has not been measured on a live VirtualBox.
 - `snapshot` uses VirtualBox snapshots of a stopped VM, which hold disk state only. `restore` goes back to one and keeps it; `snapshot rm` merges it away. `branch` runs `clonevm` for the current state: a full copy with its own disk and no snapshots, not a copy-on-write layer, so a branch costs the disk's size.
 - `down` powers the VM off, unregisters it and deletes its files. With `stop_timeout` it sends the ACPI power button first and waits that long.
 - `up` waits for the guest agent for 2 minutes by default, and for 10 minutes for a Windows guest. Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `20m`) to change the wait.
+
+## Linux guest clock
+
+A Linux guest shows the same moment as its host, whatever time zone the host is in. Linux reads the hardware clock as UTC by default, and backroom puts that clock on UTC on every VirtualBox version. VirtualBox 7.1 and newer do the same for a Linux guest on their own. VirtualBox 7.0 uses the host's local time instead, so a guest booted there by an earlier version of backroom was off by the host's UTC offset.
+
+Measured on a Linux host with KVM, with the [amd64 disk image](../images/linux-amd64-disk.md) as a `vdi` and `network.mode: none`. Each value is the guest's clock against the host's right after `up`:
+
+| VirtualBox | Host time zone | Earlier version | This version |
+| --- | --- | --- | --- |
+| 7.0.22 | UTC-5 | 18,002.1 s behind | 0.9 s behind |
+| 7.0.22 | UTC+9 | 32,398.5 s ahead | 0.9 s behind |
+| 7.2.24 | UTC-5 | 1.4 s behind | 1.5 s behind |
+| 7.2.24 | UTC+9 | 0.9 s behind | 0.8 s behind |
+
+A VM keeps the clock setting from `up`. A guest that an earlier version of backroom made, and a branch of it, keeps the old clock until `down` and `up`.
 
 ## Limits
 
@@ -55,7 +70,7 @@ This backend was written against the `VBoxManage` documentation and a fake comma
 
 ## Verifying on your host
 
-`up` with a copy mount, `exec`, and `cp` in both directions ran on VirtualBox 7.2 on a Linux host, with a Windows 11 amd64 guest. That VirtualBox was a build that uses KVM in place of VirtualBox's own kernel driver. Everything else on this page, Linux guests and macOS and Windows hosts included, has run only against a fake `VBoxManage`.
+`up` with a copy mount, `exec`, and `cp` in both directions ran on VirtualBox 7.2 on a Linux host, with a Windows 11 amd64 guest. `up`, `exec` and `down` ran on VirtualBox 7.0.22 and 7.2.24 on a Linux host, with an amd64 Linux guest. Those VirtualBoxes were builds that use KVM in place of VirtualBox's own kernel driver. Everything else on this page, macOS and Windows hosts included, has run only against a fake `VBoxManage`.
 
 With VirtualBox 7 installed and an image whose manifest has `disk_format` set to `vmdk` and the agent on `ttyS0`:
 

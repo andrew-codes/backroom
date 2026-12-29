@@ -106,7 +106,7 @@ func TestDefine(t *testing.T) {
 	}
 	want := []string{
 		"createvm --name backroom-web --ostype Linux26_64 --basefolder " + filepath.Join("/vms/web", "vbox") + " --register",
-		"modifyvm backroom-web --memory 1024 --cpus 2 --uart1 0x3F8 4 --uartmode1 server /vms/web/agent.sock --nic1 nat --natpf1 bk0,tcp,127.0.0.1,8080,,80 --natpf1 bk1,udp,127.0.0.1,5353,,53",
+		"modifyvm backroom-web --memory 1024 --cpus 2 --rtc-use-utc on --uart1 0x3F8 4 --uartmode1 server /vms/web/agent.sock --nic1 nat --natpf1 bk0,tcp,127.0.0.1,8080,,80 --natpf1 bk1,udp,127.0.0.1,5353,,53",
 		"storagectl backroom-web --name SATA --add sata --controller IntelAhci --portcount 1 --bootable on",
 		"storageattach backroom-web --storagectl SATA --port 0 --device 0 --type hdd --medium /vms/web/disk.vdi",
 	}
@@ -144,10 +144,9 @@ func TestDefineVariants(t *testing.T) {
 		if !strings.Contains(f.lines()[0], "--ostype "+want) {
 			t.Errorf("%s/%s: %s", arch, gos, f.lines()[0])
 		}
-		// A Windows guest reads its hardware clock as its own UTC zone
-		// (decision 0088); a Linux guest's settings are not changed.
-		if got := strings.Contains(f.lines()[1], "--rtc-use-utc on"); got != (gos == "windows") {
-			t.Errorf("%s/%s: UTC clock %v: %s", arch, gos, got, f.lines()[1])
+		// Every guest takes its hardware clock for UTC (decisions 0088, 0089).
+		if !strings.Contains(f.lines()[1], "--rtc-use-utc on") {
+			t.Errorf("%s/%s: no UTC clock: %s", arch, gos, f.lines()[1])
 		}
 	}
 }

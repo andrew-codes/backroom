@@ -179,11 +179,10 @@ func BuildVMX(s desktop.Spec) (string, error) {
 	if s.Arch == "arm64" || s.GuestOS == image.OSWindows {
 		set("firmware", "efi")
 	}
-	if s.GuestOS == image.OSWindows {
-		// Seconds between the hardware clock and UTC at power on. Windows reads
-		// that clock as the local time of its own zone, UTC in backroom's images.
-		set("rtc.diffFromUTC", "0")
-	}
+	// Seconds between the hardware clock and UTC at power on; without it VMware
+	// starts a new VM on the host's local time. Linux reads that clock as UTC,
+	// and Windows as the local time of its own zone, UTC in backroom's images.
+	set("rtc.diffFromUTC", "0")
 	if s.Arch == "arm64" {
 		set("nvme0.present", "TRUE")
 		set("nvme0:0.present", "TRUE")

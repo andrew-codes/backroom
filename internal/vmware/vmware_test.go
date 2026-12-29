@@ -93,7 +93,7 @@ func TestBuildVMX(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`displayName = "backroom-web"`, `guestOS = "other5xlinux-64"`, `memsize = "2048"`, `numvcpus = "2"`,
+		`displayName = "backroom-web"`, `guestOS = "other5xlinux-64"`, `memsize = "2048"`, `numvcpus = "2"`, `rtc.diffFromUTC = "0"`,
 		`sata0:0.fileName = "/d/disk.vmdk"`, `ethernet0.connectionType = "nat"`,
 		`serial0.fileType = "pipe"`, `serial0.fileName = "/d/agent.sock"`, `serial0.pipe.endPoint = "server"`,
 		`msg.autoAnswer = "TRUE"`, `uuid.action = "keep"`,
@@ -123,10 +123,9 @@ func TestBuildVMX(t *testing.T) {
 		if !strings.Contains(out, `guestOS = "`+want+`"`) {
 			t.Errorf("%s/%s: %s", arch, gos, out)
 		}
-		// A Windows guest reads its hardware clock as its own UTC zone
-		// (decision 0088); a Linux guest's settings are not changed.
-		if got := strings.Contains(out, `rtc.diffFromUTC = "0"`); got != (gos == "windows") {
-			t.Errorf("%s/%s: UTC clock %v:\n%s", arch, gos, got, out)
+		// Every guest takes its hardware clock for UTC (decisions 0088, 0089).
+		if !strings.Contains(out, `rtc.diffFromUTC = "0"`) {
+			t.Errorf("%s/%s: no UTC clock:\n%s", arch, gos, out)
 		}
 	}
 	if _, err := BuildVMX(desktop.Spec{Ref: desktop.Ref{ID: "x"}, Disk: "/d/\"evil\n"}); err == nil {
