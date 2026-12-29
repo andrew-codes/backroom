@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -121,7 +122,7 @@ func TestRedialGivesUpWhileAnotherClientKeepsThePort(t *testing.T) {
 	s := newOneClientSocket(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	other, pong, err := Client{Socket: s.path}.connect(ctx)
+	other, pong, err := Client{Socket: s.path}.connect(ctx, false)
 	if err != nil || pong.Error != "" {
 		t.Fatal(err, pong.Error)
 	}
@@ -151,11 +152,13 @@ func TestRedialGivesUpWhileAnotherClientKeepsThePort(t *testing.T) {
 	}
 }
 
-// cutLine is a guest whose connections close early. The first away of them
-// close before anything comes back. The next one answers the ping and then the
-// request, and closes once it has written cut bytes. Later ones are whole.
+// cutLine is a guest whose connections close early. The first away of them fail
+// with refused, or without it close before anything comes back. The next one
+// answers the ping and then the request, and closes once it has written cut
+// bytes. Later ones are whole.
 type cutLine struct {
 	away, cut int
+	refused   error
 	dials     int
 	requests  int // how often a request that is not a ping arrived
 }
@@ -163,6 +166,9 @@ type cutLine struct {
 func (g *cutLine) dial(context.Context) (io.ReadWriteCloser, error) {
 	g.dials++
 	n := g.dials
+	if n <= g.away && g.refused != nil {
+		return nil, g.refused
+	}
 	host, guest := net.Pipe()
 	go func() {
 		defer func() { _ = guest.Close() }()
@@ -207,13 +213,30 @@ func cutAnswer(id uint64) []byte {
 
 // Intent: dialing again never runs a request twice, and never gives up on one
 // that was not sent. It covers every byte at which a connection can close,
-// behind 0 to 3 connections that were turned away.
+// behind 0 to 3 connections that were turned away, in each way that happens:
+// VirtualBox closes them, and VMware does not listen or has no socket file for a
+// moment.
 func TestRedialNeverRepeatsARequest(t *testing.T) {
 	line := len(cutAnswer(1))
+	for name, refused := range map[string]error{
+		"closed":         nil,
+		"not listening":  dialError(syscall.ECONNREFUSED),
+		"no socket file": dialError(syscall.ENOENT),
+	} {
+		t.Run(name, func(t *testing.T) { redialNeverRepeats(t, line, refused) })
+	}
+}
+
+// dialError is how a dial of a unix socket fails with errno.
+func dialError(errno syscall.Errno) error {
+	return &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", errno)}
+}
+
+func redialNeverRepeats(t *testing.T, line int, refused error) {
 	for away := range 4 {
 		for cut := range 2*line + 1 {
 			synctest.Test(t, func(t *testing.T) {
-				g := &cutLine{away: away, cut: cut}
+				g := &cutLine{away: away, cut: cut, refused: refused}
 				_, err := Client{Dial: g.dial, Redial: true}.Exec(t.Context(), []string{"build"}, nil, "", "")
 				synctest.Wait()
 

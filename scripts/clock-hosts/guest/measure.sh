@@ -6,7 +6,6 @@ product=$1
 # shellcheck source=common.sh
 . /opt/clock/common.sh
 export BACKROOM_BOOT_TIMEOUT=30m
-[ "$product" != vmware ] || export BACKROOM_VMRUN=/opt/clock/vmrun
 
 if [ "$product" = proxmox ]; then
   export BACKROOM_PROXMOX_URL=https://clockhost.lan:8006

@@ -21,7 +21,6 @@ VMWARE_BUNDLE=~/Downloads/VMware-Workstation-Full.bundle scripts/clock-hosts/run
 ## What the script works around
 
 - The guest is asked for the time with `cmd`, and its local time is read as UTC because the image's zone is UTC. Three VMs deep, PowerShell takes minutes to start and a guest has frozen before it answered.
-- backroom turns VMware's `serial0.tryNoRxLoss` on. A connection made before the guest reads its serial port then wedges the socket, so `guest/vmware.sh` runs `vmrun` through a wrapper that turns it off.
 
 ## Where it runs
 
@@ -29,7 +28,7 @@ On a computer that is itself a VM, so with the guest three deep:
 
 - Proxmox VE 9.3 boots the guest and gives readings. With backroom at `005c9e9` the guest was 18,000 s behind on a New York host and 32,400 s ahead on a Tokyo one, each read to within a few seconds.
 - VirtualBox 7.2 does not: the guest was still in early UEFI firmware after 30 minutes, and a blank VM with no disk was as slow there.
-- VMware Workstation Pro 26H2 sets up, but no reading has been taken.
+- VMware Workstation Pro 26H2 sets up, but no reading has been taken. The script no longer turns `serial0.tryNoRxLoss` off, so the next run also shows whether `up` reaches the guest (decision 0087).
 
 ## Rules
 

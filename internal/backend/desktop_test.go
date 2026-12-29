@@ -74,6 +74,7 @@ func (f *fakeDesktop) count(call string) int {
 }
 
 func (f *fakeDesktop) Name() string                    { return "virtualbox" }
+func (f *fakeDesktop) HoldAgent() bool                 { return false }
 func (f *fakeDesktop) DiskFile(*image.Manifest) string { return "disk.vmdk" }
 func (f *fakeDesktop) CheckImage(m *image.Manifest) error {
 	if m.Disk == "" || m.DiskFormat != "vmdk" {

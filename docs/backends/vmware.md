@@ -7,7 +7,7 @@ order: 7
 
 The `vmware` backend runs guests on VMware Fusion (macOS) or VMware Workstation (Windows and Linux) through `vmrun`. Like `virtualbox`, it is a fallback for hosts where the native hypervisor is not available, and it is never a default. Pick it with `backend: vmware` in `backroom.yaml`.
 
-This backend was written against the `vmrun` documentation and a fake command runner. It has not been run against a live VMware yet, see [Verifying on your host](#verifying-on-your-host).
+This backend was written against the `vmrun` documentation and a fake command runner. VMware Workstation Pro on Linux started a Windows guest from it once, but the guest agent did not answer. No run has reached a guest yet, see [Verifying on your host](#verifying-on-your-host).
 
 ## Requirements
 
@@ -40,6 +40,7 @@ This backend was written against the `vmrun` documentation and a fake command ru
 - A VM gets one NAT adapter, or none with `network.mode: none`. Arm64 guests and Windows guests use EFI; arm64 guests use an NVMe disk and the others SATA.
 - `snapshot`, `restore` and `snapshot rm` use `vmrun snapshot`, `revertToSnapshot` and `deleteSnapshot` on a stopped VM. `branch` runs `vmrun clone ... full`.
 - `up` waits for the guest agent for 2 minutes by default, and for 10 minutes for a Windows guest. Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `20m`) to change the wait.
+- VMware's serial pipe takes one connection at a time. `up` keeps the same one until the guest answers. A second command waits up to a minute for its turn, then fails without running.
 - `down` powers the VM off with `vmrun stop hard` and deletes it with `vmrun deleteVM`.
 
 ## Limits
@@ -52,6 +53,8 @@ These are the reasons the unsupported operations fail:
 - `display`: backroom sets no screen size, so the guest's firmware and display driver pick it.
 - `mode: share` mounts need VMware Tools (`vmhgfs-fuse`) in the image.
 
+If `up` or `exec` gives up before the guest reads its serial port, VMware can keep that connection and refuse every later one. The error then names `connection refused`. Run `backroom down` and `backroom up` to get a new port.
+
 A Windows guest has two more limits, because its COM1 loses a request over about 4 KB:
 
 - backroom sends files to it in 2 KB pieces and waits for the guest to confirm each one, so `cp` and `mode: copy` mounts are slow. The speed on VMware has not been measured; [VirtualBox](virtualbox.md#limits) carries about 5 KB/s. Put large data in the image, or fetch it from inside the guest.
@@ -61,7 +64,7 @@ A VNC based screenshot and input path is a follow-up issue. Use `virtualbox` or 
 
 ## Verifying on your host
 
-Nothing here has run against a real VMware. With Fusion or Workstation installed and a `vmdk` image:
+No guest has answered on a real VMware yet. With Fusion or Workstation installed and a `vmdk` image:
 
 ```sh
 backroom doctor
