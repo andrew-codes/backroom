@@ -109,7 +109,7 @@ func TestBuildVMX(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`guestOS = "arm-windows11-64"`, `firmware = "efi"`, `nvme0:0.fileName`, `numvcpus = "1"`} {
+	for _, want := range []string{`guestOS = "arm-windows11-64"`, `firmware = "efi"`, `rtc.diffFromUTC = "0"`, `nvme0:0.fileName`, `numvcpus = "1"`} {
 		if !strings.Contains(arm, want) {
 			t.Errorf("vmx lacks %s", want)
 		}
@@ -122,6 +122,11 @@ func TestBuildVMX(t *testing.T) {
 		want := map[string]string{"windows": "windows11-64", "linux": "arm-other5xlinux-64"}[gos]
 		if !strings.Contains(out, `guestOS = "`+want+`"`) {
 			t.Errorf("%s/%s: %s", arch, gos, out)
+		}
+		// A Windows guest reads its hardware clock as its own UTC zone
+		// (decision 0088); a Linux guest's settings are not changed.
+		if got := strings.Contains(out, `rtc.diffFromUTC = "0"`); got != (gos == "windows") {
+			t.Errorf("%s/%s: UTC clock %v:\n%s", arch, gos, got, out)
 		}
 	}
 	if _, err := BuildVMX(desktop.Spec{Ref: desktop.Ref{ID: "x"}, Disk: "/d/\"evil\n"}); err == nil {

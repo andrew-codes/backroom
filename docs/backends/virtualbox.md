@@ -39,6 +39,7 @@ This backend was written against the `VBoxManage` documentation and a fake comma
 - The guest agent rides on COM1, which VirtualBox exposes to the host as a unix socket `<state dir>/virtualbox/<name>/agent.sock` (a named pipe `\\.\pipe\backroom-virtualbox-<name>` on Windows). No Guest Additions and no guest network are needed for `exec`, `cp` or `provision`. Keep the state directory path short: unix socket paths are limited to about 100 characters.
 - A VM gets one NAT adapter, or none with `network.mode: none`. `ports` become NAT port forward rules `bk0`, `bk1`, ... on `127.0.0.1`.
 - Arm64 guests and Windows guests use EFI (Windows also gets a TPM 2.0); amd64 Linux guests use BIOS.
+- A Windows guest's hardware clock is on UTC (`--rtc-use-utc on`), see [Guest clock](../images/windows-amd64.md#guest-clock). It has not been measured on a live VirtualBox.
 - `snapshot` uses VirtualBox snapshots of a stopped VM, which hold disk state only. `restore` goes back to one and keeps it; `snapshot rm` merges it away. `branch` runs `clonevm` for the current state: a full copy with its own disk and no snapshots, not a copy-on-write layer, so a branch costs the disk's size.
 - `down` powers the VM off, unregisters it and deletes its files. With `stop_timeout` it sends the ACPI power button first and waits that long.
 - `up` waits for the guest agent for 2 minutes by default, and for 10 minutes for a Windows guest. Set `BACKROOM_BOOT_TIMEOUT` (a Go duration such as `20m`) to change the wait.

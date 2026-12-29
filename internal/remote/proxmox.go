@@ -774,6 +774,9 @@ func (c *Proxmox) createParams(spec CreateSpec, vmid int, o *ova) url.Values {
 		// agent talks over serial0, which Windows sees as COM1. The virtual
 		// disk and NIC models are the ones the image has drivers for.
 		v.Set("ostype", "win11")
+		// Windows reads the hardware clock as the local time of its own zone,
+		// UTC in backroom's images, and Proxmox gives win11 the host's local time.
+		v.Set("localtime", "0")
 		v.Set("machine", "q35")
 		v.Set("cpu", "x86-64-v2-AES")
 		v.Set("bios", "ovmf")
