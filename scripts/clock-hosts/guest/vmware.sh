@@ -18,17 +18,5 @@ case $1 in
     # shellcheck source=common.sh
     . /opt/clock/common.sh
     import_image vmdk
-    # backroom turns serial0.tryNoRxLoss on, under which VMware keeps the unread
-    # bytes of an early connection, never sees that client leave and refuses
-    # every later one. measure.sh runs vmrun through this, which turns it off
-    # before the machine starts.
-    cat >/opt/clock/vmrun <<'SHIM'
-#!/bin/sh
-for a; do
-  case $a in *.vmx) sed -i 's/^serial0.tryNoRxLoss = "TRUE"/serial0.tryNoRxLoss = "FALSE"/' "$a" ;; esac
-done
-exec /usr/bin/vmrun "$@"
-SHIM
-    chmod +x /opt/clock/vmrun
     ;;
 esac
