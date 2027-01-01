@@ -38,16 +38,16 @@ Install with winget, with Chocolatey, or from the release archive if you prefer 
 
 ### With winget
 
-In PowerShell, install from the [winget community repository](https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/andrew-codes/backroom). Winget puts `backroom` on your `PATH`.
+In the administrator Windows PowerShell 5.1, install from the [winget community repository](https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/andrew-codes/backroom). Winget puts `backroom` on your `PATH`.
 
 ```powershell
-winget install --id andrew-codes.backroom --exact
+winget install --id andrew-codes.backroom --exact --source winget
 backroom version
 ```
 
-Update it later with `winget upgrade --id andrew-codes.backroom --exact`, and remove it with `winget uninstall --id andrew-codes.backroom --exact`.
+Update it later with `winget upgrade --id andrew-codes.backroom --exact --source winget`, and remove it with `winget uninstall --id andrew-codes.backroom --exact --source winget`.
 
-If `backroom` is not found, close the PowerShell, open a new one and run `backroom version` again. Then make the demo folder, and go on to [Get the matching source](#get-the-matching-source):
+If `backroom` is not found, close the PowerShell, open a new administrator Windows PowerShell 5.1 and run `backroom version` again. Then make the demo folder, and go on to [Get the matching source](#get-the-matching-source):
 
 ```powershell
 $demo = Join-Path $env:USERPROFILE 'backroom-demo'
