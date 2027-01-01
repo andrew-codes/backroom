@@ -34,7 +34,27 @@ The commands below use a new `backroom-demo` folder in your profile. Do not use 
 
 ## 1. Install (once per computer)
 
-Install with Chocolatey, or from the release archive if you prefer to manage the files yourself. Use one of the two.
+Install with winget, with Chocolatey, or from the release archive if you prefer to manage the files yourself. Use one of the three.
+
+### With winget
+
+In the administrator Windows PowerShell 5.1, install from the [winget community repository](https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/andrew-codes/backroom). Winget puts `backroom` on your `PATH`.
+
+```powershell
+winget install --id andrew-codes.backroom --exact --source winget
+backroom version
+```
+
+Update it later with `winget upgrade --id andrew-codes.backroom --exact --source winget`, and remove it with `winget uninstall --id andrew-codes.backroom --exact --source winget`.
+
+If `backroom` is not found, close the PowerShell, open a new administrator Windows PowerShell 5.1 and run `backroom version` again. Then make the demo folder, and go on to [Get the matching source](#get-the-matching-source):
+
+```powershell
+$demo = Join-Path $env:USERPROFILE 'backroom-demo'
+if (Test-Path $demo) { throw "Choose a new folder: $demo already exists" }
+New-Item -ItemType Directory $demo | Out-Null
+Set-Location $demo
+```
 
 ### With Chocolatey
 
@@ -82,7 +102,7 @@ backroom version
 
 ### Get the matching source
 
-The archive and the Chocolatey package have the host executable, not the image builder or guest agent. Get the source at the tag for the version you installed and build the Windows agent. Run this in the demo folder:
+The archive, the winget package and the Chocolatey package have the host executable, not the image builder or guest agent. Get the source at the tag for the version you installed and build the Windows agent. Run this in the demo folder:
 
 ```powershell
 $version = (backroom version).Split(' ')[1]
