@@ -6,11 +6,15 @@ name: winget package
 # (store: winget) for one tag without a rebuild.
 #
 # The key is WINGET_CREATE_GITHUB_TOKEN, a classic personal access token with the
-# public_repo scope from a GitHub account used only for this, kept as a secret of
-# the `winget` GitHub environment, which allows only main and v* tags. Without it
-# the job still writes and validates the manifests, skips the pull request with a
-# notice, and the release still ships. wingetcreate reads the
-# token from its environment variable, so it never appears on a command line.
+# repo and workflow scopes from a GitHub account used only for this, kept as a
+# secret of the `winget` GitHub environment, which allows only main and v* tags.
+# The workflow scope is needed because the fork sync that wingetcreate relies on
+# copies Microsoft's workflow files into the account's fork of winget-pkgs, and
+# GitHub refuses that push without it. GitHub forces repo together with workflow,
+# so the token reaches every repository the account can access, private ones
+# included. Without it the job still writes and validates the manifests, skips
+# the pull request with a notice, and the release still ships. wingetcreate reads
+# the token from its environment variable, so it never appears on a command line.
 #
 # Only one request for backroom is open at a time. While one waits for the
 # moderators, the job skips the pull request with a notice that names it.
