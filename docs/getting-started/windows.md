@@ -13,7 +13,7 @@ You do steps 1 to 4 once. After that, only step 5 repeats.
 
 | Step | How often | Rough time and size |
 | --- | --- | --- |
-| [1. Install](#1-install-once-per-computer) | Once per computer | A Chocolatey install or a 4 MB archive, then a source clone and an agent build |
+| [1. Install](#1-install-once-per-computer) | Once per computer | A winget or Chocolatey install, or a 4 MB archive, then a source clone and an agent build |
 | [2. Check the host](#2-check-the-host-once-per-computer) | Once per computer | Under a minute |
 | [3. Build or import an image](#3-build-or-import-an-image-once-per-image) | Once per image | Windows 11: about 20 minutes and a 7.4 GiB archive. Linux: several minutes |
 | [4. Define a guest](#4-define-a-guest-once-per-project) | Once per project | A few minutes of editing |
@@ -28,7 +28,7 @@ Plan for about 10 GB of downloads and 120 GB of free disk if you follow every gu
 - A local disk with at least 120 GB free for this walkthrough, including 60 GB of working space and 60 GB left free. Downloads are about 10 GB, excluding build packages.
 - A Windows 11 x64 ISO from [Microsoft](https://www.microsoft.com/software-download/windows11). Each Windows guest needs its own Windows licence. Do not publish Windows images.
 - Windows PowerShell 5.1 started with **Run as administrator**. The Windows image build, Hyper-V ports and shared folders need administrator rights. Hyper-V Administrators alone is not enough for shares.
-- [Chocolatey](https://chocolatey.org/install), only if you install backroom with it in step 1.
+- winget or [Chocolatey](https://chocolatey.org/install), if you use that package manager in step 1.
 
 The commands below use a new `backroom-demo` folder in your profile. Do not use an existing folder: cleanup removes it. Keep this PowerShell open throughout.
 
@@ -199,7 +199,7 @@ Check each definition you use with `backroom -c win.yaml config validate` and `b
 
 ## 5. Run it (every time)
 
-Start here each time, in Windows PowerShell run as administrator. These lines set up a new PowerShell, and do no harm in the one you already have. If you installed with Chocolatey, skip the two lines marked as archive-only, because Chocolatey already put `backroom` on your `PATH`:
+Start here each time, in Windows PowerShell run as administrator. These lines set up a new PowerShell, and do no harm in the one you already have. If you installed with winget or Chocolatey, skip the two lines marked as archive-only. Both put `backroom` on your `PATH`:
 
 ```powershell
 $demo = Join-Path $env:USERPROFILE 'backroom-demo'
@@ -293,7 +293,7 @@ Remove-Item -Recurse -Force $demo
 Remove-Item Env:BACKROOM_HOME, Env:BACKROOM_BOOT_TIMEOUT
 ```
 
-This removes the downloaded archive (if you used it), source, images, snapshots and screenshots in the demo folder. It does not uninstall the prerequisites, delete your ISO, or remove Windows event logs. If you installed from the release archive, close this PowerShell to discard its temporary PATH change. If you installed with Chocolatey, remove backroom with `choco uninstall backroom`.
+This removes the downloaded archive (if you used it), source, images, snapshots and screenshots in the demo folder. It does not uninstall the prerequisites, delete your ISO, or remove Windows event logs. If you installed from the release archive, close this PowerShell to discard its temporary PATH change. If you installed with winget, remove backroom with `winget uninstall --id andrew-codes.backroom --exact --source winget`. If you installed with Chocolatey, use `choco uninstall backroom`.
 
 ## Troubleshooting
 
